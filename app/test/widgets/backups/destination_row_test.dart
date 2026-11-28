@@ -2522,6 +2522,45 @@ void main() {
       expect(h.backups!.calls, isEmpty);
     });
 
+    testWidgets(
+      'a letter key leaves the open menu alone and Escape returns focus to the menu button',
+      (tester) async {
+        final h = await _pump(tester, [(_local, _view(status: _okToday))]);
+        final sub = h.container.listen(backupSheetRouteProvider, (_, _) {});
+        addTearDown(sub.close);
+        final button = backupDestinationMenuKey('dest-1');
+        await _tabTo(tester, button);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byKey(backupsMenuNowKey), findsOneWidget, reason: 'opened');
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          find.byKey(backupsMenuNowKey),
+          findsOneWidget,
+          reason: 'a letter is not Escape',
+        );
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byKey(backupsMenuNowKey), findsNothing);
+        expect(h.read(backupSheetRouteProvider), const BackupSheetList());
+
+        final focus = FocusManager.instance.primaryFocus;
+        expect(focus, isNotNull, reason: 'focus is not lost');
+        expect(
+          focus!.rect.overlaps(tester.getRect(find.byKey(button))),
+          isTrue,
+          reason: 'focus is back on the menu button',
+        );
+        expect(h.backups!.calls, isEmpty);
+      },
+    );
+
     testWidgets('a press outside closes the open menu and does nothing else', (
       tester,
     ) async {
