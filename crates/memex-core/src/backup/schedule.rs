@@ -9,6 +9,8 @@ use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 pub const EVERY_HOURS: [u8; 8] = [1, 2, 3, 4, 6, 8, 12, 24];
 
 /// A failed destination tries again this long after its last attempt (R31).
+/// A last attempt after now (the clock went back) retries at once; the shared
+/// table pins the full rule.
 pub const RETRY_AFTER_MS: i64 = 3_600_000;
 
 /// When a destination backs up automatically (R28, R52):
