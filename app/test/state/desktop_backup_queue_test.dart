@@ -1054,6 +1054,522 @@ void main() {
     }
   });
 
+  // ------------------------------------------------------------------
+  // Fix round 1, finding 1: a failure counts as recorded only when the
+  // destination's state-file entry has a new last attempt after the run.
+  // ------------------------------------------------------------------
+  group('verify: recorded by state-file evidence', () {
+    final t0 = DateTime.utc(2026, 11, 27, 8);
+
+    for (final (testName, code, message, vault)
+        in <(String, String, String, VaultRef)>[
+          (
+            'backup_failed before the lock is kept in memory when the state file did not change',
+            'backup_failed',
+            'the vault manifest is not valid JSON',
+            vaultA,
+          ),
+          (
+            'invalid_argument before the lock is kept in memory when the state file did not change',
+            'invalid_argument',
+            'the path must be exactly /vaults/<name>',
+            hosted,
+          ),
+          (
+            'access_token_missing before the lock is kept in memory when the state file did not change',
+            'access_token_missing',
+            'MEMEX_ACCESS_TOKEN is not set',
+            hosted,
+          ),
+          (
+            'backup_destination_unavailable that memex wrote nowhere is kept in memory',
+            'backup_destination_unavailable',
+            'the folder is not there',
+            vaultA,
+          ),
+        ]) {
+      test(testName, () async {
+        final r = await _wi211Build(
+          cli: backupFakeCli(backup: FakeMemexCli.error(code, message)),
+        );
+        r.clock.advance(const Duration(minutes: 6));
+        final dest = _wi211Dest('pl-$code');
+
+        expect(r.queue.enqueue(_wi211Job(vault, dest)), isTrue);
+        await _wi211Until('the run end', () => r.ends.length == 1);
+        await _wi211Settle();
+
+        final failure = r.queue.failureOf(dest.id);
+        expect(failure, isNotNull, reason: '$code is not lost');
+        expect(failure!.code, code);
+        expect(failure.message, message);
+        expect(failure.recorded, isFalse);
+        expect(failure.at, _wi211Start.add(const Duration(minutes: 6)));
+        expect(r.queue.isQueuedOrRunning(dest.id), isFalse);
+      });
+    }
+
+    test(
+      'a pre-lock failure replaces the failure an earlier run kept',
+      () async {
+        var n = 0;
+        final cli = backupFakeCli(
+          onBackup: (call) {
+            n++;
+            return n == 1
+                ? fixtureTooOld()
+                : FakeMemexCli.error(
+                    'backup_failed',
+                    'cannot open backup.lock',
+                  );
+          },
+        );
+        final r = await _wi211Build(cli: cli);
+        final dest = _wi211Dest('pl-twice');
+
+        expect(r.queue.enqueue(_wi211Job(vaultA, dest)), isTrue);
+        await _wi211Until('the first end', () => r.ends.length == 1);
+        expect(r.queue.failureOf(dest.id)!.code, desktopBackupMemexTooOldCode);
+
+        r.clock.advance(const Duration(minutes: 1));
+        expect(r.queue.enqueue(_wi211Job(vaultA, dest)), isTrue);
+        await _wi211Until('the second end', () => r.ends.length == 2);
+
+        final failure = r.queue.failureOf(dest.id)!;
+        expect(failure.code, 'backup_failed');
+        expect(failure.message, 'cannot open backup.lock');
+        expect(failure.at, _wi211Start.add(const Duration(minutes: 1)));
+      },
+    );
+
+    test('a failure whose last attempt did not move since the run began is kept in memory', () async {
+      final reader = FakeBackupStateReader();
+      final dest = _wi211Dest('ev-same');
+      reader.setEntry(
+        vaultA.path,
+        dest.path,
+        BackupStatus(lastAttemptAt: t0, lastResult: 'ok'),
+      );
+      final r = await _wi211Build(
+        cli: backupFakeCli(
+          backup: FakeMemexCli.error('internal', 'could not read the vault'),
+        ),
+        overrides: [backupStateReaderProvider.overrideWithValue(reader)],
+      );
+
+      expect(r.queue.enqueue(_wi211Job(vaultA, dest)), isTrue);
+      await _wi211Until('the run end', () => r.ends.length == 1);
+
+      final failure = r.queue.failureOf(dest.id);
+      expect(failure, isNotNull, reason: 'the old attempt is not this run');
+      expect(failure!.code, 'internal');
+      expect(failure.recorded, isFalse);
+      expect(
+        reader.reads.where((e) => e.destination == dest.path).length,
+        2,
+        reason: 'the entry is read before the run and after it',
+      );
+    });
+
+    test('a failure whose state file entry is gone after the run is kept in memory', () async {
+      final reader = FakeBackupStateReader();
+      final dest = _wi211Dest('ev-gone');
+      reader.setEntry(
+        vaultA.path,
+        dest.path,
+        BackupStatus(lastAttemptAt: t0, lastResult: 'ok'),
+      );
+      final cli = backupFakeCli(
+        onBackup: (call) {
+          reader.clearEntry(vaultA.path, dest.path);
+          return FakeMemexCli.error('internal', 'could not read the vault');
+        },
+      );
+      final r = await _wi211Build(
+        cli: cli,
+        overrides: [backupStateReaderProvider.overrideWithValue(reader)],
+      );
+
+      expect(r.queue.enqueue(_wi211Job(vaultA, dest)), isTrue);
+      await _wi211Until('the run end', () => r.ends.length == 1);
+
+      expect(r.queue.failureOf(dest.id), isNotNull);
+      expect(r.queue.failureOf(dest.id)!.code, 'internal');
+    });
+
+    test('internal with a new last attempt in the state file clears a failure kept in memory', () async {
+      final reader = FakeBackupStateReader();
+      final dest = _wi211Dest('ev-int');
+      reader.setEntry(
+        vaultA.path,
+        dest.path,
+        BackupStatus(lastAttemptAt: t0, lastResult: 'ok'),
+      );
+      var n = 0;
+      late _Wi211Rig r;
+      final cli = backupFakeCli(
+        onBackup: (call) {
+          n++;
+          if (n == 1) return fixtureTooOld();
+          reader.setEntry(
+            vaultA.path,
+            dest.path,
+            BackupStatus(
+              lastAttemptAt: r.clock.now(),
+              lastResult: 'internal',
+              lastError: 'could not read the vault',
+            ),
+          );
+          return FakeMemexCli.error('internal', 'could not read the vault');
+        },
+      );
+      r = await _wi211Build(
+        cli: cli,
+        overrides: [backupStateReaderProvider.overrideWithValue(reader)],
+      );
+
+      expect(r.queue.enqueue(_wi211Job(vaultA, dest)), isTrue);
+      await _wi211Until('the first end', () => r.ends.length == 1);
+      expect(r.queue.failureOf(dest.id), isNotNull);
+
+      r.clock.advance(const Duration(minutes: 2));
+      expect(r.queue.enqueue(_wi211Job(vaultA, dest)), isTrue);
+      await _wi211Until('the second end', () => r.ends.length == 2);
+      expect(
+        r.queue.failureOf(dest.id),
+        isNull,
+        reason: 'memex recorded this attempt after the lock',
+      );
+    });
+
+    test('a hosted failure recorded in the state file clears a failure kept in memory', () async {
+      final reader = FakeBackupStateReader();
+      final dest = _wi211Dest('ev-host');
+      var n = 0;
+      late _Wi211Rig r;
+      final cli = backupFakeCli(
+        onBackup: (call) {
+          n++;
+          if (n == 1) return fixtureTooOld();
+          reader.setFileEntry(
+            call.flag('state-file')!,
+            dest.path,
+            BackupStatus(
+              lastAttemptAt: r.clock.now(),
+              lastResult: 'backup_destination_unavailable',
+            ),
+          );
+          return FakeMemexCli.error(
+            'backup_destination_unavailable',
+            'the folder is not there',
+          );
+        },
+      );
+      r = await _wi211Build(
+        cli: cli,
+        overrides: [backupStateReaderProvider.overrideWithValue(reader)],
+      );
+
+      expect(r.queue.enqueue(_wi211Job(hosted, dest)), isTrue);
+      await _wi211Until('the first end', () => r.ends.length == 1);
+      expect(r.queue.failureOf(dest.id), isNotNull);
+
+      r.clock.advance(const Duration(minutes: 1));
+      expect(r.queue.enqueue(_wi211Job(hosted, dest)), isTrue);
+      await _wi211Until('the second end', () => r.ends.length == 2);
+
+      expect(r.queue.failureOf(dest.id), isNull);
+      expect(reader.fileReads.map((e) => e.stateFile).toSet(), {
+        hostedBackupStateFile(r.appSupport.path, hosted),
+      }, reason: 'a hosted run reads its own state file, never a vault path');
+      expect(reader.reads, isEmpty);
+    });
+
+    test('a waiting code does not read the state file after the run', () async {
+      final reader = FakeBackupStateReader();
+      final dest = _wi211Dest('ev-wait');
+      final r = await _wi211Build(
+        cli: backupFakeCli(
+          backup: FakeMemexCli.error('backup_in_progress', 'running'),
+        ),
+        overrides: [backupStateReaderProvider.overrideWithValue(reader)],
+      );
+
+      expect(r.queue.enqueue(_wi211Job(vaultA, dest)), isTrue);
+      await _wi211Until('the run end', () => r.ends.length == 1);
+
+      expect(r.queue.failureOf(dest.id), isNull);
+      expect(reader.reads, hasLength(1), reason: 'only the entry before');
+    });
+
+    for (final (testName, token) in <(String, String)>[
+      ('an empty stored token makes no call and is kept as unauthorized', ''),
+      (
+        'a blank stored token makes no call and is kept as unauthorized',
+        '  \t ',
+      ),
+    ]) {
+      test(testName, () async {
+        final r = await _wi211Build();
+        r.tokens.tokens[_wi211ServerId] = token;
+        r.clock.advance(const Duration(minutes: 4));
+        final dest = _wi211Dest('tk-blank');
+
+        expect(r.queue.enqueue(_wi211Job(hosted, dest)), isTrue);
+        await _wi211Until('the run end', () => r.ends.length == 1);
+        await _wi211Settle();
+
+        expect(r.backups, isEmpty, reason: 'memex is never called');
+        final failure = r.queue.failureOf(dest.id)!;
+        expect(failure.code, 'unauthorized');
+        expect(failure.message, isNull);
+        expect(failure.recorded, isFalse);
+        expect(failure.at, _wi211Start.add(const Duration(minutes: 4)));
+      });
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // Fix round 1, finding 3: the token is read at run start, every run.
+  // ------------------------------------------------------------------
+  group('verify: token read per run', () {
+    test(
+      'a token entered again is used by the next hosted run of the same server',
+      () async {
+        final r = await _wi211Build();
+        const second = 'tok-211-second-token';
+
+        expect(r.queue.enqueue(_wi211Job(hosted, _wi211Dest('tr-1'))), isTrue);
+        await _wi211Until('the first end', () => r.ends.length == 1);
+        r.tokens.tokens[_wi211ServerId] = second;
+        expect(r.queue.enqueue(_wi211Job(hosted, _wi211Dest('tr-2'))), isTrue);
+        await _wi211Until('the second end', () => r.ends.length == 2);
+
+        expect(r.backups, hasLength(2));
+        expect(r.backups[0].environment, {'MEMEX_ACCESS_TOKEN': _wi211Token});
+        expect(r.backups[1].environment, {'MEMEX_ACCESS_TOKEN': second});
+        expect(r.tokens.calls, [
+          'read $_wi211ServerId',
+          'read $_wi211ServerId',
+        ], reason: 'one read per run');
+      },
+    );
+
+    test(
+      'a token entered while a hosted job waits is the one it runs with',
+      () async {
+        final gate = _Wi211Gate();
+        final r = await _wi211Build(cli: backupFakeCli(onBackup: gate.handle));
+        const entered = 'tok-211-entered-while-waiting';
+
+        expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('tw-1'))), isTrue);
+        expect(r.queue.enqueue(_wi211Job(hosted, _wi211Dest('tw-2'))), isTrue);
+        await _wi211Until('the first run', () => r.backups.length == 1);
+        expect(r.tokens.calls, isEmpty, reason: 'no read while the job waits');
+
+        r.tokens.tokens[_wi211ServerId] = entered;
+        gate.release(0);
+        await _wi211Until('the second run', () => r.backups.length == 2);
+        gate.release(1);
+        await _wi211Until('two run ends', () => r.ends.length == 2);
+
+        expect(r.backups[1].environment, {'MEMEX_ACCESS_TOKEN': entered});
+        expect(r.tokens.calls, ['read $_wi211ServerId']);
+      },
+    );
+
+    test(
+      'a token removed after a good run makes the next run unauthorized',
+      () async {
+        final r = await _wi211Build();
+
+        expect(r.queue.enqueue(_wi211Job(hosted, _wi211Dest('tn-1'))), isTrue);
+        await _wi211Until('the first end', () => r.ends.length == 1);
+        r.tokens.tokens.remove(_wi211ServerId);
+        expect(r.queue.enqueue(_wi211Job(hosted, _wi211Dest('tn-2'))), isTrue);
+        await _wi211Until('the second end', () => r.ends.length == 2);
+
+        expect(r.backups, hasLength(1), reason: 'the second run never calls');
+        expect(r.queue.failureOf('tn-2')!.code, 'unauthorized');
+      },
+    );
+  });
+
+  // ------------------------------------------------------------------
+  // Fix round 1, finding 2: the queue and the #315 controller write the
+  // same set with the same keys; neither takes out a path the other holds.
+  // ------------------------------------------------------------------
+  group('verify: two writers of backupInFlightProvider', () {
+    // The legacy controller adds a vault path while its run goes and takes it
+    // out when the run ends; these helpers write the set the same way.
+    void legacyAdds(_Wi211Rig r, String path) {
+      final n = r.container.read(backupInFlightProvider.notifier);
+      n.state = {...n.state, path};
+    }
+
+    void legacyRemoves(_Wi211Rig r, String path) {
+      final n = r.container.read(backupInFlightProvider.notifier);
+      n.state = {...n.state}..remove(path);
+    }
+
+    test('a path the legacy controller holds stays when the queue run of that vault ends', () async {
+      final gate = _Wi211Gate();
+      final r = await _wi211Build(cli: backupFakeCli(onBackup: gate.handle));
+      legacyAdds(r, vaultA.path);
+
+      expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('sh-1'))), isTrue);
+      await _wi211Until('the run', () => r.backups.length == 1);
+      expect(r.inFlight, {vaultA.path});
+
+      gate.release(0);
+      await _wi211Until('the run end', () => r.ends.length == 1);
+      await _wi211Settle();
+      expect(r.inFlight, {
+        vaultA.path,
+      }, reason: 'the legacy run is still going');
+
+      legacyRemoves(r, vaultA.path);
+      await _wi211Settle();
+      expect(r.inFlight, isEmpty, reason: 'nothing puts it back');
+    });
+
+    test('a path the legacy controller holds stays until both queued jobs of the vault end', () async {
+      final gate = _Wi211Gate();
+      final r = await _wi211Build(cli: backupFakeCli(onBackup: gate.handle));
+      legacyAdds(r, vaultA.path);
+
+      expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('sh-2a'))), isTrue);
+      expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('sh-2b'))), isTrue);
+      await _wi211Until('the first run', () => r.backups.length == 1);
+      gate.release(0);
+      await _wi211Until('the second run', () => r.backups.length == 2);
+      expect(r.inFlight, {vaultA.path});
+      gate.release(1);
+      await _wi211Until('two run ends', () => r.ends.length == 2);
+      await _wi211Settle();
+
+      expect(r.inFlight, {vaultA.path});
+      legacyRemoves(r, vaultA.path);
+      await _wi211Settle();
+      expect(r.inFlight, isEmpty);
+    });
+
+    test('a path the legacy controller takes out while the queue still runs the vault comes back', () async {
+      final gate = _Wi211Gate();
+      final r = await _wi211Build(cli: backupFakeCli(onBackup: gate.handle));
+      legacyAdds(r, vaultA.path);
+      final seen = <bool>[];
+      final sub = r.container.listen<Set<String>>(
+        backupInFlightProvider,
+        (_, next) => seen.add(next.contains(vaultA.path)),
+      );
+      addTearDown(sub.close);
+
+      expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('sh-3'))), isTrue);
+      await _wi211Until('the run', () => r.backups.length == 1);
+      expect(seen, isEmpty, reason: 'the queue adds nothing to a held path');
+
+      legacyRemoves(r, vaultA.path);
+      expect(
+        r.inFlight.contains(vaultA.path),
+        isFalse,
+        reason: 'listeners see the legacy change first, in order',
+      );
+      await _wi211Settle();
+      expect(r.inFlight, {vaultA.path}, reason: 'the queue run still goes');
+      expect(seen, [false, true], reason: 'one out, one back, in order');
+
+      gate.release(0);
+      await _wi211Until('the run end', () => r.ends.length == 1);
+      await _wi211Settle();
+      expect(r.inFlight, isEmpty, reason: 'the queue now owns its path');
+      expect(seen, [false, true, false]);
+    });
+
+    test(
+      'every path the legacy controller takes out in one change comes back',
+      () async {
+        final gate = _Wi211Gate();
+        final r = await _wi211Build(cli: backupFakeCli(onBackup: gate.handle));
+        legacyAdds(r, vaultA.path);
+        legacyAdds(r, vaultB.path);
+
+        expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('sh-4a'))), isTrue);
+        expect(r.queue.enqueue(_wi211Job(vaultB, _wi211Dest('sh-4b'))), isTrue);
+        await _wi211Until('the run', () => r.backups.length == 1);
+
+        final n = r.container.read(backupInFlightProvider.notifier);
+        n.state = {};
+        await _wi211Settle();
+        expect(r.inFlight, {vaultA.path, vaultB.path});
+
+        gate.release(0);
+        await _wi211Until('the second run', () => r.backups.length == 2);
+        gate.release(1);
+        await _wi211Until('two run ends', () => r.ends.length == 2);
+        await _wi211Settle();
+        expect(r.inFlight, isEmpty);
+      },
+    );
+
+    test(
+      'a path of another vault the legacy controller takes out is not put back',
+      () async {
+        final gate = _Wi211Gate();
+        final r = await _wi211Build(cli: backupFakeCli(onBackup: gate.handle));
+        legacyAdds(r, vaultB.path);
+
+        expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('sh-5'))), isTrue);
+        await _wi211Until('the run', () => r.backups.length == 1);
+        legacyRemoves(r, vaultB.path);
+        await _wi211Settle();
+
+        expect(r.inFlight, {vaultA.path}, reason: 'the queue holds only A');
+        gate.release(0);
+        await _wi211Until('the run end', () => r.ends.length == 1);
+        expect(r.inFlight, isEmpty);
+      },
+    );
+
+    test('the delete guard still refuses the vault after the legacy controller takes its path out', () async {
+      final gate = _Wi211Gate();
+      final r = await _wi211Build(cli: backupFakeCli(onBackup: gate.handle));
+      final deleter = r.container.read(vaultDeleterProvider);
+      final refused = vaultBackupRunningMessage(vaultA.path);
+      legacyAdds(r, vaultA.path);
+
+      expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('sh-6'))), isTrue);
+      await _wi211Until('the run', () => r.backups.length == 1);
+      legacyRemoves(r, vaultA.path);
+      await _wi211Settle();
+
+      final during = await deleter.delete(vaultA.path);
+      expect(during, isA<VaultDeleteFailed>());
+      expect((during as VaultDeleteFailed).message, refused);
+      gate.release(0);
+      await _wi211Until('the run end', () => r.ends.length == 1);
+    });
+
+    test(
+      'a path taken out just before the container is disposed is not put back',
+      () async {
+        final gate = _Wi211Gate();
+        final r = await _wi211Build(cli: backupFakeCli(onBackup: gate.handle));
+        legacyAdds(r, vaultA.path);
+
+        expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('sh-7'))), isTrue);
+        await _wi211Until('the run', () => r.backups.length == 1);
+        legacyRemoves(r, vaultA.path);
+        r.container.dispose();
+        gate.release(0);
+        // A restore that read the disposed container would throw here.
+        await _wi211Settle();
+
+        expect(r.ends, isEmpty);
+      },
+    );
+  });
+
   group('verify: dispose and shared in-flight set', () {
     test('disposing the container ends a running run without touching the app and drops queued runs', () async {
       final gate = _Wi211Gate();
