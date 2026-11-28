@@ -1173,15 +1173,17 @@ void main() {
         expect(counter.reads, 0);
         expect(clock.activeWith(_s2), isEmpty);
         expect(clock.activeWith(_s30), isEmpty);
-        // The backup controller's hourly tick is app-wide (D23, kept alive by
-        // Sidebar.build, WI #326) and outlives the workspace; no poller timer
-        // is a 1 h one.
+        // The backup controllers' ticks are app-wide and outlive the
+        // workspace: the hourly one (D23, kept alive by Sidebar.build, WI
+        // #326) and the destinations controller's minute one (#212, D16, kept
+        // alive from the app root); no poller timer is a 1 h or 1 min one.
         expect(
           clock.timers.where(
             (t) =>
                 t.periodic &&
                 t.timer.isActive &&
-                t.duration != const Duration(hours: 1),
+                t.duration != const Duration(hours: 1) &&
+                t.duration != const Duration(minutes: 1),
           ),
           isEmpty,
         );
