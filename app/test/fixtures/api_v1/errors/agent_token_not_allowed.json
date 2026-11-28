@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "agent_token_not_allowed",
+    "message": "the agent token is not accepted on this route; send the access token"
+  }
+}

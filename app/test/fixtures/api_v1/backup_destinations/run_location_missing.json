@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "backup_location_missing",
+    "message": "backup location missing: /mnt/old-disk is not a --backup-dir of this server"
+  }
+}

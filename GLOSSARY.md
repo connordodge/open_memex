@@ -124,8 +124,12 @@ _Avoid_: remote vault, shared vault, network vault, synced vault
 A vault the app opens by directory path on the same machine.
 
 **Access token**:
-The one shared secret every client presents to a vault server.
-_Avoid_: API key, password
+The person's secret for a vault server, presented by the app; it is accepted on every route.
+_Avoid_: API key, password, app token
+
+**Agent token**:
+The secret an MCP client presents to a vault server; it is accepted only on a vault's MCP endpoint and its info route.
+_Avoid_: MCP key, agent key
 
 ## Agents (#390)
 
@@ -156,7 +160,26 @@ One finished `.memex.zip` file holding a copy of a vault (its database, manifest
 _Avoid_: snapshot, export, sync, archive
 
 **Backup destination**:
-The folder a vault's backups are written into: a folder in iCloud Drive, Google Drive or OneDrive, a NAS share, an external disk or any other folder outside the vault. The provider's own app, if any, uploads what lands there.
+The folder a vault's backups are written into: a folder in iCloud Drive, Google Drive or OneDrive, a NAS share, an external disk or any other folder outside the vault. The provider's own app, if any, uploads what lands there. A vault can have several, each with its own backup schedule and keep count, and each is either a server destination or a desktop destination.
+
+**Server destination**:
+A backup destination the vault server writes to, in a folder on the server's own disks.
+_Avoid_: remote destination, hosted destination
+
+**Backup location**:
+A folder the vault server was started with (`--backup-dir`) that server destinations are made in, one subfolder per vault.
+_Avoid_: backup root, backup dir (for the setting in the app)
+
+**Desktop destination**:
+A backup destination the app writes to, in a folder on the computer it runs on: a cloud folder or any other folder.
+_Avoid_: local destination, Mac destination
+
+**Cloud folder**:
+The sync folder of iCloud Drive, Google Drive or OneDrive on this computer; a desktop destination there is shown by its provider's name, and the provider's app uploads it.
+_Avoid_: cloud destination, cloud upload
+
+**Backup schedule**:
+When a backup destination's automatic backups run.
 
 **Restore**:
 Making a new vault folder from a backup. A restore never changes a vault that already exists, and the new vault keeps the backed-up vault's id.

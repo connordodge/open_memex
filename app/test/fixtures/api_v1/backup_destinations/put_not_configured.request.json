@@ -1,0 +1,14 @@
+{
+  "revision": 0,
+  "destinations": [
+    {
+      "location": "loc_5d0c8e3f1a7b2946",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "only_when_changed": true,
+      "keep": 30
+    }
+  ]
+}

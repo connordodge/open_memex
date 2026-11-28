@@ -1,0 +1,42 @@
+{
+  "locations": [
+    {
+      "id": "loc_5d0c8e3f1a7b2946",
+      "path": "/vaults/.backups"
+    },
+    {
+      "id": "loc_b7e41f09c2d8a613",
+      "path": "/backups"
+    }
+  ],
+  "default_keep": 30,
+  "time_zone": {
+    "name": "America/Denver",
+    "utc_offset_minutes": -420
+  },
+  "saved": false,
+  "revision": 0,
+  "destinations": [
+    {
+      "id": "default",
+      "location": "loc_5d0c8e3f1a7b2946",
+      "path": "/vaults/.backups/seed",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 24
+      },
+      "only_when_changed": true,
+      "keep": 30,
+      "in_progress": false,
+      "last_attempt_at": null,
+      "last_success_at": null,
+      "last_result": null,
+      "last_error": null,
+      "last_file": null,
+      "last_file_created_at": null,
+      "last_bytes": null,
+      "next_run_at": 1794225600000,
+      "retry_at": null
+    }
+  ]
+}
