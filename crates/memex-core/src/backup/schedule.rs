@@ -5,6 +5,9 @@
 
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
+use super::state::DestinationState;
+use crate::Clock;
+
 /// The hour counts an `every_hours` schedule may use (R28).
 pub const EVERY_HOURS: [u8; 8] = [1, 2, 3, 4, 6, 8, 12, 24];
 
@@ -142,4 +145,48 @@ pub enum Weekday {
     Fri,
     Sat,
     Sun,
+}
+
+/// What a destination's schedule says at the clock's now (R29-R33; D2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Evaluation {
+    /// A run should start now.
+    pub due: bool,
+    /// The last attempt failed and no success came after it.
+    pub failure_pending: bool,
+    /// The schedule's next run, or `None` for `off`.
+    pub next_run_at: Option<i64>,
+    /// When a pending failure is tried again, or `None`.
+    pub retry_at: Option<i64>,
+}
+
+/// Evaluates `schedule` for a destination with history `state` at
+/// `clock.now_ms()`; wall times become instants only through
+/// `clock.utc_offset_at`. The shared table pins the rule.
+pub fn evaluate(
+    schedule: &Schedule,
+    state: Option<&DestinationState>,
+    clock: &dyn Clock,
+) -> Evaluation {
+    let _ = (schedule, state, clock);
+    Evaluation {
+        due: false,
+        failure_pending: false,
+        next_run_at: None,
+        retry_at: None,
+    }
+}
+
+/// The greatest `daily` / `weekly` slot at or before `at_ms`; `None` for
+/// `off` and `every_hours`.
+pub fn last_slot_at_or_before(schedule: &Schedule, at_ms: i64, clock: &dyn Clock) -> Option<i64> {
+    let _ = (schedule, at_ms, clock);
+    None
+}
+
+/// The least `daily` / `weekly` slot strictly after `at_ms`; `None` for
+/// `off` and `every_hours`.
+pub fn first_slot_after(schedule: &Schedule, at_ms: i64, clock: &dyn Clock) -> Option<i64> {
+    let _ = (schedule, at_ms, clock);
+    None
 }
