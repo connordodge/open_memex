@@ -68,12 +68,14 @@ fn time_zone_name(tz: Option<std::ffi::OsString>) -> Option<String> {
         .filter(|name| !name.is_empty())
 }
 
-/// What the vault server needs to build its router. The token is already
-/// resolved and trimmed; `router()` never reads the environment.
+/// What the vault server needs to build its router. The tokens are already
+/// resolved and trimmed; `router()` never reads the environment. No `Debug`,
+/// so neither token can be printed by accident.
 #[derive(Clone)]
 pub struct ServerConfig {
     root: PathBuf,
     token: String,
+    agent_token: Option<String>,
     with_embeddings: bool,
     embedder: Option<Arc<dyn Embedder>>,
     clock: SharedClock,
@@ -84,11 +86,13 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
-    /// A config serving the vault root `root`, accepting only `token`.
+    /// A config serving the vault root `root`, accepting only `token` (see
+    /// [`Self::with_agent_token`]).
     pub fn new(root: impl Into<PathBuf>, token: impl Into<String>) -> Self {
         Self {
             root: root.into(),
             token: token.into(),
+            agent_token: None,
             with_embeddings: false,
             embedder: None,
             clock: Arc::new(SystemClock),
@@ -97,6 +101,14 @@ impl ServerConfig {
             time_zone_name: None,
             extractor: None,
         }
+    }
+
+    /// Also accepts `agent_token`, on the agent allow-list only (Spec #197
+    /// R61), and serves it to the access token on `GET /api/v1/agent-token`
+    /// (R63).
+    pub fn with_agent_token(mut self, agent_token: impl Into<String>) -> Self {
+        self.agent_token = Some(agent_token.into());
+        self
     }
 
     /// The attachment extraction child every served vault uses (default:
@@ -215,10 +227,15 @@ fn app_parts(config: ServerConfig) -> (Router, Arc<BackupService>, Arc<Registry>
 }
 
 fn routes(config: &ServerConfig, registry: Arc<Registry>, service: Arc<BackupService>) -> Router {
-    let token = auth::AccessToken::new(&config.token);
+    let tokens = auth::Tokens::new(&config.token, config.agent_token.as_deref());
+    let agent: Option<Arc<str>> = config.agent_token.as_deref().map(Arc::from);
     Router::new()
         .route("/api/v1/info", get(info))
         .route("/api/v1/vaults", get(vaults::list).post(vaults::create))
+        .route(
+            "/api/v1/agent-token",
+            get(move || agent_token(agent.clone())),
+        )
         .route("/vaults/{name}/api/v1/info", get(vaults::info))
         .nest("/vaults/{name}/api/v1", api::router())
         .nest("/vaults/{name}/mcp", mcp::router(config.clock()))
@@ -238,7 +255,7 @@ fn routes(config: &ServerConfig, registry: Arc<Registry>, service: Arc<BackupSer
         .layer(from_fn(body_limit))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(map_response(c1_payload_too_large))
-        .layer(from_fn_with_state(token, auth::require_token))
+        .layer(from_fn_with_state(tokens, auth::require_token))
         .layer(from_fn(log::access_log))
 }
 
@@ -248,6 +265,21 @@ async fn info() -> Json<Value> {
         "server_version": env!("CARGO_PKG_VERSION"),
         "api_version": API_VERSION,
     }))
+}
+
+/// `GET /api/v1/agent-token` (R63): the agent token, never cached. Only the
+/// access token reaches it (the agent token is not on its allow-list). A
+/// server built without an agent token answers 404 `not_found`, as a server
+/// without the route does.
+async fn agent_token(agent: Option<Arc<str>>) -> Response {
+    match agent {
+        Some(token) => (
+            [(axum::http::header::CACHE_CONTROL, "no-store")],
+            Json(json!({ "agent_token": token.as_ref() })),
+        )
+            .into_response(),
+        None => not_found().await.into_response(),
+    }
 }
 
 /// Any path no route serves: 404 `not_found`.
@@ -346,23 +378,29 @@ pub async fn run_with_probe(
         .context("read the listening address")?;
     let env_token = std::env::var_os(token::TOKEN_ENV);
     let from_file = env_token.is_none();
-    let resolved = token::resolve(&root, env_token)?;
+    let env_agent = std::env::var_os(token::AGENT_TOKEN_ENV);
+    let agent_from_file = env_agent.is_none();
+    // Both tokens are checked before either file is generated, so a refused
+    // agent token leaves no new access-token file behind.
+    let (resolved, agent) = token::resolve_both(&root, env_token, env_agent)?;
     let _log_guard = log::init(&root, filter)?;
 
     if from_file && resolved.generated.is_none() {
-        let path = token::token_path(&root);
-        if let Some(mode) = token::readable_by_others(&path) {
-            tracing::warn!(
-                path = %path.display(),
-                mode = %format!("{mode:04o}"),
-                "the access token file is readable by group or others; chmod 600 it"
-            );
-        }
+        warn_if_readable_by_others(&token::token_path(&root), "access");
+    }
+    if agent_from_file && agent.generated.is_none() {
+        warn_if_readable_by_others(&token::agent_token_path(&root), "agent");
     }
 
     if let Some(path) = &resolved.generated {
         eprintln!(
             "memex serve: generated a new access token in {}",
+            path.display()
+        );
+    }
+    if let Some(path) = &agent.generated {
+        eprintln!(
+            "memex serve: generated a new agent token in {}",
             path.display()
         );
     }
@@ -378,6 +416,7 @@ pub async fn run_with_probe(
     eprintln!("memex serve: vault server listening on http://{addr}");
 
     let mut config = ServerConfig::new(root, resolved.token)
+        .with_agent_token(agent.token)
         .with_embeddings(opts.with_embeddings)
         .with_time_zone_name(time_zone);
     if let Some(embedder) = embedder {
@@ -414,10 +453,23 @@ pub async fn run_with_probe(
     Ok(())
 }
 
-/// Starts the due check of every served vault's server destinations: now, and then one
-/// [`BACKUP_CHECK_EVERY`] after each check starts, never sooner and never in
-/// a burst after a check that overran (D16, req 29). The task ends when the
-/// returned handle is aborted or the runtime is dropped.
+/// Logs one WARN naming the `which` ("access", "agent") token file at
+/// `path` and its mode when its group or others may read it. Never the
+/// token.
+fn warn_if_readable_by_others(path: &Path, which: &str) {
+    if let Some(mode) = token::readable_by_others(path) {
+        tracing::warn!(
+            path = %path.display(),
+            mode = %format!("{mode:04o}"),
+            "the {which} token file is readable by group or others; chmod 600 it"
+        );
+    }
+}
+
+/// Starts the due check of every served vault's server destinations: now,
+/// and then one [`BACKUP_CHECK_EVERY`] after each check starts, never sooner
+/// and never in a burst after a check that overran (D16, req 29). The task
+/// ends when the returned handle is aborted or the runtime is dropped.
 #[doc(hidden)]
 pub fn spawn_backup_checks(service: Arc<BackupService>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
