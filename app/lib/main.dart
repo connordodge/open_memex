@@ -11,6 +11,7 @@ import 'src/state/agents_sheet/agents_menu_enablement.dart';
 import 'src/state/app_exit.dart';
 import 'src/state/app_support_dir.dart';
 import 'src/state/app_version.dart';
+import 'src/state/backup_controller.dart';
 import 'src/state/find_menu_enablement.dart';
 import 'src/state/hosted_identity.dart';
 import 'src/state/palette_passages.dart';
@@ -137,6 +138,9 @@ class _OpenMemexAppState extends ConsumerState<OpenMemexApp> {
     ref.read(spellingMenuSyncProvider); // Spelling menu and tags (#392, D24).
     ref.read(agentsMenuEnablementProvider); // Window ▸ Agents… (#408, D24).
     ref.read(findMenuEnablementProvider); // Edit ▸ Find (#81, D13).
+    // Desktop backups of every vault, from launch on, the picker included
+    // (#212, D16).
+    ref.read(backupsControllerProvider);
   }
 
   @override
