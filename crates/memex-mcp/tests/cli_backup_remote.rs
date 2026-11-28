@@ -323,6 +323,8 @@ enum Head {
     Gate(Arc<Notify>),
     /// Never: the connection stays open with nothing sent.
     Never,
+    /// The connection closes with nothing sent, after the request is read.
+    Close,
 }
 
 /// How the body is sent.
@@ -554,6 +556,7 @@ async fn answer(mut sock: TcpStream, st: Arc<WireState>) {
         Head::After(d) => tokio::time::sleep(*d).await,
         Head::Gate(gate) => gate.notified().await,
         Head::Never => std::future::pending::<()>().await,
+        Head::Close => return,
     }
     let reason = match reply.status {
         200 => "OK",
@@ -1193,10 +1196,23 @@ async fn run_with_dropped_download_is_backup_failed_recorded_with_no_partial() {
         guarded("dropped", run_with(fx.options(wire.remote()), roomy())).await,
     );
     assert_eq!(code, "backup_failed", "{message}");
-    assert_eq!(
-        fx.recorded().expect("recorded").last_result,
-        "backup_failed"
-    );
+    // R57: the message says which failure happened, so a drop is not told
+    // as a corrupt backup.
+    let recorded = fx.recorded().expect("recorded");
+    assert_eq!(recorded.last_result, "backup_failed");
+    for (what, text) in [
+        ("message", message.to_lowercase()),
+        (
+            "recorded last_error",
+            recorded.last_error.unwrap_or_default().to_lowercase(),
+        ),
+    ] {
+        assert!(text.contains("dropped"), "{what} says dropped: {text}");
+        assert!(
+            !text.contains("not a valid backup"),
+            "{what} does not blame the zip: {text}"
+        );
+    }
     assert!(
         fx.dest_listing().is_empty(),
         "no partial, no file: {:?}",
@@ -1214,10 +1230,21 @@ async fn run_with_a_body_that_is_not_a_backup_zip_is_backup_failed_recorded_with
         guarded("bad zip", run_with(fx.options(wire.remote()), roomy())).await,
     );
     assert_eq!(code, "backup_failed", "{message}");
-    assert_eq!(
-        fx.recorded().expect("recorded").last_result,
-        "backup_failed"
-    );
+    let recorded = fx.recorded().expect("recorded");
+    assert_eq!(recorded.last_result, "backup_failed");
+    for (what, text) in [
+        ("message", message.to_lowercase()),
+        (
+            "recorded last_error",
+            recorded.last_error.unwrap_or_default().to_lowercase(),
+        ),
+    ] {
+        assert!(
+            text.contains("not a valid backup"),
+            "{what} says the file is not a valid backup: {text}"
+        );
+        assert!(!text.contains("dropped"), "{what}: {text}");
+    }
     assert!(fx.dest_listing().is_empty(), "{:?}", fx.dest_listing());
 }
 
@@ -1495,6 +1522,29 @@ async fn run_with_while_the_state_file_lock_is_held_is_backup_in_progress_record
     assert_eq!(fx.dest_listing(), listing_before);
 }
 
+/// The lock is taken before --dest is checked: a missing --dest records
+/// `backup_destination_unavailable`, and recording is for the lock holder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_with_while_the_state_file_lock_is_held_and_dest_is_missing_is_backup_in_progress_and_writes_nothing(
+) {
+    let fx = Fx::new();
+    fx.seed_history("abcdef");
+    let state_before = fx.state_bytes();
+    let _held = lock::try_lock_at(&fx.lock_file()).expect("the test holds <state-file>.lock");
+    let wire = Wire::start(Reply::zip(&fx.zip)).await;
+    let missing = fx.root.join("unplugged drive");
+    let mut opts = fx.options(wire.remote());
+    opts.dest = missing.clone();
+    let (code, message) = expect_failure(
+        "lock held, dest missing",
+        guarded("lock held, dest missing", run_with(opts, roomy())).await,
+    );
+    assert_eq!(code, "backup_in_progress", "{message}");
+    assert!(wire.seen().is_empty(), "no request: {:?}", wire.seen());
+    assert_eq!(fx.state_bytes(), state_before, "not recorded");
+    assert!(!missing.exists(), "--dest is not created");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn run_with_holds_the_state_file_lock_while_the_server_builds_and_releases_it_after() {
     let fx = Fx::new();
@@ -1652,4 +1702,464 @@ fn bridge_target_delegates_the_url_checks_to_remote_url() {
             "bridge.rs no longer has its own copy of {check:?}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Verify round: contracts the red-mode map left open
+// ---------------------------------------------------------------------------
+
+impl Reply {
+    /// A plain (not C1) answer: a proxy's page, say.
+    fn raw(status: u16, content_type: &str, body: &str) -> Self {
+        Reply {
+            head: Head::Now,
+            status,
+            headers: vec![
+                ("Content-Type".into(), content_type.into()),
+                ("Content-Length".into(), body.len().to_string()),
+            ],
+            body: body.as_bytes().to_vec(),
+            plan: Body::Full,
+        }
+    }
+}
+
+/// `--dest` that is missing or not a folder is
+/// `backup_destination_unavailable`, recorded under its key, with no
+/// request made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_with_a_dest_that_is_missing_or_not_a_folder_is_backup_destination_unavailable_recorded_with_no_request(
+) {
+    for case in ["missing", "a file"] {
+        let fx = Fx::new();
+        let dest = fx.root.join(format!("no such folder ({case})"));
+        if case == "a file" {
+            fs::write(&dest, b"not a folder").unwrap();
+        }
+        let wire = Wire::start(Reply::zip(&fx.zip)).await;
+        let mut opts = fx.options(wire.remote());
+        opts.dest = dest.clone();
+        let (code, message) = expect_failure(case, guarded(case, run_with(opts, roomy())).await);
+        assert_eq!(code, "backup_destination_unavailable", "{case}: {message}");
+        assert!(wire.seen().is_empty(), "{case}: no request");
+        let recorded = state::destination_state_at(&fx.state_file, &dest)
+            .unwrap_or_else(|| panic!("{case}: recorded"));
+        assert_eq!(recorded.last_result, "backup_destination_unavailable");
+        assert!(recorded.last_error.is_some_and(|m| !m.is_empty()), "{case}");
+        assert_ne!(
+            case == "missing",
+            dest.exists(),
+            "{case}: --dest is not created"
+        );
+    }
+}
+
+/// A 204 for a run that sent no `if_changed_from` has nothing to be
+/// unchanged from: `backup_failed`, recorded.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_with_a_204_when_no_fingerprint_was_sent_is_backup_failed_and_recorded() {
+    for (case, if_changed) in [
+        ("no --if-changed", false),
+        ("--if-changed, no history", true),
+    ] {
+        let fx = Fx::new();
+        let wire = Wire::start(Reply::unchanged("abc123")).await;
+        let mut opts = fx.options(wire.remote());
+        opts.if_changed = if_changed;
+        let (code, message) = expect_failure(case, guarded(case, run_with(opts, roomy())).await);
+        assert_eq!(code, "backup_failed", "{case}: {message}");
+        assert!(message.contains("204"), "{case}: names the 204: {message}");
+        assert_eq!(wire.seen().len(), 1, "{case}");
+        assert_eq!(
+            fx.recorded()
+                .unwrap_or_else(|| panic!("{case}: recorded"))
+                .last_result,
+            "backup_failed",
+            "{case}"
+        );
+        assert!(fx.dest_listing().is_empty(), "{case}: nothing written");
+    }
+}
+
+/// On a 204 the vault id is the server's header when it sends one, and the
+/// printed fingerprint is the one this run sent (the recorded one).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_with_a_204_prints_the_header_vault_id_and_the_recorded_fingerprint() {
+    let fx = Fx::new();
+    let last_fp = fx.zip.fp.clone();
+    let last_name = fx.seed_history(&last_fp);
+    let reply =
+        Reply::unchanged("a-different-fingerprint").header(VAULT_ID_HEADER, Some(OTHER_VAULT_ID));
+    let wire = Wire::start(reply).await;
+    let mut opts = fx.options(wire.remote());
+    opts.if_changed = true;
+    let line = guarded("204", run_with(opts, roomy()))
+        .await
+        .unwrap()
+        .to_json();
+    assert_eq!(
+        line,
+        json!({
+            "result": "unchanged",
+            "vault_id": OTHER_VAULT_ID,
+            "fingerprint": last_fp,
+            "last_file": fx.dest.join(&last_name).to_str().unwrap(),
+        })
+    );
+    assert_eq!(
+        fx.recorded().unwrap().last_fingerprint.as_deref(),
+        Some(last_fp.as_str()),
+        "the recorded fingerprint is kept"
+    );
+}
+
+/// A 204 with no vault id header, whose recorded last file is not a backup
+/// name, has no vault id to print: `backup_failed`, recorded.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_with_a_204_whose_vault_id_is_unknown_is_backup_failed_and_recorded() {
+    let fx = Fx::new();
+    state::record_created_at(
+        &fx.state_file,
+        &fx.dest,
+        1_600_000_000_500,
+        1_600_000_000_000,
+        "weird.zip",
+        15,
+        "fp1",
+    )
+    .unwrap();
+    let wire = Wire::start(Reply::unchanged("fp1")).await;
+    let mut opts = fx.options(wire.remote());
+    opts.if_changed = true;
+    let (code, message) = expect_failure("204", guarded("204", run_with(opts, roomy())).await);
+    assert_eq!(code, "backup_failed", "{message}");
+    assert!(message.contains("vault id"), "{message}");
+    assert_eq!(wire.seen().len(), 1);
+    assert_eq!(fx.recorded().unwrap().last_result, "backup_failed");
+}
+
+/// History that records no fingerprint (a failed attempt only) sends no
+/// `if_changed_from`, even under `--if-changed`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_with_if_changed_sends_no_query_when_the_history_has_no_fingerprint() {
+    let fx = Fx::new();
+    state::record_failure_at(
+        &fx.state_file,
+        &fx.dest,
+        1_600_000_000_500,
+        "backup_failed",
+        "an earlier failure",
+    )
+    .unwrap();
+    let wire = Wire::start(Reply::zip(&fx.zip)).await;
+    let mut opts = fx.options(wire.remote());
+    opts.if_changed = true;
+    let outcome = guarded("failure-only history", run_with(opts, roomy()))
+        .await
+        .unwrap();
+    assert_eq!(outcome.to_json()["result"], json!("created"));
+    assert_eq!(wire.seen()[0].target, DOWNLOAD_PATH, "{:?}", wire.seen());
+
+    // With no fingerprint sent, a 204 is not "unchanged" (nothing to be
+    // unchanged from): it fails, rather than printing an empty fingerprint.
+    let fx = Fx::new();
+    state::record_failure_at(
+        &fx.state_file,
+        &fx.dest,
+        1_600_000_000_500,
+        "backup_failed",
+        "an earlier failure",
+    )
+    .unwrap();
+    let reply = Reply::unchanged("abc123").header(VAULT_ID_HEADER, Some(OTHER_VAULT_ID));
+    let wire = Wire::start(reply).await;
+    let mut opts = fx.options(wire.remote());
+    opts.if_changed = true;
+    let (code, message) = expect_failure("204", guarded("204", run_with(opts, roomy())).await);
+    assert_eq!(code, "backup_failed", "{message}");
+    assert_eq!(fx.recorded().unwrap().last_result, "backup_failed");
+}
+
+/// Answers that are not 200, 204 or a C1 error body: a proxy's 502, a
+/// redirect (never followed), a C1 body with an empty message, an error body
+/// over the 64 KiB read cap, and an error body that stalls. All
+/// `backup_failed` (or the body's own code), recorded, and none hang.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_with_other_answers_are_recorded_and_never_followed_or_hung_on() {
+    let padded = format!(
+        "{{\"error\":{{\"code\":\"internal\",\"message\":\"{}\"}}}}",
+        "x".repeat(200 * 1024)
+    );
+    let redirect = {
+        let mut r = Reply::raw(302, "text/plain", "");
+        r.headers
+            .push(("Location".into(), "/vaults/notes/elsewhere".into()));
+        r
+    };
+    let cases: Vec<(&str, Reply, &str, &str)> = vec![
+        (
+            "502 from a proxy",
+            Reply::raw(502, "text/html", "<html>bad gateway</html>"),
+            "backup_failed",
+            "502",
+        ),
+        ("302 redirect", redirect, "backup_failed", "302"),
+        (
+            "C1 body with an empty message",
+            Reply::c1(500, &json!({"error": {"code": "internal", "message": ""}})),
+            "internal",
+            "500",
+        ),
+        (
+            "error body over the 64 KiB cap",
+            Reply::raw(500, "application/json", &padded),
+            "backup_failed",
+            "500",
+        ),
+        (
+            "error body that stalls",
+            Reply::c1(
+                500,
+                &json!({"error": {"code": "internal", "message": "disk"}}),
+            )
+            .plan(Body::StallAfter(5)),
+            "backup_failed",
+            "500",
+        ),
+    ];
+    for (case, reply, want, status) in cases {
+        let fx = Fx::new();
+        let wire = Wire::start(reply).await;
+        let (code, message) = expect_failure(
+            case,
+            guarded(
+                case,
+                run_with(fx.options(wire.remote()), timeouts(ROOMY, ROOMY, SHORT)),
+            )
+            .await,
+        );
+        assert_eq!(code, want, "{case}: {message}");
+        assert!(
+            message.contains(status),
+            "{case}: names the status: {message}"
+        );
+        assert_eq!(wire.seen().len(), 1, "{case}: no redirect followed");
+        assert_eq!(
+            fx.recorded()
+                .unwrap_or_else(|| panic!("{case}: recorded"))
+                .last_result,
+            want,
+            "{case}"
+        );
+        assert!(fx.dest_listing().is_empty(), "{case}: nothing written");
+    }
+}
+
+/// How an answer's status and C1 body choose the code: the status decides
+/// `unauthorized`, and `not_found` is `server_too_old` on a 404 only;
+/// another code is kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_with_chooses_the_code_from_the_status_and_the_c1_body_together() {
+    let c1_not_found = fixture("compat/backup_download_not_found.json");
+    let cases: Vec<(&str, Reply, &str, &[&str])> = vec![
+        (
+            "401 with a plain body is still unauthorized",
+            Reply::raw(401, "text/plain", "no"),
+            "unauthorized",
+            &["MEMEX_ACCESS_TOKEN"],
+        ),
+        (
+            "not_found on a 403 is not server_too_old",
+            Reply::c1(403, &c1_not_found),
+            "not_found",
+            &[],
+        ),
+        (
+            "another 404 code keeps its code",
+            Reply::c1(
+                404,
+                &json!({"error": {"code": "note_not_found", "message": "no such note"}}),
+            ),
+            "note_not_found",
+            &["no such note"],
+        ),
+        (
+            "404 with a plain body is backup_failed",
+            Reply::raw(404, "text/html", "<html>nope</html>"),
+            "backup_failed",
+            &["404"],
+        ),
+        (
+            "vault_not_found names the vault",
+            Reply::c1(404, &fixture("errors/vault_not_found.json")),
+            "vault_not_found",
+            &[VAULT_NAME],
+        ),
+        (
+            "server_too_old says to update",
+            Reply::c1(404, &c1_not_found),
+            "server_too_old",
+            &["update"],
+        ),
+    ];
+    for (case, reply, want, words) in cases {
+        let fx = Fx::new();
+        let wire = Wire::start(reply).await;
+        let (code, message) = expect_failure(
+            case,
+            guarded(case, run_with(fx.options(wire.remote()), roomy())).await,
+        );
+        assert_eq!(code, want, "{case}: {message}");
+        for word in words {
+            assert!(message.contains(word), "{case}: {word:?} in {message}");
+        }
+        assert!(!message.contains(TOKEN), "{case}: never the token");
+        assert_eq!(fx.recorded().unwrap().last_result, want, "{case}");
+    }
+}
+
+/// A connection that ends after connecting but before any header is a
+/// failed download (`backup_failed`, recorded), not `server_unreachable`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_with_a_connection_closed_before_the_headers_is_backup_failed_and_recorded() {
+    let fx = Fx::new();
+    let wire = Wire::start(Reply::zip(&fx.zip).head(Head::Close)).await;
+    let (code, message) = expect_failure(
+        "closed",
+        guarded("closed", run_with(fx.options(wire.remote()), roomy())).await,
+    );
+    assert_eq!(code, "backup_failed", "{message}");
+    assert_eq!(wire.seen().len(), 1, "the request was made");
+    assert_eq!(fx.recorded().unwrap().last_result, "backup_failed");
+    assert!(fx.dest_listing().is_empty());
+}
+
+/// An access token that cannot be a header value is `invalid_argument`
+/// before any request, and its text is never repeated.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_with_a_token_that_is_not_a_header_value_is_invalid_argument_without_echoing_it() {
+    let fx = Fx::new();
+    let wire = Wire::start(Reply::zip(&fx.zip)).await;
+    let mut opts = fx.options(wire.remote());
+    opts.token = "line-one\nline-two".into();
+    let (code, message) = expect_failure("token", guarded("token", run_with(opts, roomy())).await);
+    assert_eq!(code, "invalid_argument", "{message}");
+    assert!(message.contains("MEMEX_ACCESS_TOKEN"), "{message}");
+    assert!(!message.contains("line-one"), "{message}");
+    assert!(wire.seen().is_empty());
+    assert!(fx.state_bytes().is_none());
+}
+
+/// Content-Disposition forms the served name may arrive in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_with_reads_the_served_name_from_unquoted_and_upper_case_filename_params() {
+    for (case, template) in [
+        ("unquoted", "attachment; filename={name}"),
+        ("upper-case key", "attachment; FILENAME=\"{name}\""),
+        (
+            "more params after",
+            "attachment; filename=\"{name}\"; size=1",
+        ),
+        ("spaces around =", "attachment;  filename = \"{name}\""),
+    ] {
+        let fx = Fx::new();
+        let disposition = template.replace("{name}", &fx.zip.file_name);
+        let reply = Reply::zip(&fx.zip).header("Content-Disposition", Some(&disposition));
+        let wire = Wire::start(reply).await;
+        let outcome = guarded(case, run_with(fx.options(wire.remote()), roomy()))
+            .await
+            .unwrap_or_else(|e| panic!("{case}: {e:#}"));
+        assert_eq!(outcome.to_json()["result"], json!("created"), "{case}");
+        assert_eq!(
+            fx.dest_listing(),
+            BTreeSet::from([fx.zip.file_name.clone()]),
+            "{case}"
+        );
+    }
+}
+
+/// A 200 that lacks the fingerprint header, names no `filename` or has an
+/// out-of-range creation time fails `backup_failed` (recorded, nothing
+/// written, no panic).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_with_a_200_missing_its_fingerprint_or_with_an_unreadable_filename_or_time_is_backup_failed(
+) {
+    let z = Fx::new().zip.clone();
+    let cases: Vec<(&str, Reply)> = vec![
+        (
+            "no fingerprint",
+            Reply::zip(&z).header(FINGERPRINT_HEADER, None),
+        ),
+        (
+            "blank fingerprint",
+            Reply::zip(&z).header(FINGERPRINT_HEADER, Some("  ")),
+        ),
+        (
+            "filename* only",
+            Reply::zip(&z).header(
+                "Content-Disposition",
+                Some("attachment; filename*=UTF-8''x.memex.zip"),
+            ),
+        ),
+        (
+            "creation time out of range",
+            Reply::zip(&z).header(CREATED_AT_HEADER, Some(&i64::MAX.to_string())),
+        ),
+        (
+            "negative creation time",
+            Reply::zip(&z).header(CREATED_AT_HEADER, Some("-1")),
+        ),
+    ];
+    for (case, reply) in cases {
+        let fx = Fx::new();
+        let wire = Wire::start(reply).await;
+        let (code, message) = expect_failure(
+            case,
+            guarded(case, run_with(fx.options(wire.remote()), roomy())).await,
+        );
+        assert_eq!(code, "backup_failed", "{case}: {message}");
+        assert_eq!(
+            fx.recorded()
+                .unwrap_or_else(|| panic!("{case}: recorded"))
+                .last_result,
+            "backup_failed",
+            "{case}"
+        );
+        assert!(fx.dest_listing().is_empty(), "{case}");
+    }
+}
+
+/// The timeout in the message is as configured: whole seconds, or
+/// milliseconds when it is not a whole number of seconds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_with_names_the_header_and_idle_timeouts_in_whole_seconds_or_milliseconds() {
+    let fx = Fx::new();
+    let wire = Wire::start(Reply::zip(&fx.zip).head(Head::Never)).await;
+    let (_, headers) = expect_failure(
+        "headers",
+        guarded(
+            "headers",
+            run_with(
+                fx.options(wire.remote()),
+                timeouts(ROOMY, Duration::from_secs(1), ROOMY),
+            ),
+        )
+        .await,
+    );
+    assert!(headers.contains("within 1 s"), "{headers}");
+
+    let fx = Fx::new();
+    let wire = Wire::start(Reply::zip(&fx.zip).plan(Body::StallAfter(100))).await;
+    let (_, idle) = expect_failure(
+        "idle",
+        guarded(
+            "idle",
+            run_with(
+                fx.options(wire.remote()),
+                timeouts(ROOMY, ROOMY, Duration::from_millis(1500)),
+            ),
+        )
+        .await,
+    );
+    assert!(idle.contains("for 1500 ms"), "{idle}");
 }
