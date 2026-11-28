@@ -287,7 +287,10 @@ fn assert_get_body(body: &Value, what: &str) {
         // `last_attempt_at`. A success is that attempt (the two times
         // agree); a failure is a later attempt than the last success, so
         // R31's "failure pending" holds and "failed at <time>" is the
-        // failure's own time.
+        // failure's own time. D25: `backup_location_missing` is the one
+        // exception, a server overlay (R16) that never ran, so it keeps the
+        // stored times of the last real attempt; consumers key on the
+        // result alone, never on `last_attempt_at`.
         match d["last_result"].as_str() {
             None => assert!(
                 d["last_attempt_at"].is_null(),
@@ -296,6 +299,10 @@ fn assert_get_body(body: &Value, what: &str) {
             Some("created") => assert_eq!(
                 d["last_attempt_at"], d["last_success_at"],
                 "{at}: a success is its own last attempt"
+            ),
+            Some("backup_location_missing") => assert_eq!(
+                d["last_attempt_at"], d["last_success_at"],
+                "{at}: D25: the overlay never adds an attempt; the stored times stay"
             ),
             Some(failure) => {
                 let attempt = d["last_attempt_at"]
