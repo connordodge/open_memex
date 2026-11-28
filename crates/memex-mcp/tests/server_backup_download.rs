@@ -541,14 +541,19 @@ struct Raw {
 /// Connects with a small receive buffer and sends the download request for
 /// `name` with `token`; the response is not read.
 async fn raw_request(addr: SocketAddr, name: &str, token: &str) -> TcpStream {
+    raw_request_at(addr, &download_path(name), token).await
+}
+
+/// Like [`raw_request`], for the request target `target` (a path and an
+/// optional query).
+async fn raw_request_at(addr: SocketAddr, target: &str, token: &str) -> TcpStream {
     let socket = TcpSocket::new_v4().expect("socket");
     socket
         .set_recv_buffer_size(RAW_RECV_BUFFER)
         .expect("set the receive buffer");
     let mut sock = socket.connect(addr).await.expect("connect");
     let request = format!(
-        "GET {} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n",
-        download_path(name)
+        "GET {target} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
     );
     sock.write_all(request.as_bytes()).await.expect("send");
     sock
@@ -857,6 +862,15 @@ async fn the_runner_is_released_before_sending_so_another_vaults_held_scheduled_
         raw.body_read < length,
         "the download was still being sent while bravo's backup ran"
     );
+    // The spool file is deleted only when the body ends or is dropped, so
+    // its presence shows the send had not ended (whatever the socket
+    // buffers hold).
+    assert_eq!(
+        env.spool().len(),
+        1,
+        "alpha's spool file is still there: the send has not ended: {:?}",
+        env.spool()
+    );
 
     // The download then completes.
     assert_eq!(
@@ -896,6 +910,12 @@ async fn a_download_counts_as_in_progress_while_built_and_not_while_only_sent() 
         "not in_progress while the download is only being sent"
     );
     assert!(raw.body_read < length, "still being sent");
+    assert_eq!(
+        env.spool().len(),
+        1,
+        "the spool file is still there: the send has not ended: {:?}",
+        env.spool()
+    );
     assert_eq!(raw.read_rest().await, length);
 }
 
@@ -1012,7 +1032,8 @@ fn clean_spool_deletes_every_leftover_in_the_spool_folder_and_nothing_else() {
 }
 
 #[test]
-fn clean_spool_deletes_sub_folders_and_links_without_following_them() {
+fn clean_spool_unlinks_spool_named_links_without_following_them_and_keeps_folders_and_other_names()
+{
     use std::os::unix::fs::symlink;
 
     let tmp = tempfile::tempdir().unwrap();
@@ -1021,6 +1042,10 @@ fn clean_spool_deletes_sub_folders_and_links_without_following_them() {
     let spool = spool_dir_of(&root);
     fs::create_dir_all(spool.join("half-built").join("inner")).unwrap();
     fs::write(spool.join("half-built").join("inner").join("part"), b"x").unwrap();
+    // A folder whose name looks like a spool file's is still a folder.
+    fs::create_dir_all(spool.join("folder.spool")).unwrap();
+    fs::write(spool.join("folder.spool").join("part"), b"y").unwrap();
+    fs::write(spool.join("other-name.txt"), b"not ours").unwrap();
 
     // Things outside the spool folder, which links in it point at.
     let outside = tmp.path().join("outside");
@@ -1028,17 +1053,39 @@ fn clean_spool_deletes_sub_folders_and_links_without_following_them() {
     fs::write(outside.join("precious"), b"keep me").unwrap();
     let outside_file = tmp.path().join("outside-file");
     fs::write(&outside_file, b"keep me too").unwrap();
-    symlink(&outside, spool.join("link-to-folder")).unwrap();
-    symlink(&outside_file, spool.join("link-to-file")).unwrap();
+    symlink(&outside, spool.join("link-to-folder.spool")).unwrap();
+    symlink(&outside_file, spool.join("link-to-file.spool")).unwrap();
+    // A link with another name is not ours either.
+    symlink(&outside_file, spool.join("other-link")).unwrap();
 
     clean_spool(&root);
 
-    let left: Vec<_> = fs::read_dir(&spool)
+    let mut left: Vec<String> = fs::read_dir(&spool)
         .unwrap()
         .filter_map(|e| e.ok())
-        .map(|e| e.file_name())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
-    assert!(left.is_empty(), "the spool folder is empty: {left:?}");
+    left.sort();
+    assert_eq!(
+        left,
+        vec!["folder.spool", "half-built", "other-link", "other-name.txt"],
+        "only the *.spool links are gone"
+    );
+    assert_eq!(
+        fs::read(spool.join("half-built").join("inner").join("part")).unwrap(),
+        b"x",
+        "a sub-folder is kept with its contents"
+    );
+    assert_eq!(
+        fs::read(spool.join("folder.spool").join("part")).unwrap(),
+        b"y",
+        "a folder named *.spool is kept with its contents"
+    );
+    assert_eq!(
+        fs::read(spool.join("other-name.txt")).unwrap(),
+        b"not ours",
+        "a file with another name is kept"
+    );
     assert_eq!(
         fs::read(outside.join("precious")).unwrap(),
         b"keep me",
@@ -1048,6 +1095,44 @@ fn clean_spool_deletes_sub_folders_and_links_without_following_them() {
         fs::read(&outside_file).unwrap(),
         b"keep me too",
         "a link to a file is removed, not followed"
+    );
+}
+
+#[test]
+fn clean_spool_leaves_a_symlinked_spool_folder_and_everything_behind_it_alone() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("vault root");
+    fs::create_dir_all(root.join(".memex")).unwrap();
+    // The operator moved the spool onto another volume: .memex/tmp is a
+    // link to a folder that holds data the server never wrote.
+    let target = tmp.path().join("scratch volume");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("unrelated.txt"), b"not the server's").unwrap();
+    fs::write(target.join("stale.spool"), b"even a spool name").unwrap();
+    fs::create_dir(target.join("sub")).unwrap();
+    fs::write(target.join("sub").join("deep"), b"deep").unwrap();
+    symlink(&target, spool_dir_of(&root)).unwrap();
+
+    clean_spool(&root);
+
+    assert_eq!(
+        fs::read(target.join("unrelated.txt")).unwrap(),
+        b"not the server's"
+    );
+    assert_eq!(
+        fs::read(target.join("stale.spool")).unwrap(),
+        b"even a spool name",
+        "nothing behind a linked spool folder is deleted, whatever its name"
+    );
+    assert_eq!(fs::read(target.join("sub").join("deep")).unwrap(), b"deep");
+    assert!(
+        fs::symlink_metadata(spool_dir_of(&root))
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "the link itself is kept"
     );
 }
 
@@ -1146,7 +1231,13 @@ async fn the_spool_file_is_mode_0600_in_root_memex_tmp_while_built_and_while_sen
     gate.open();
     let mut raw = Raw::head(sock).await;
     assert_eq!(raw.status, 200, "{:?}", raw.headers);
-    for (name, mode) in env.spool() {
+    let sending = env.spool();
+    assert_eq!(
+        sending.len(),
+        1,
+        "the spool file is still there: the send has not ended: {sending:?}"
+    );
+    for (name, mode) in sending {
         assert_eq!(mode, 0o600, "{name} while sent");
     }
     let length = raw.content_length();
@@ -1212,4 +1303,106 @@ async fn the_agent_token_is_refused_403_agent_token_not_allowed_where_the_access
     let ok = env.download("notes", None, TEST_TOKEN).await;
     assert_eq!(ok.status, 200, "the access token downloads: {}", ok.text());
     assert_eq!(env.hooks.count("notes"), 1);
+}
+
+// ---------------------------------------------------------------------------
+// The spool folder must be a real folder
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_download_refuses_a_symlinked_spool_folder_with_500_backup_failed_and_writes_nothing_behind_it(
+) {
+    use std::os::unix::fs::symlink;
+
+    let env = Env::start_with(Opts::default(), |root| {
+        make_vault(root, "notes");
+        let target = root.parent().unwrap().join("scratch volume");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("unrelated.txt"), b"not the server's").unwrap();
+        fs::create_dir(root.join(".memex")).unwrap();
+        symlink(&target, root.join(".memex").join("tmp")).unwrap();
+    })
+    .await;
+    let target = env.root.parent().unwrap().join("scratch volume");
+
+    let d = env.download("notes", None, TEST_TOKEN).await;
+    assert_eq!(d.status, 500, "{}", d.text());
+    assert_eq!(d.c1_code(), "backup_failed");
+    assert_eq!(
+        env.hooks.count("notes"),
+        0,
+        "no archive was written through the link"
+    );
+    let behind: Vec<String> = fs::read_dir(&target)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        behind,
+        vec!["unrelated.txt"],
+        "nothing written behind the link"
+    );
+    assert!(!env.in_progress("notes").await, "the runner is free again");
+}
+
+// ---------------------------------------------------------------------------
+// R55: the 204 fingerprint check waits for the one runner
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unchanged_check_waits_for_the_one_runner_and_then_answers_204_without_a_build() {
+    let env = Env::start(&["alpha", "bravo"]).await;
+    let first = env.download("alpha", None, TEST_TOKEN).await;
+    assert_eq!(first.status, 200, "{}", first.text());
+    let fp = first
+        .header(FINGERPRINT_HEADER)
+        .expect("a fingerprint")
+        .to_string();
+    env.wait_spool_empty("the first download's spool file deleted")
+        .await;
+    let builds = env.hooks.count("alpha");
+
+    // bravo's "back up now" holds the one runner.
+    let gate = env.hooks.hold("bravo");
+    let post = client()
+        .post(env.url("/vaults/bravo/api/v1/backup"))
+        .header("authorization", format!("Bearer {TEST_TOKEN}"))
+        .send()
+        .await
+        .expect("POST …/backup");
+    assert_eq!(post.status().as_u16(), 202);
+    env.wait_entered("bravo", 1).await;
+
+    // alpha's unchanged check queues behind it: no answer until bravo's
+    // build ends.
+    let target = format!("{}?{IF_CHANGED_FROM_QUERY}={fp}", download_path("alpha"));
+    let sock = raw_request_at(env.addr, &target, TEST_TOKEN).await;
+    let e = &env;
+    let s = &sock;
+    wait_until_async(
+        "alpha's unchanged check queued (in_progress)",
+        || async move {
+            assert!(
+                !answered(s).await,
+                "the unchanged check answered before the runner was free"
+            );
+            e.in_progress("alpha").await
+        },
+    )
+    .await;
+    assert!(
+        !answered(&sock).await,
+        "still no answer while the runner is held"
+    );
+
+    gate.open();
+    let raw = Raw::head(sock).await;
+    assert_eq!(raw.status, 204, "{:?}", raw.headers);
+    assert_eq!(
+        raw.header(&FINGERPRINT_HEADER.to_ascii_lowercase()),
+        Some(fp.as_str())
+    );
+    assert_eq!(env.hooks.count("alpha"), builds, "no archive was written");
+    assert!(env.spool().is_empty(), "no spool file: {:?}", env.spool());
 }

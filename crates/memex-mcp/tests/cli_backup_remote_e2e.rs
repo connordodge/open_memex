@@ -274,3 +274,27 @@ async fn memex_serve_deletes_spool_files_left_from_a_crash_at_start_up_and_keeps
     assert!(BTreeSet::from_iter(names_in(&fx.root)).contains("notes"));
     child.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn memex_serve_leaves_a_symlinked_spool_folder_and_the_data_behind_it_alone_at_start_up() {
+    let fx = Fx::new();
+    let scratch = fx.root.parent().unwrap().join("scratch volume");
+    fs::create_dir(&scratch).unwrap();
+    fs::write(scratch.join("unrelated.txt"), b"not the server's").unwrap();
+    fs::write(scratch.join("stale.spool"), b"even a spool name").unwrap();
+    fs::create_dir(fx.root.join(".memex")).unwrap();
+    std::os::unix::fs::symlink(&scratch, fx.root.join(".memex").join("tmp")).unwrap();
+
+    let (mut child, _) = fx.serve().await;
+    assert_eq!(
+        fs::read(scratch.join("unrelated.txt")).unwrap(),
+        b"not the server's",
+        "start-up did not empty the linked folder"
+    );
+    assert_eq!(
+        fs::read(scratch.join("stale.spool")).unwrap(),
+        b"even a spool name",
+        "not even a spool-named file behind the link"
+    );
+    child.stop();
+}
