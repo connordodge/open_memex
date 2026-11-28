@@ -262,10 +262,11 @@ Future<VaultOpenOutcome> _probeAndOpen(
         name,
         hostedUnreachableMessage(name),
       );
-    case ServerProbeKind.unauthorized:
+    // A saved token that is the server's agent token can't open the vault
+    // (Spec #197 R61; lead ruling for #217).
+    case ServerProbeKind.unauthorized || ServerProbeKind.agentToken:
       return HostedTokenRejected(vault, name, hostedTokenRejectedMessage(name));
-    // TODO(#217): skeleton; agentToken is never probed yet.
-    case ServerProbeKind.notMemex || ServerProbeKind.agentToken:
+    case ServerProbeKind.notMemex:
       return HostedNotMemexServer(
         vault,
         name,

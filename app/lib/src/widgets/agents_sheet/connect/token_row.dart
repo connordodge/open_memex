@@ -1,6 +1,7 @@
 // WI #411 (Spec #394 req 25-27, 46; pack #411 "Hosted", RULINGS #3): the
-// hosted Connect tab's field rows: the MCP address, the access token
-// (masked, or revealed) and the no-token row.
+// hosted Connect tab's field rows: the MCP address, the token (masked, or
+// revealed) and the no-token row; WI #217 adds the agent token's
+// unavailable row and the message under it.
 //
 // These widgets never hold the real token: the revealed text is passed in
 // by the Connect tab's State for one build and is shown, never put in a
@@ -86,12 +87,13 @@ class ConnectAddressRow extends StatelessWidget {
   }
 }
 
-/// The access token row: [shown] (the mask, or the real token while
-/// revealed), the `Reveal` / `Hide` toggle and a sensitive Copy (no icon,
-/// RULINGS #3) whose [copyToken] reads the Keychain on each press.
+/// The token row: [shown] (the mask, or the real token while revealed), the
+/// `Reveal` / `Hide` toggle and a sensitive Copy (no icon, RULINGS #3)
+/// whose [copyToken] reads the keychain on each press.
 ///
 /// The token text is one Semantics node labelled [semanticsLabel]
-/// (`access token ending <last 4>`), revealed or not.
+/// (`access token ending <last 4>`), revealed or not. [tokenName] names the
+/// token in the buttons' labels: `access token`, or `agent token` (WI #217).
 class ConnectTokenRow extends StatelessWidget {
   const ConnectTokenRow({
     super.key,
@@ -100,6 +102,7 @@ class ConnectTokenRow extends StatelessWidget {
     required this.revealed,
     required this.onToggle,
     required this.copyToken,
+    this.tokenName = 'access token',
   });
 
   final String shown;
@@ -107,6 +110,7 @@ class ConnectTokenRow extends StatelessWidget {
   final bool revealed;
   final VoidCallback onToggle;
   final Future<String> Function() copyToken;
+  final String tokenName;
 
   @override
   Widget build(BuildContext context) {
@@ -128,12 +132,12 @@ class ConnectTokenRow extends StatelessWidget {
           focusable: true,
           icon: revealed ? LucideIcons.eyeOff : LucideIcons.eye,
           label: revealed ? 'Hide' : 'Reveal',
-          semanticLabel: revealed ? 'Hide access token' : 'Reveal access token',
+          semanticLabel: revealed ? 'Hide $tokenName' : 'Reveal $tokenName',
           toggled: revealed,
         ),
         OmCopyButton(
           text: copyToken,
-          semanticLabel: 'Copy access token',
+          semanticLabel: 'Copy $tokenName',
           showIcon: false,
           sensitive: true,
         ),
@@ -155,7 +159,7 @@ class ConnectNoTokenRow extends StatelessWidget {
       children: [
         Expanded(
           child: Text(
-            'No token in this Mac’s Keychain for this server',
+            'No token in this computer’s keychain for this server',
             style: OmType.sans(size: 12.5, height: 1.5, color: OmColors.fg2),
           ),
         ),
@@ -168,6 +172,107 @@ class ConnectNoTokenRow extends StatelessWidget {
           label: 'Update token',
         ),
       ],
+    );
+  }
+}
+
+/// WI #217 (Spec #197 R66; boards A6 · 2b, 2c): no agent token to hand out,
+/// none kept and none fetched. The row reads `not fetched yet` (sans 12.5
+/// fg2) and its `Reveal` and `Copy` are disabled: no border, `surface4`
+/// fill, sans 12.5 fg2, and no press does anything.
+class ConnectTokenUnavailableRow extends StatelessWidget {
+  const ConnectTokenUnavailableRow({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return _FieldRow(
+      children: [
+        Expanded(
+          child: Text(
+            'not fetched yet',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            softWrap: false,
+            style: OmType.sans(size: 12.5, height: 1.5, color: OmColors.fg2),
+          ),
+        ),
+        const _DisabledButton('Reveal', semanticLabel: 'Reveal agent token'),
+        const _DisabledButton('Copy', semanticLabel: 'Copy agent token'),
+      ],
+    );
+  }
+}
+
+/// A disabled field-row button (board A6 · 2b): 24 high, `surface4`, radius
+/// 5, 10 px side padding, its [label] in sans 12.5 fg2. Announced as a
+/// disabled button.
+class _DisabledButton extends StatelessWidget {
+  const _DisabledButton(this.label, {required this.semanticLabel});
+
+  final String label;
+  final String semanticLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: false,
+      label: semanticLabel,
+      excludeSemantics: true,
+      child: Container(
+        height: 24,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: OmColors.surface4,
+          borderRadius: BorderRadius.circular(5),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          style: OmType.sans(size: 12.5, height: 1.0, color: OmColors.fg2),
+        ),
+      ),
+    );
+  }
+}
+
+/// WI #217 (Spec #197 R66; boards A6 · 2b, 2c): the line under the token
+/// row, 12 px below it: a 14 px [icon] and [text] (sans 12.5, line height
+/// 1.5), 8 px apart, both in [color].
+class ConnectTokenMessage extends StatelessWidget {
+  const ConnectTokenMessage({
+    super.key,
+    required this.icon,
+    required this.text,
+    required this.color,
+  });
+
+  final IconData icon;
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(icon, size: 14, color: color),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: OmType.sans(size: 12.5, height: 1.5, color: color),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

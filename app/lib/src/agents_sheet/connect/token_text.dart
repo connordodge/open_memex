@@ -19,11 +19,12 @@ const int _minRevealLength = 12;
 
 String _last4(String token) => token.substring(token.length - 4);
 
-/// The Semantics label of a masked [token]: `access token ending <last 4>`,
-/// or `access token` when [token] is shorter than 12 characters.
-String tokenSemanticsLabel(String token) {
-  if (token.length < _minRevealLength) return 'access token';
-  return 'access token ending ${_last4(token)}';
+/// The Semantics label of a masked [token]: `<name> ending <last 4>`, or
+/// [name] alone when [token] is shorter than 12 characters. [name] is
+/// `access token`, or `agent token` for the server's agent token (WI #217).
+String tokenSemanticsLabel(String token, {String name = 'access token'}) {
+  if (token.length < _minRevealLength) return name;
+  return '$name ending ${_last4(token)}';
 }
 
 /// What a snippet substitutes where the access token goes: the masked form
@@ -43,9 +44,9 @@ sealed class TokenText {
 /// The masked token: keeps only [maskToken]'s output and its Semantics
 /// label, never the token.
 final class MaskedTokenText extends TokenText {
-  MaskedTokenText(String token)
+  MaskedTokenText(String token, {String name = 'access token'})
     : text = maskToken(token),
-      semanticsLabel = tokenSemanticsLabel(token);
+      semanticsLabel = tokenSemanticsLabel(token, name: name);
 
   @override
   final String text;

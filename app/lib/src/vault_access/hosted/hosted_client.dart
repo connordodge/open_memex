@@ -255,8 +255,33 @@ class HostedClient {
 
   /// `GET /api/v1/agent-token` with the access token, through
   /// [serverRequest] (Spec #197 R63; ruling D17). Never throws.
-  // TODO(#217): skeleton stub; sends nothing.
-  Future<AgentTokenResult> agentToken() async => const AgentTokenUnreachable();
+  ///
+  /// A 404 `not_found` is [AgentTokenTooOld] (R67) and a 401
+  /// [AgentTokenUnauthorized]. Every other answer without a non-empty string
+  /// `agent_token` (another error, a malformed body), like no answer at all,
+  /// is [AgentTokenUnreachable]: no agent token could be had from the server.
+  /// Errors are dropped unlogged; their messages never carry the token.
+  Future<AgentTokenResult> agentToken() async {
+    final Map<String, Object?> body;
+    try {
+      body = await serverRequest(
+        'GET',
+        '/agent-token',
+        operation: 'get agent token',
+      );
+    } on VaultUnreachableException {
+      return const AgentTokenUnreachable();
+    } on MemexException catch (e) {
+      return switch (e.code) {
+        'unauthorized' => const AgentTokenUnauthorized(),
+        'not_found' => const AgentTokenTooOld(),
+        _ => const AgentTokenUnreachable(),
+      };
+    }
+    final token = body['agent_token'];
+    if (token is! String || token.isEmpty) return const AgentTokenUnreachable();
+    return AgentTokenOk(token);
+  }
 
   /// `GET /api/v1/info`: the app's only `api_version` check. Never throws.
   Future<ServerProbe> probeServer() async {
@@ -269,6 +294,14 @@ class HostedClient {
     if (response.statusCode == HttpStatus.unauthorized) {
       _record(HostedConnectionStatus.tokenRejected);
       return const ServerProbe(ServerProbeKind.unauthorized);
+    }
+    if (response.statusCode == HttpStatus.forbidden &&
+        _c1ErrorOf(_decodeJson(response))?['code'] ==
+            'agent_token_not_allowed') {
+      // The token sent is the server's agent token (Spec #197 R61, R64):
+      // this computer's token for the server is not the access token.
+      _record(HostedConnectionStatus.tokenRejected);
+      return const ServerProbe(ServerProbeKind.agentToken);
     }
     final probe = _readInfo(response);
     _record(
