@@ -15,11 +15,15 @@ use serde_json::{json, Value};
 use crate::fs_guard::FsInfo;
 use crate::{Clock, Result, SystemClock};
 
+pub mod export;
 pub mod fingerprint;
 pub mod lock;
 pub mod names;
+pub mod receive;
 pub mod restore;
 pub mod run;
+pub mod schedule;
+pub mod settings;
 pub mod snapshot;
 pub mod state;
 
