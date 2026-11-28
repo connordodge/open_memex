@@ -322,6 +322,47 @@ List<FakeBackupsCall> _edits(FakeBackupsController backups) => backups.calls
     )
     .toList();
 
+/// Pumps one server row that re-builds with every new value of [view],
+/// inside an `Actions` that records the `DismissIntent`s the row lets
+/// through to the sheet. Returns that record.
+Future<List<DismissIntent>> _pumpSwappable(
+  WidgetTester tester,
+  ValueNotifier<DestinationView> view,
+) async {
+  final dismissed = <DismissIntent>[];
+  await pumpBackupWidget(
+    tester,
+    Actions(
+      actions: <Type, Action<Intent>>{
+        DismissIntent: CallbackAction<DismissIntent>(
+          onInvoke: (intent) {
+            dismissed.add(intent);
+            return null;
+          },
+        ),
+      },
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 40),
+          child: SizedBox(
+            width: 568,
+            child: ValueListenableBuilder<DestinationView>(
+              valueListenable: view,
+              builder: (context, v, _) =>
+                  DestinationRow(vault: _hosted, destination: v),
+            ),
+          ),
+        ),
+      ),
+    ),
+    clock: FakeClock(_now),
+    prefs: _prefs,
+    surfaceSize: const Size(1200, 1600),
+  );
+  return dismissed;
+}
+
 void main() {
   holdFontFetches();
 
@@ -1545,13 +1586,16 @@ void main() {
       await tester.pump();
 
       final whole = _whole('dest-1');
+      // A node that is not the menu button: its label is "actions for
+      // <title>", which would meet this assertion by itself.
       expect(
-        _semanticsIn(
-          tester,
-          whole,
-        ).where((n) => n.label.contains('Google Drive · connor@example.com')),
+        _semanticsIn(tester, whole).where(
+          (n) =>
+              !n.getSemanticsData().flagsCollection.isButton &&
+              n.label.contains('Google Drive · connor@example.com'),
+        ),
         isNotEmpty,
-        reason: 'the row exposes its title',
+        reason: 'the row exposes its title outside the menu button',
       );
 
       const stripText =
@@ -2435,6 +2479,27 @@ void main() {
 
       walk(root, Matrix4.identity());
       expect(containers, isNotEmpty, reason: 'one node wraps the row');
+      // The title is read by the container itself or by a non-button node
+      // under it, never only by the menu button's "actions for" label.
+      bool readsTitle(SemanticsNode n) {
+        final data = n.getSemanticsData();
+        if (!data.flagsCollection.isButton &&
+            data.label.contains('Google Drive · connor@example.com')) {
+          return true;
+        }
+        var found = false;
+        n.visitChildren((c) {
+          if (readsTitle(c)) found = true;
+          return !found;
+        });
+        return found;
+      }
+
+      expect(
+        containers.any(readsTitle),
+        isTrue,
+        reason: 'the row container holds the title',
+      );
       handle.dispose();
     });
   });
@@ -2578,6 +2643,158 @@ void main() {
       await tester.tap(find.byKey(backupsMenuNowKey));
       await tester.pump();
       expect(backups.callsTo('backUpDestinationNow'), hasLength(2));
+    });
+  });
+
+  group('verify r1: menu state when the row goes offline', () {
+    final menuKey = backupDestinationMenuKey('dest-1');
+
+    bool filled(WidgetTester tester) =>
+        _fills(tester, find.byKey(menuKey)).contains(OmColors.surface5);
+
+    Color? glyph(WidgetTester tester) =>
+        _iconColor(tester, find.byKey(menuKey), LucideIcons.ellipsis);
+
+    final other = BackupStatus(
+      lastAttemptAt: _utc(28, 13),
+      lastSuccessAt: _utc(28, 13),
+      lastResult: 'created',
+      lastBytes: 42000000,
+    );
+    DestinationView online({BackupStatus? status}) =>
+        _view(place: _server('/mnt/archive'), status: status ?? _okToday);
+    DestinationView offline() => _view(
+      place: _server('/mnt/archive'),
+      status: _okToday,
+      asOf: _utc(28, 7, 55),
+    );
+
+    testWidgets(
+      'an open menu is forgotten when the row goes offline and the button comes back plain',
+      (tester) async {
+        final view = ValueNotifier<DestinationView>(online());
+        addTearDown(view.dispose);
+        final dismissed = await _pumpSwappable(tester, view);
+        await _openMenu(tester, 'dest-1');
+        expect(filled(tester), isTrue, reason: 'on while the menu is open');
+
+        view.value = offline();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byKey(menuKey), findsNothing, reason: 'no menu offline');
+        expect(find.byKey(backupsMenuNowKey), findsNothing);
+
+        view.value = online();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byKey(menuKey), findsOneWidget);
+        expect(find.byKey(backupsMenuNowKey), findsNothing);
+        expect(filled(tester), isFalse, reason: 'back plain, not stuck on');
+        expect(glyph(tester), OmColors.fg2);
+
+        await tester.tap(find.byKey(menuKey));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          find.byKey(backupsMenuNowKey),
+          findsOneWidget,
+          reason: 'the first press opens the menu',
+        );
+        expect(dismissed, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'escape on the button reaches the sheet after the row went offline and back',
+      (tester) async {
+        final view = ValueNotifier<DestinationView>(online());
+        addTearDown(view.dispose);
+        final dismissed = await _pumpSwappable(tester, view);
+        await _openMenu(tester, 'dest-1');
+        view.value = offline();
+        await tester.pump();
+        view.value = online();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byKey(backupsMenuNowKey), findsNothing);
+
+        await _tabTo(tester, menuKey);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+
+        expect(dismissed, hasLength(1), reason: 'the sheet hears Escape');
+      },
+    );
+
+    testWidgets(
+      'a hovered button is forgotten when the row goes offline and comes back plain',
+      (tester) async {
+        final view = ValueNotifier<DestinationView>(online());
+        addTearDown(view.dispose);
+        await _pumpSwappable(tester, view);
+        final centre = tester.getCenter(find.byKey(menuKey));
+
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: const Offset(1, 1));
+        addTearDown(mouse.removePointer);
+        await mouse.moveTo(centre);
+        await tester.pump();
+        expect(filled(tester), isTrue, reason: 'hovered');
+
+        view.value = offline();
+        await tester.pump();
+        expect(find.byKey(menuKey), findsNothing);
+        // The pointer leaves while the button is gone: no onExit reports it.
+        await mouse.moveTo(const Offset(1, 1));
+        await tester.pump();
+
+        view.value = online();
+        await tester.pump();
+        expect(find.byKey(menuKey), findsOneWidget);
+        expect(filled(tester), isFalse, reason: 'no stale hover tint');
+        expect(glyph(tester), OmColors.fg2);
+      },
+    );
+
+    testWidgets('an open menu stays open across an ordinary update', (
+      tester,
+    ) async {
+      final view = ValueNotifier<DestinationView>(online());
+      addTearDown(view.dispose);
+      final dismissed = await _pumpSwappable(tester, view);
+      await _openMenu(tester, 'dest-1');
+
+      view.value = online(status: other);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byKey(backupsMenuNowKey), findsOneWidget);
+      expect(filled(tester), isTrue, reason: 'still on while open');
+      expect(dismissed, isEmpty);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(backupsMenuNowKey), findsNothing);
+      expect(dismissed, isEmpty, reason: 'the open menu took the Escape');
+    });
+
+    testWidgets('a hovered button stays hovered across an ordinary update', (
+      tester,
+    ) async {
+      final view = ValueNotifier<DestinationView>(online());
+      addTearDown(view.dispose);
+      await _pumpSwappable(tester, view);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(1, 1));
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(find.byKey(menuKey)));
+      await tester.pump();
+      expect(filled(tester), isTrue);
+
+      view.value = online(status: other);
+      await tester.pump();
+      expect(filled(tester), isTrue, reason: 'hover survives an update');
     });
   });
 }
