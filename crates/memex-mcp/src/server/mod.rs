@@ -535,10 +535,30 @@ pub(crate) async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
-    use super::BACKUP_CHECK_EVERY;
+    use super::{time_zone_name, BACKUP_CHECK_EVERY};
+    use std::ffi::OsString;
 
     #[test]
     fn the_backup_due_check_runs_every_minute() {
         assert_eq!(BACKUP_CHECK_EVERY.as_secs(), 60);
+    }
+
+    #[test]
+    fn the_time_zone_name_is_tz_when_it_is_set_and_none_when_unset_empty_or_not_utf8() {
+        assert_eq!(
+            time_zone_name(Some(OsString::from("America/Denver"))),
+            Some("America/Denver".to_string())
+        );
+        assert_eq!(time_zone_name(None), None, "unset");
+        assert_eq!(time_zone_name(Some(OsString::new())), None, "empty");
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            assert_eq!(
+                time_zone_name(Some(OsString::from_vec(vec![0x66, 0xff, 0x6f]))),
+                None,
+                "not UTF-8"
+            );
+        }
     }
 }

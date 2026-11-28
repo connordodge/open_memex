@@ -2874,6 +2874,80 @@ async fn a_queued_destination_removed_before_it_starts_is_skipped() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_destination_whose_location_is_gone_or_whose_settings_turn_invalid_before_it_starts_is_skipped(
+) {
+    let env = Env::start_with(
+        Opts {
+            dirs: vec!["disk a", "disk b"],
+            ..Opts::default()
+        },
+        |root| {
+            make_vault(root, "notes");
+            make_vault(root, "other");
+            make_vault(root, "bravo");
+        },
+    )
+    .await;
+    // notes: the destination is moved to a location the server was not
+    // started with while it waits.
+    let notes = env.vault("notes");
+    save(
+        &notes,
+        1,
+        vec![on("one", &env.dirs[1], every(24), false, 30)],
+    );
+    // other: the settings file is broken while it waits.
+    let other = env.vault("other");
+    save(
+        &other,
+        1,
+        vec![on("one", &env.dirs[1], every(24), false, 30)],
+    );
+
+    let bravo = env.hold_runner_with("bravo").await;
+    assert_eq!(env.enqueue("notes", "one").await, Ok(()));
+    assert_eq!(env.enqueue("other", "one").await, Ok(()));
+    let gone = env.tmp.path().join("old disk");
+    save(&notes, 2, vec![on("one", &gone, every(24), false, 30)]);
+    let file = other.join(settings::SETTINGS_FILE);
+    let broken = b"{\"format\": 1, \"revision\": ".to_vec();
+    fs::write(&file, &broken).unwrap();
+
+    bravo.open();
+    // A job queued after both ends after both (first in first out).
+    let fence = tokio::time::timeout(WAIT, env.service.run_exclusive(&env.vault("bravo"), || ()))
+        .await
+        .expect("the fence ran");
+    assert_eq!(fence, Some(()));
+    assert_eq!(env.hooks.count("notes"), 0, "its location is gone: skipped");
+    assert_eq!(env.hooks.count("other"), 0, "invalid settings: skipped");
+    assert!(
+        state::read_state(&notes).destinations.is_empty(),
+        "no attempt recorded for any destination of notes"
+    );
+    assert!(
+        state::read_state(&other).destinations.is_empty(),
+        "none for other"
+    );
+    assert!(!gone.exists(), "nothing created for a missing location");
+    assert!(zips_in(&env.dest_in(1, "other")).is_empty());
+    assert_eq!(
+        fs::read(&file).unwrap(),
+        broken,
+        "the file is left as it is"
+    );
+    assert!(
+        !env.service
+            .destination_views(&notes)
+            .await
+            .unwrap()
+            .destinations[0]
+            .in_progress,
+        "the skipped job gave its claim back"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_queued_destination_edited_before_it_starts_runs_with_its_new_keep_and_only_when_changed()
 {
     let env = Env::start(&["notes", "other", "bravo"]).await;
@@ -3108,6 +3182,148 @@ async fn legacy_post_is_409_backup_in_progress_while_any_job_of_the_vault_is_que
     assert_eq!(env.hooks.count("notes"), 3);
     assert_eq!(zips_in(&env.dest_in(0, "notes")).len(), 1);
     assert_eq!(zips_in(&env.dest_in(1, "notes")).len(), 2);
+}
+
+// ---------------------------------------------------------------------------
+// #207 AC 4, 9, 10 (D31): the legacy routes on an invalid settings file, and
+// a POST when every location is missing
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn legacy_get_and_post_are_500_internal_naming_the_file_when_the_settings_file_is_invalid() {
+    let env = Env::start(&["notes", "bravo"]).await;
+    let vault = env.vault("notes");
+    let file = vault.join(settings::SETTINGS_FILE);
+    let bytes = b"{\"format\": 1, \"revision\": ".to_vec();
+    fs::write(&file, &bytes).unwrap();
+    assert!(matches!(
+        settings::read_settings(&vault),
+        SettingsRead::Invalid(_)
+    ));
+    let shown = file.display().to_string();
+
+    let got = env.get("notes").await;
+    assert_eq!(got.status, 500, "GET: {}", got.body);
+    assert_eq!(got.c1_code(), "internal");
+    assert!(
+        got.json()["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains(&shown)),
+        "GET names {shown}: {}",
+        got.body
+    );
+    assert!(
+        got.json().get("enabled").is_none(),
+        "no disabled body, no fallback to the default: {}",
+        got.body
+    );
+
+    let posted = env.post("notes").await;
+    assert_eq!(posted.status, 500, "POST: {}", posted.body);
+    assert_eq!(posted.c1_code(), "internal");
+    assert!(
+        posted.json()["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains(&shown)),
+        "POST names {shown}: {}",
+        posted.body
+    );
+
+    assert!(env.hooks.entries().is_empty(), "the POST queued nothing");
+    assert!(env.state("notes").is_none(), "and recorded nothing");
+    assert!(zips_in(&env.dest("notes")).is_empty());
+    assert_eq!(fs::read(&file).unwrap(), bytes, "the file is left as it is");
+    assert_eq!(
+        env.get("bravo").await.json(),
+        never(30, false),
+        "another vault is unaffected"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn legacy_post_is_409_backup_location_missing_naming_the_first_stored_path_when_every_location_is_missing(
+) {
+    let env = Env::start(&["notes"]).await;
+    let vault = env.vault("notes");
+    let first_gone = env.tmp.path().join("old disk");
+    let second_gone = env.tmp.path().join("other old disk");
+    let first_dest = first_gone.join("notes");
+    let before = backup_outside(&vault, &first_dest, T0 - 2 * DAY, 30);
+    save(
+        &vault,
+        1,
+        vec![
+            on("old", &first_gone, every(1), false, 30),
+            on("other", &second_gone, every(1), false, 30),
+        ],
+    );
+
+    let r = env.post("notes").await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert_eq!(r.c1_code(), "backup_location_missing");
+    let message = r.json()["error"]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        message.contains(&first_gone.display().to_string()),
+        "names the first destination's stored path: {message}"
+    );
+    assert!(
+        !message.contains(&second_gone.display().to_string()),
+        "and only that one: {message}"
+    );
+    assert!(env.hooks.entries().is_empty(), "queued nothing");
+    assert_eq!(
+        state::destination_state(&vault, &first_dest),
+        Some(before),
+        "no new attempt is recorded"
+    );
+    assert!(
+        !second_gone.exists(),
+        "nothing created for a missing location"
+    );
+    let v = env.get("notes").await.json();
+    assert_eq!(v["in_progress"], json!(false), "nothing is in progress");
+    assert_eq!(v["last_result"], "backup_location_missing", "{v}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn legacy_post_with_some_locations_missing_answers_202_and_runs_only_the_present_ones() {
+    let env = Env::start(&["notes"]).await;
+    let vault = env.vault("notes");
+    let gone = env.tmp.path().join("old disk");
+    let gone_dest = gone.join("notes");
+    let before = backup_outside(&vault, &gone_dest, T0 - 2 * DAY, 30);
+    save(
+        &vault,
+        1,
+        vec![
+            on("old", &gone, every(24), false, 12),
+            on("here", &env.dir, every(24), false, 30),
+        ],
+    );
+
+    let gate = env.hooks.hold("notes");
+    let r = env.post("notes").await;
+    assert_eq!(r.status, 202, "{}", r.body);
+    let v = r.json();
+    assert_d17_keys(&v);
+    assert_eq!(v["enabled"], json!(true));
+    assert_eq!(v["keep"], json!(12), "the first destination's keys");
+    assert_eq!(v["in_progress"], json!(true), "the present one is queued");
+    env.wait_entered("notes", 1).await;
+    gate.open();
+    env.wait_idle("notes").await;
+
+    assert_eq!(env.hooks.count("notes"), 1, "only the present one ran");
+    assert_eq!(zips_in(&env.dest("notes")).len(), 1);
+    assert_eq!(
+        state::destination_state(&vault, &gone_dest),
+        Some(before),
+        "the missing one never ran"
+    );
+    assert_eq!(zips_in(&gone_dest).len(), 1, "only its earlier file");
 }
 
 // ---------------------------------------------------------------------------
