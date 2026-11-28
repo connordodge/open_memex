@@ -5,16 +5,23 @@
 // write it. Turning backups off or changing the destination runs no CLI and
 // deletes nothing.
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/state/backup_models.dart';
+import 'package:open_memex_app/src/state/backup_schedule.dart';
 import 'package:open_memex_app/src/state/backup_settings_state.dart';
 import 'package:open_memex_app/src/state/settings.dart';
+import 'package:open_memex_app/src/state/token_store.dart';
+import 'package:open_memex_app/src/state/vault_delete.dart';
 import 'package:open_memex_app/src/state/vault_ref.dart';
+import 'package:open_memex_app/src/state/vault_trash.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/backup_harness.dart';
+import '../support/fake_vault_trash.dart';
 import '../support/token_store_fakes.dart';
 
 const _prefKey = 'memex.vault_backups';
@@ -176,17 +183,14 @@ void main() {
       },
     );
 
-    test(
-      'a memex.vault_backups preference of the wrong type loads as an empty map',
-      () async {
-        // Control: a well-formed value loads.
-        final good = await _load(prefs: {_prefKey: _seedJson()});
-        expect(good.state.vaultBackups, _seed());
-        final c = await _load(prefs: {_prefKey: 7});
-        expect(c.state.vaultBackups, isEmpty);
-        expect(c.state.memexBinaryPath, 'fake-memex');
-      },
-    );
+    test('a memex.vault_backups preference of the wrong type loads as an empty map', () async {
+      // Control: a well-formed value loads.
+      final good = await _load(prefs: {_prefKey: _seedJson()});
+      expect(good.state.vaultBackups, _seed());
+      final c = await _load(prefs: {_prefKey: 7});
+      expect(c.state.vaultBackups, isEmpty);
+      expect(c.state.memexBinaryPath, 'fake-memex');
+    });
 
     test(
       'settings can be saved after a malformed memex.vault_backups load',
@@ -461,20 +465,17 @@ void main() {
   });
 
   group('vaultBackupSettingsProvider', () {
-    test(
-      'vaultBackupSettingsProvider returns the defaults for a vault with no entry',
-      () async {
-        final h = await createBackupContainer(prefs: {_prefKey: _seedJson()});
-        final s = h.read(vaultBackupSettingsProvider(_vaultC));
-        expect(s.enabled, isFalse);
-        expect(s.destination, isNull);
-        expect(s.keep, 30);
-        expect(s.automatic, isTrue);
-        expect(s, VaultBackupSettings());
-        // A vault with an entry reads it, so the defaults are not a stub.
-        expect(h.read(vaultBackupSettingsProvider(_vaultA)), _settingsA());
-      },
-    );
+    test('vaultBackupSettingsProvider returns the defaults for a vault with no entry', () async {
+      final h = await createBackupContainer(prefs: {_prefKey: _seedJson()});
+      final s = h.read(vaultBackupSettingsProvider(_vaultC));
+      expect(s.enabled, isFalse);
+      expect(s.destination, isNull);
+      expect(s.keep, 30);
+      expect(s.automatic, isTrue);
+      expect(s, VaultBackupSettings());
+      // A vault with an entry reads it, so the defaults are not a stub.
+      expect(h.read(vaultBackupSettingsProvider(_vaultA)), _settingsA());
+    });
 
     test(
       'vaultBackupSettingsProvider returns the stored settings of that vault',
@@ -514,33 +515,30 @@ void main() {
       },
     );
 
-    test(
-      'vaultBackupSettingsProvider of a vault is not rebuilt by a save for another vault',
-      () async {
-        final h = await createBackupContainer(prefs: {_prefKey: _seedJson()});
-        final seenA = <VaultBackupSettings>[];
-        final seenC = <VaultBackupSettings>[];
-        h.container.listen(
-          vaultBackupSettingsProvider(_vaultA),
-          (_, next) => seenA.add(next),
-        );
-        h.container.listen(
-          vaultBackupSettingsProvider(_vaultC),
-          (_, next) => seenC.add(next),
-        );
-        // An unrelated setting changes: no vault is notified.
-        await h.read(settingsProvider.notifier).setMemexBinary('other-memex');
-        await pumpEventQueue();
-        expect(seenA, isEmpty);
-        expect(seenC, isEmpty);
+    test('vaultBackupSettingsProvider of a vault is not rebuilt by a save for another vault', () async {
+      final h = await createBackupContainer(prefs: {_prefKey: _seedJson()});
+      final seenA = <VaultBackupSettings>[];
+      final seenC = <VaultBackupSettings>[];
+      h.container.listen(
+        vaultBackupSettingsProvider(_vaultA),
+        (_, next) => seenA.add(next),
+      );
+      h.container.listen(
+        vaultBackupSettingsProvider(_vaultC),
+        (_, next) => seenC.add(next),
+      );
+      // An unrelated setting changes: no vault is notified.
+      await h.read(settingsProvider.notifier).setMemexBinary('other-memex');
+      await pumpEventQueue();
+      expect(seenA, isEmpty);
+      expect(seenC, isEmpty);
 
-        await h.read(saveVaultBackupSettingsProvider)(_vaultC, _settingsC());
-        await pumpEventQueue();
+      await h.read(saveVaultBackupSettingsProvider)(_vaultC, _settingsC());
+      await pumpEventQueue();
 
-        expect(seenC, [_settingsC()]);
-        expect(seenA, isEmpty);
-      },
-    );
+      expect(seenC, [_settingsC()]);
+      expect(seenA, isEmpty);
+    });
 
     test('saving one vault leaves another vault settings unchanged', () async {
       final h = await createBackupContainer(prefs: {_prefKey: _seedJson()});
@@ -627,6 +625,631 @@ void main() {
         expect(await h.probe.listNames(oldDestination), [
           'Alpha-20261109T090000Z.memex.zip',
         ]);
+      },
+    );
+  });
+  _wi209DesktopDestinationTests();
+}
+
+// ---------------------------------------------------------------------------
+// WI #209 (A2, Spec #197 R5, R27, R68; rulings D14, P8, P9): desktop
+// destinations under `memex.local_vault_backups` and
+// `memex.hosted_vault_backups`, saved through A0's predicates, dropped with a
+// deleted vault or a removed server (and that server's agent-token entry).
+// ---------------------------------------------------------------------------
+
+const _wi209LocalKey = 'memex.local_vault_backups';
+const _wi209HostedKey = 'memex.hosted_vault_backups';
+const _wi209ServersKey = 'memex.vault_servers';
+
+const _wi209Local = '/vaults/My Vault';
+const _wi209OtherLocal = '/vaults/bravo @home~1';
+
+/// A folder destination built from run-time values.
+DesktopDestination _wi209Dest(int i, {String? path, String? id}) =>
+    DesktopDestination(
+      id: id ?? 'dest-$i-${'x' * (i % 3)}',
+      kind: DesktopDestinationKind.folder,
+      path: path ?? '/backups/disk $i/Open Memex Backups',
+      schedule: BackupScheduleDaily(BackupWallTime(3, i % 60)),
+      onlyWhenChanged: i.isEven,
+      keep: 10 + i,
+    );
+
+/// A cloud destination built from run-time values.
+DesktopDestination _wi209Cloud(int i, {required String path}) =>
+    DesktopDestination(
+      id: 'cloud-$i',
+      kind: DesktopDestinationKind.cloud,
+      provider: BackupProvider.googleDrive,
+      account: 'person$i@example.com',
+      path: path,
+      schedule: BackupScheduleEveryHours(backupScheduleEveryHours[i % 8]),
+      onlyWhenChanged: true,
+      keep: 30 + i,
+    );
+
+List<String> _wi209ServersPref(List<SavedServer> servers) => [
+  for (final s in servers)
+    jsonEncode({'id': s.id, 'name': s.name, 'url': s.url}),
+];
+
+class _Wi209Rig {
+  _Wi209Rig(this.settings, this.tokens, this.container);
+
+  final SettingsController settings;
+  final FakeTokenStore tokens;
+  final ProviderContainer container;
+
+  static Future<_Wi209Rig> load({
+    Map<String, Object> prefs = const {},
+    Map<String, String>? tokens,
+    List<Override> overrides = const [],
+  }) async {
+    SharedPreferences.setMockInitialValues({
+      'memex.binary_path': 'fake-memex',
+      ...prefs,
+    });
+    final store = FakeTokenStore(tokens);
+    final settings = await loadSettingsKeepingPickedBinary(tokenStore: store);
+    final container = ProviderContainer(
+      overrides: [settingsProvider.overrideWith((_) => settings), ...overrides],
+    );
+    addTearDown(container.dispose);
+    return _Wi209Rig(settings, store, container);
+  }
+
+  List<DesktopDestination> of(VaultRef vault) =>
+      container.read(desktopDestinationsProvider(vault));
+
+  Future<bool> save(VaultRef vault, List<DesktopDestination> list) =>
+      container.read(saveDesktopDestinationsProvider)(vault, list);
+
+  int count(String call) => tokens.calls.where((c) => c == call).length;
+}
+
+/// A container over a relaunched settings controller (only prefs survive).
+Future<ProviderContainer> _wi209Relaunch() async {
+  final relaunched = await relaunchSettings(tokenStore: FakeTokenStore());
+  final container = ProviderContainer(
+    overrides: [settingsProvider.overrideWith((_) => relaunched)],
+  );
+  addTearDown(container.dispose);
+  return container;
+}
+
+Future<String?> _wi209Raw(String key) async =>
+    (await SharedPreferences.getInstance()).getString(key);
+
+Future<Object?> _wi209Json(String key) async {
+  final text = await _wi209Raw(key);
+  return text == null ? null : jsonDecode(text);
+}
+
+/// [d]'s stored JSON as it reads back from prefs.
+Object? _wi209Wire(DesktopDestination d) => jsonDecode(jsonEncode(d.toJson()));
+
+String _wi209LocalValue(Map<String, List<DesktopDestination>> vaults) =>
+    jsonEncode({
+      'format': 1,
+      'vaults': {
+        for (final e in vaults.entries)
+          e.key: [for (final d in e.value) d.toJson()],
+      },
+    });
+
+String _wi209HostedValue(
+  Map<String, Map<String, List<DesktopDestination>>> servers,
+) => jsonEncode({
+  'format': 1,
+  'servers': {
+    for (final s in servers.entries)
+      s.key: {
+        for (final v in s.value.entries)
+          v.key: [for (final d in v.value) d.toJson()],
+      },
+  },
+});
+
+/// Makes [dir] a vault folder `VaultDb.isVault` accepts.
+Future<void> _wi209MakeVault(String dir) async {
+  await Directory(dir).create(recursive: true);
+  await File(p.join(dir, 'manifest.json')).writeAsString('{"v":1}');
+  await File(p.join(dir, 'memex.db')).writeAsString('db');
+}
+
+void _wi209DesktopDestinationTests() {
+  group('saving desktop destinations: limit and duplicates (AC5)', () {
+    test('saving 8 desktop destinations is accepted and stored', () async {
+      final rig = await _Wi209Rig.load();
+      final eight = [
+        for (var i = 0; i < maxDestinationsPerKind; i++) _wi209Dest(i),
+      ];
+      expect(await rig.save(const LocalVaultRef(_wi209Local), eight), isTrue);
+      expect(rig.of(const LocalVaultRef(_wi209Local)), eight);
+      expect(await _wi209Json(_wi209LocalKey), {
+        'format': 1,
+        'vaults': {
+          _wi209Local: [for (final d in eight) _wi209Wire(d)],
+        },
+      });
+    });
+
+    test(
+      'saving a 9th desktop destination is refused and nothing is written',
+      () async {
+        final rig = await _Wi209Rig.load();
+        const vault = LocalVaultRef(_wi209Local);
+        final eight = [
+          for (var i = 0; i < maxDestinationsPerKind; i++) _wi209Dest(i),
+        ];
+        expect(await rig.save(vault, eight), isTrue);
+        final before = await _wi209Raw(_wi209LocalKey);
+        expect(before, isNotNull);
+
+        expect(await rig.save(vault, [...eight, _wi209Dest(8)]), isFalse);
+        expect(await _wi209Raw(_wi209LocalKey), before);
+        expect(rig.of(vault), eight);
+
+        // Nothing reached the stored value either: a relaunch reads eight.
+        final container = await _wi209Relaunch();
+        expect(container.read(desktopDestinationsProvider(vault)), eight);
+      },
+    );
+
+    test('saving a 9th hosted desktop destination is refused and nothing is written', () async {
+      final rig = await _Wi209Rig.load();
+      const vault = HostedVaultRef('srv-a', 'My Vault');
+      final eight = [
+        for (var i = 0; i < maxDestinationsPerKind; i++) _wi209Dest(i),
+      ];
+      expect(await rig.save(vault, eight), isTrue);
+      final before = await _wi209Raw(_wi209HostedKey);
+      expect(before, isNotNull);
+      expect(await rig.save(vault, [...eight, _wi209Dest(9)]), isFalse);
+      expect(await _wi209Raw(_wi209HostedKey), before);
+      expect(rig.of(vault), eight);
+    });
+
+    test(
+      'saving the same folder twice is refused and nothing is written',
+      () async {
+        final rig = await _Wi209Rig.load();
+        const vault = LocalVaultRef(_wi209Local);
+        final first = _wi209Dest(1);
+        expect(await rig.save(vault, [first]), isTrue);
+        final before = await _wi209Raw(_wi209LocalKey);
+        expect(before, isNotNull);
+
+        // The same resolved path under another id, once with a trailing
+        // slash (A0's predicate ignores it), and a cloud folder at that path.
+        for (final dup in [
+          _wi209Dest(2, path: first.path),
+          _wi209Dest(3, path: '${first.path}/'),
+          _wi209Cloud(4, path: first.path),
+        ]) {
+          expect(await rig.save(vault, [first, dup]), isFalse, reason: '$dup');
+          expect(await _wi209Raw(_wi209LocalKey), before, reason: '$dup');
+          expect(rig.of(vault), [first], reason: '$dup');
+        }
+      },
+    );
+
+    test('a refused duplicate on a new vault stores no entry for it', () async {
+      final rig = await _Wi209Rig.load();
+      const vault = LocalVaultRef(_wi209Local);
+      final a = _wi209Dest(1);
+      expect(await rig.save(vault, [a, _wi209Dest(2, path: a.path)]), isFalse);
+      expect(rig.of(vault), isEmpty);
+      final stored = await _wi209Json(_wi209LocalKey);
+      if (stored is Map) {
+        expect(stored['vaults'], isNot(contains(_wi209Local)));
+      }
+      // A valid list for the vault is accepted afterwards.
+      expect(await rig.save(vault, [a]), isTrue);
+      expect(rig.of(vault), [a]);
+    });
+
+    test('the same folder in two vaults saves for both', () async {
+      final rig = await _Wi209Rig.load();
+      final shared = '/backups/shared ${_wi209Local.length}';
+      final a = _wi209Dest(1, path: shared);
+      final b = _wi209Dest(2, path: shared);
+      final h = _wi209Dest(3, path: shared);
+      expect(await rig.save(const LocalVaultRef(_wi209Local), [a]), isTrue);
+      expect(
+        await rig.save(const LocalVaultRef(_wi209OtherLocal), [b]),
+        isTrue,
+      );
+      expect(await rig.save(const HostedVaultRef('srv-a', 'v'), [h]), isTrue);
+      expect(rig.of(const LocalVaultRef(_wi209Local)), [a]);
+      expect(rig.of(const LocalVaultRef(_wi209OtherLocal)), [b]);
+      expect(rig.of(const HostedVaultRef('srv-a', 'v')), [h]);
+    });
+  });
+
+  group('hosted desktop destinations (AC6)', () {
+    test('hosted destinations save under servers, serverId and vaultName apart from local ones', () async {
+      final rig = await _Wi209Rig.load();
+      final local = _wi209Dest(1);
+      final a1 = _wi209Dest(2);
+      final a2 = _wi209Cloud(
+        3,
+        path: '/cloud/drive ${3 * 3}/Open Memex Backups',
+      );
+      final b1 = _wi209Dest(4);
+
+      expect(await rig.save(const LocalVaultRef(_wi209Local), [local]), isTrue);
+      expect(
+        await rig.save(const HostedVaultRef('srv-a', 'My Vault'), [a1]),
+        isTrue,
+      );
+      expect(
+        await rig.save(const HostedVaultRef('srv-a', 'team notes'), [a2]),
+        isTrue,
+      );
+      expect(
+        await rig.save(const HostedVaultRef('srv-b', 'My Vault'), [b1]),
+        isTrue,
+      );
+
+      expect(await _wi209Json(_wi209HostedKey), {
+        'format': 1,
+        'servers': {
+          'srv-a': {
+            'My Vault': [_wi209Wire(a1)],
+            'team notes': [_wi209Wire(a2)],
+          },
+          'srv-b': {
+            'My Vault': [_wi209Wire(b1)],
+          },
+        },
+      });
+      expect(await _wi209Json(_wi209LocalKey), {
+        'format': 1,
+        'vaults': {
+          _wi209Local: [_wi209Wire(local)],
+        },
+      });
+
+      expect(rig.of(const LocalVaultRef(_wi209Local)), [local]);
+      expect(rig.of(const HostedVaultRef('srv-a', 'My Vault')), [a1]);
+      expect(rig.of(const HostedVaultRef('srv-a', 'team notes')), [a2]);
+      expect(rig.of(const HostedVaultRef('srv-b', 'My Vault')), [b1]);
+      // A local vault whose path is a hosted vault's name is not it.
+      expect(rig.of(const LocalVaultRef('My Vault')), isEmpty);
+      expect(rig.of(const HostedVaultRef('srv-c', 'My Vault')), isEmpty);
+    });
+
+    test('hosted destinations load back from the hosted key', () async {
+      final a1 = _wi209Dest(5);
+      final b1 = _wi209Cloud(6, path: '/cloud/one ${6 * 2}/Open Memex Backups');
+      final b2 = _wi209Dest(8);
+      final local = _wi209Dest(7);
+      final rig = await _Wi209Rig.load(
+        prefs: {
+          _wi209HostedKey: _wi209HostedValue({
+            'srv-a': {
+              'My Vault': [a1],
+            },
+            'srv-b': {
+              'My Vault': [b1, b2],
+            },
+          }),
+          _wi209LocalKey: _wi209LocalValue({
+            _wi209Local: [local],
+          }),
+        },
+      );
+      expect(rig.of(const HostedVaultRef('srv-a', 'My Vault')), [a1]);
+      expect(rig.of(const HostedVaultRef('srv-b', 'My Vault')), [b1, b2]);
+      expect(rig.of(const LocalVaultRef(_wi209Local)), [local]);
+
+      final all = rig.container.read(allDesktopDestinationsProvider);
+      expect(
+        all,
+        containsPair(const HostedVaultRef('srv-a', 'My Vault'), [a1]),
+      );
+      expect(
+        all,
+        containsPair(const HostedVaultRef('srv-b', 'My Vault'), [b1, b2]),
+      );
+      expect(all, containsPair(const LocalVaultRef(_wi209Local), [local]));
+    });
+
+    test('saved hosted destinations survive a relaunch', () async {
+      final rig = await _Wi209Rig.load();
+      const vault = HostedVaultRef('srv-a', 'My Vault');
+      final list = [_wi209Dest(1), _wi209Cloud(2, path: '/cloud/x ${2 * 5}')];
+      expect(await rig.save(vault, list), isTrue);
+      final container = await _wi209Relaunch();
+      expect(container.read(desktopDestinationsProvider(vault)), list);
+    });
+
+    test('saving one hosted vault keeps the other vaults entries', () async {
+      final keptLocal = _wi209Dest(1);
+      final keptHosted = _wi209Dest(2);
+      final local = _wi209LocalValue({
+        _wi209Local: [keptLocal],
+      });
+      final rig = await _Wi209Rig.load(
+        prefs: {
+          _wi209LocalKey: local,
+          _wi209HostedKey: _wi209HostedValue({
+            'srv-a': {
+              'other': [keptHosted],
+            },
+          }),
+        },
+      );
+      final fresh = _wi209Dest(3);
+      expect(
+        await rig.save(const HostedVaultRef('srv-a', 'My Vault'), [fresh]),
+        isTrue,
+      );
+      expect(rig.of(const HostedVaultRef('srv-a', 'other')), [keptHosted]);
+      expect(rig.of(const LocalVaultRef(_wi209Local)), [keptLocal]);
+      expect(rig.of(const HostedVaultRef('srv-a', 'My Vault')), [fresh]);
+      expect(await _wi209Json(_wi209HostedKey), {
+        'format': 1,
+        'servers': {
+          'srv-a': {
+            'other': [_wi209Wire(keptHosted)],
+            'My Vault': [_wi209Wire(fresh)],
+          },
+        },
+      });
+      expect(await _wi209Json(_wi209LocalKey), jsonDecode(local));
+    });
+  });
+
+  group('deleting a vault (AC7)', () {
+    test('deleting a vault removes its entries under both keys', () async {
+      final root = await Directory.systemTemp.createTemp('memex_209_del_');
+      addTearDown(() async {
+        if (await root.exists()) await root.delete(recursive: true);
+      });
+      final vault = p.join(root.path, 'My Vault');
+      final other = p.join(root.path, 'Other Vault');
+      await _wi209MakeVault(vault);
+      await _wi209MakeVault(other);
+      final mine = _wi209Dest(1);
+      final theirs = _wi209Dest(2);
+      final hosted = _wi209Dest(3);
+      final trash = FakeVaultTrash();
+      final rig = await _Wi209Rig.load(
+        prefs: {
+          _prefKey: jsonEncode({
+            vault: VaultBackupSettings(
+              enabled: true,
+              destination: mine.path,
+              keep: 12,
+            ).toJson(),
+            other: VaultBackupSettings(
+              enabled: true,
+              destination: theirs.path,
+              keep: 4,
+            ).toJson(),
+          }),
+          _wi209LocalKey: _wi209LocalValue({
+            vault: [mine],
+            other: [theirs],
+          }),
+          _wi209HostedKey: _wi209HostedValue({
+            'srv-a': {
+              'My Vault': [hosted],
+            },
+          }),
+        },
+        overrides: [vaultTrashProvider.overrideWithValue(trash)],
+      );
+
+      final result = await rig.container
+          .read(vaultDeleterProvider)
+          .delete(vault);
+      expect(result, isA<VaultDeleted>());
+      expect(trash.calls, [vault]);
+
+      // The new key drops the vault and keeps the other one.
+      expect(await _wi209Json(_wi209LocalKey), {
+        'format': 1,
+        'vaults': {
+          other: [_wi209Wire(theirs)],
+        },
+      });
+      // The old key drops it too, so no later load migrates it back.
+      final old = await _wi209Json(_prefKey);
+      expect(old, isA<Map<String, Object?>>());
+      final oldMap = old! as Map<String, Object?>;
+      expect(oldMap.containsKey(vault), isFalse);
+      expect(oldMap.containsKey(other), isTrue);
+      expect(rig.of(LocalVaultRef(vault)), isEmpty);
+      expect(rig.of(LocalVaultRef(other)), [theirs]);
+      // A hosted vault of the same name is not this vault.
+      expect(rig.of(const HostedVaultRef('srv-a', 'My Vault')), [hosted]);
+
+      final container = await _wi209Relaunch();
+      expect(
+        container.read(desktopDestinationsProvider(LocalVaultRef(vault))),
+        isEmpty,
+      );
+      expect(
+        container.read(desktopDestinationsProvider(LocalVaultRef(other))),
+        [theirs],
+      );
+    });
+
+    test(
+      'a failed vault delete leaves the desktop destinations alone',
+      () async {
+        final root = await Directory.systemTemp.createTemp('memex_209_fail_');
+        addTearDown(() async {
+          if (await root.exists()) await root.delete(recursive: true);
+        });
+        final vault = p.join(root.path, 'My Vault');
+        await _wi209MakeVault(vault);
+        final mine = _wi209Dest(1);
+        final trash = FakeVaultTrash()..answer(const TrashPermission());
+        final local = _wi209LocalValue({
+          vault: [mine],
+        });
+        final rig = await _Wi209Rig.load(
+          prefs: {_wi209LocalKey: local},
+          overrides: [vaultTrashProvider.overrideWithValue(trash)],
+        );
+        expect(rig.of(LocalVaultRef(vault)), [mine]);
+        final result = await rig.container
+            .read(vaultDeleterProvider)
+            .delete(vault);
+        expect(result, isA<VaultDeleteFailed>());
+        expect(rig.of(LocalVaultRef(vault)), [mine]);
+        expect(await _wi209Raw(_wi209LocalKey), local);
+      },
+    );
+  });
+
+  group('removing and editing a vault server (AC8)', () {
+    final serverA = SavedServer(
+      id: 'srv-${'a' * 4}',
+      name: 'nas',
+      url: 'http://nas.local:7878',
+    );
+    final serverB = SavedServer(
+      id: 'srv-${'b' * 4}',
+      name: 'office',
+      url: 'http://office.local:7878',
+    );
+
+    Future<_Wi209Rig> rigWithServers({Map<String, Object> prefs = const {}}) =>
+        _Wi209Rig.load(
+          prefs: {
+            _wi209ServersKey: _wi209ServersPref([serverA, serverB]),
+            ...prefs,
+          },
+          tokens: {
+            serverA.id: 'access-a',
+            agentTokenStoreId(serverA.id): 'agent-a',
+            serverB.id: 'access-b',
+            agentTokenStoreId(serverB.id): 'agent-b',
+          },
+        );
+
+    test('removeServer drops that server hosted entries and deletes its agent token', () async {
+      final a1 = _wi209Dest(1);
+      final a2 = _wi209Dest(2);
+      final b1 = _wi209Dest(3);
+      final local = _wi209Dest(4);
+      final rig = await rigWithServers(
+        prefs: {
+          _wi209HostedKey: _wi209HostedValue({
+            serverA.id: {
+              'My Vault': [a1],
+              'team notes': [a2],
+            },
+            serverB.id: {
+              'My Vault': [b1],
+            },
+          }),
+          _wi209LocalKey: _wi209LocalValue({
+            _wi209Local: [local],
+          }),
+        },
+      );
+      expect(rig.of(HostedVaultRef(serverA.id, 'My Vault')), [a1]);
+      final localBefore = await _wi209Raw(_wi209LocalKey);
+
+      await rig.settings.removeServer(serverA.id);
+
+      expect(rig.settings.state.savedServers.map((s) => s.id), [serverB.id]);
+      expect(await _wi209Json(_wi209HostedKey), {
+        'format': 1,
+        'servers': {
+          serverB.id: {
+            'My Vault': [_wi209Wire(b1)],
+          },
+        },
+      });
+      expect(await _wi209Raw(_wi209LocalKey), localBefore);
+      expect(rig.of(HostedVaultRef(serverA.id, 'My Vault')), isEmpty);
+      expect(rig.of(HostedVaultRef(serverA.id, 'team notes')), isEmpty);
+      expect(rig.of(HostedVaultRef(serverB.id, 'My Vault')), [b1]);
+
+      // Exactly one delete of each of the server's token entries, and none
+      // of the other server's.
+      expect(rig.count('delete ${agentTokenStoreId(serverA.id)}'), 1);
+      expect(rig.count('delete ${serverA.id}'), 1);
+      expect(rig.count('delete ${agentTokenStoreId(serverB.id)}'), 0);
+      expect(rig.count('delete ${serverB.id}'), 0);
+      expect(rig.tokens.tokens.keys.toSet(), {
+        serverB.id,
+        agentTokenStoreId(serverB.id),
+      });
+
+      // A relaunch agrees.
+      final container = await _wi209Relaunch();
+      expect(
+        container.read(
+          desktopDestinationsProvider(HostedVaultRef(serverA.id, 'My Vault')),
+        ),
+        isEmpty,
+      );
+      expect(
+        container.read(
+          desktopDestinationsProvider(HostedVaultRef(serverB.id, 'My Vault')),
+        ),
+        [b1],
+      );
+    });
+
+    test(
+      'removeServer deletes the agent token of a server with no hosted entries',
+      () async {
+        final rig = await rigWithServers();
+        await rig.settings.removeServer(serverB.id);
+        expect(rig.count('delete ${agentTokenStoreId(serverB.id)}'), 1);
+        expect(rig.count('delete ${serverB.id}'), 1);
+        expect(rig.count('delete ${agentTokenStoreId(serverA.id)}'), 0);
+        expect(rig.count('delete ${serverA.id}'), 0);
+        expect(
+          rig.tokens.tokens.containsKey(agentTokenStoreId(serverA.id)),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'updateServer deletes the agent token only when the URL changes',
+      () async {
+        final rig = await rigWithServers();
+        final agentA = agentTokenStoreId(serverA.id);
+
+        // Name only, the same URL, and a new access token for the same URL
+        // (directly and through saveServer): the agent token stays.
+        await rig.settings.updateServer(serverA.id, name: 'renamed');
+        await rig.settings.updateServer(serverA.id, url: serverA.url);
+        await rig.settings.updateServer(
+          serverA.id,
+          url: serverA.url,
+          token: 'access-a2',
+        );
+        await rig.settings.saveServer(
+          name: 'nas again',
+          url: serverA.url,
+          token: 'access-a3',
+        );
+        expect(rig.count('delete $agentA'), 0);
+        expect(rig.tokens.tokens[agentA], 'agent-a');
+
+        // A changed URL deletes it, exactly once, and leaves the access
+        // token and the other server alone.
+        const moved = 'http://nas2.local:7878';
+        await rig.settings.updateServer(serverA.id, url: moved);
+        expect(rig.count('delete $agentA'), 1);
+        expect(rig.tokens.tokens.containsKey(agentA), isFalse);
+        expect(rig.count('delete ${serverA.id}'), 0);
+        expect(rig.tokens.tokens[serverA.id], 'access-a3');
+        expect(rig.count('delete ${agentTokenStoreId(serverB.id)}'), 0);
+        expect(rig.settings.state.savedServers.first.url, moved);
       },
     );
   });
