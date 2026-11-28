@@ -937,6 +937,49 @@ async fn a_destination_whose_location_is_missing_has_null_next_and_retry_and_the
     assert_eq!(v["revision"], json!(4));
 }
 
+/// AC 3 (the D17 keys): every status key is served from its own source
+/// field. A `created` backup followed by an `unchanged` run leaves
+/// `last_file_created_at` at the file's time while `last_attempt_at` and
+/// `last_success_at` move on, so a key mapped from the wrong field differs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_status_key_is_served_from_its_own_field_after_an_unchanged_run() {
+    let env = Env::start(&["notes"]).await;
+    let vault = env.vault("notes");
+    let dest = env.dest(0, "notes");
+    let (file_created_at, unchanged_at) = (NOW - 5 * DAY, NOW - 2 * HOUR);
+    state::record_created_at(
+        &state_file(&vault),
+        &dest,
+        NOW - 4 * DAY,
+        file_created_at,
+        "kept.memex.zip",
+        1234,
+        "fingerprint",
+    )
+    .expect("record created");
+    state::record_unchanged_at(&state_file(&vault), &dest, unchanged_at).expect("record unchanged");
+    save(
+        &vault,
+        2,
+        vec![stored("one", &env.location(0), every(24), true, 30)],
+    );
+    let recorded = history(&vault, &dest);
+    assert_ne!(
+        recorded.last_file_created_at, recorded.last_success_at,
+        "the seed tells the keys apart"
+    );
+
+    let v = env.body("notes").await;
+    let d = dest_of(&v, "one");
+    assert_eq!(d["last_file_created_at"], json!(file_created_at), "{d}");
+    assert_eq!(d["last_success_at"], json!(unchanged_at), "{d}");
+    assert_eq!(d["last_attempt_at"], json!(unchanged_at), "{d}");
+    assert_eq!(d["last_result"], json!("unchanged"), "{d}");
+    assert_eq!(d["last_file"], json!("kept.memex.zip"), "{d}");
+    assert_eq!(d["last_bytes"], json!(1234), "{d}");
+    assert_eq!(d["last_error"], Value::Null, "{d}");
+}
+
 // ---------------------------------------------------------------------------
 // AC 4: a successful PUT
 // ---------------------------------------------------------------------------
@@ -1414,6 +1457,66 @@ async fn put_refusals_name_the_duplicate_location_the_cap_and_the_stored_revisio
     );
 }
 
+/// AC 6 (the messages, two faults): the server's duplicate-location wording
+/// replaces the core's message only when the duplicate is the core's first
+/// refusal. An unknown id, an unknown location or a bad keep that the core
+/// meets before the duplicate keeps the core's message.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn put_keeps_the_cores_message_when_another_fault_comes_before_the_duplicate_location() {
+    let env = Env::start(&["notes"]).await;
+    let vault = env.vault("notes");
+    let (a, b) = (env.loc_id(0), env.loc_id(1));
+    let six = || json!({"kind": "every_hours", "hours": 6});
+    let gone = gone_location(&env.tmp.path().join("old disk")).0;
+    save(
+        &vault,
+        1,
+        vec![stored("first", &env.location(0), every(6), true, 30)],
+    );
+
+    // (case, entries, what the message must contain)
+    let cases: Vec<(&str, Vec<Value>, String)> = vec![
+        (
+            "an unknown id, then two entries on B",
+            vec![
+                entry(Some("nope"), &a, six(), true, 30),
+                entry(None, &b, six(), true, 30),
+                entry(None, &b, six(), true, 30),
+            ],
+            "unknown destination id \"nope\"".to_string(),
+        ),
+        (
+            "an unknown location, then two entries on B",
+            vec![
+                entry(None, &gone, six(), true, 30),
+                entry(None, &b, six(), true, 30),
+                entry(None, &b, six(), true, 30),
+            ],
+            "unknown backup location".to_string(),
+        ),
+        (
+            "keep 0 on the duplicate entry itself",
+            vec![
+                entry(None, &b, six(), true, 30),
+                entry(None, &b, six(), true, 0),
+            ],
+            "keep 0 is not between 1 and".to_string(),
+        ),
+    ];
+    for (case, entries, expected) in cases {
+        let before = snapshot(&vault);
+        let r = env.put("notes", &put_body(1, entries)).await;
+        assert_c1(&r, 400, "invalid_argument", case);
+        let m = message(&r);
+        assert!(m.contains(&expected), "{case}: the core's message: {m}");
+        assert!(
+            !m.contains("use the same location"),
+            "{case}: not the duplicate wording: {m}"
+        );
+        assert_eq!(snapshot(&vault), before, "{case}: 0 writes");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // AC 7: no locations
 // ---------------------------------------------------------------------------
@@ -1555,6 +1658,176 @@ async fn concurrent_puts_to_one_vault_named_in_any_case_share_its_lock() {
     let r = env.put("bravo", &body).await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.json()["revision"], json!(1));
+}
+
+/// AC 8 (the lock outlives the request): a PUT whose request is dropped
+/// while its blocking read-check-write is still running (a client that
+/// disconnects) keeps its vault locked until that write is done, so a second
+/// PUT at the same revision cannot also pass the revision check.
+///
+/// The settings file is a FIFO, so the first PUT's read blocks until the
+/// test lets it go. The runtime has two blocking threads: a second PUT that
+/// took the lock too early would use the second one, and could read the
+/// file before the first one's write.
+#[cfg(unix)]
+#[test]
+fn a_put_dropped_while_its_write_runs_keeps_its_vault_locked_until_the_write_is_done() {
+    use axum::response::IntoResponse;
+    use memex_mcp::server::backup_settings::{put, PutLocks, PutRequest};
+    use memex_mcp::server::request_clock::SharedClock;
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    /// `O_NONBLOCK` of the platforms this runs on.
+    #[cfg(target_os = "macos")]
+    const O_NONBLOCK: i32 = 0x0004;
+    #[cfg(not(target_os = "macos"))]
+    const O_NONBLOCK: i32 = 0o4000;
+    /// `errno` of a non-blocking write open of a FIFO nobody reads.
+    const ENXIO: i32 = 6;
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(2)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path().join("vault root");
+        let loc = tmp.path().join("loc a");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&loc).unwrap();
+        make_vault(&root, "notes");
+        let vault = root.join("notes");
+        let (_router, service) = app(ServerConfig::new(root.clone(), TEST_TOKEN).with_backups(
+            BackupConfig {
+                dirs: vec![loc],
+                keep: 30,
+            },
+        ));
+        let clock: SharedClock = Arc::new(SetClock {
+            ms: AtomicI64::new(NOW),
+            zone: Mutex::new(Vec::new()),
+        });
+        let locks = Arc::new(PutLocks::default());
+        let fifo = vault.join(settings::SETTINGS_FILE);
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo runs");
+        assert!(made.success(), "mkfifo {}", fifo.display());
+        // A failing run must not leave a PUT reading the FIFO for ever (the
+        // runtime would wait for it): this feeds every reader still waiting.
+        struct FeedReaders(PathBuf);
+        impl Drop for FeedReaders {
+            fn drop(&mut self) {
+                use std::os::unix::fs::FileTypeExt;
+                for _ in 0..50 {
+                    let is_fifo = fs::symlink_metadata(&self.0)
+                        .map(|m| m.file_type().is_fifo())
+                        .unwrap_or(false);
+                    if !is_fifo {
+                        return;
+                    }
+                    match fs::OpenOptions::new()
+                        .write(true)
+                        .custom_flags(O_NONBLOCK)
+                        .open(&self.0)
+                    {
+                        Ok(mut w) => {
+                            let _ = w.write_all(b"x");
+                        }
+                        Err(_) => return,
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+        let _feed = FeedReaders(fifo.clone());
+
+        let request = || PutRequest {
+            revision: 0,
+            destinations: Vec::new(),
+        };
+        let spawn_put = || {
+            let (service, locks, clock, vault) =
+                (service.clone(), locks.clone(), clock.clone(), vault.clone());
+            tokio::spawn(async move { put(&service, &locks, &clock, &vault, request()).await })
+        };
+
+        // The first PUT reads the settings file: its blocking read waits for
+        // a writer. A non-blocking write open succeeds once that read is
+        // pending, and then holds the read open.
+        let first = spawn_put();
+        let started = Instant::now();
+        let mut writer = loop {
+            match fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(O_NONBLOCK)
+                .open(&fifo)
+            {
+                Ok(w) => break w,
+                Err(e) if e.raw_os_error() == Some(ENXIO) => {
+                    assert!(
+                        started.elapsed() < WAIT,
+                        "the first PUT never read the file"
+                    );
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                Err(e) => panic!("open {}: {e}", fifo.display()),
+            }
+        };
+        // The client goes away: the handler future is dropped while the
+        // blocking task keeps running.
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+
+        // A second PUT at the same revision. It must wait for the first
+        // one's write, so it holds no blocking thread: a probe finds the
+        // runtime's second one free. (A PUT that took the released lock
+        // would be reading the FIFO on it.)
+        let second = spawn_put();
+        tokio::task::yield_now().await;
+        let probe = tokio::time::timeout(WAIT / 20, tokio::task::spawn_blocking(|| ())).await;
+        assert!(
+            probe.is_ok(),
+            "the second PUT holds a blocking thread while the first one's write is running"
+        );
+
+        // Let the first PUT's read finish: the stored list is never saved
+        // (revision 0), so its write goes through and renames over the FIFO.
+        let never_saved = serde_json::to_vec(&BackupSettings {
+            format: 1,
+            revision: 0,
+            destinations: Vec::new(),
+        })
+        .unwrap();
+        writer.write_all(&never_saved).expect("write the settings");
+        drop(writer);
+
+        let answer = tokio::time::timeout(WAIT, second)
+            .await
+            .expect("the second PUT answers")
+            .expect("no panic");
+        let refused = answer.expect_err("the second PUT must find revision 1, not 0");
+        let response = refused.into_response();
+        assert_eq!(response.status(), 409);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&body).contains("backup_settings_conflict"),
+            "a conflict: {}",
+            String::from_utf8_lossy(&body)
+        );
+        assert_eq!(
+            saved(&vault).revision,
+            1,
+            "the first PUT's write landed once"
+        );
+    });
+    rt.shutdown_timeout(Duration::from_secs(5));
 }
 
 // ---------------------------------------------------------------------------
