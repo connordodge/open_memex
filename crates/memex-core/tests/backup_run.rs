@@ -1811,6 +1811,8 @@ fn retention_keeps_the_newest_keep_and_spares_every_look_alike() {
         for name in &all {
             fx.seed(name);
         }
+        // R11 (#204): only a leftover older than 24 h by the run's clock goes.
+        set_mtime(&fx.dest.join(&this_partial), T1 - 2 * DAY_MS);
         // A look-alike nobody may read.
         let sealed = ModeGuard::set(&fx.dest.join("x.memex.zip"), 0o000);
 
@@ -2106,6 +2108,10 @@ fn a_later_run_deletes_a_leftover_partial_for_this_vault_id_only() {
     let upper = fx.seed(&format!(
         ".{LABEL}-20261101T000000Z-{THIS}.MEMEX.ZIP.partial"
     ));
+    // R11 (#204): only leftovers older than 24 h by the run's clock go.
+    for p in [&ours, &ours_other_label, &theirs, &no_dot, &upper] {
+        set_mtime(p, T1 - 2 * DAY_MS);
+    }
 
     fx.run(T1, 30, false).unwrap();
 
@@ -2126,12 +2132,208 @@ fn an_unchanged_run_also_deletes_a_leftover_partial() {
     let fx = Fx::new();
     fx.run(T1, 30, false).unwrap();
     let ours = fx.seed(&partial_of(&fx.final_name(T1 - 86_400_000)));
+    // R11 (#204): older than 24 h by the run's clock.
+    set_mtime(&ours, T2 - DAY_MS - 1_000);
     match fx.run(T2, 30, true).unwrap() {
         BackupOutcome::Unchanged { .. } => {}
         other => panic!("expected unchanged, got {other:?}"),
     }
     assert!(!ours.exists());
     assert!(partials(&fx.dest).is_empty());
+}
+
+// ---- #204 AC 2 (R11, P1): only leftovers older than 24 h by the injected clock ---------------
+//
+// Several writers may share one folder, so a run deletes only this vault id's
+// `.partial` files whose mtime is at or before `now - 24 h`, where `now` is the
+// run's own clock (`seams.clock`), never the wall clock. Every mtime is set
+// explicitly; the run's clock (2026-11-10) is weeks behind the wall clock, so
+// a wall-clock age deletes every one of them.
+
+const DAY_MS: i64 = 86_400_000;
+
+/// Sets `path`'s modification time to `at_ms` (unix ms).
+fn set_mtime(path: &Path, at_ms: i64) {
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(at_ms as u64);
+    OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(at)
+        .unwrap();
+}
+
+/// `path`'s modification time in unix ms.
+fn mtime_ms(path: &Path) -> i64 {
+    let at = fs::metadata(path).unwrap().modified().unwrap();
+    at.duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
+/// Seeds a `.partial` of `vault_id` (named for `name_at_ms`) with mtime `mtime`.
+fn seed_partial(fx: &Fx, label: &str, name_at_ms: i64, vault_id: &str, mtime: i64) -> PathBuf {
+    let p = fx.seed(&partial_of(&final_of(label, name_at_ms, vault_id)));
+    set_mtime(&p, mtime);
+    p
+}
+
+fn assert_seed_untouched(p: &Path, mtime: i64, why: &str) {
+    let name = p.file_name().unwrap().to_string_lossy();
+    assert_eq!(
+        fs::read(p).unwrap_or_else(|e| panic!("{why}: {name} is kept: {e}")),
+        format!("seeded {name}").into_bytes(),
+        "{why}: {name}'s content is untouched"
+    );
+    assert_eq!(mtime_ms(p), mtime, "{why}: {name}'s mtime is untouched");
+}
+
+#[test]
+fn leftover_partial_of_this_vault_older_than_24_hours_by_the_injected_clock_is_deleted_and_one_at_23h59m_is_kept(
+) {
+    let fx = Fx::with_id(THIS);
+    let old_mtime = T1 - DAY_MS - 1_000;
+    let young_mtime = T1 - DAY_MS + 60_000;
+    // Named for different times: the mtime decides, never the name.
+    let old = seed_partial(&fx, LABEL, T1 - 3_600_000, THIS, old_mtime);
+    let young = seed_partial(&fx, LABEL, T1 - 3 * DAY_MS, THIS, young_mtime);
+    let young_other_label = seed_partial(&fx, "notes", T1 - 5 * DAY_MS, THIS, young_mtime);
+    let theirs_old = seed_partial(&fx, LABEL, T1 - 3 * DAY_MS, OTHER, T1 - 30 * DAY_MS);
+    let theirs_young = seed_partial(&fx, LABEL, T1 - 3_600_000, OTHER, young_mtime);
+
+    let (_, file, ..) = created(fx.run(T1, 30, false).unwrap());
+
+    assert!(
+        !old.exists(),
+        "this vault's partial with mtime now - 24 h - 1 s is deleted"
+    );
+    assert_seed_untouched(&young, young_mtime, "mtime now - 23 h 59 m");
+    assert_seed_untouched(
+        &young_other_label,
+        young_mtime,
+        "mtime now - 23 h 59 m, any label",
+    );
+    assert_seed_untouched(
+        &theirs_old,
+        T1 - 30 * DAY_MS,
+        "another vault id, 30 days old",
+    );
+    assert_seed_untouched(&theirs_young, young_mtime, "another vault id, young");
+    assert_eq!(file, fx.final_path(T1), "the run itself still succeeds");
+    assert_eq!(
+        partials(&fx.dest),
+        BTreeSet::from([
+            partial_of(&final_of(LABEL, T1 - 3 * DAY_MS, THIS)),
+            partial_of(&final_of("notes", T1 - 5 * DAY_MS, THIS)),
+            partial_of(&final_of(LABEL, T1 - 3 * DAY_MS, OTHER)),
+            partial_of(&final_of(LABEL, T1 - 3_600_000, OTHER)),
+        ]),
+        "the run's own partial is gone and only the old leftover was deleted"
+    );
+}
+
+#[test]
+fn leftover_partial_exactly_24_hours_old_is_deleted_and_one_a_millisecond_younger_is_kept() {
+    let fx = Fx::with_id(THIS);
+    let at_boundary = seed_partial(&fx, LABEL, T1 - 2 * DAY_MS, THIS, T1 - DAY_MS);
+    let just_inside = seed_partial(&fx, LABEL, T1 - 3 * DAY_MS, THIS, T1 - DAY_MS + 1);
+
+    fx.run(T1, 30, false).unwrap();
+
+    assert!(
+        !at_boundary.exists(),
+        "mtime == now - 24 h is old enough (mtime <= now - 24 h)"
+    );
+    assert_seed_untouched(&just_inside, T1 - DAY_MS + 1, "mtime now - 24 h + 1 ms");
+}
+
+/// A clock that went backwards (NTP, a manual change) sees a leftover whose
+/// mtime is after `now`: its age is negative, so it is never "older than 24 h".
+#[test]
+fn leftover_partial_with_an_mtime_after_the_clock_is_kept() {
+    let fx = Fx::with_id(THIS);
+    let ahead = seed_partial(&fx, LABEL, T1 - DAY_MS, THIS, T1 + 3_600_000);
+    let far_ahead = seed_partial(&fx, LABEL, T1 - 2 * DAY_MS, THIS, T1 + 30 * DAY_MS);
+
+    fx.run(T1, 30, false).unwrap();
+
+    assert_seed_untouched(&ahead, T1 + 3_600_000, "mtime one hour after the clock");
+    assert_seed_untouched(
+        &far_ahead,
+        T1 + 30 * DAY_MS,
+        "mtime 30 days after the clock",
+    );
+}
+
+#[test]
+fn an_unchanged_run_deletes_only_leftover_partials_older_than_24_hours() {
+    let fx = Fx::new();
+    fx.run(T1, 30, false).unwrap();
+    let old = seed_partial(&fx, LABEL, T1 - DAY_MS, &fx.vault_id, T2 - DAY_MS - 1_000);
+    let young = seed_partial(
+        &fx,
+        LABEL,
+        T1 - 2 * DAY_MS,
+        &fx.vault_id,
+        T2 - DAY_MS + 60_000,
+    );
+
+    match fx.run(T2, 30, true).unwrap() {
+        BackupOutcome::Unchanged { .. } => {}
+        other => panic!("expected unchanged, got {other:?}"),
+    }
+
+    assert!(!old.exists(), "older than 24 h: deleted");
+    assert_seed_untouched(&young, T2 - DAY_MS + 60_000, "23 h 59 m old");
+}
+
+#[test]
+fn leftover_cutoff_before_1970_keeps_a_partial_stamped_after_it_and_deletes_one_before_it() {
+    // A clock one hour past the epoch puts `now - 24 h` before 1970.
+    let fx = Fx::with_id(THIS);
+    let now = 3_600_000;
+    let at_epoch = seed_partial(&fx, LABEL, 0, THIS, 0);
+    let before_cutoff = fx.seed(&partial_of(&final_of(LABEL, 1_000, THIS)));
+    let before = std::time::UNIX_EPOCH
+        - std::time::Duration::from_millis(DAY_MS as u64 - now as u64 + 60_000);
+    OpenOptions::new()
+        .write(true)
+        .open(&before_cutoff)
+        .unwrap()
+        .set_modified(before)
+        .unwrap();
+
+    fx.run(now, 30, false).unwrap();
+
+    assert_seed_untouched(&at_epoch, 0, "mtime at the epoch, after now - 24 h");
+    assert!(
+        !before_cutoff.exists(),
+        "mtime a minute before now - 24 h is deleted"
+    );
+}
+
+/// 2100-01-01T00:00:00Z: far after any real file time.
+const FAR: i64 = 4_102_444_800_000;
+
+/// The run's own `.partial` is never one of its own leftovers. Its mtime is
+/// the real file time; with the injected clock far ahead (a destination whose
+/// clock lags the runner's, or a runner clock that jumped forward) it is
+/// "older than 24 h", and deleting it would fail the run at the rename.
+#[test]
+fn a_run_never_deletes_its_own_partial_even_when_the_clock_is_far_ahead_of_its_mtime() {
+    let fx = Fx::with_id(THIS);
+    // A genuine old leftover proves the cleanup ran with this clock.
+    let old = seed_partial(&fx, LABEL, T1 - 3 * DAY_MS, THIS, T1);
+
+    let (_, file, bytes, ..) = created(fx.run(FAR, 30, false).unwrap());
+
+    assert_eq!(file, fx.final_path(FAR), "the run created its backup");
+    assert_eq!(fs::metadata(&file).unwrap().len(), bytes);
+    let files = read_zip(&file).into_iter().filter(|m| !m.is_dir).count();
+    assert_eq!(files, MEMBER_ORDER.len(), "a whole zip");
+    assert!(!old.exists(), "the old leftover was cleaned by this clock");
+    assert!(partials(&fx.dest).is_empty(), "no .partial remains");
+    assert_eq!(fx.state().expect("recorded").last_result, "created");
 }
 
 #[test]
