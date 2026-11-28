@@ -674,6 +674,19 @@ List<String> _wi209ServersPref(List<SavedServer> servers) => [
     jsonEncode({'id': s.id, 'name': s.name, 'url': s.url}),
 ];
 
+/// A token store whose delete of [failOn] records the call and throws.
+class _Wi209FailingDeleteStore extends FakeTokenStore {
+  _Wi209FailingDeleteStore(super.initial, {required this.failOn});
+
+  final String failOn;
+
+  @override
+  Future<void> delete(String serverId) async {
+    await super.delete(serverId);
+    if (serverId == failOn) throw StateError('keychain refused');
+  }
+}
+
 class _Wi209Rig {
   _Wi209Rig(this.settings, this.tokens, this.container);
 
@@ -1252,5 +1265,59 @@ void _wi209DesktopDestinationTests() {
         expect(rig.settings.state.savedServers.first.url, moved);
       },
     );
+
+    test('updateServer keeps the agent token when only the spelling of the URL changes', () async {
+      final rig = await rigWithServers();
+      final agentA = agentTokenStoreId(serverA.id);
+      await rig.settings.updateServer(
+        serverA.id,
+        url: 'HTTP://NAS.local:7878/',
+      );
+      expect(rig.count('delete $agentA'), 0);
+      expect(rig.tokens.tokens[agentA], 'agent-a');
+    });
+
+    test('removeServer writes the hosted key only when the server had hosted entries', () async {
+      final other = _wi209Dest(7);
+      final hosted = _wi209HostedValue({
+        serverB.id: {
+          'My Vault': [other],
+        },
+      });
+      final rig = await rigWithServers(prefs: {_wi209HostedKey: hosted});
+      await rig.settings.removeServer(serverA.id);
+      expect(await _wi209Raw(_wi209HostedKey), hosted);
+
+      final bare = await rigWithServers();
+      await bare.settings.removeServer(serverA.id);
+      expect(await _wi209Raw(_wi209HostedKey), isNull);
+      expect(await _wi209Raw(_wi209LocalKey), isNull);
+    });
+
+    test('removeServer deletes the agent token even when deleting the access token throws', () async {
+      SharedPreferences.setMockInitialValues({
+        'memex.binary_path': 'fake-memex',
+        _wi209ServersKey: _wi209ServersPref([serverA]),
+      });
+      final store = _Wi209FailingDeleteStore(failOn: serverA.id, {
+        serverA.id: 'access-a',
+        agentTokenStoreId(serverA.id): 'agent-a',
+      });
+      final settings = await loadSettingsKeepingPickedBinary(tokenStore: store);
+      await expectLater(
+        settings.removeServer(serverA.id),
+        throwsA(isA<StateError>()),
+      );
+      // The server is gone from settings, and the agent token was deleted
+      // exactly once.
+      expect(settings.state.savedServers, isEmpty);
+      expect(
+        store.calls.where(
+          (c) => c == 'delete ${agentTokenStoreId(serverA.id)}',
+        ),
+        hasLength(1),
+      );
+      expect(store.tokens.containsKey(agentTokenStoreId(serverA.id)), isFalse);
+    });
   });
 }

@@ -53,16 +53,34 @@ Future<SettingsController> _load(Map<String, Object> prefs) async {
   return loadSettingsKeepingPickedBinary(tokenStore: FakeTokenStore());
 }
 
+/// One container per controller: disposing a container disposes the
+/// controller it overrides `settingsProvider` with, so a second container on
+/// the same controller would dispose it twice at teardown.
+final Expando<ProviderContainer> _containers = Expando<ProviderContainer>();
+
 ProviderContainer _container(SettingsController c) {
+  final cached = _containers[c];
+  if (cached != null) return cached;
   final container = ProviderContainer(
     overrides: [settingsProvider.overrideWith((_) => c)],
   );
   addTearDown(container.dispose);
-  return container;
+  return _containers[c] = container;
 }
 
 List<DesktopDestination> _destinations(SettingsController c, String path) =>
     _container(c).read(desktopDestinationsProvider(LocalVaultRef(path)));
+
+/// A stored folder destination built from run-time values.
+Map<String, Object?> _destJson(String id, {int keep = 14}) =>
+    DesktopDestination(
+      id: id,
+      kind: DesktopDestinationKind.folder,
+      path: '/backups/$id/Open Memex Backups',
+      schedule: BackupScheduleDaily(BackupWallTime(2, id.length)),
+      onlyWhenChanged: id.length.isEven,
+      keep: keep,
+    ).toJson();
 
 Future<String?> _raw(String key) async =>
     (await SharedPreferences.getInstance()).getString(key);
@@ -418,6 +436,261 @@ void main() {
       });
       expect(_destinations(c, _vaultA), [kept]);
       expect((await _storedVaults())?[_vaultA], [kept.toJson()]);
+    });
+  });
+
+  group('the kind of a migrated destination (D36, AC1)', () {
+    test('a migrated folder at a provider backup folder is that provider cloud destination', () async {
+      final home = '/Users/${'tester'}';
+      final cases = <(String, DesktopDestinationKind, BackupProvider?, String?)>[
+        (
+          '$home/Library/Mobile Documents/com~apple~CloudDocs/Open Memex Backups',
+          DesktopDestinationKind.cloud,
+          BackupProvider.icloud,
+          null,
+        ),
+        (
+          '$home/Library/CloudStorage/GoogleDrive-person@example.com/My Drive/Open Memex Backups',
+          DesktopDestinationKind.cloud,
+          BackupProvider.googleDrive,
+          'person@example.com',
+        ),
+        (
+          '$home/Library/CloudStorage/OneDrive-Example Corp/Open Memex Backups',
+          DesktopDestinationKind.cloud,
+          BackupProvider.oneDrive,
+          'Example Corp',
+        ),
+        // Trailing slashes are ignored for the match; the path is kept as
+        // stored.
+        (
+          '$home/Library/Mobile Documents/com~apple~CloudDocs/Open Memex Backups//',
+          DesktopDestinationKind.cloud,
+          BackupProvider.icloud,
+          null,
+        ),
+        // Any other folder is a chosen folder.
+        (_destA, DesktopDestinationKind.folder, null, null),
+        (
+          '$home/Library/Mobile Documents/com~apple~CloudDocs/Elsewhere',
+          DesktopDestinationKind.folder,
+          null,
+          null,
+        ),
+        (
+          '$home/Library/CloudStorage/GoogleDrive-person@example.com/My Drive/Open Memex Backups/sub',
+          DesktopDestinationKind.folder,
+          null,
+          null,
+        ),
+        (
+          '$home/Library/CloudStorage/OneDrive-Example Corp/Other',
+          DesktopDestinationKind.folder,
+          null,
+          null,
+        ),
+      ];
+      final c = await _load({
+        _oldKey: _oldValue({
+          for (var i = 0; i < cases.length; i++)
+            '/vaults/kind $i': _enabledEntry(cases[i].$1),
+        }),
+      });
+      for (var i = 0; i < cases.length; i++) {
+        final (path, kind, provider, account) = cases[i];
+        final list = _destinations(c, '/vaults/kind $i');
+        expect(list, hasLength(1), reason: path);
+        expect(list.single.path, path, reason: path);
+        expect(list.single.kind, kind, reason: path);
+        expect(list.single.provider, provider, reason: path);
+        expect(list.single.account, account, reason: path);
+      }
+    });
+  });
+
+  group('what the migration and the loader leave alone', () {
+    test('an enabled old entry with an empty destination migrates to an empty list', () async {
+      final c = await _load({
+        _oldKey: _oldValue({_vaultA: _enabledEntry('')}),
+      });
+      expect(_destinations(c, _vaultA), isEmpty);
+      expect((await _storedVaults())?.containsKey(_vaultA), isTrue);
+    });
+
+    test('a load with nothing to migrate writes neither new key', () async {
+      await _load({});
+      expect(await _raw(_localKey), isNull);
+      expect(await _raw(_hostedKey), isNull);
+
+      final noEntries = _oldValue({});
+      await _load({_oldKey: noEntries});
+      expect(await _raw(_localKey), isNull);
+      expect(await _raw(_hostedKey), isNull);
+    });
+
+    test('a load where every old path is already stored leaves the new key byte-identical', () async {
+      final local =
+          '{ "format" : 1 ,\n "vaults" : { ${jsonEncode(_vaultA)} : [] } }';
+      final c = await _load({
+        _oldKey: _oldValue({_vaultA: _enabledEntry(_destA)}),
+        _localKey: local,
+      });
+      expect(await _raw(_localKey), local);
+      expect(await _raw(_hostedKey), isNull);
+      expect(_destinations(c, _vaultA), isEmpty);
+    });
+
+    test('a new key that is not format 1 reads as no destinations', () async {
+      final kept = _destJson('format-two');
+      final c = await _load({
+        _localKey: jsonEncode({
+          'format': 2,
+          'vaults': {
+            _vaultA: [kept],
+          },
+        }),
+        _hostedKey: jsonEncode({
+          'format': 2,
+          'servers': {
+            'srv-1': {
+              'My Vault': [kept],
+            },
+          },
+        }),
+      });
+      expect(_destinations(c, _vaultA), isEmpty);
+      expect(
+        _container(c).read(
+          desktopDestinationsProvider(HostedVaultRef('srv-1', 'My Vault')),
+        ),
+        isEmpty,
+      );
+    });
+
+    test(
+      'one undecodable stored destination is dropped and its siblings are kept',
+      () async {
+        final first = _destJson('first');
+        final last = _destJson('last', keep: 21);
+        final c = await _load({
+          _localKey: jsonEncode({
+            'format': 1,
+            'vaults': {
+              _vaultA: [
+                first,
+                {'id': 'broken'},
+                'not an object',
+                {...(_destJson('bad-keep')), 'keep': 0},
+                last,
+              ],
+            },
+          }),
+        });
+        expect(_destinations(c, _vaultA).map((d) => d.id), ['first', 'last']);
+        expect(_destinations(c, _vaultA).last.keep, 21);
+      },
+    );
+
+    test('a stored value that is not a list reads as an empty entry the migration skips', () async {
+      final c = await _load({
+        _oldKey: _oldValue({_vaultA: _enabledEntry(_destA)}),
+        _localKey: jsonEncode({
+          'format': 1,
+          'vaults': {_vaultA: 'oops'},
+        }),
+      });
+      expect(_destinations(c, _vaultA), isEmpty);
+    });
+
+    test('a hosted server entry that is not an object is skipped and the others load', () async {
+      final mine = _destJson('hosted-one');
+      final c = await _load({
+        _hostedKey: jsonEncode({
+          'format': 1,
+          'servers': {
+            'srv-bad': 'oops',
+            'srv-good': {
+              'My Vault': [mine],
+              'Other': 'oops',
+            },
+          },
+        }),
+      });
+      final container = _container(c);
+      expect(
+        container
+            .read(
+              desktopDestinationsProvider(
+                HostedVaultRef('srv-good', 'My Vault'),
+              ),
+            )
+            .map((d) => d.id),
+        ['hosted-one'],
+      );
+      expect(
+        container.read(
+          desktopDestinationsProvider(HostedVaultRef('srv-good', 'Other')),
+        ),
+        isEmpty,
+      );
+      expect(
+        container.read(
+          desktopDestinationsProvider(HostedVaultRef('srv-bad', 'My Vault')),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('allDesktopDestinationsProvider leaves out a vault whose stored list is empty', () async {
+      final c = await _load({
+        _localKey: jsonEncode({
+          'format': 1,
+          'vaults': {
+            _vaultA: <Object?>[],
+            _vaultB: [_destJson('b1')],
+          },
+        }),
+        _hostedKey: jsonEncode({
+          'format': 1,
+          'servers': {
+            'srv-1': {
+              'Empty': <Object?>[],
+              'Full': [_destJson('h1')],
+            },
+          },
+        }),
+      });
+      final all = _container(c).read(allDesktopDestinationsProvider);
+      expect(all.keys.toSet(), {
+        LocalVaultRef(_vaultB),
+        HostedVaultRef('srv-1', 'Full'),
+      });
+      // The empty entries are still stored.
+      expect(_destinations(c, _vaultA), isEmpty);
+      expect((await _storedVaults())?.containsKey(_vaultA), isTrue);
+    });
+
+    test(
+      'removeDesktopDestinations of a vault with no entry writes nothing',
+      () async {
+        final c = await _load({});
+        await c.removeDesktopDestinations(LocalVaultRef(_vaultA));
+        await c.removeDesktopDestinations(HostedVaultRef('srv-1', 'My Vault'));
+        expect(await _raw(_localKey), isNull);
+        expect(await _raw(_hostedKey), isNull);
+      },
+    );
+
+    test('setDesktopDestinations of an empty list stores an empty entry that survives a relaunch', () async {
+      final c = await _load({});
+      expect(
+        await c.setDesktopDestinations(LocalVaultRef(_vaultA), const []),
+        isTrue,
+      );
+      expect((await _storedVaults())?[_vaultA], isEmpty);
+      final relaunched = await relaunchSettings(tokenStore: FakeTokenStore());
+      expect(_destinations(relaunched, _vaultA), isEmpty);
+      expect((await _storedVaults())?.containsKey(_vaultA), isTrue);
     });
   });
 
