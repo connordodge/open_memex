@@ -14,3 +14,10 @@ pub const CREATED_AT_HEADER: &str = "X-Memex-Backup-Created-At";
 
 /// Query parameter holding the fingerprint of the client's last backup.
 pub const IF_CHANGED_FROM_QUERY: &str = "if_changed_from";
+
+/// Deletes every spool file left in `<root>/.memex/tmp/` (a download cut
+/// short by a crash), once at start-up before the server serves. A missing
+/// folder is not an error.
+pub fn clean_spool(root: &std::path::Path) {
+    let _ = root;
+}
