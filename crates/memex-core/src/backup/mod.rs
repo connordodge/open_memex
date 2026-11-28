@@ -20,6 +20,7 @@ pub mod lock;
 pub mod names;
 pub mod restore;
 pub mod run;
+pub mod schedule;
 pub mod snapshot;
 pub mod state;
 

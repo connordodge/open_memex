@@ -1,0 +1,2555 @@
+{
+  "about": [
+    "Spec #197 R28-R34 and R52; ruling D1. One table of backup schedule cases, read by the Rust",
+    "(memex-core backup::schedule) and Dart (state/backup_schedule.dart) ports. Frozen after merge:",
+    "a change needs an orchestrator ruling and both R1 and A1 re-run.",
+    "Times are unix milliseconds (UTC instants). 'state' uses the backup-state.json destination",
+    "keys of memex-core backup::state::DestinationState, or is null when the destination has no history.",
+    "'covers' tags name the AC 1 cases a row stands for; they are documentation, not inputs."
+  ],
+  "retry_after_ms": 3600000,
+  "every_hours": [
+    1,
+    2,
+    3,
+    4,
+    6,
+    8,
+    12,
+    24
+  ],
+  "success_results": [
+    "created",
+    "unchanged"
+  ],
+  "rule": [
+    "failure_pending: state is not null, last_result is not 'created' or 'unchanged', and last_success_at is null or last_attempt_at > last_success_at.",
+    "off: due false, next_run_at null, retry_at null (failure_pending as above; off never retries).",
+    "every_hours N: next_run_at = now when last_success_at is null or after now (the clock went back), else last_success_at + N hours.",
+    "daily / weekly: slot = the latest slot at or before now (see wall_time_to_instant). next_run_at = slot when last_success_at is null or before slot, else the first slot after now.",
+    "with no failure pending: retry_at null; due = next_run_at <= now (every_hours: no success, clock went back, or now - last success >= N hours; daily / weekly: no success at or after slot). Missed slots make it due once: the latest slot, never one per missed slot.",
+    "with a failure pending (every_hours, daily, weekly): retry_at = last_attempt_at + retry_after_ms for every_hours; the earlier of last_attempt_at + retry_after_ms and the first slot after last_attempt_at for daily / weekly. due = now >= retry_at. next_run_at stays the schedule's value above, so it can be at or before now while the destination waits for its retry."
+  ],
+  "wall_time_to_instant": [
+    "1. A zone is a list of transitions sorted by from_ms. The UTC offset at instant t is the offset_minutes of the last transition with from_ms <= t (a transition applies from its own instant). Every row's instants are after the first transition.",
+    "2. The local date of instant t is the calendar date of t + offset(t) read as UTC. A slot is the wall time 'at' on a local date: every date for daily, dates whose weekday is 'day' (mon..sun) for weekly.",
+    "3. To turn wall time W (local date + HH:MM) into an instant, read W as if it were UTC to get n. For each offset o the zone can have around n (offset(n - 24 h) and offset(n + 24 h) are enough for every zone here), t = n - o is a candidate when offset(t) == o.",
+    "4. Several candidates (DST overlap, the wall time happens twice): take the earliest, the first occurrence. The second occurrence is not a slot.",
+    "5. No candidate (DST gap, the wall time is skipped): move W forward one minute at a time until step 3 finds a candidate; the slot is that first valid minute after W (for a one-hour gap, the instant of the transition).",
+    "6. last slot at or before t: the greatest slot <= t, checking local dates from the local date of t backwards (8 days covers weekly). first slot after t: the least slot > t, checking from the local date of t forwards.",
+    "7. Offsets come only from the zone: in Rust through Clock::utc_offset_at, in Dart through UtcOffsetAt. No row depends on the machine's zone."
+  ],
+  "zones": {
+    "utc": {
+      "about": "UTC all year.",
+      "transitions": [
+        {
+          "from_ms": 0,
+          "offset_minutes": 0
+        }
+      ]
+    },
+    "fixed_plus_0530": {
+      "about": "A fixed +05:30 offset (no DST), like Asia/Kolkata.",
+      "transitions": [
+        {
+          "from_ms": 0,
+          "offset_minutes": 330
+        }
+      ]
+    },
+    "london_2026_2027": {
+      "about": "Modelled on Europe/London 2026-2027: GMT (+00:00) and BST (+01:00); changes at 01:00 UTC on the last Sunday of March and October.",
+      "transitions": [
+        {
+          "from_ms": 0,
+          "offset_minutes": 0
+        },
+        {
+          "from_ms": 1774746000000,
+          "offset_minutes": 60
+        },
+        {
+          "from_ms": 1792890000000,
+          "offset_minutes": 0
+        },
+        {
+          "from_ms": 1806195600000,
+          "offset_minutes": 60
+        },
+        {
+          "from_ms": 1824944400000,
+          "offset_minutes": 0
+        }
+      ]
+    },
+    "new_york_2026_2027": {
+      "about": "Modelled on America/New_York 2026-2027: EST (-05:00) and EDT (-04:00); changes at 02:00 local on the second Sunday of March and the first Sunday of November.",
+      "transitions": [
+        {
+          "from_ms": 0,
+          "offset_minutes": -300
+        },
+        {
+          "from_ms": 1772953200000,
+          "offset_minutes": -240
+        },
+        {
+          "from_ms": 1793512800000,
+          "offset_minutes": -300
+        },
+        {
+          "from_ms": 1805007600000,
+          "offset_minutes": -240
+        },
+        {
+          "from_ms": 1825567200000,
+          "offset_minutes": -300
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "name": "off: never backed up",
+      "covers": [
+        "kind:off",
+        "no_success"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "off"
+      },
+      "state": null,
+      "now": 1795875600000,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": null,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "off: backed up a week ago is still not due",
+      "covers": [
+        "kind:off"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "off"
+      },
+      "state": {
+        "last_attempt_at": 1795230000000,
+        "last_success_at": 1795230000000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795230000000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795875600000,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": null,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "off: a failed back up now is pending but never retried",
+      "covers": [
+        "kind:off",
+        "failure_pending:off"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "off"
+      },
+      "state": {
+        "last_attempt_at": 1795874400000,
+        "last_success_at": 1795770000000,
+        "last_result": "backup_failed",
+        "last_error": "backup failed: quick_check failed on the snapshot",
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795683600000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795875600000,
+      "expected": {
+        "due": false,
+        "failure_pending": true,
+        "next_run_at": null,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "off: a failure with no success yet is pending, never retried",
+      "covers": [
+        "kind:off",
+        "failure_pending:off",
+        "no_success"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "off"
+      },
+      "state": {
+        "last_attempt_at": 1795856400000,
+        "last_success_at": null,
+        "last_result": "backup_destination_unavailable",
+        "last_error": "backup destination unavailable: /vaults/backups is not writable",
+        "last_file": null,
+        "last_file_created_at": null,
+        "last_bytes": null,
+        "last_fingerprint": null
+      },
+      "now": 1796029200000,
+      "expected": {
+        "due": false,
+        "failure_pending": true,
+        "next_run_at": null,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 1 hours: exactly 1 hours after the last success is due",
+      "covers": [
+        "every_hours:1"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 1
+      },
+      "state": {
+        "last_attempt_at": 1795867200000,
+        "last_success_at": 1795867200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795867200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795870800000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1795870800000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 1 hours: one millisecond short of 1 hours is not due",
+      "covers": [
+        "every_hours:1"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 1
+      },
+      "state": {
+        "last_attempt_at": 1795867200000,
+        "last_success_at": 1795867200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795867200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795870799999,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1795870800000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 2 hours: exactly 2 hours after the last success is due",
+      "covers": [
+        "every_hours:2"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 2
+      },
+      "state": {
+        "last_attempt_at": 1795867200000,
+        "last_success_at": 1795867200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795867200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795874400000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1795874400000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 2 hours: one millisecond short of 2 hours is not due",
+      "covers": [
+        "every_hours:2"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 2
+      },
+      "state": {
+        "last_attempt_at": 1795867200000,
+        "last_success_at": 1795867200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795867200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795874399999,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1795874400000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 3 hours: exactly 3 hours after the last success is due",
+      "covers": [
+        "every_hours:3"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 3
+      },
+      "state": {
+        "last_attempt_at": 1795867200000,
+        "last_success_at": 1795867200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795867200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795878000000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1795878000000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 3 hours: one millisecond short of 3 hours is not due",
+      "covers": [
+        "every_hours:3"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 3
+      },
+      "state": {
+        "last_attempt_at": 1795867200000,
+        "last_success_at": 1795867200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795867200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795877999999,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1795878000000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 4 hours: exactly 4 hours after the last success is due",
+      "covers": [
+        "every_hours:4"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 4
+      },
+      "state": {
+        "last_attempt_at": 1795867200000,
+        "last_success_at": 1795867200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795867200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795881600000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1795881600000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 4 hours: one millisecond short of 4 hours is not due",
+      "covers": [
+        "every_hours:4"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 4
+      },
+      "state": {
+        "last_attempt_at": 1795867200000,
+        "last_success_at": 1795867200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795867200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795881599999,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1795881600000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 6 hours: exactly 6 hours after the last success is due",
+      "covers": [
+        "every_hours:6"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 6
+      },
+      "state": {
+        "last_attempt_at": 1795867200000,
+        "last_success_at": 1795867200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795867200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795888800000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1795888800000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 6 hours: one millisecond short of 6 hours is not due",
+      "covers": [
+        "every_hours:6"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 6
+      },
+      "state": {
+        "last_attempt_at": 1795867200000,
+        "last_success_at": 1795867200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795867200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795888799999,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1795888800000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 8 hours: exactly 8 hours after the last success is due",
+      "covers": [
+        "every_hours:8"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 8
+      },
+      "state": {
+        "last_attempt_at": 1795867200000,
+        "last_success_at": 1795867200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795867200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795896000000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1795896000000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 8 hours: one millisecond short of 8 hours is not due",
+      "covers": [
+        "every_hours:8"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 8
+      },
+      "state": {
+        "last_attempt_at": 1795867200000,
+        "last_success_at": 1795867200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795867200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795895999999,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1795896000000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 12 hours: exactly 12 hours after the last success is due",
+      "covers": [
+        "every_hours:12"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 12
+      },
+      "state": {
+        "last_attempt_at": 1795867200000,
+        "last_success_at": 1795867200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795867200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795910400000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1795910400000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 12 hours: one millisecond short of 12 hours is not due",
+      "covers": [
+        "every_hours:12"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 12
+      },
+      "state": {
+        "last_attempt_at": 1795867200000,
+        "last_success_at": 1795867200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795867200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795910399999,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1795910400000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 24 hours: exactly 24 hours after the last success is due",
+      "covers": [
+        "every_hours:24"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 24
+      },
+      "state": {
+        "last_attempt_at": 1795867200000,
+        "last_success_at": 1795867200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795867200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795953600000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1795953600000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 24 hours: one millisecond short of 24 hours is not due",
+      "covers": [
+        "every_hours:24"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 24
+      },
+      "state": {
+        "last_attempt_at": 1795867200000,
+        "last_success_at": 1795867200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795867200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795953599999,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1795953600000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 6 hours: never backed up is due now",
+      "covers": [
+        "every_hours:6",
+        "no_success"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 6
+      },
+      "state": null,
+      "now": 1795875600000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1795875600000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 4 hours: the clock went back before the last success, due now",
+      "covers": [
+        "every_hours:4",
+        "clock_back"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 4
+      },
+      "state": {
+        "last_attempt_at": 1795867200000,
+        "last_success_at": 1795867200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795867200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795780800000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1795780800000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 4 hours: the clock went back one millisecond, due now",
+      "covers": [
+        "every_hours:4",
+        "clock_back"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 4
+      },
+      "state": {
+        "last_attempt_at": 1795867200000,
+        "last_success_at": 1795867200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795867200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795867199999,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1795867199999,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 1 hour: three days of missed hours make it due once",
+      "covers": [
+        "every_hours:1",
+        "catch_up"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 1
+      },
+      "state": {
+        "last_attempt_at": 1795608000000,
+        "last_success_at": 1795608000000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795608000000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795875600000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1795611600000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 1 hour: after the one catch-up run it is not due again",
+      "covers": [
+        "every_hours:1",
+        "catch_up"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 1
+      },
+      "state": {
+        "last_attempt_at": 1795875630000,
+        "last_success_at": 1795875630000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795875630000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795875900000,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1795879230000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 24 hours: counted in instants across the October DST change",
+      "covers": [
+        "every_hours:24"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 24
+      },
+      "state": {
+        "last_attempt_at": 1792843200000,
+        "last_success_at": 1792843200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1792843200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1792929599999,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1792929600000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 6 hours: failed at 14:00 after a 12:00 success tries again at 15:00, next run 18:00",
+      "covers": [
+        "every_hours:6",
+        "failure_pending:every_hours"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 6
+      },
+      "state": {
+        "last_attempt_at": 1795874400000,
+        "last_success_at": 1795867200000,
+        "last_result": "vault_not_found",
+        "last_error": "nas has no vault named work any more",
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795780800000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795875600000,
+      "expected": {
+        "due": false,
+        "failure_pending": true,
+        "next_run_at": 1795888800000,
+        "retry_at": 1795878000000
+      }
+    },
+    {
+      "name": "every 6 hours: the retry is due exactly one hour after the failed attempt",
+      "covers": [
+        "every_hours:6",
+        "failure_pending:every_hours"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 6
+      },
+      "state": {
+        "last_attempt_at": 1795874400000,
+        "last_success_at": 1795867200000,
+        "last_result": "vault_not_found",
+        "last_error": "nas has no vault named work any more",
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795780800000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795878000000,
+      "expected": {
+        "due": true,
+        "failure_pending": true,
+        "next_run_at": 1795888800000,
+        "retry_at": 1795878000000
+      }
+    },
+    {
+      "name": "every 6 hours: one millisecond before the retry is not due",
+      "covers": [
+        "every_hours:6",
+        "failure_pending:every_hours"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 6
+      },
+      "state": {
+        "last_attempt_at": 1795874400000,
+        "last_success_at": 1795867200000,
+        "last_result": "vault_not_found",
+        "last_error": "nas has no vault named work any more",
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795780800000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795877999999,
+      "expected": {
+        "due": false,
+        "failure_pending": true,
+        "next_run_at": 1795888800000,
+        "retry_at": 1795878000000
+      }
+    },
+    {
+      "name": "every 1 hour: a failure waits for last attempt + 1 hour, not last success + 1 hour",
+      "covers": [
+        "every_hours:1",
+        "failure_pending:every_hours"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 1
+      },
+      "state": {
+        "last_attempt_at": 1799751540000,
+        "last_success_at": 1799748000000,
+        "last_result": "backup_failed",
+        "last_error": "backup failed: quick_check failed on the snapshot",
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799661600000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799753400000,
+      "expected": {
+        "due": false,
+        "failure_pending": true,
+        "next_run_at": 1799751600000,
+        "retry_at": 1799755140000
+      }
+    },
+    {
+      "name": "every 24 hours: a failure with no success yet retries hourly",
+      "covers": [
+        "every_hours:24",
+        "failure_pending:every_hours",
+        "no_success"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 24
+      },
+      "state": {
+        "last_attempt_at": 1799744400000,
+        "last_success_at": null,
+        "last_result": "network_filesystem",
+        "last_error": "the vault is on a network file system",
+        "last_file": null,
+        "last_file_created_at": null,
+        "last_bytes": null,
+        "last_fingerprint": null
+      },
+      "now": 1799748000000,
+      "expected": {
+        "due": true,
+        "failure_pending": true,
+        "next_run_at": 1799748000000,
+        "retry_at": 1799748000000
+      }
+    },
+    {
+      "name": "every 6 hours: an unchanged run counts as a success",
+      "covers": [
+        "every_hours:6",
+        "unchanged_success"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 6
+      },
+      "state": {
+        "last_attempt_at": 1799744400000,
+        "last_success_at": 1799744400000,
+        "last_result": "unchanged",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799658000000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799748000000,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1799766000000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "every 6 hours: a failure code on an attempt at the same instant as the success is not pending",
+      "covers": [
+        "every_hours:6"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 6
+      },
+      "state": {
+        "last_attempt_at": 1799744400000,
+        "last_success_at": 1799744400000,
+        "last_result": "internal",
+        "last_error": "internal error",
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799658000000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799748000000,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1799766000000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "daily 03:00: never backed up is due since today's slot",
+      "covers": [
+        "kind:daily",
+        "no_success"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "state": null,
+      "now": 1799748000000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1799722800000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "daily 03:00: backed up after today's slot, next run tomorrow",
+      "covers": [
+        "kind:daily"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799722830000,
+        "last_success_at": 1799722830000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799722830000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799748000000,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1799809200000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "daily 03:00: a success exactly at the slot counts",
+      "covers": [
+        "kind:daily"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799722800000,
+        "last_success_at": 1799722800000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799722800000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799748000000,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1799809200000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "daily 03:00: one millisecond before the slot is not due",
+      "covers": [
+        "kind:daily"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799636430000,
+        "last_success_at": 1799636430000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799636430000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799722799999,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1799722800000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "daily 03:00: due exactly at the slot",
+      "covers": [
+        "kind:daily"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799636430000,
+        "last_success_at": 1799636430000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799636430000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799722800000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1799722800000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "daily 03:00: four missed slots make it due once, since the latest",
+      "covers": [
+        "kind:daily",
+        "catch_up"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799377260000,
+        "last_success_at": 1799377260000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799377260000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799748000000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1799722800000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "daily 03:00: after the one catch-up run it is not due until tomorrow",
+      "covers": [
+        "kind:daily",
+        "catch_up"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799748120000,
+        "last_success_at": 1799748120000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799748120000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799751600000,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1799809200000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "daily 03:00: the clock went back before the last success, not due",
+      "covers": [
+        "kind:daily",
+        "clock_back"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799722860000,
+        "last_success_at": 1799722860000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799722860000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799575200000,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1799636400000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "daily 03:00: an unchanged run counts as a success",
+      "covers": [
+        "kind:daily",
+        "unchanged_success"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799722820000,
+        "last_success_at": 1799722820000,
+        "last_result": "unchanged",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799636420000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799748000000,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1799809200000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "daily 03:00: failed at 14:00 tries again at 15:00, next run tomorrow at 03:00",
+      "covers": [
+        "kind:daily",
+        "failure_pending:daily"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1795874400000,
+        "last_success_at": 1795834840000,
+        "last_result": "vault_not_found",
+        "last_error": "nas has no vault named work any more",
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1795748440000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1795875600000,
+      "expected": {
+        "due": false,
+        "failure_pending": true,
+        "next_run_at": 1795921200000,
+        "retry_at": 1795878000000
+      }
+    },
+    {
+      "name": "daily 03:00: failed at 02:30, the 03:00 slot comes before the hourly retry",
+      "covers": [
+        "kind:daily",
+        "failure_pending:daily"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799721000000,
+        "last_success_at": 1799636460000,
+        "last_result": "backup_failed",
+        "last_error": "backup failed: quick_check failed on the snapshot",
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799550060000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799721900000,
+      "expected": {
+        "due": false,
+        "failure_pending": true,
+        "next_run_at": 1799722800000,
+        "retry_at": 1799722800000
+      }
+    },
+    {
+      "name": "daily 03:00: failed at 02:30, due at the 03:00 slot",
+      "covers": [
+        "kind:daily",
+        "failure_pending:daily"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799721000000,
+        "last_success_at": 1799636460000,
+        "last_result": "backup_failed",
+        "last_error": "backup failed: quick_check failed on the snapshot",
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799550060000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799722800000,
+      "expected": {
+        "due": true,
+        "failure_pending": true,
+        "next_run_at": 1799722800000,
+        "retry_at": 1799722800000
+      }
+    },
+    {
+      "name": "daily 03:00: a failure with no success yet retries an hour after the attempt",
+      "covers": [
+        "kind:daily",
+        "failure_pending:daily",
+        "no_success"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799722805000,
+        "last_success_at": null,
+        "last_result": "backup_destination_unavailable",
+        "last_error": "backup destination unavailable: /vaults/backups is not writable",
+        "last_file": null,
+        "last_file_created_at": null,
+        "last_bytes": null,
+        "last_fingerprint": null
+      },
+      "now": 1799724600000,
+      "expected": {
+        "due": false,
+        "failure_pending": true,
+        "next_run_at": 1799722800000,
+        "retry_at": 1799726405000
+      }
+    },
+    {
+      "name": "daily 03:00: a retry that succeeded clears the failure",
+      "covers": [
+        "kind:daily"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799726405000,
+        "last_success_at": 1799726405000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799726405000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799730000000,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1799809200000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "daily 03:00 in new york: 03:00 EST is 08:00 UTC",
+      "covers": [
+        "kind:daily"
+      ],
+      "zone": "new_york_2026_2027",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799654460000,
+        "last_success_at": 1799654460000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799654460000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799740799999,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1799740800000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "daily 03:00 in new york: due at 08:00 UTC",
+      "covers": [
+        "kind:daily"
+      ],
+      "zone": "new_york_2026_2027",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799654460000,
+        "last_success_at": 1799654460000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799654460000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799740800000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1799740800000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "daily 23:59 at +05:30: the slot is 18:29 UTC",
+      "covers": [
+        "kind:daily"
+      ],
+      "zone": "fixed_plus_0530",
+      "schedule": {
+        "kind": "daily",
+        "at": "23:59"
+      },
+      "state": {
+        "last_attempt_at": 1799692200000,
+        "last_success_at": 1799692200000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799692200000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799778540000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1799778540000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "daily 00:00 at +05:30: the slot is 18:30 UTC the day before",
+      "covers": [
+        "kind:daily"
+      ],
+      "zone": "fixed_plus_0530",
+      "schedule": {
+        "kind": "daily",
+        "at": "00:00"
+      },
+      "state": {
+        "last_attempt_at": 1799692260000,
+        "last_success_at": 1799692260000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799692260000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799748000000,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1799778600000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "dst gap, london: daily 01:30 on 29 march 2026 runs at 02:00 BST (01:00 UTC), not before",
+      "covers": [
+        "kind:daily",
+        "dst_gap"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "daily",
+        "at": "01:30"
+      },
+      "state": {
+        "last_attempt_at": 1774661460000,
+        "last_success_at": 1774661460000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1774661460000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1774745999999,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1774746000000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "dst gap, london: daily 01:30 on 29 march 2026 is due at 02:00 BST (01:00 UTC)",
+      "covers": [
+        "kind:daily",
+        "dst_gap"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "daily",
+        "at": "01:30"
+      },
+      "state": {
+        "last_attempt_at": 1774661460000,
+        "last_success_at": 1774661460000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1774661460000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1774746000000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1774746000000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "dst gap, london: the day after, 01:30 BST is 00:30 UTC",
+      "covers": [
+        "kind:daily"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "daily",
+        "at": "01:30"
+      },
+      "state": {
+        "last_attempt_at": 1774746060000,
+        "last_success_at": 1774746060000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1774746060000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1774785600000,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1774830600000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "dst gap, new york: daily 02:30 on 8 march 2026 is due at 03:00 EDT (07:00 UTC)",
+      "covers": [
+        "kind:daily",
+        "dst_gap"
+      ],
+      "zone": "new_york_2026_2027",
+      "schedule": {
+        "kind": "daily",
+        "at": "02:30"
+      },
+      "state": {
+        "last_attempt_at": 1772868660000,
+        "last_success_at": 1772868660000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1772868660000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1772953200000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1772953200000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "dst gap, new york: daily 02:30 on 8 march 2026 is not due at 06:59:59.999 UTC",
+      "covers": [
+        "kind:daily",
+        "dst_gap"
+      ],
+      "zone": "new_york_2026_2027",
+      "schedule": {
+        "kind": "daily",
+        "at": "02:30"
+      },
+      "state": {
+        "last_attempt_at": 1772868660000,
+        "last_success_at": 1772868660000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1772868660000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1772953199999,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1772953200000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "dst gap, london: weekly sunday 01:30 on 28 march 2027 runs at 02:00 BST (01:00 UTC)",
+      "covers": [
+        "kind:weekly",
+        "dst_gap"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "weekly",
+        "day": "sun",
+        "at": "01:30"
+      },
+      "state": {
+        "last_attempt_at": 1805592660000,
+        "last_success_at": 1805592660000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1805592660000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1806195600000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1806195600000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "dst gap, london: a failure at 00:45 UTC retries at the shifted 01:00 UTC slot",
+      "covers": [
+        "kind:daily",
+        "dst_gap",
+        "failure_pending:daily"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "daily",
+        "at": "01:30"
+      },
+      "state": {
+        "last_attempt_at": 1774745100000,
+        "last_success_at": 1774661460000,
+        "last_result": "backup_failed",
+        "last_error": "backup failed: quick_check failed on the snapshot",
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1774575060000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1774746000000,
+      "expected": {
+        "due": true,
+        "failure_pending": true,
+        "next_run_at": 1774746000000,
+        "retry_at": 1774746000000
+      }
+    },
+    {
+      "name": "dst overlap, london: daily 01:30 on 25 october 2026 runs at its first occurrence (00:30 UTC)",
+      "covers": [
+        "kind:daily",
+        "dst_overlap"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "daily",
+        "at": "01:30"
+      },
+      "state": {
+        "last_attempt_at": 1792801860000,
+        "last_success_at": 1792801860000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1792801860000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1792888200000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1792888200000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "dst overlap, london: not due one millisecond before the first occurrence",
+      "covers": [
+        "kind:daily",
+        "dst_overlap"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "daily",
+        "at": "01:30"
+      },
+      "state": {
+        "last_attempt_at": 1792801860000,
+        "last_success_at": 1792801860000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1792801860000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1792888199999,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1792888200000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "dst overlap, london: the second 01:30 (01:30 UTC) does not run again",
+      "covers": [
+        "kind:daily",
+        "dst_overlap"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "daily",
+        "at": "01:30"
+      },
+      "state": {
+        "last_attempt_at": 1792888260000,
+        "last_success_at": 1792888260000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1792888260000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1792891800000,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1792978200000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "dst overlap, new york: daily 01:30 on 1 november 2026 runs at 01:30 EDT (05:30 UTC)",
+      "covers": [
+        "kind:daily",
+        "dst_overlap"
+      ],
+      "zone": "new_york_2026_2027",
+      "schedule": {
+        "kind": "daily",
+        "at": "01:30"
+      },
+      "state": {
+        "last_attempt_at": 1793424660000,
+        "last_success_at": 1793424660000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1793424660000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1793511000000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1793511000000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "dst overlap, new york: the second 01:30 (01:30 EST, 06:30 UTC) does not run again",
+      "covers": [
+        "kind:daily",
+        "dst_overlap"
+      ],
+      "zone": "new_york_2026_2027",
+      "schedule": {
+        "kind": "daily",
+        "at": "01:30"
+      },
+      "state": {
+        "last_attempt_at": 1793511060000,
+        "last_success_at": 1793511060000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1793511060000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1793514600000,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1793601000000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "dst overlap, london: weekly sunday 01:30 on 31 october 2027 runs at its first occurrence (00:30 UTC)",
+      "covers": [
+        "kind:weekly",
+        "dst_overlap"
+      ],
+      "zone": "london_2026_2027",
+      "schedule": {
+        "kind": "weekly",
+        "day": "sun",
+        "at": "01:30"
+      },
+      "state": {
+        "last_attempt_at": 1824337860000,
+        "last_success_at": 1824337860000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1824337860000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1824945300000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1824942600000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "weekly monday 03:00: never backed up is due since monday's slot",
+      "covers": [
+        "kind:weekly",
+        "no_success"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "weekly",
+        "day": "mon",
+        "at": "03:00"
+      },
+      "state": null,
+      "now": 1799834400000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1799636400000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "weekly monday 03:00: backed up monday, next run next monday",
+      "covers": [
+        "kind:weekly"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "weekly",
+        "day": "mon",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799636520000,
+        "last_success_at": 1799636520000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799636520000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799834400000,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1800241200000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "weekly monday 03:00: three missed weeks make it due once",
+      "covers": [
+        "kind:weekly",
+        "catch_up"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "weekly",
+        "day": "mon",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1797822120000,
+        "last_success_at": 1797822120000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1797822120000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799834400000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1799636400000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "weekly monday 03:00: after the one catch-up run it is not due until next monday",
+      "covers": [
+        "kind:weekly",
+        "catch_up"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "weekly",
+        "day": "mon",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799834460000,
+        "last_success_at": 1799834460000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799834460000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799841600000,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1800241200000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "weekly monday 03:00: failed wednesday 09:00 tries again at 10:00",
+      "covers": [
+        "kind:weekly",
+        "failure_pending:weekly"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "weekly",
+        "day": "mon",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799830800000,
+        "last_success_at": 1799636520000,
+        "last_result": "backup_failed",
+        "last_error": "backup failed: quick_check failed on the snapshot",
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799550120000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799832600000,
+      "expected": {
+        "due": false,
+        "failure_pending": true,
+        "next_run_at": 1800241200000,
+        "retry_at": 1799834400000
+      }
+    },
+    {
+      "name": "weekly monday 03:00: failed monday 02:30, the 03:00 slot comes first",
+      "covers": [
+        "kind:weekly",
+        "failure_pending:weekly"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "weekly",
+        "day": "mon",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799634600000,
+        "last_success_at": 1799031720000,
+        "last_result": "backup_failed",
+        "last_error": "backup failed: quick_check failed on the snapshot",
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1798945320000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799636400000,
+      "expected": {
+        "due": true,
+        "failure_pending": true,
+        "next_run_at": 1799636400000,
+        "retry_at": 1799636400000
+      }
+    },
+    {
+      "name": "weekly monday 03:00: an unchanged run counts as a success",
+      "covers": [
+        "kind:weekly",
+        "unchanged_success"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "weekly",
+        "day": "mon",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799636410000,
+        "last_success_at": 1799636410000,
+        "last_result": "unchanged",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799550010000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799834400000,
+      "expected": {
+        "due": false,
+        "failure_pending": false,
+        "next_run_at": 1800241200000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "weekly sunday 00:00: due at midnight starting sunday",
+      "covers": [
+        "kind:weekly"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "weekly",
+        "day": "sun",
+        "at": "00:00"
+      },
+      "state": {
+        "last_attempt_at": 1799539260000,
+        "last_success_at": 1799539260000,
+        "last_result": "created",
+        "last_error": null,
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799539260000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1800144000000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1800144000000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "weekly mon 12:00: never backed up is due since the latest mon",
+      "covers": [
+        "kind:weekly",
+        "no_success"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "weekly",
+        "day": "mon",
+        "at": "12:00"
+      },
+      "state": null,
+      "now": 1799834400000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1799668800000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "weekly tue 12:00: never backed up is due since the latest tue",
+      "covers": [
+        "kind:weekly",
+        "no_success"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "weekly",
+        "day": "tue",
+        "at": "12:00"
+      },
+      "state": null,
+      "now": 1799834400000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1799755200000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "weekly wed 12:00: never backed up is due since the latest wed",
+      "covers": [
+        "kind:weekly",
+        "no_success"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "weekly",
+        "day": "wed",
+        "at": "12:00"
+      },
+      "state": null,
+      "now": 1799834400000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1799236800000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "weekly thu 12:00: never backed up is due since the latest thu",
+      "covers": [
+        "kind:weekly",
+        "no_success"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "weekly",
+        "day": "thu",
+        "at": "12:00"
+      },
+      "state": null,
+      "now": 1799834400000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1799323200000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "weekly fri 12:00: never backed up is due since the latest fri",
+      "covers": [
+        "kind:weekly",
+        "no_success"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "weekly",
+        "day": "fri",
+        "at": "12:00"
+      },
+      "state": null,
+      "now": 1799834400000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1799409600000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "weekly sat 12:00: never backed up is due since the latest sat",
+      "covers": [
+        "kind:weekly",
+        "no_success"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "weekly",
+        "day": "sat",
+        "at": "12:00"
+      },
+      "state": null,
+      "now": 1799834400000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1799496000000,
+        "retry_at": null
+      }
+    },
+    {
+      "name": "weekly sun 12:00: never backed up is due since the latest sun",
+      "covers": [
+        "kind:weekly",
+        "no_success"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "weekly",
+        "day": "sun",
+        "at": "12:00"
+      },
+      "state": null,
+      "now": 1799834400000,
+      "expected": {
+        "due": true,
+        "failure_pending": false,
+        "next_run_at": 1799582400000,
+        "retry_at": null
+      }
+    }
+  ],
+  "invalid_schedules": [
+    {
+      "name": "every_hours 0",
+      "json": {
+        "kind": "every_hours",
+        "hours": 0
+      }
+    },
+    {
+      "name": "every_hours 5",
+      "json": {
+        "kind": "every_hours",
+        "hours": 5
+      }
+    },
+    {
+      "name": "every_hours 7",
+      "json": {
+        "kind": "every_hours",
+        "hours": 7
+      }
+    },
+    {
+      "name": "every_hours 25",
+      "json": {
+        "kind": "every_hours",
+        "hours": 25
+      }
+    },
+    {
+      "name": "every_hours 48",
+      "json": {
+        "kind": "every_hours",
+        "hours": 48
+      }
+    },
+    {
+      "name": "every_hours -1",
+      "json": {
+        "kind": "every_hours",
+        "hours": -1
+      }
+    },
+    {
+      "name": "every_hours 6.5",
+      "json": {
+        "kind": "every_hours",
+        "hours": 6.5
+      }
+    },
+    {
+      "name": "every_hours as a string",
+      "json": {
+        "kind": "every_hours",
+        "hours": "6"
+      }
+    },
+    {
+      "name": "every_hours without hours",
+      "json": {
+        "kind": "every_hours"
+      }
+    },
+    {
+      "name": "daily at 24:00",
+      "json": {
+        "kind": "daily",
+        "at": "24:00"
+      }
+    },
+    {
+      "name": "daily at 7:5",
+      "json": {
+        "kind": "daily",
+        "at": "7:5"
+      }
+    },
+    {
+      "name": "daily at 12:60",
+      "json": {
+        "kind": "daily",
+        "at": "12:60"
+      }
+    },
+    {
+      "name": "daily at 7:05",
+      "json": {
+        "kind": "daily",
+        "at": "7:05"
+      }
+    },
+    {
+      "name": "daily at 07:5",
+      "json": {
+        "kind": "daily",
+        "at": "07:5"
+      }
+    },
+    {
+      "name": "daily at +1:00",
+      "json": {
+        "kind": "daily",
+        "at": "+1:00"
+      }
+    },
+    {
+      "name": "daily at -1:00",
+      "json": {
+        "kind": "daily",
+        "at": "-1:00"
+      }
+    },
+    {
+      "name": "daily at 03:00:00",
+      "json": {
+        "kind": "daily",
+        "at": "03:00:00"
+      }
+    },
+    {
+      "name": "daily at 0300",
+      "json": {
+        "kind": "daily",
+        "at": "0300"
+      }
+    },
+    {
+      "name": "daily at ab:cd",
+      "json": {
+        "kind": "daily",
+        "at": "ab:cd"
+      }
+    },
+    {
+      "name": "daily at empty",
+      "json": {
+        "kind": "daily",
+        "at": ""
+      }
+    },
+    {
+      "name": "daily at a number",
+      "json": {
+        "kind": "daily",
+        "at": 300
+      }
+    },
+    {
+      "name": "daily without at",
+      "json": {
+        "kind": "daily"
+      }
+    },
+    {
+      "name": "weekly at 24:00",
+      "json": {
+        "kind": "weekly",
+        "day": "mon",
+        "at": "24:00"
+      }
+    },
+    {
+      "name": "weekly at 12:60",
+      "json": {
+        "kind": "weekly",
+        "day": "mon",
+        "at": "12:60"
+      }
+    },
+    {
+      "name": "weekly day monday",
+      "json": {
+        "kind": "weekly",
+        "day": "monday",
+        "at": "03:00"
+      }
+    },
+    {
+      "name": "weekly day Mon",
+      "json": {
+        "kind": "weekly",
+        "day": "Mon",
+        "at": "03:00"
+      }
+    },
+    {
+      "name": "weekly day MON",
+      "json": {
+        "kind": "weekly",
+        "day": "MON",
+        "at": "03:00"
+      }
+    },
+    {
+      "name": "weekly day empty",
+      "json": {
+        "kind": "weekly",
+        "day": "",
+        "at": "03:00"
+      }
+    },
+    {
+      "name": "weekly day a number",
+      "json": {
+        "kind": "weekly",
+        "day": 1,
+        "at": "03:00"
+      }
+    },
+    {
+      "name": "weekly without day",
+      "json": {
+        "kind": "weekly",
+        "at": "03:00"
+      }
+    },
+    {
+      "name": "weekly without at",
+      "json": {
+        "kind": "weekly",
+        "day": "mon"
+      }
+    },
+    {
+      "name": "kind hourly",
+      "json": {
+        "kind": "hourly",
+        "hours": 1
+      }
+    },
+    {
+      "name": "kind Daily",
+      "json": {
+        "kind": "Daily",
+        "at": "03:00"
+      }
+    },
+    {
+      "name": "kind everyHours",
+      "json": {
+        "kind": "everyHours",
+        "hours": 6
+      }
+    },
+    {
+      "name": "kind empty",
+      "json": {
+        "kind": ""
+      }
+    },
+    {
+      "name": "kind null",
+      "json": {
+        "kind": null
+      }
+    },
+    {
+      "name": "no kind",
+      "json": {
+        "hours": 6
+      }
+    }
+  ]
+}
