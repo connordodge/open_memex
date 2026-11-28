@@ -565,16 +565,20 @@ fn write_settings_fails_and_keeps_the_old_file_when_the_vault_folder_is_read_onl
 
 #[test]
 fn write_settings_readers_see_the_old_or_the_new_file_only() {
+    // The reader also lists the vault folder: the temp file must show up
+    // there (it is created in the vault folder, so the rename stays on one
+    // filesystem), and no other stray entry may.
     let (_tmp, vault) = vault_folder();
     let a = big_settings(&vault, 1);
     let b = big_settings(&vault, 2);
     write_settings(&vault, &a).unwrap();
 
     let done = Arc::new(AtomicBool::new(false));
+    let saw_temp = Arc::new(AtomicBool::new(false));
     let reads = Arc::new(AtomicUsize::new(0));
     let reader = {
         let (vault, a, b) = (vault.clone(), a.clone(), b.clone());
-        let (done, reads) = (done.clone(), reads.clone());
+        let (done, reads, saw_temp) = (done.clone(), reads.clone(), saw_temp.clone());
         thread::spawn(move || {
             let mut bad = Vec::new();
             while !done.load(Ordering::SeqCst) {
@@ -584,17 +588,35 @@ fn write_settings_readers_see_the_old_or_the_new_file_only() {
                 if !ok && bad.len() < 3 {
                     bad.push(format!("{read:?}"));
                 }
+                for name in listing(&vault) {
+                    if name == SETTINGS_FILE {
+                        continue;
+                    }
+                    if name.starts_with(".backup-settings.") && name.ends_with(".tmp") {
+                        saw_temp.store(true, Ordering::SeqCst);
+                    } else if bad.len() < 3 {
+                        bad.push(format!("stray entry {name:?}"));
+                    }
+                }
             }
             bad
         })
     };
-    for i in 0..100 {
-        write_settings(&vault, if i % 2 == 0 { &b } else { &a }).unwrap();
+    // Write until the reader has caught a temp file in the vault folder (a
+    // count-bounded retry, not a timing assertion).
+    let mut writes = 0;
+    while writes < 2000 && (writes < 100 || !saw_temp.load(Ordering::SeqCst)) {
+        write_settings(&vault, if writes % 2 == 0 { &b } else { &a }).unwrap();
+        writes += 1;
     }
     done.store(true, Ordering::SeqCst);
     let bad = reader.join().unwrap();
     assert!(reads.load(Ordering::SeqCst) > 0, "the reader ran");
     assert!(bad.is_empty(), "a reader saw neither file: {bad:?}");
+    assert!(
+        saw_temp.load(Ordering::SeqCst),
+        "the temp file is created in the vault folder: {writes} writes, never seen there"
+    );
     assert_eq!(listing(&vault), vec![SETTINGS_FILE.to_string()]);
 }
 
@@ -661,10 +683,36 @@ fn location_id_differs_for_two_folders() {
 fn location_new_keeps_the_path_and_its_location_id() {
     let (_tmp, root) = temp();
     let dir = root.join("backup disk");
-    fs::create_dir(&dir).unwrap();
+    fs::create_dir_all(dir.join("sub dir")).unwrap();
     let loc = Location::new(&dir).unwrap();
     assert_eq!(loc.path, dir);
     assert_eq!(loc.id, expected_location_id(&dir));
+
+    // The path is kept as given, not canonicalised or rewritten to the
+    // destination key; the id is still the canonical folder's id (the server
+    // stores the path as `location_path` and names it in messages).
+    let link = root.join("link to disk");
+    symlink(&dir, &link).unwrap();
+    let trailing = PathBuf::from(format!("{}/", dir.display()));
+    let dotdot = dir.join("sub dir").join("..");
+    for (case, spelling) in [
+        ("a symlink", link),
+        ("a trailing slash", trailing),
+        ("a `..`", dotdot),
+    ] {
+        let loc = Location::new(&spelling).unwrap();
+        // `PathBuf` equality ignores a trailing slash: compare the bytes.
+        assert_eq!(
+            loc.path.as_os_str(),
+            spelling.as_os_str(),
+            "{case}: the path is kept as given"
+        );
+        assert_eq!(
+            loc.id,
+            expected_location_id(&dir),
+            "{case}: the id is the canonical folder's"
+        );
+    }
 }
 
 // ---- AC 4: default_destination ----------------------------------------------------------------
@@ -1489,4 +1537,195 @@ fn apply_put_revision_saturates_at_u64_max() {
         vec![entry(None, &locs.all[0].id, every(24), true, 30)],
     );
     assert_eq!(expect_ok(result, "revision u64::MAX").revision, u64::MAX);
+}
+
+// ---- review r1: R16 missing location, dangling symlink -----------------------------------------
+
+#[test]
+fn read_settings_is_invalid_for_a_dangling_symlink_settings_file() {
+    // The file is there (as a link), only its target is gone: fail closed
+    // (D6), never the default.
+    let (_tmp, vault) = vault_folder();
+    symlink(vault.join("no such target"), vault.join(SETTINGS_FILE)).unwrap();
+    expect_invalid_read(read_settings(&vault), "a dangling symlink");
+}
+
+/// A saved list whose first destination `a` is on a location the server no
+/// longer has (its stored path is `gone`), next to `b` on a present one.
+/// Returns (current, the present locations, the missing location's id, gone).
+fn r16_fixture(locs: &Locs) -> (BackupSettings, Vec<Location>, String, PathBuf) {
+    let missing = &locs.all[0];
+    let present = vec![locs.all[1].clone()];
+    let gone = locs.all[0].path.join("unmounted second disk");
+    let mut a = stored("a", missing, every(24), true, 30);
+    a.location_path = gone.clone();
+    let b = stored("b", &locs.all[1], every(12), false, 7);
+    (settings(5, vec![a, b]), present, missing.id.clone(), gone)
+}
+
+#[test]
+fn apply_put_keeps_a_destination_whose_location_is_missing_and_edits_the_rest() {
+    // R16: a destination on a location the server no longer has stays
+    // listed; the app sends the whole list on every edit, so keeping it must
+    // not refuse the PUT.
+    let locs = locations(2);
+    let (current, present, missing_id, gone) = r16_fixture(&locs);
+    let (result, minted) = put(
+        Some(&current),
+        &present,
+        5,
+        vec![
+            entry(Some("a"), &missing_id, daily(3, 30), false, 31),
+            entry(Some("b"), &present[0].id, every(6), true, 9),
+        ],
+    );
+    let next = expect_ok(result, "a kept destination on a missing location");
+    assert_eq!(minted, 0);
+    assert_eq!(next.revision, 6);
+    assert_eq!(next.format, 1);
+    assert_eq!(
+        next.destinations,
+        vec![
+            // The stored location id and path stay; the rest is the entry's.
+            StoredDestination {
+                id: "a".to_string(),
+                location_id: missing_id.clone(),
+                location_path: gone.clone(),
+                schedule: daily(3, 30),
+                only_when_changed: false,
+                keep: 31,
+            },
+            StoredDestination {
+                id: "b".to_string(),
+                location_id: present[0].id.clone(),
+                location_path: present[0].path.clone(),
+                schedule: every(6),
+                only_when_changed: true,
+                keep: 9,
+            },
+        ]
+    );
+
+    // Removing the other destination keeps the missing one as it was sent.
+    let (result, _) = put(
+        Some(&current),
+        &present,
+        5,
+        vec![entry(Some("a"), &missing_id, every(24), true, 30)],
+    );
+    let next = expect_ok(result, "only the missing destination");
+    assert_eq!(next.destinations, vec![current.destinations[0].clone()]);
+
+    // The path kept is the stored one even when it is the only entry sent.
+    assert_eq!(next.destinations[0].location_path, gone);
+
+    // With no locations at all a non-empty list is still
+    // backups_not_configured (R15 rule order: that check comes first).
+    let (result, _) = put(
+        Some(&current),
+        &[],
+        5,
+        vec![entry(Some("a"), &missing_id, every(24), true, 30)],
+    );
+    expect_not_configured(result, "no locations, a kept destination");
+}
+
+#[test]
+fn apply_put_still_refuses_what_a_missing_location_does_not_excuse() {
+    let locs = locations(3);
+    let (current, present, missing_id, _gone) = r16_fixture(&locs);
+    let other_missing = locs.all[2].id.clone();
+    let keep_b = entry(Some("b"), &present[0].id, every(12), false, 7);
+    let a = |keep: u16, schedule: Schedule| entry(Some("a"), &missing_id, schedule, true, keep);
+
+    // A new entry (no id) on the missing location is an unknown location.
+    let (result, minted) = put(
+        Some(&current),
+        &present,
+        5,
+        vec![
+            entry(None, &missing_id, every(24), true, 30),
+            keep_b.clone(),
+        ],
+    );
+    let msg = expect_invalid(result, "a new entry on a missing location");
+    assert!(msg.contains(&missing_id), "names the location: {msg:?}");
+    assert_eq!(minted, 0);
+
+    // A kept id that names another, also missing, location.
+    let (result, _) = put(
+        Some(&current),
+        &present,
+        5,
+        vec![
+            entry(Some("a"), &other_missing, every(24), true, 30),
+            keep_b.clone(),
+        ],
+    );
+    expect_invalid(result, "a kept id on a different missing location");
+
+    // A kept id on a present location it was not stored on.
+    let (result, _) = put(
+        Some(&current),
+        &present,
+        5,
+        vec![entry(Some("a"), &present[0].id, every(24), true, 30)],
+    );
+    expect_invalid(result, "a missing destination moved to a present location");
+
+    // The keep and schedule rules still apply to it, on both sides.
+    for keep in [0, 366] {
+        let (result, _) = put(
+            Some(&current),
+            &present,
+            5,
+            vec![a(keep, every(24)), keep_b.clone()],
+        );
+        expect_invalid(result, &format!("missing destination, keep {keep}"));
+    }
+    for keep in [1, 365] {
+        let (result, _) = put(
+            Some(&current),
+            &present,
+            5,
+            vec![a(keep, every(24)), keep_b.clone()],
+        );
+        expect_ok(result, &format!("missing destination, keep {keep}"));
+    }
+    let (result, _) = put(
+        Some(&current),
+        &present,
+        5,
+        vec![a(30, every(5)), keep_b.clone()],
+    );
+    expect_invalid(result, "missing destination, every_hours 5");
+
+    // The same id twice on the missing location.
+    let (result, _) = put(
+        Some(&current),
+        &present,
+        5,
+        vec![a(30, every(24)), a(30, every(24))],
+    );
+    expect_invalid(result, "a missing destination twice");
+
+    // A stale revision is still a conflict first.
+    let (result, _) = put(Some(&current), &present, 4, vec![a(30, every(24))]);
+    expect_conflict(result, "stale revision with a missing destination");
+
+    // Two saved destinations stored on one missing location (a hand-edited
+    // file) are still two destinations on one location.
+    let mut twin = stored("c", &locs.all[0], every(24), true, 30);
+    twin.location_path = current.destinations[0].location_path.clone();
+    let both = settings(5, vec![current.destinations[0].clone(), twin]);
+    let (result, _) = put(
+        Some(&both),
+        &present,
+        5,
+        vec![
+            entry(Some("a"), &missing_id, every(24), true, 30),
+            entry(Some("c"), &missing_id, every(24), true, 30),
+        ],
+    );
+    expect_invalid(result, "two kept destinations on one missing location");
 }
