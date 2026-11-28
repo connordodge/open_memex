@@ -951,25 +951,39 @@ void main() {
     );
 
     test('a run the CLI recorded under another code clears a failure kept in memory', () async {
+      final reader = FakeBackupStateReader();
+      final dest = _wi211Dest('q3b-1');
       var n = 0;
+      late _Wi211Rig r;
       final cli = backupFakeCli(
         onBackup: (call) {
           n++;
-          return n == 1
-              ? fixtureTooOld()
-              : FakeMemexCli.error(
-                  'backup_destination_unavailable',
-                  'the folder is not there',
-                );
+          if (n == 1) return fixtureTooOld();
+          // memex took the lock, failed, and wrote the attempt (Q3b).
+          reader.setEntry(
+            vaultA.path,
+            dest.path,
+            BackupStatus(
+              lastAttemptAt: r.clock.now(),
+              lastResult: 'backup_destination_unavailable',
+            ),
+          );
+          return FakeMemexCli.error(
+            'backup_destination_unavailable',
+            'the folder is not there',
+          );
         },
       );
-      final r = await _wi211Build(cli: cli);
-      final dest = _wi211Dest('q3b-1');
+      r = await _wi211Build(
+        cli: cli,
+        overrides: [backupStateReaderProvider.overrideWithValue(reader)],
+      );
 
       expect(r.queue.enqueue(_wi211Job(vaultA, dest)), isTrue);
       await _wi211Until('the first end', () => r.ends.length == 1);
       expect(r.queue.failureOf('q3b-1'), isNotNull);
 
+      r.clock.advance(const Duration(minutes: 1));
       expect(r.queue.enqueue(_wi211Job(vaultA, dest)), isTrue);
       await _wi211Until('the second end', () => r.ends.length == 2);
       expect(
