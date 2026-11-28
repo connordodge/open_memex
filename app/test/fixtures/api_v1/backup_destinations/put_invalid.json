@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "invalid_argument",
+    "message": "backup destinations 1 and 2 use the same location loc_5d0c8e3f1a7b2946"
+  }
+}
