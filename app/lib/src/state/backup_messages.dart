@@ -320,13 +320,32 @@ String? backupWarningLine(Iterable<DestinationView> destinations) {
   if (failed.isEmpty) return null;
   if (failed.length == 1) {
     final only = failed.single;
-    final label = destinationRunningLabel(only.place);
     return _locationMissing(only)
-        ? '$label backup location missing'
-        : '$label backup failed';
+        ? _locationMissingLine(only.place)
+        : '${destinationRunningLabel(only.place)} backup failed';
   }
   return '${failed.length} of ${all.length} backups failed';
 }
+
+/// The status card's summary for a vault whose only destination is a missing
+/// server location (D29a): "nas · /mnt/old-disk backup location missing",
+/// the same string [backupWarningLine] gives the sidebar and the picker.
+/// Never "failed at" or "tries again" (D25). Null when the vault has no
+/// destination or more than one, or when its one destination is not a
+/// location-missing failure as [backupWarningLine] counts it (a waiting
+/// destination never is).
+String? backupLocationMissingSummary(Iterable<DestinationView> destinations) {
+  final all = destinations.toList();
+  if (all.length != 1) return null;
+  final only = all.single;
+  return _warns(only) && _locationMissing(only)
+      ? _locationMissingLine(only.place)
+      : null;
+}
+
+/// "`<label>` backup location missing", [destinationRunningLabel] of [place].
+String _locationMissingLine(BackupPlace place) =>
+    '${destinationRunningLabel(place)} backup location missing';
 
 /// The status card's title while a vault-wide run goes (D29, board A5
 /// "backing up all"): "backing up to 1 destination…" for one destination,
