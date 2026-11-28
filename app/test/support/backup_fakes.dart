@@ -5,6 +5,13 @@
 // unreachable vault server is thrown (never returned) as the real
 // `VaultUnreachableException`, and a file-system refusal is a real
 // `FileSystemException`.
+//
+// WI #206 (A0, Spec #197, D13): the destinations seam's fakes join them:
+// `FakeBackupRunner.backupRemote`, `FakeBackupStateReader.readFile`, the
+// destinations routes of `FakeHostedBackupApi` (which, like A3's client,
+// answer an unreachable server with `DestinationsUnreachable` rather than
+// throwing), `FakeBackupsController` and `FakeDesktopBackupQueue`. A0 only:
+// the #196 fillers use them and never edit this file.
 import 'dart:async';
 import 'dart:io';
 
@@ -12,7 +19,9 @@ import 'package:open_memex_app/src/cli/backup_cli.dart';
 import 'package:open_memex_app/src/state/backup_controller.dart';
 import 'package:open_memex_app/src/state/backup_destinations.dart';
 import 'package:open_memex_app/src/state/backup_models.dart';
+import 'package:open_memex_app/src/state/backup_schedule.dart';
 import 'package:open_memex_app/src/state/backup_state_reader.dart';
+import 'package:open_memex_app/src/state/desktop_backup_queue.dart';
 import 'package:open_memex_app/src/state/vault_ref.dart';
 import 'package:open_memex_app/src/vault_access/errors.dart';
 import 'package:open_memex_app/src/vault_access/hosted/backup.dart';
@@ -47,6 +56,33 @@ class FakeBackupCall extends FakeRunnerCall {
       'ifChanged: $ifChanged)';
 }
 
+/// A recorded `backupRemote` call and its arguments (WI #206).
+class FakeBackupRemoteCall extends FakeRunnerCall {
+  const FakeBackupRemoteCall({
+    required this.serverUrl,
+    required this.vaultName,
+    required this.accessToken,
+    required this.destination,
+    required this.keep,
+    required this.ifChanged,
+    required this.stateFile,
+  });
+
+  final String serverUrl;
+  final String vaultName;
+  final String accessToken;
+  final String destination;
+  final int keep;
+  final bool ifChanged;
+  final String stateFile;
+
+  // Never prints the token.
+  @override
+  String toString() =>
+      'FakeBackupRemoteCall($serverUrl, $vaultName, $destination, '
+      'keep: $keep, ifChanged: $ifChanged, stateFile: $stateFile)';
+}
+
 /// A recorded `restore` call and its arguments.
 class FakeRestoreCall extends FakeRunnerCall {
   const FakeRestoreCall({required this.from, required this.to});
@@ -73,9 +109,15 @@ class FakeBackupRunner implements BackupRunner {
   List<FakeRestoreCall> get restoreCalls =>
       calls.whereType<FakeRestoreCall>().toList();
 
-  /// Answers each `backup` call from the front of this queue; once it is
-  /// empty, [defaultBackupResult].
-  final List<BackupRunResult> backupScript = [];
+  /// The `backupRemote` calls only, in order.
+  List<FakeBackupRemoteCall> get remoteCalls =>
+      calls.whereType<FakeBackupRemoteCall>().toList();
+
+  /// Answers each `backup` and `backupRemote` call from the front of this
+  /// queue; once it is empty, [defaultBackupResult]. A [MemexCliTimeout] (or
+  /// any other error object) in the queue is thrown instead, as the real
+  /// runner lets the 45-minute timeout through.
+  final List<Object> backupScript = [];
 
   /// Answers each `restore` call from the front of this queue; once it is
   /// empty, [RestoreOk] at the call's `to`.
@@ -104,8 +146,19 @@ class FakeBackupRunner implements BackupRunner {
   /// completer completes. Call it again to hold later calls on a new one.
   Completer<void> holdRuns() => _hold = Completer<void>();
 
-  /// Script one `backup` result.
+  /// Script one `backup` / `backupRemote` result.
   void scriptBackup(BackupRunResult result) => backupScript.add(result);
+
+  /// Script one `backup` / `backupRemote` call to throw [error] (e.g. a
+  /// `MemexCliTimeout`).
+  void scriptBackupError(Object error) => backupScript.add(error);
+
+  BackupRunResult _nextBackup() {
+    if (backupScript.isEmpty) return defaultBackupResult;
+    final next = backupScript.removeAt(0);
+    if (next is BackupRunResult) return next;
+    throw next;
+  }
 
   /// Script one `restore` result.
   void scriptRestore(RestoreRunResult result) => restoreScript.add(result);
@@ -137,9 +190,31 @@ class FakeBackupRunner implements BackupRunner {
         ifChanged: ifChanged,
       ),
     );
-    return backupScript.isEmpty
-        ? defaultBackupResult
-        : backupScript.removeAt(0);
+    return _nextBackup();
+  }
+
+  @override
+  Future<BackupRunResult> backupRemote({
+    required String serverUrl,
+    required String vaultName,
+    required String accessToken,
+    required String destination,
+    required int keep,
+    required bool ifChanged,
+    required String stateFile,
+  }) async {
+    await _enter(
+      FakeBackupRemoteCall(
+        serverUrl: serverUrl,
+        vaultName: vaultName,
+        accessToken: accessToken,
+        destination: destination,
+        keep: keep,
+        ifChanged: ifChanged,
+        stateFile: stateFile,
+      ),
+    );
+    return _nextBackup();
   }
 
   @override
@@ -200,6 +275,41 @@ class FakeBackupStateReader implements BackupStateReader {
     reads.add(FakeStateRead(vaultPath, destination));
     return _entries[(vaultPath, destination)];
   }
+
+  final Map<(String, String), BackupStatus> _fileEntries = {};
+
+  /// Every `readFile` call, in order (WI #206).
+  final List<FakeStateFileRead> fileReads = [];
+
+  /// Sets what the state file at [stateFile] holds for [destination].
+  void setFileEntry(String stateFile, String destination, BackupStatus status) {
+    _fileEntries[(stateFile, destination)] = status;
+  }
+
+  /// Removes it (a missing file or entry reads as null).
+  void clearFileEntry(String stateFile, String destination) {
+    _fileEntries.remove((stateFile, destination));
+  }
+
+  @override
+  Future<BackupStatus?> readFile({
+    required String stateFile,
+    required String destination,
+  }) async {
+    fileReads.add(FakeStateFileRead(stateFile, destination));
+    return _fileEntries[(stateFile, destination)];
+  }
+}
+
+/// One recorded `readFile`.
+class FakeStateFileRead {
+  const FakeStateFileRead(this.stateFile, this.destination);
+
+  final String stateFile;
+  final String destination;
+
+  @override
+  String toString() => 'FakeStateFileRead($stateFile, $destination)';
 }
 
 // ---------------------------------------------------------------------------
@@ -283,7 +393,225 @@ class FakeHostedBackupApi implements HostedBackupApi {
     if (hold != null) await hold.future;
     return _answer(startScript, defaultStart);
   }
+
+  // -- WI #206: the destinations routes (R51-R54) ---------------------------
+  //
+  // `calls` also records `destinations`, `saveDestinations` and
+  // `runDestination`. While [unreachable] is set they answer
+  // `DestinationsUnreachable` (A3's client returns it, it never throws).
+
+  /// The vault's folder name on the server: a new server destination's path
+  /// is `<location path>/<vaultFolder>` (R2).
+  String vaultFolder = 'work';
+
+  /// What the server holds: `destinations()` answers it, a save replaces it
+  /// (revision + 1, `saved` true) and a run marks its destination in
+  /// progress. Starts as [fakeServerDestinations] (never saved).
+  HostedDestinations server = fakeServerDestinations();
+
+  /// Each entry is a result to return instead of the stateful answer, or an
+  /// error to throw, consumed in order.
+  final List<Object> destinationsScript = [];
+  final List<Object> saveScript = [];
+  final List<Object> runScript = [];
+
+  /// Every `saveDestinations` call's arguments, in order.
+  final List<FakeDestinationsSave> saves = [];
+
+  /// Every `runDestination` call's id, in order.
+  final List<String> runs = [];
+
+  int get destinationsCalls => calls.where((c) => c == 'destinations').length;
+
+  int _minted = 0;
+  Completer<void>? _holdRun;
+
+  /// From now on `runDestination` waits for the returned completer.
+  Completer<void> holdRun() => _holdRun = Completer<void>();
+
+  /// The run of [id] ended with [status]: it is no longer in progress.
+  void finishRun(String id, BackupStatus status) {
+    server = _withDestinations([
+      for (final d in server.destinations)
+        d.id == id ? _copy(d, inProgress: false, status: status) : d,
+    ]);
+  }
+
+  T _scripted<T>(List<Object> script) {
+    final next = script.removeAt(0);
+    if (next is T) return next as T;
+    throw next;
+  }
+
+  @override
+  Future<DestinationsResult> destinations() async {
+    calls.add('destinations');
+    if (unreachable != null) return const DestinationsUnreachable();
+    if (destinationsScript.isNotEmpty) {
+      return _scripted<DestinationsResult>(destinationsScript);
+    }
+    return DestinationsOk(server);
+  }
+
+  @override
+  Future<SaveDestinationsResult> saveDestinations(
+    int revision,
+    List<HostedDestinationEntry> entries,
+  ) async {
+    calls.add('saveDestinations');
+    saves.add(FakeDestinationsSave(revision, List.unmodifiable(entries)));
+    if (unreachable != null) return const DestinationsUnreachable();
+    if (saveScript.isNotEmpty) {
+      return _scripted<SaveDestinationsResult>(saveScript);
+    }
+    // The server's order of checks (R53): the revision, then the list.
+    if (revision != server.revision) return const DestinationsConflict();
+    if (entries.isNotEmpty && server.locations.isEmpty) {
+      return const DestinationsInvalid(
+        'backups_not_configured',
+        'this server has no --backup-dir',
+      );
+    }
+    if (entries.length > maxDestinationsPerKind) {
+      return const DestinationsInvalid(
+        'invalid_argument',
+        'more than 8 destinations',
+      );
+    }
+    final kept = {for (final d in server.destinations) d.id: d};
+    final seen = <String>{};
+    final next = <HostedServerDestination>[];
+    for (final e in entries) {
+      final location = server.locations
+          .where((l) => l.id == e.locationId)
+          .firstOrNull;
+      if (location == null) {
+        return DestinationsInvalid(
+          'invalid_argument',
+          'unknown location ${e.locationId}',
+        );
+      }
+      if (!seen.add(e.locationId)) {
+        return DestinationsInvalid(
+          'invalid_argument',
+          'location ${e.locationId} is listed twice',
+        );
+      }
+      final id = e.id;
+      if (id != null && id != 'default' && !kept.containsKey(id)) {
+        return DestinationsInvalid('invalid_argument', 'unknown id $id');
+      }
+      final old = id == null ? null : kept[id];
+      next.add(
+        HostedServerDestination(
+          id: id ?? 'dest-${++_minted}',
+          locationId: location.id,
+          path: p.posix.join(location.path, vaultFolder),
+          schedule: e.schedule,
+          onlyWhenChanged: e.onlyWhenChanged,
+          keep: e.keep,
+          inProgress: old?.inProgress ?? false,
+          status: old?.status ?? const BackupStatus(),
+        ),
+      );
+    }
+    server = HostedDestinations(
+      locations: server.locations,
+      defaultKeep: server.defaultKeep,
+      timeZone: server.timeZone,
+      saved: true,
+      revision: server.revision + 1,
+      destinations: next,
+    );
+    return DestinationsSaved(server);
+  }
+
+  @override
+  Future<RunDestinationResult> runDestination(String id) async {
+    calls.add('runDestination');
+    runs.add(id);
+    if (unreachable != null) return const DestinationsUnreachable();
+    final hold = _holdRun;
+    if (hold != null) await hold.future;
+    if (runScript.isNotEmpty) return _scripted<RunDestinationResult>(runScript);
+    final target = server.destinations.where((d) => d.id == id).firstOrNull;
+    if (target == null) return const DestinationRunNotFound();
+    if (target.inProgress) return const DestinationRunAlreadyRunning();
+    server = _withDestinations([
+      for (final d in server.destinations)
+        d.id == id ? _copy(d, inProgress: true) : d,
+    ]);
+    return DestinationRunStarted(server);
+  }
+
+  HostedDestinations _withDestinations(List<HostedServerDestination> list) =>
+      HostedDestinations(
+        locations: server.locations,
+        defaultKeep: server.defaultKeep,
+        timeZone: server.timeZone,
+        saved: server.saved,
+        revision: server.revision,
+        destinations: list,
+      );
+
+  static HostedServerDestination _copy(
+    HostedServerDestination d, {
+    bool? inProgress,
+    BackupStatus? status,
+  }) => HostedServerDestination(
+    id: d.id,
+    locationId: d.locationId,
+    path: d.path,
+    schedule: d.schedule,
+    onlyWhenChanged: d.onlyWhenChanged,
+    keep: d.keep,
+    inProgress: inProgress ?? d.inProgress,
+    status: status ?? d.status,
+    nextRunAt: d.nextRunAt,
+    retryAt: d.retryAt,
+  );
 }
+
+/// One recorded `saveDestinations` call.
+class FakeDestinationsSave {
+  const FakeDestinationsSave(this.revision, this.entries);
+
+  final int revision;
+  final List<HostedDestinationEntry> entries;
+
+  @override
+  String toString() => 'FakeDestinationsSave($revision, ${entries.length})';
+}
+
+/// The location id of [fakeServerDestinations]' one location, `/backups`.
+const fakeLocationId = 'loc_b7e41f09c2d8a613';
+
+/// A server with one backup location (`/backups`) whose vault `work` was never
+/// saved, so it has R14's default destination: id `default`, every 24 hours
+/// when changed, keep 30, nothing backed up yet.
+HostedDestinations fakeServerDestinations({
+  List<HostedBackupLocation> locations = const [
+    HostedBackupLocation(id: fakeLocationId, path: '/backups'),
+  ],
+  String vaultFolder = 'work',
+}) => HostedDestinations(
+  locations: locations,
+  defaultKeep: backupKeepDefault,
+  timeZone: const HostedTimeZone(name: 'UTC', utcOffsetMinutes: 0),
+  saved: false,
+  revision: 0,
+  destinations: [
+    if (locations.isNotEmpty)
+      HostedServerDestination(
+        id: 'default',
+        locationId: locations.first.id,
+        path: p.posix.join(locations.first.path, vaultFolder),
+        schedule: const BackupScheduleEveryHours(24),
+        onlyWhenChanged: true,
+        keep: backupKeepDefault,
+      ),
+  ],
+);
 
 // ---------------------------------------------------------------------------
 // FakeCloudFolderProbe
@@ -534,4 +862,202 @@ class FakeBackupController extends BackupController {
 
   @override
   void closeSheet(VaultRef vault) => closeSheetCalls.add(vault);
+}
+
+// ---------------------------------------------------------------------------
+// FakeBackupsController (WI #206)
+// ---------------------------------------------------------------------------
+
+/// One recorded [FakeBackupsController] call: its method name and arguments.
+class FakeBackupsCall {
+  const FakeBackupsCall(this.method, this.vault, [this.argument]);
+
+  /// The method's name, e.g. `backUpNow`, `backUpDestinationNow`.
+  final String method;
+  final VaultRef? vault;
+
+  /// The destination id, the destination, the entries or the vault list.
+  final Object? argument;
+
+  @override
+  String toString() => 'FakeBackupsCall($method, $vault, $argument)';
+}
+
+/// A [BackupsController] a widget test drives by hand: it records every call
+/// in order, and [setView] shows any vault's view. Its actions change no view
+/// by themselves; [saveResult], [addResult] and [updateResult] script what
+/// the saves answer.
+class FakeBackupsController extends BackupsController {
+  FakeBackupsController([super.initial = const {}]);
+
+  /// Every call, in order.
+  final List<FakeBackupsCall> calls = [];
+
+  /// The calls of [method] only.
+  List<FakeBackupsCall> callsTo(String method) =>
+      calls.where((c) => c.method == method).toList();
+
+  /// What `saveServerDestinations` answers.
+  SaveDestinationsResult saveResult = const DestinationsSaved(
+    HostedDestinations(),
+  );
+
+  /// What `addDesktopDestination` and `updateDesktopDestination` answer.
+  bool addResult = true;
+  bool updateResult = true;
+
+  Completer<void>? _hold;
+
+  /// From now on `backUpNow` and `backUpDestinationNow` wait for the returned
+  /// completer (after recording the call).
+  Completer<void> holdBackUpNow() => _hold = Completer<void>();
+
+  /// Shows [view] for its vault; widgets watching the provider rebuild.
+  void setView(VaultBackupsView view) {
+    state = {...state, view.vault: view};
+  }
+
+  Future<void> _held() async {
+    final hold = _hold;
+    if (hold != null) await hold.future;
+  }
+
+  @override
+  VaultBackupsView viewOf(VaultRef vault) =>
+      state[vault] ?? VaultBackupsView(vault: vault);
+
+  @override
+  Future<void> backUpNow(VaultRef vault) async {
+    calls.add(FakeBackupsCall('backUpNow', vault));
+    await _held();
+  }
+
+  @override
+  Future<void> backUpDestinationNow(
+    VaultRef vault,
+    String destinationId,
+  ) async {
+    calls.add(FakeBackupsCall('backUpDestinationNow', vault, destinationId));
+    await _held();
+  }
+
+  @override
+  Future<SaveDestinationsResult> saveServerDestinations(
+    HostedVaultRef vault, {
+    required int revision,
+    required List<HostedDestinationEntry> entries,
+  }) async {
+    calls.add(
+      FakeBackupsCall('saveServerDestinations', vault, (revision, entries)),
+    );
+    return saveResult;
+  }
+
+  @override
+  Future<bool> addDesktopDestination(
+    VaultRef vault,
+    DesktopDestination destination,
+  ) async {
+    calls.add(FakeBackupsCall('addDesktopDestination', vault, destination));
+    return addResult;
+  }
+
+  @override
+  Future<bool> updateDesktopDestination(
+    VaultRef vault,
+    DesktopDestination destination,
+  ) async {
+    calls.add(FakeBackupsCall('updateDesktopDestination', vault, destination));
+    return updateResult;
+  }
+
+  @override
+  Future<void> removeDesktopDestination(
+    VaultRef vault,
+    String destinationId,
+  ) async {
+    calls.add(
+      FakeBackupsCall('removeDesktopDestination', vault, destinationId),
+    );
+  }
+
+  @override
+  void openSheet(VaultRef vault) =>
+      calls.add(FakeBackupsCall('openSheet', vault));
+
+  @override
+  void closeSheet(VaultRef vault) =>
+      calls.add(FakeBackupsCall('closeSheet', vault));
+
+  @override
+  void pickerOpened(List<VaultRef> vaults) =>
+      calls.add(FakeBackupsCall('pickerOpened', null, List.of(vaults)));
+}
+
+// ---------------------------------------------------------------------------
+// FakeDesktopBackupQueue (WI #206)
+// ---------------------------------------------------------------------------
+
+/// A [DesktopBackupQueue] that runs nothing: it records each accepted job in
+/// order, refuses (false) a destination already queued or running as the
+/// real queue does, and a test ends runs with [finish]. In-memory failures
+/// are set with [setFailure].
+class FakeDesktopBackupQueue implements DesktopBackupQueue {
+  /// Every accepted job, in order.
+  final List<DesktopBackupJob> enqueued = [];
+
+  /// Every `enqueue` call, accepted or not.
+  int enqueueCalls = 0;
+
+  final Set<String> _pending = {};
+  final Map<String, DestinationFailure> _failures = {};
+  final StreamController<DesktopRunEnd> _ends =
+      StreamController<DesktopRunEnd>.broadcast(sync: true);
+
+  /// The destination ids queued or running, in no order.
+  Set<String> get pending => Set.unmodifiable(_pending);
+
+  @override
+  bool enqueue(DesktopBackupJob job) {
+    enqueueCalls++;
+    if (!_pending.add(job.destination.id)) return false;
+    enqueued.add(job);
+    return true;
+  }
+
+  @override
+  bool isQueuedOrRunning(String destinationId) =>
+      _pending.contains(destinationId);
+
+  @override
+  DestinationFailure? failureOf(String destinationId) =>
+      _failures[destinationId];
+
+  /// Keeps [failure] in memory for [destinationId] (null clears it).
+  void setFailure(String destinationId, DestinationFailure? failure) {
+    if (failure == null) {
+      _failures.remove(destinationId);
+    } else {
+      _failures[destinationId] = failure;
+    }
+  }
+
+  /// Ends the latest accepted run of [destinationId] at [at], with
+  /// [failure] kept in memory (null: none). Emits a [DesktopRunEnd].
+  void finish(
+    String destinationId,
+    DateTime at, {
+    DestinationFailure? failure,
+  }) {
+    final job = enqueued.lastWhere(
+      (j) => j.destination.id == destinationId,
+      orElse: () => throw StateError('$destinationId was never enqueued'),
+    );
+    _pending.remove(destinationId);
+    setFailure(destinationId, failure);
+    _ends.add(DesktopRunEnd(job: job, at: at));
+  }
+
+  @override
+  Stream<DesktopRunEnd> get runEnds => _ends.stream;
 }

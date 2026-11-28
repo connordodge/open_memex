@@ -10,6 +10,7 @@ class FakeCliCall {
     required this.stdinBody,
     required this.subcommand,
     this.timeout,
+    this.environment,
   });
 
   /// The full argument list passed to `run`.
@@ -26,6 +27,10 @@ class FakeCliCall {
   /// The `timeout` passed to `run` (null when none).
   final Duration? timeout;
 
+  /// The `environment` passed to `run` (null when none), unmodifiable. WI
+  /// #206: where a secret such as `MEMEX_ACCESS_TOKEN` travels, never [args].
+  final Map<String, String>? environment;
+
   /// The value after `--<name>` in [args], or null when the flag is absent.
   String? flag(String name) {
     final i = args.indexOf('--$name');
@@ -38,7 +43,8 @@ class FakeCliCall {
 
   @override
   String toString() =>
-      'FakeCliCall($args, stdin: $stdinBody, timeout: $timeout)';
+      'FakeCliCall($args, stdin: $stdinBody, timeout: $timeout, '
+      'environment: $environment)';
 }
 
 typedef FakeCliHandler = FutureOr<MemexResult> Function(FakeCliCall call);
@@ -108,6 +114,7 @@ class FakeMemexCli extends MemexCli {
     List<String> args, {
     String? stdinBody,
     Duration? timeout,
+    Map<String, String>? environment,
   }) async {
     final words = <String>[];
     for (final a in args) {
@@ -127,6 +134,7 @@ class FakeMemexCli extends MemexCli {
       stdinBody: stdinBody,
       subcommand: matched ?? words.join(' '),
       timeout: timeout,
+      environment: environment == null ? null : Map.unmodifiable(environment),
     );
     calls.add(call);
     if (matched == null) {

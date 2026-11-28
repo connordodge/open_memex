@@ -52,12 +52,22 @@ class MemexCli {
   /// With a [timeout], a process still running when it passes is killed
   /// (and reaped) and the call throws [MemexCliTimeout]. Without one it
   /// waits for the process however long it runs.
+  ///
+  /// [environment] (WI #206, TD4) is added to the app's own environment for
+  /// this process only, e.g. `MEMEX_ACCESS_TOKEN` for `memex backup
+  /// --remote`: a secret goes here, never into [args].
   Future<MemexResult> run(
     List<String> args, {
     String? stdinBody,
     Duration? timeout,
+    Map<String, String>? environment,
   }) async {
-    final proc = await Process.start(binaryPath, args, runInShell: false);
+    final proc = await Process.start(
+      binaryPath,
+      args,
+      environment: environment,
+      runInShell: false,
+    );
     if (timeout != null) {
       return _runWithTimeout(proc, args, stdinBody, timeout);
     }
