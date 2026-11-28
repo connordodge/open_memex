@@ -65,6 +65,20 @@ class _DestinationRowState extends ConsumerState<DestinationRow> {
 
   DestinationView get _d => widget.destination;
 
+  @override
+  void didUpdateWidget(DestinationRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The row went offline (asOf set): this build drops the menu button and
+    // its portal, and neither onExit nor the portal reports it. Forget the
+    // open and hover state now, so the button comes back plain and its
+    // first press opens the menu. The portal is torn down with the button,
+    // so the controller is left hidden without a hide() call.
+    if (oldWidget.destination.asOf == null && widget.destination.asOf != null) {
+      _menuOpen = false;
+      _menuHover = false;
+    }
+  }
+
   /// The server the strips name: the server destination's own, or the
   /// hosted vault's saved server.
   String _serverName() {
