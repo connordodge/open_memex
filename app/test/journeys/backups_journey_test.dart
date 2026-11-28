@@ -158,7 +158,7 @@ void main() {
         expect(runner.backupCalls, hasLength(1), reason: 'nothing else ran');
       },
     );
-  });
+  }, skip: 'rewritten by #220 U5 (legacy #315 flow)');
 
   group('the row in the sidebar', () {
     testWidgets(
