@@ -82,16 +82,21 @@ pub enum SettingsRead {
 }
 
 /// Reads `<vault>/backup-settings.json`. Only a missing file is
-/// [`SettingsRead::NeverSaved`]; any other problem (unreadable, bad JSON, a
-/// `format` other than 1, an unknown schedule, a bad keep or `every_hours`)
-/// is [`SettingsRead::Invalid`] and never falls back to the default (D6).
+/// [`SettingsRead::NeverSaved`]; any other problem (unreadable, a dangling
+/// symlink, bad JSON, a `format` other than 1, an unknown schedule, a bad
+/// keep or `every_hours`) is [`SettingsRead::Invalid`] and never falls back
+/// to the default (D6).
 /// An `Invalid` read is never passed to [`apply_put`]: the server refuses
 /// the PUT and leaves the file as it is.
 pub fn read_settings(vault: &Path) -> SettingsRead {
     let path = vault.join(SETTINGS_FILE);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return SettingsRead::NeverSaved,
+        // A dangling symlink is also NotFound, but the file is there: fail
+        // closed rather than fall back to the default (D6).
+        Err(e) if e.kind() == io::ErrorKind::NotFound && fs::symlink_metadata(&path).is_err() => {
+            return SettingsRead::NeverSaved
+        }
         Err(e) => return SettingsRead::Invalid(format!("cannot read {}: {e}", path.display())),
     };
     let settings: BackupSettings = match serde_json::from_slice(&bytes) {
@@ -219,8 +224,13 @@ impl PutError {
 /// an id not in the current list, an id on another location than its current
 /// one, or one id twice is [`PutError::InvalidArgument`]. An entry with an id
 /// keeps it; one without gets `mint_id()`, called only once every entry is
-/// valid, in entry order. Returns the new settings in entry order, format 1
-/// and revision + 1, each entry with its location's path. Nothing is written.
+/// valid, in entry order. A kept destination whose stored location is no
+/// longer among `locations` (R16) is not an unknown location: it stays on
+/// that location with its stored path, so the rest of the list can still be
+/// edited. A new entry on such a location is still refused. Returns the new
+/// settings in entry order, format 1 and revision + 1, each entry with its
+/// location's path (the stored path for a missing location). Nothing is
+/// written.
 pub fn apply_put(
     current: Option<&BackupSettings>,
     locations: &[Location],
@@ -268,10 +278,32 @@ pub fn apply_put(
     let mut seen_ids = HashSet::new();
     let mut resolved = Vec::with_capacity(entries.len());
     for entry in &entries {
-        let location = locations
-            .iter()
-            .find(|l| l.id == entry.location)
-            .ok_or_else(|| invalid(format!("unknown backup location {:?}", entry.location)))?;
+        let kept = match &entry.id {
+            Some(id) => Some(
+                current_list
+                    .iter()
+                    .find(|d| d.id == *id)
+                    .ok_or_else(|| invalid(format!("unknown destination id {id:?}")))?,
+            ),
+            None => None,
+        };
+        let (location_id, location_path) = match locations.iter().find(|l| l.id == entry.location) {
+            Some(location) => (location.id.as_str(), location.path.as_path()),
+            // A kept destination whose location has gone (R16) stays on
+            // its stored location and path; it never runs until the
+            // location is back.
+            None => match kept {
+                Some(kept) if kept.location_id == entry.location => {
+                    (kept.location_id.as_str(), kept.location_path.as_path())
+                }
+                _ => {
+                    return Err(invalid(format!(
+                        "unknown backup location {:?}",
+                        entry.location
+                    )))
+                }
+            },
+        };
         if !keep_ok(entry.keep) {
             return Err(invalid(format!(
                 "keep {} is not between 1 and {KEEP_MAX}",
@@ -283,38 +315,36 @@ pub fn apply_put(
                 "every_hours must be one of {EVERY_HOURS:?}"
             )));
         }
-        if !seen_locations.insert(location.id.as_str()) {
+        if !seen_locations.insert(location_id) {
             return Err(invalid(format!(
-                "two destinations on backup location {:?}",
-                location.id
+                "two destinations on backup location {location_id:?}"
             )));
         }
-        if let Some(id) = &entry.id {
-            let kept = current_list
-                .iter()
-                .find(|d| d.id == *id)
-                .ok_or_else(|| invalid(format!("unknown destination id {id:?}")))?;
-            if kept.location_id != location.id {
+        if let Some(kept) = kept {
+            if kept.location_id != location_id {
                 return Err(invalid(format!(
-                    "destination {id:?} is on backup location {:?}; \
+                    "destination {:?} is on backup location {:?}; \
                      to move it, remove it and add a new one",
-                    kept.location_id
+                    kept.id, kept.location_id
                 )));
             }
-            if !seen_ids.insert(id.as_str()) {
-                return Err(invalid(format!("destination id {id:?} appears twice")));
+            if !seen_ids.insert(kept.id.as_str()) {
+                return Err(invalid(format!(
+                    "destination id {:?} appears twice",
+                    kept.id
+                )));
             }
         }
-        resolved.push(location);
+        resolved.push((location_id, location_path));
     }
 
     let destinations = entries
         .into_iter()
         .zip(resolved)
-        .map(|(entry, location)| StoredDestination {
+        .map(|(entry, (location_id, location_path))| StoredDestination {
             id: entry.id.unwrap_or_else(&mut *mint_id),
-            location_id: location.id.clone(),
-            location_path: location.path.clone(),
+            location_id: location_id.to_string(),
+            location_path: location_path.to_path_buf(),
             schedule: entry.schedule,
             only_when_changed: entry.only_when_changed,
             keep: entry.keep,
