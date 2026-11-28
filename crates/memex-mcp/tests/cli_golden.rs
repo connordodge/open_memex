@@ -1125,6 +1125,19 @@ fn no_person_subcommand_takes_a_server_url() {
         let mut argv: Vec<&str> = args.split(' ').collect();
         argv.push("--help");
         let help = ok(run(&argv, None)).to_lowercase();
+        if args == "backup" {
+            // WI #208 (Spec #197 R57): `backup --remote` takes a hosted
+            // vault's server URL; its token still comes only from
+            // MEMEX_ACCESS_TOKEN, never a flag.
+            let without_env = help.replace("memex_access_token", "");
+            for word in ["token", "--host", "--port"] {
+                assert!(
+                    !without_env.contains(word),
+                    "memex backup --help mentions {word:?}: {help}"
+                );
+            }
+            continue;
+        }
         for word in ["url", "server", "http", "token", "--host", "--port"] {
             assert!(
                 !help.contains(word),

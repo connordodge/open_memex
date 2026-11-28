@@ -388,7 +388,7 @@ async fn dispatch(command: Commands) -> Result<()> {
         Commands::Guide(args) => cli::guide::run(args),
         Commands::ReadOnly(args) => cli::read_only::run(args),
         Commands::Revisions(args) => cli::revisions::run(args),
-        Commands::Backup(args) => cli::backup::run(args),
+        Commands::Backup(args) => cli::backup::run(args).await,
         Commands::Restore(args) => cli::restore::run(args),
         Commands::Tools => cli::tools::run(),
         Commands::Embeddings(args) => cli::embeddings::run(args),

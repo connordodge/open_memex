@@ -1,10 +1,12 @@
 Back up a vault into a folder as one .memex.zip file
 
-Usage: memex backup [OPTIONS] --vault <VAULT> --dest <DEST>
+Usage: memex backup [OPTIONS] --dest <DEST>
 
 Options:
-      --vault <VAULT>  Vault directory
-      --dest <DEST>    Destination folder (must already exist)
-      --keep <KEEP>    How many backups of this vault the destination keeps (1-365) [default: 30]
-      --if-changed     Skip writing a backup when the vault is unchanged since the last backup to this destination
-  -h, --help           Print help
+      --vault <VAULT>            Vault directory
+      --remote <REMOTE>          Back up a hosted vault from its server instead, <server-url>/vaults/<name> (signs in with MEMEX_ACCESS_TOKEN)
+      --state-file <STATE_FILE>  The file a --remote backup records its history in (needs --remote)
+      --dest <DEST>              Destination folder (must already exist)
+      --keep <KEEP>              How many backups of this vault the destination keeps (1-365) [default: 30]
+      --if-changed               Skip writing a backup when the vault is unchanged since the last backup to this destination
+  -h, --help                     Print help

@@ -66,12 +66,14 @@ pub struct ServeArgs {
     /// or <root>/.memex/server.log for the vault server.
     #[arg(long)]
     pub log_level: Option<String>,
-    /// Back up every served vault into <dir>/<vault folder name>/ (needs
-    /// --root).
+    /// A backup location: served vaults back up into
+    /// <dir>/<vault folder name>/. Repeatable; a vault whose server
+    /// destinations were never saved backs up to the first --backup-dir
+    /// (needs --root).
     #[arg(long, requires = "root", conflicts_with_all = ["vault", "remote"])]
-    pub backup_dir: Option<PathBuf>,
-    /// The backups of each vault the vault server keeps, 1-365 (default
-    /// 30; needs --backup-dir).
+    pub backup_dir: Vec<PathBuf>,
+    /// The default keep of a server destination, 1-365 (default 30; needs
+    /// --backup-dir).
     #[arg(
         long,
         requires = "backup_dir",
@@ -96,8 +98,8 @@ pub async fn run(args: ServeArgs) -> Result<()> {
                 listen,
                 with_embeddings: args.with_embeddings,
                 log_level,
-                backup: args.backup_dir.map(|dir| BackupConfig {
-                    dir,
+                backup: (!args.backup_dir.is_empty()).then(|| BackupConfig {
+                    dirs: args.backup_dir,
                     keep: args.backup_keep.unwrap_or(KEEP_DEFAULT),
                 }),
             })
@@ -119,9 +121,26 @@ fn remote_url(raw: &str) -> Result<String, String> {
 }
 
 /// `memex serve --remote <url>`: the stdio bridge, with the token from
-/// `MEMEX_ACCESS_TOKEN` (trimmed). Unset, empty or whitespace-only is C1
-/// `access_token_missing`, before any request.
+/// [`access_token_from_env`], read before any request.
 async fn serve_remote(url: String) -> Result<()> {
+    let token = access_token_from_env()?;
+    bridge::run(
+        BridgeOptions {
+            url,
+            token,
+            clock: Arc::new(SystemClock),
+        },
+        stdin_reader(),
+        tokio::io::stdout(),
+    )
+    .await
+}
+
+/// The access token for a `--remote` command (`serve`, `backup`): the
+/// value of `MEMEX_ACCESS_TOKEN`, trimmed. Unset, empty or whitespace-only
+/// is C1 `access_token_missing`; a value that is not UTF-8 is
+/// `invalid_argument`. Neither message repeats the value.
+pub(crate) fn access_token_from_env() -> Result<String> {
     let token = match std::env::var(TOKEN_ENV) {
         Ok(value) => value.trim().to_string(),
         Err(std::env::VarError::NotPresent) => String::new(),
@@ -136,16 +155,7 @@ async fn serve_remote(url: String) -> Result<()> {
         )
         .into());
     }
-    bridge::run(
-        BridgeOptions {
-            url,
-            token,
-            clock: Arc::new(SystemClock),
-        },
-        stdin_reader(),
-        tokio::io::stdout(),
-    )
-    .await
+    Ok(token)
 }
 
 /// The process's stdin as an `AsyncRead`, read on a plain thread.

@@ -3378,7 +3378,7 @@ fn wi328_server_status() -> (Value, Value, u16) {
             let mut config = ServerConfig::new(root.clone(), server::TEST_TOKEN);
             if configured {
                 config = config.with_backups(BackupConfig {
-                    dir: dir.clone(),
+                    dirs: vec![dir.clone()],
                     keep: 30,
                 });
             }
@@ -3453,9 +3453,11 @@ fn backups_doc_states_the_vault_servers_hourly_check_and_once_a_day_cadence_the_
         &["vault server", "once a day"],
         &["changed", "edits"],
     );
-    // Hourly: the check interval is a private constant of the server, so it
-    // is read off the source text (its behaviour is tested in
-    // server_backup.rs).
+    // The check interval is a private constant of the server, so it is read
+    // off the source text (its behaviour is tested in server_backup.rs). It
+    // is one minute since Spec #197 R17 (#207); docs/backups.md still says
+    // "every hour" until the docs WI (D1, #221) rewrites it, and so do the
+    // two doc items below.
     let source = include_str!("../src/server/mod.rs");
     let every =
         Regex::new(r"const BACKUP_CHECK_EVERY: [^=]*=\s*[\w:]*Duration::from_secs\(([\d\s*]+)\)")
@@ -3466,7 +3468,7 @@ fn backups_doc_states_the_vault_servers_hourly_check_and_once_a_day_cadence_the_
         .split('*')
         .map(|n| n.trim().parse::<u64>().unwrap())
         .product();
-    assert_eq!(seconds, 60 * 60, "the vault server checks every hour");
+    assert_eq!(seconds, 60, "the vault server checks every minute");
     wi328_assert_item_with(
         "a vault server checks when it starts and then every hour",
         &doc,

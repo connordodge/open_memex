@@ -8,6 +8,7 @@ pub mod md_links;
 pub mod ops;
 pub mod presence;
 pub mod prompts;
+pub mod remote_url;
 pub mod server;
 pub mod state;
 pub mod tools;
