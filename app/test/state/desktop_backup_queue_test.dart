@@ -805,6 +805,283 @@ void main() {
   });
 
   // ------------------------------------------------------------------
+  // Verify-mode additions: the lead's rulings Q1-Q3 (D33), the unexpected
+  // runner error, dispose, and coexistence with other writers of
+  // backupInFlightProvider.
+  // ------------------------------------------------------------------
+  group('verify: failure codes and rulings', () {
+    test('failure codes and messages follow D33', () async {
+      expect(desktopBackupBinaryNotFoundCode, 'binary_not_found');
+      expect(desktopBackupMemexTooOldCode, 'memex_too_old');
+      expect(desktopBackupTimedOutCode, 'backup_timed_out');
+      expect(
+        desktopBackupTimedOutMessage,
+        'the backup was stopped after 45 minutes',
+      );
+
+      var n = 0;
+      final cli = backupFakeCli(
+        onBackup: (call) {
+          n++;
+          return switch (n) {
+            1 => throwBinaryNotFound(call),
+            2 => fixtureTooOld(),
+            _ => FakeMemexCli.timedOut(call),
+          };
+        },
+      );
+      final r = await _wi211Build(cli: cli);
+      expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('d-bin'))), isTrue);
+      expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('d-old'))), isTrue);
+      expect(r.queue.enqueue(_wi211Job(vaultB, _wi211Dest('d-time'))), isTrue);
+      await _wi211Until('three run ends', () => r.ends.length == 3);
+
+      final bin = r.queue.failureOf('d-bin')!;
+      expect(bin.code, desktopBackupBinaryNotFoundCode);
+      expect(bin.message, isNull);
+      final old = r.queue.failureOf('d-old')!;
+      expect(old.code, desktopBackupMemexTooOldCode);
+      expect(old.message, isNull);
+      final time = r.queue.failureOf('d-time')!;
+      expect(time.code, desktopBackupTimedOutCode);
+      expect(time.message, desktopBackupTimedOutMessage);
+    });
+
+    test('no memex configured keeps the binary not found code', () async {
+      final r = await _wi211Build(noCli: true);
+
+      expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('nb-1'))), isTrue);
+      await _wi211Until('the run end', () => r.ends.length == 1);
+
+      final failure = r.queue.failureOf('nb-1')!;
+      expect(failure.code, desktopBackupBinaryNotFoundCode);
+      expect(failure.message, isNull);
+    });
+
+    test(
+      'network_filesystem and internal keep their code and message',
+      () async {
+        var n = 0;
+        final cli = backupFakeCli(
+          onBackup: (call) {
+            n++;
+            return n == 1
+                ? FakeMemexCli.error('network_filesystem', 'on a network drive')
+                : FakeMemexCli.error('internal', 'could not read the vault');
+          },
+        );
+        final r = await _wi211Build(cli: cli);
+
+        expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('m-net'))), isTrue);
+        expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('m-int'))), isTrue);
+        await _wi211Until('two run ends', () => r.ends.length == 2);
+
+        expect(r.queue.failureOf('m-net')!.code, 'network_filesystem');
+        expect(r.queue.failureOf('m-net')!.message, 'on a network drive');
+        expect(r.queue.failureOf('m-int')!.code, 'internal');
+        expect(r.queue.failureOf('m-int')!.message, 'could not read the vault');
+      },
+    );
+
+    test(
+      'a runner error no result covers is kept as an internal failure',
+      () async {
+        final runner = FakeBackupRunner()
+          ..scriptBackupError(StateError('disk went away'));
+        final r = await _wi211Build(
+          overrides: [backupRunnerProvider.overrideWithValue(runner)],
+        );
+        r.clock.advance(const Duration(minutes: 5));
+
+        expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('u-1'))), isTrue);
+        await _wi211Until('the run end', () => r.ends.length == 1);
+
+        final failure = r.queue.failureOf('u-1')!;
+        expect(failure.code, 'internal');
+        expect(failure.message, contains('disk went away'));
+        expect(failure.recorded, isFalse);
+        expect(failure.at, _wi211Start.add(const Duration(minutes: 5)));
+      },
+    );
+
+    test('a hosted run with no stored token makes no call and is kept as unauthorized', () async {
+      final r = await _wi211Build();
+      r.tokens.tokens.remove(_wi211ServerId);
+      r.clock.advance(const Duration(minutes: 4));
+      final next = _wi211Dest('q2-next');
+
+      expect(r.queue.enqueue(_wi211Job(hosted, _wi211Dest('q2-1'))), isTrue);
+      expect(r.queue.enqueue(_wi211Job(vaultA, next)), isTrue);
+      await _wi211Until('two run ends', () => r.ends.length == 2);
+      await _wi211Settle();
+
+      expect(r.backups, hasLength(1), reason: 'only the local run called');
+      expect(r.backups.single.flag('dest'), next.path);
+      final failure = r.queue.failureOf('q2-1')!;
+      expect(failure.code, 'unauthorized');
+      expect(failure.message, isNull);
+      expect(failure.recorded, isFalse);
+      expect(failure.at, _wi211Start.add(const Duration(minutes: 4)));
+      expect(r.queue.isQueuedOrRunning('q2-1'), isFalse);
+    });
+
+    test(
+      'a hosted run whose saved server is gone makes no call and keeps nothing',
+      () async {
+        final r = await _wi211Build();
+        const gone = HostedVaultRef('srv-gone', 'My Notes');
+        final next = _wi211Dest('q3a-next');
+
+        expect(r.queue.enqueue(_wi211Job(gone, _wi211Dest('q3a-1'))), isTrue);
+        expect(r.queue.enqueue(_wi211Job(vaultA, next)), isTrue);
+        await _wi211Until('two run ends', () => r.ends.length == 2);
+        await _wi211Settle();
+
+        expect(r.backups, hasLength(1));
+        expect(r.backups.single.flag('dest'), next.path);
+        expect(
+          r.tokens.calls,
+          isEmpty,
+          reason: 'no token read for a gone server',
+        );
+        expect(r.queue.failureOf('q3a-1'), isNull);
+        expect(r.queue.isQueuedOrRunning('q3a-1'), isFalse);
+        expect(r.ends.first.job.destination.id, 'q3a-1');
+      },
+    );
+
+    test('a run the CLI recorded under another code clears a failure kept in memory', () async {
+      var n = 0;
+      final cli = backupFakeCli(
+        onBackup: (call) {
+          n++;
+          return n == 1
+              ? fixtureTooOld()
+              : FakeMemexCli.error(
+                  'backup_destination_unavailable',
+                  'the folder is not there',
+                );
+        },
+      );
+      final r = await _wi211Build(cli: cli);
+      final dest = _wi211Dest('q3b-1');
+
+      expect(r.queue.enqueue(_wi211Job(vaultA, dest)), isTrue);
+      await _wi211Until('the first end', () => r.ends.length == 1);
+      expect(r.queue.failureOf('q3b-1'), isNotNull);
+
+      expect(r.queue.enqueue(_wi211Job(vaultA, dest)), isTrue);
+      await _wi211Until('the second end', () => r.ends.length == 2);
+      expect(
+        r.queue.failureOf('q3b-1'),
+        isNull,
+        reason: 'the state file now holds the last attempt',
+      );
+    });
+
+    test('an unchanged run clears a failure kept in memory', () async {
+      var n = 0;
+      final cli = backupFakeCli(
+        onBackup: (call) {
+          n++;
+          return n == 1 ? fixtureTooOld() : fixtureBackupUnchanged();
+        },
+      );
+      final r = await _wi211Build(cli: cli);
+      final dest = _wi211Dest('un-1');
+
+      expect(r.queue.enqueue(_wi211Job(vaultA, dest)), isTrue);
+      await _wi211Until('the first end', () => r.ends.length == 1);
+      expect(r.queue.failureOf('un-1'), isNotNull);
+
+      expect(r.queue.enqueue(_wi211Job(vaultA, dest)), isTrue);
+      await _wi211Until('the second end', () => r.ends.length == 2);
+      expect(r.queue.failureOf('un-1'), isNull);
+    });
+
+    for (final (name, vault) in <(String, VaultRef)>[
+      ('backup_in_progress', vaultA),
+      ('server_unreachable', hosted),
+    ]) {
+      test('$name keeps the failure an earlier run left in memory', () async {
+        var n = 0;
+        final cli = backupFakeCli(
+          onBackup: (call) {
+            n++;
+            return n == 1
+                ? fixtureTooOld()
+                : FakeMemexCli.error(name, 'waiting: $name');
+          },
+        );
+        final r = await _wi211Build(cli: cli);
+        final dest = _wi211Dest('q3c-$name');
+
+        expect(r.queue.enqueue(_wi211Job(vault, dest)), isTrue);
+        await _wi211Until('the first end', () => r.ends.length == 1);
+        final before = r.queue.failureOf(dest.id);
+        expect(before, isNotNull);
+
+        r.clock.advance(const Duration(minutes: 30));
+        expect(r.queue.enqueue(_wi211Job(vault, dest)), isTrue);
+        await _wi211Until('the second end', () => r.ends.length == 2);
+
+        expect(r.backups, hasLength(2));
+        expect(r.queue.failureOf(dest.id), before);
+        expect(r.queue.failureOf(dest.id)!.at, _wi211Start);
+      });
+    }
+  });
+
+  group('verify: dispose and shared in-flight set', () {
+    test('disposing the container ends a running run without touching the app and drops queued runs', () async {
+      final gate = _Wi211Gate();
+      final r = await _wi211Build(cli: backupFakeCli(onBackup: gate.handle));
+      final queue = r.queue;
+
+      expect(queue.enqueue(_wi211Job(vaultA, _wi211Dest('z-1'))), isTrue);
+      expect(queue.enqueue(_wi211Job(vaultB, _wi211Dest('z-2'))), isTrue);
+      await _wi211Until('the first run', () => r.backups.length == 1);
+
+      r.container.dispose();
+      gate.release(0);
+      await _wi211Settle();
+
+      expect(r.backups, hasLength(1), reason: 'the queued run never starts');
+      expect(r.ends, isEmpty, reason: 'no run end after dispose');
+      expect(
+        queue.enqueue(_wi211Job(vaultA, _wi211Dest('z-3'))),
+        isFalse,
+        reason: 'a disposed queue takes no jobs',
+      );
+      expect(r.backups, hasLength(1));
+    });
+
+    test(
+      'the queue leaves other paths in backupInFlightProvider alone',
+      () async {
+        final gate = _Wi211Gate();
+        final r = await _wi211Build(cli: backupFakeCli(onBackup: gate.handle));
+        const other = '/vaults/Other';
+        final notifier = r.container.read(backupInFlightProvider.notifier);
+        notifier.state = {...notifier.state, other};
+
+        expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('co-1'))), isTrue);
+        expect(r.inFlight, {other, vaultA.path}, reason: 'adds only its own');
+
+        await _wi211Until('the run', () => r.backups.length == 1);
+        notifier.state = {...notifier.state, '/vaults/Third'};
+        gate.release(0);
+        await _wi211Until('the run end', () => r.ends.length == 1);
+
+        expect(r.inFlight, {
+          other,
+          '/vaults/Third',
+        }, reason: 'removes only its own');
+      },
+    );
+  });
+
+  // ------------------------------------------------------------------
   // AC 7: hygiene. Green on main: A0's idle queue reads no wall time
   // either; this guards the live queue.
   // ------------------------------------------------------------------
