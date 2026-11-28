@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "backup_settings_conflict",
+    "message": "the backup destinations changed since revision 2 (now 3); read them again"
+  }
+}

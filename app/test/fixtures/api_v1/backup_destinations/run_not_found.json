@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "backup_destination_not_found",
+    "message": "no backup destination 01M5F3P2R4T6V8X0Z2B4D6F8H0 in vault seed"
+  }
+}

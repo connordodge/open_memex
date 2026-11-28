@@ -7,6 +7,7 @@ use axum::Router;
 pub mod agents;
 pub mod attachments;
 pub mod backup;
+pub mod backup_download;
 pub mod canvas;
 pub mod daily;
 pub mod embeddings;
@@ -35,6 +36,7 @@ pub fn router() -> Router {
         .merge(feedback::router())
         .merge(tags::router())
         .merge(backup::router())
+        .merge(backup_download::router())
         .merge(tools::router())
         .merge(embeddings::router())
         .merge(note_edits::router())

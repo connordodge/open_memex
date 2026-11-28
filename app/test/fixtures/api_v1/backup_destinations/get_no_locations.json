@@ -1,0 +1,11 @@
+{
+  "locations": [],
+  "default_keep": 30,
+  "time_zone": {
+    "name": "America/Denver",
+    "utc_offset_minutes": -420
+  },
+  "saved": false,
+  "revision": 0,
+  "destinations": []
+}

@@ -1,0 +1,85 @@
+{
+  "locations": [
+    {
+      "id": "loc_5d0c8e3f1a7b2946",
+      "path": "/vaults/.backups"
+    },
+    {
+      "id": "loc_b7e41f09c2d8a613",
+      "path": "/backups"
+    }
+  ],
+  "default_keep": 30,
+  "time_zone": {
+    "name": "America/Denver",
+    "utc_offset_minutes": -420
+  },
+  "saved": true,
+  "revision": 3,
+  "destinations": [
+    {
+      "id": "default",
+      "location": "loc_5d0c8e3f1a7b2946",
+      "path": "/vaults/.backups/seed",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "only_when_changed": true,
+      "keep": 30,
+      "in_progress": false,
+      "last_attempt_at": 1794218400000,
+      "last_success_at": 1794218400000,
+      "last_result": "created",
+      "last_error": null,
+      "last_file": "seed-20261109T100000Z-01M5DK9Z8CWPQGFA893JX9VRZF.memex.zip",
+      "last_file_created_at": 1794218400000,
+      "last_bytes": 52480,
+      "next_run_at": 1794304800000,
+      "retry_at": null
+    },
+    {
+      "id": "01M5F3J8T6W2YB4D7G9K1N3Q5S",
+      "location": "loc_b7e41f09c2d8a613",
+      "path": "/backups/seed",
+      "schedule": {
+        "kind": "weekly",
+        "day": "sun",
+        "at": "04:30"
+      },
+      "only_when_changed": false,
+      "keep": 12,
+      "in_progress": false,
+      "last_attempt_at": 1794223800000,
+      "last_success_at": 1793532600000,
+      "last_result": "backup_destination_unavailable",
+      "last_error": "backup destination unavailable: /backups/seed is not writable",
+      "last_file": "seed-20261101T113000Z-01M5DK9Z8CWPQGFA893JX9VRZF.memex.zip",
+      "last_file_created_at": 1793532600000,
+      "last_bytes": 52210,
+      "next_run_at": 1794742200000,
+      "retry_at": 1794227400000
+    },
+    {
+      "id": "01M5F3KXA4C6E8G0J2P4N6R8T0",
+      "location": "loc_2f9a6c1d8e4b7035",
+      "path": "/mnt/old-disk/seed",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 6
+      },
+      "only_when_changed": true,
+      "keep": 30,
+      "in_progress": false,
+      "last_attempt_at": 1794031200000,
+      "last_success_at": 1794031200000,
+      "last_result": "backup_location_missing",
+      "last_error": "backup location missing: /mnt/old-disk is not a --backup-dir of this server",
+      "last_file": "seed-20261107T060000Z-01M5DK9Z8CWPQGFA893JX9VRZF.memex.zip",
+      "last_file_created_at": 1794031200000,
+      "last_bytes": 51840,
+      "next_run_at": null,
+      "retry_at": null
+    }
+  ]
+}
