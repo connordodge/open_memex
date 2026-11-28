@@ -450,6 +450,217 @@ void main() {
         );
       },
     );
+
+    // D25 review r1 #2: the server overlay keeps the stored times, so failure
+    // pending is false and a controller keying failures on it sets no
+    // DestinationFailure. The warning keys on last_result alone.
+    DestinationView missingByStatusOnly({
+      DestinationWaiting? waiting,
+      String path = '/mnt/old-disk',
+    }) => DestinationView(
+      id: _rt('01M5F3KXA4C6E8G0J2P4N6R8T4'),
+      place: _server(path),
+      schedule: BackupScheduleEveryHours(int.parse('6')),
+      onlyWhenChanged: true,
+      keep: 30,
+      status: BackupStatus(
+        lastAttemptAt: _t1,
+        lastSuccessAt: _t1,
+        lastResult: _rt('backup_location_missing'),
+      ),
+      waiting: waiting,
+      dueSince: waiting == null ? null : _t1,
+    );
+
+    test(
+      'backupWarningLine warns for a location missing result with no failure',
+      () {
+        final view = missingByStatusOnly();
+        expect(view.failure, isNull);
+        expect(
+          backupWarningLine([view]),
+          'nas · /mnt/old-disk backup location missing',
+        );
+        // Among others it counts as one failure.
+        expect(
+          backupWarningLine([_row(_server('/backups')), view]),
+          'nas · /mnt/old-disk backup location missing',
+        );
+        expect(
+          backupWarningLine([
+            _row(_cloud(_google, account: 'connor@example.com'), failed: true),
+            view,
+            _row(_server('/backups')),
+          ]),
+          '2 of 3 backups failed',
+        );
+      },
+    );
+
+    test(
+      'backupWarningLine never counts a waiting location missing result',
+      () {
+        final waiting = missingByStatusOnly(
+          waiting: DestinationWaiting.serverUnreachable,
+        );
+        expect(backupWarningLine([waiting]), isNull);
+      },
+    );
+  });
+
+  // ------------------------------------------------------------------
+  // D29a. The card summary for a vault whose only destination is missing
+  // ------------------------------------------------------------------
+  group('backupLocationMissingSummary', () {
+    DestinationView missing({
+      bool withFailure = false,
+      String result = 'backup_location_missing',
+      DestinationWaiting? waiting,
+      BackupPlace? place,
+    }) => DestinationView(
+      id: _rt('01M5F3KXA4C6E8G0J2P4N6R8T5'),
+      place: place ?? _server('/mnt/old-disk'),
+      schedule: BackupScheduleEveryHours(int.parse('6')),
+      onlyWhenChanged: true,
+      keep: 30,
+      status: BackupStatus(lastAttemptAt: _t1, lastResult: _rt(result)),
+      failure: withFailure
+          ? DestinationFailure(
+              code: _rt('backup_location_missing'),
+              message: _rt('not a --backup-dir'),
+            )
+          : null,
+      waiting: waiting,
+      dueSince: waiting == null ? null : _t1,
+    );
+
+    test('backupLocationMissingSummary reads the one missing location as the warning line does', () {
+      for (final withFailure in [false, true]) {
+        final only = missing(withFailure: withFailure);
+        expect(
+          backupLocationMissingSummary([only]),
+          'nas · /mnt/old-disk backup location missing',
+        );
+        expect(backupLocationMissingSummary([only]), backupWarningLine([only]));
+      }
+    });
+
+    test('backupLocationMissingSummary is null unless there is exactly one destination', () {
+      expect(backupLocationMissingSummary(const []), isNull);
+      expect(
+        backupLocationMissingSummary([missing(), _row(_server('/backups'))]),
+        isNull,
+      );
+      expect(backupLocationMissingSummary([missing(), missing()]), isNull);
+    });
+
+    test('backupLocationMissingSummary is null for one destination that is not location missing', () {
+      expect(backupLocationMissingSummary([_row(_server('/backups'))]), isNull);
+      // An ordinary failure is not a missing location.
+      expect(
+        backupLocationMissingSummary([_row(_server('/backups'), failed: true)]),
+        isNull,
+      );
+      // A waiting destination is never a failure (R23).
+      expect(
+        backupLocationMissingSummary([
+          missing(waiting: DestinationWaiting.serverUnreachable),
+        ]),
+        isNull,
+      );
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // D29. One-destination card strings
+  // ------------------------------------------------------------------
+  group('D29 card strings', () {
+    final now = DateTime(2026, 11, 9, 12, 0);
+
+    test('backupRunningTitle reads one destination as 1 destination', () {
+      expect(backupRunningTitle(1), 'backing up to 1 destination…');
+    });
+
+    test('backupRunningTitle counts several destinations', () {
+      expect(backupRunningTitle(2), 'backing up to 2 destinations…');
+      expect(backupRunningTitle(8), 'backing up to 8 destinations…');
+    });
+
+    test(
+      'destinationFailedAtLine reads a failure today as failed at 09:00',
+      () {
+        expect(
+          destinationFailedAtLine(
+            _cloud(_google, account: 'connor@example.com'),
+            DateTime(2026, 11, 9, 9, 0),
+            now,
+          ),
+          'Google Drive failed at 09:00',
+        );
+        expect(
+          destinationFailedAtLine(
+            _server('/mnt/archive'),
+            DateTime(2026, 11, 9, 9, 0),
+            now,
+          ),
+          'nas · /mnt/archive failed at 09:00',
+        );
+      },
+    );
+
+    test('destinationFailedAtLine never reads 0 of 1 for a single failure', () {
+      final line = destinationFailedAtLine(
+        _server('/mnt/archive'),
+        DateTime(2026, 11, 9, 9, 0),
+        now,
+      );
+      expect(line, isNot(contains(' of ')));
+      expect(line, isNot(contains('destinations backed up')));
+    });
+
+    test('destinationFailedAtLine dates a failure before today', () {
+      expect(
+        destinationFailedAtLine(
+          _cloud(BackupProvider.icloud),
+          DateTime(2026, 11, 8, 9, 0),
+          now,
+        ),
+        'iCloud Drive failed yesterday at 09:00',
+      );
+      expect(
+        destinationFailedAtLine(
+          _cloud(BackupProvider.oneDrive, account: 'Personal'),
+          DateTime(2026, 11, 7, 9, 0),
+          now,
+        ),
+        'OneDrive failed 7 nov at 09:00',
+      );
+    });
+
+    test('destinationFailedAtLine names a chosen folder by its own name', () {
+      expect(
+        destinationFailedAtLine(
+          _folder('/Volumes/usb-disk/My Backups'),
+          DateTime(2026, 11, 9, 9, 5),
+          now,
+        ),
+        'My Backups failed at 09:05',
+      );
+    });
+  });
+
+  group('destinationFailedAtLine and the warning line', () {
+    test('destinationRunningLabel and destinationFailedAtLine agree on a server place', () {
+      final place = _server('/mnt/archive');
+      expect(
+        destinationFailedAtLine(
+          place,
+          DateTime(2026, 11, 9, 9, 0),
+          DateTime(2026, 11, 9, 12, 0),
+        ),
+        startsWith(destinationRunningLabel(place)),
+      );
+    });
   });
 
   // ------------------------------------------------------------------
@@ -545,6 +756,9 @@ void main() {
       expect(isDuplicateDestination(_folder('/'), [_folder('/')]), isTrue);
       expect(isDuplicateDestination(_folder('//'), [_folder('/')]), isTrue);
       expect(isDuplicateDestination(_folder('/'), existing), isFalse);
+      // The root keeps its slash: it is not the empty path.
+      expect(isDuplicateDestination(_folder(''), [_folder('/')]), isFalse);
+      expect(isDuplicateDestination(_folder('/'), [_folder('')]), isFalse);
     });
 
     test('isDuplicateDestination matches a symlink once resolved', () async {
