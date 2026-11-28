@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'backup_models.dart';
+
 // Backup schedules (Spec #197 R28-R34, R52; architecture D1, D2): the
 // schedule types and their JSON shape, shared with the vault server. The due
 // rule is pinned by `test/fixtures/backup/schedule_cases.json`.
@@ -209,3 +211,51 @@ final utcOffsetAtProvider = Provider<UtcOffsetAt>(
   (ref) =>
       (t) => t.toLocal().timeZoneOffset,
 );
+
+/// What a destination's schedule says at `now` (R29-R33; D2, D24, D30).
+class ScheduleEvaluation {
+  const ScheduleEvaluation({
+    required this.due,
+    required this.failurePending,
+    this.nextRunAt,
+    this.retryAt,
+  });
+
+  /// A run should start now.
+  final bool due;
+
+  /// The last attempt failed and was not the last success's own attempt.
+  final bool failurePending;
+
+  /// The schedule's next run (UTC), or null for `off`.
+  final DateTime? nextRunAt;
+
+  /// When a pending failure is tried again (UTC), or null.
+  final DateTime? retryAt;
+}
+
+/// Evaluates [schedule] for a destination with history [status] at [now];
+/// wall times become instants only through [offsetAt]. The shared table
+/// `test/fixtures/backup/schedule_cases.json` pins the rule.
+ScheduleEvaluation evaluateSchedule(
+  BackupSchedule schedule,
+  BackupStatus? status,
+  DateTime now,
+  UtcOffsetAt offsetAt,
+) => const ScheduleEvaluation(due: false, failurePending: false);
+
+/// The greatest `daily` / `weekly` slot at or before [at] (UTC); null for
+/// `off` and `every_hours`.
+DateTime? lastSlotAtOrBefore(
+  BackupSchedule schedule,
+  DateTime at,
+  UtcOffsetAt offsetAt,
+) => null;
+
+/// The least `daily` / `weekly` slot strictly after [at] (UTC); null for
+/// `off` and `every_hours`.
+DateTime? firstSlotAfter(
+  BackupSchedule schedule,
+  DateTime at,
+  UtcOffsetAt offsetAt,
+) => null;
