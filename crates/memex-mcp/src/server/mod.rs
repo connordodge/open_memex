@@ -356,21 +356,11 @@ pub async fn run_with_probe(
         .context("read the listening address")?;
     let env_token = std::env::var_os(token::TOKEN_ENV);
     let from_file = env_token.is_none();
-    let resolved = token::resolve(&root, env_token)?;
     let env_agent = std::env::var_os(token::AGENT_TOKEN_ENV);
     let agent_from_file = env_agent.is_none();
-    let agent = token::resolve_agent(&root, env_agent)?;
-    if bool::from(subtle::ConstantTimeEq::ct_eq(
-        agent.token.as_bytes(),
-        resolved.token.as_bytes(),
-    )) {
-        return Err(InvalidArgument(format!(
-            "the agent token ({} or {}) must differ from the access token",
-            token::AGENT_TOKEN_ENV,
-            token::agent_token_path(&root).display()
-        ))
-        .into());
-    }
+    // Both tokens are checked before either file is generated, so a refused
+    // agent token leaves no new access-token file behind.
+    let (resolved, agent) = token::resolve_both(&root, env_token, env_agent)?;
     let _log_guard = log::init(&root, filter)?;
 
     if from_file && resolved.generated.is_none() {

@@ -82,8 +82,71 @@ pub fn resolve(root: &Path, env: Option<OsString>) -> Result<ResolvedToken> {
     resolve_kind(&ACCESS, &token_path(root), env)
 }
 
+/// The access token and the agent token for vault root `root`, from
+/// `access_env` and `agent_env` (the values of [`TOKEN_ENV`] and
+/// [`AGENT_TOKEN_ENV`], if set) or their files, with the rules of
+/// [`resolve`] and [`resolve_agent`]. Both are looked up and checked before
+/// either file is generated, so a refused token leaves no new file behind.
+/// An agent token equal to the access token is an error.
+pub fn resolve_both(
+    root: &Path,
+    access_env: Option<OsString>,
+    agent_env: Option<OsString>,
+) -> Result<(ResolvedToken, ResolvedToken)> {
+    let access_path = token_path(root);
+    let agent_path = agent_token_path(root);
+    let access = lookup(&ACCESS, &access_path, access_env)?;
+    let agent = lookup(&AGENT, &agent_path, agent_env)?;
+    if let (Some(access), Some(agent)) = (&access, &agent) {
+        refuse_equal(root, access, agent)?;
+    }
+    let access = found_or_generate(&ACCESS, &access_path, access)?;
+    let agent = found_or_generate(&AGENT, &agent_path, agent)?;
+    // A generated token is random, but a racing start may have written either
+    // file between the lookup and the generation.
+    refuse_equal(root, &access.token, &agent.token)?;
+    Ok((access, agent))
+}
+
+/// Errors when `agent` equals `access`, naming the agent token's sources,
+/// never the token.
+fn refuse_equal(root: &Path, access: &str, agent: &str) -> Result<()> {
+    if bool::from(subtle::ConstantTimeEq::ct_eq(
+        agent.as_bytes(),
+        access.as_bytes(),
+    )) {
+        return Err(InvalidArgument(format!(
+            "the agent token ({} or {}) must differ from the access token",
+            AGENT_TOKEN_ENV,
+            agent_token_path(root).display()
+        ))
+        .into());
+    }
+    Ok(())
+}
+
 /// [`resolve`] for the token `kind`, kept in the file `path`.
 fn resolve_kind(kind: &Kind, path: &Path, env: Option<OsString>) -> Result<ResolvedToken> {
+    let found = lookup(kind, path, env)?;
+    found_or_generate(kind, path, found)
+}
+
+/// The token [`lookup`] found, or a newly generated file at `path` when it
+/// found none.
+fn found_or_generate(kind: &Kind, path: &Path, found: Option<String>) -> Result<ResolvedToken> {
+    match found {
+        Some(token) => Ok(ResolvedToken {
+            token,
+            generated: None,
+        }),
+        None => generate(kind, path),
+    }
+}
+
+/// The trimmed token `kind` from `env` or the file `path`, or `None` when
+/// `env` is unset and there is no file. An empty or whitespace-only token
+/// from either source is an error. Never writes.
+fn lookup(kind: &Kind, path: &Path, env: Option<OsString>) -> Result<Option<String>> {
     let env_name = kind.env;
     if let Some(value) = env {
         let value = value
@@ -93,15 +156,12 @@ fn resolve_kind(kind: &Kind, path: &Path, env: Option<OsString>) -> Result<Resol
         if token.is_empty() {
             return Err(InvalidArgument(format!("{env_name} is set but empty")).into());
         }
-        return Ok(ResolvedToken {
-            token: token.to_string(),
-            generated: None,
-        });
+        return Ok(Some(token.to_string()));
     }
 
     match std::fs::read_to_string(path) {
-        Ok(contents) => from_file(kind, path, &contents),
-        Err(e) if e.kind() == ErrorKind::NotFound => generate(kind, path),
+        Ok(contents) => from_file(kind, path, &contents).map(|t| Some(t.token)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e).with_context(|| format!("read {} file {}", kind.name, path.display())),
     }
 }
