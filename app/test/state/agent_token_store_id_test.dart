@@ -74,8 +74,7 @@ void main() {
     },
   );
 
-  test('the Keychain store keeps the agent token as its own item next to the '
-      'access token', () async {
+  test('the Keychain store keeps the agent token as its own item next to the access token', () async {
     final items = _wi200MockKeychain();
     const store = KeychainTokenStore();
     await store.write('srv1', 'access-secret');
