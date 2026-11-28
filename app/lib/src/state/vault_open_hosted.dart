@@ -264,7 +264,8 @@ Future<VaultOpenOutcome> _probeAndOpen(
       );
     case ServerProbeKind.unauthorized:
       return HostedTokenRejected(vault, name, hostedTokenRejectedMessage(name));
-    case ServerProbeKind.notMemex:
+    // TODO(#217): skeleton; agentToken is never probed yet.
+    case ServerProbeKind.notMemex || ServerProbeKind.agentToken:
       return HostedNotMemexServer(
         vault,
         name,

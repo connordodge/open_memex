@@ -68,6 +68,19 @@ final class ClaudeDesktopHostedMatch extends ClaudeDesktopSetup {
       'Claude Desktop is set up for this vault as "$entryName"';
 }
 
+/// An entry runs `memex serve --remote <this vault's MCP address>` but its
+/// `env.MEMEX_ACCESS_TOKEN` is the access token while the server gives
+/// agents their own token (Spec #197 R66; ruling D17).
+final class ClaudeDesktopHostedAccessToken extends ClaudeDesktopSetup {
+  const ClaudeDesktopHostedAccessToken({required this.entryName});
+
+  final String entryName;
+
+  // TODO(#217): skeleton stub.
+  @override
+  String get statusText => '';
+}
+
 /// An entry's `--vault` path starts with `~` or is relative and would match
 /// once expanded, which Claude Desktop doesn’t do.
 final class ClaudeDesktopTildePath extends ClaudeDesktopSetup {
@@ -118,11 +131,17 @@ final class ClaudeDesktopConfigUnreadable extends ClaudeDesktopSetup {
 ///
 /// Invalid JSON is [ClaudeDesktopConfigUnreadable], its message dropped;
 /// valid JSON without a map `mcpServers` is [ClaudeDesktopNotSetUp].
+///
+/// [accessToken], given only while the server gives agents their own token
+/// (Spec #197 R66), turns a hosted match whose `env.MEMEX_ACCESS_TOKEN`
+/// equals it into [ClaudeDesktopHostedAccessToken]. The caller (the Connect
+/// tab's State) passes it per call and never stores it in a provider.
 ClaudeDesktopSetup detectClaudeDesktopSetup(
   ClaudeConfigRead read, {
   required ClaudeVaultTarget vault,
   required String homeDirectory,
   required PathResolver resolvePath,
+  String? accessToken,
 }) {
   final String contents;
   switch (read) {

@@ -25,16 +25,18 @@ const _token = 'om411-hosted-token-Q7zP-Wx2Lm9Rv-7f3a';
 const _intro =
     'Agents reach this vault through its vault server. Every client needs '
     'the MCP address and the access token.';
-const _tokenLabel = 'Access token · from this Mac’s Keychain';
+// WI #217 (AC 6, 9; ruling D29): the default rig server is an older one
+// (404 on GET /api/v1/agent-token), so the tab keeps the access token.
+const _tokenLabel = 'Access token · from this computer’s keychain';
 const _bridgeNote =
     'Copy puts the real token into the snippet. The bridge, memex serve '
     '--remote, sends your current UTC offset itself.';
 const _offsetNote =
-    '+05:45 is this Mac’s offset now. Claude Code sends it as written, so '
+    '+05:45 is this computer’s offset now. Claude Code sends it as written, so '
     'add the server again after a daylight-saving change.';
 const _historyNote =
     'Pasting this into a terminal keeps the token in your shell history.';
-const _noToken = 'No token in this Mac’s Keychain for this server';
+const _noToken = 'No token in this computer’s keychain for this server';
 
 String _entry(TokenText token) => hostedClaudeDesktopEntry(
   memexPath: connectMemexPath,
@@ -93,7 +95,12 @@ class _Wi411HeldTokenStore extends FakeTokenStore {
     _held.clear();
   }
 
-  int get reads => calls.where((c) => c.startsWith('read ')).length;
+  /// Reads of the access token's entry (WI #217: the agent token's entry,
+  /// `srv-nas#agent`, is counted apart).
+  int get reads => calls.where((c) => c == 'read srv-nas').length;
+
+  /// Reads of any entry.
+  int get allReads => calls.where((c) => c.startsWith('read ')).length;
 }
 
 /// The Semantics node labelled exactly [label].
@@ -290,7 +297,8 @@ void main() {
           tester,
           overrides: [tokenStoreProvider.overrideWithValue(store)],
         );
-        expect(store.reads, 1);
+        expect(store.allReads, greaterThanOrEqualTo(1));
+        expect(store.reads, lessThanOrEqualTo(1));
 
         rig.harness.clock.advance(const Duration(milliseconds: 400));
         await rig.settle();

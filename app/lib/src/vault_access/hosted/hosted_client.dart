@@ -23,6 +23,10 @@ enum ServerProbeKind {
   unauthorized,
   notMemex,
   apiMismatch,
+
+  /// A 403 `agent_token_not_allowed`: the token sent is the vault server's
+  /// agent token, not its access token (Spec #197 R61, R64).
+  agentToken,
 }
 
 /// A [HostedClient.probeServer] result. [serverVersion] is the server's
@@ -33,6 +37,35 @@ class ServerProbe {
 
   final ServerProbeKind kind;
   final String? serverVersion;
+}
+
+/// What `GET /api/v1/agent-token` answered (Spec #197 R63, R65-R67;
+/// ruling D17): [HostedClient.agentToken]'s result.
+sealed class AgentTokenResult {
+  const AgentTokenResult();
+}
+
+/// 200 `{"agent_token": "<token>"}`: the server's agent token.
+final class AgentTokenOk extends AgentTokenResult {
+  const AgentTokenOk(this.token);
+
+  /// The agent token. Never logged or shown unmasked.
+  final String token;
+}
+
+/// 404 `not_found`: a server older than the agent-token route (R67).
+final class AgentTokenTooOld extends AgentTokenResult {
+  const AgentTokenTooOld();
+}
+
+/// The server did not answer.
+final class AgentTokenUnreachable extends AgentTokenResult {
+  const AgentTokenUnreachable();
+}
+
+/// 401: the server refused this computer's access token.
+final class AgentTokenUnauthorized extends AgentTokenResult {
+  const AgentTokenUnauthorized();
 }
 
 /// How long a request may take, headers and body, before it is unreachable
@@ -219,6 +252,11 @@ class HostedClient {
     operation: operation,
     timeout: hostedTransferTimeout(0),
   );
+
+  /// `GET /api/v1/agent-token` with the access token, through
+  /// [serverRequest] (Spec #197 R63; ruling D17). Never throws.
+  // TODO(#217): skeleton stub; sends nothing.
+  Future<AgentTokenResult> agentToken() async => const AgentTokenUnreachable();
 
   /// `GET /api/v1/info`: the app's only `api_version` check. Never throws.
   Future<ServerProbe> probeServer() async {

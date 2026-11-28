@@ -746,7 +746,9 @@ void main() {
       await rig.tap(inSheet(find.text('Reveal')));
 
       expect(
-        inSheet(textShowing('No token in this Mac’s Keychain for this server')),
+        inSheet(
+          textShowing('No token in this computer’s keychain for this server'),
+        ),
         findsOneWidget,
       );
       expect(inSheet(find.text('Update token')), findsOneWidget);
@@ -793,7 +795,9 @@ void main() {
         ],
       );
       expect(
-        inSheet(textShowing('No token in this Mac’s Keychain for this server')),
+        inSheet(
+          textShowing('No token in this computer’s keychain for this server'),
+        ),
         findsOneWidget,
       );
       expect(textContaining(_thrown), findsNothing);

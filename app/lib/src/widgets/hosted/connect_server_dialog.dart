@@ -237,7 +237,8 @@ class _ConnectServerDialogState extends ConsumerState<_ConnectServerDialog>
           _setConnecting(false);
           _tokenError = _tokenRejected;
         });
-      case ServerProbeKind.notMemex:
+      // TODO(#217): skeleton; agentToken is never probed yet.
+      case ServerProbeKind.notMemex || ServerProbeKind.agentToken:
         setState(() {
           _setConnecting(false);
           _urlError = "$url isn't a memex vault server";
