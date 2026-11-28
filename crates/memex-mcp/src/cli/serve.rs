@@ -119,9 +119,26 @@ fn remote_url(raw: &str) -> Result<String, String> {
 }
 
 /// `memex serve --remote <url>`: the stdio bridge, with the token from
-/// `MEMEX_ACCESS_TOKEN` (trimmed). Unset, empty or whitespace-only is C1
-/// `access_token_missing`, before any request.
+/// [`access_token_from_env`], read before any request.
 async fn serve_remote(url: String) -> Result<()> {
+    let token = access_token_from_env()?;
+    bridge::run(
+        BridgeOptions {
+            url,
+            token,
+            clock: Arc::new(SystemClock),
+        },
+        stdin_reader(),
+        tokio::io::stdout(),
+    )
+    .await
+}
+
+/// The access token for a `--remote` command (`serve`, `backup`): the
+/// value of `MEMEX_ACCESS_TOKEN`, trimmed. Unset, empty or whitespace-only
+/// is C1 `access_token_missing`; a value that is not UTF-8 is
+/// `invalid_argument`. Neither message repeats the value.
+pub(crate) fn access_token_from_env() -> Result<String> {
     let token = match std::env::var(TOKEN_ENV) {
         Ok(value) => value.trim().to_string(),
         Err(std::env::VarError::NotPresent) => String::new(),
@@ -136,16 +153,7 @@ async fn serve_remote(url: String) -> Result<()> {
         )
         .into());
     }
-    bridge::run(
-        BridgeOptions {
-            url,
-            token,
-            clock: Arc::new(SystemClock),
-        },
-        stdin_reader(),
-        tokio::io::stdout(),
-    )
-    .await
+    Ok(token)
 }
 
 /// The process's stdin as an `AsyncRead`, read on a plain thread.
