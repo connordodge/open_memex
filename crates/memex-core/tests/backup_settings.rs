@@ -1275,3 +1275,218 @@ fn a_backup_of_a_vault_with_backup_settings_json_leaves_it_out_and_a_restore_has
     );
     assert_eq!(read_settings(&restored), SettingsRead::NeverSaved);
 }
+
+// ---- verify round: contracts the implementer's doc comments promise ----------------------------
+
+#[test]
+fn apply_put_rejects_a_kept_id_on_another_location() {
+    // The doc contract: to move a destination, remove it and add a new one.
+    let locs = locations(3);
+    let [l0, l1, l2] = [&locs.all[0], &locs.all[1], &locs.all[2]];
+    let current = settings(
+        2,
+        vec![
+            stored("a", l0, every(24), true, 30),
+            stored("b", l1, every(12), false, 7),
+        ],
+    );
+
+    // "a" moves to l2 (a location no current entry uses).
+    let (result, minted) = put(
+        Some(&current),
+        &locs.all,
+        2,
+        vec![entry(Some("a"), &l2.id, every(24), true, 30)],
+    );
+    expect_invalid(result, "a kept id on a new location");
+    assert_eq!(minted, 0);
+
+    // "a" and "b" swap locations.
+    let (result, _) = put(
+        Some(&current),
+        &locs.all,
+        2,
+        vec![
+            entry(Some("a"), &l1.id, every(24), true, 30),
+            entry(Some("b"), &l0.id, every(12), false, 7),
+        ],
+    );
+    expect_invalid(result, "ids swapped between locations");
+
+    // While never saved, `default` is on the first location only.
+    let (result, _) = put(
+        None,
+        &locs.all,
+        0,
+        vec![entry(Some(DEFAULT_ID), &l1.id, every(24), true, 30)],
+    );
+    expect_invalid(result, "default on the second location while never saved");
+    let (result, _) = put(
+        None,
+        &locs.all,
+        0,
+        vec![entry(Some(DEFAULT_ID), &l0.id, every(24), true, 30)],
+    );
+    let next = expect_ok(result, "default on the first location while never saved");
+    assert_eq!(next.destinations[0].location_id, l0.id);
+}
+
+#[test]
+fn apply_put_rejects_one_id_twice() {
+    let locs = locations(2);
+    let [l0, l1] = [&locs.all[0], &locs.all[1]];
+    let current = settings(1, vec![stored("a", l0, every(24), true, 30)]);
+
+    // The second entry on the same location is also a duplicate location,
+    // and on another location it is a kept id on the wrong location; both
+    // are refused.
+    for (case, second) in [("same location", &l0.id), ("other location", &l1.id)] {
+        let (result, minted) = put(
+            Some(&current),
+            &locs.all,
+            1,
+            vec![
+                entry(Some("a"), &l0.id, every(24), true, 30),
+                entry(Some("a"), second, every(24), true, 30),
+            ],
+        );
+        expect_invalid(result, case);
+        assert_eq!(minted, 0, "{case}");
+    }
+
+    // One id on two entries, each on a location that has a current entry.
+    let two = settings(
+        1,
+        vec![
+            stored("a", l0, every(24), true, 30),
+            stored("b", l1, every(24), true, 30),
+        ],
+    );
+    let (result, _) = put(
+        Some(&two),
+        &locs.all,
+        1,
+        vec![
+            entry(Some("a"), &l0.id, every(24), true, 30),
+            entry(Some("a"), &l1.id, every(24), true, 30),
+        ],
+    );
+    expect_invalid(result, "one id on two locations");
+}
+
+#[test]
+fn apply_put_mints_no_id_for_a_refused_put() {
+    let locs = locations(MAX_DESTINATIONS + 1);
+    let l0 = &locs.all[0].id;
+    let l1 = &locs.all[1].id;
+    let new0 = || entry(None, l0, every(24), true, 30);
+
+    // A valid new entry first, then one that is refused: nothing is minted.
+    for (case, bad) in [
+        (
+            "unknown location",
+            entry(None, "loc_ffffffffffffffff", every(24), true, 30),
+        ),
+        ("keep 0", entry(None, l1, every(24), true, 0)),
+        ("keep 366", entry(None, l1, every(24), true, 366)),
+        ("every_hours 5", entry(None, l1, every(5), true, 30)),
+        ("duplicate location", entry(None, l0, every(24), true, 30)),
+        ("unknown id", entry(Some("nope"), l1, every(24), true, 30)),
+    ] {
+        let (result, minted) = put(None, &locs.all, 0, vec![new0(), bad]);
+        expect_invalid(result, case);
+        assert_eq!(minted, 0, "{case}: mint_id is not called");
+    }
+
+    // More than MAX_DESTINATIONS entries.
+    let nine: Vec<PutEntry> = locs
+        .all
+        .iter()
+        .map(|l| entry(None, &l.id, every(24), true, 30))
+        .collect();
+    let (result, minted) = put(None, &locs.all, 0, nine);
+    expect_invalid(result, "nine entries");
+    assert_eq!(minted, 0, "nine entries: mint_id is not called");
+
+    // No locations.
+    let (result, minted) = put(None, &[], 0, vec![new0()]);
+    expect_not_configured(result, "no locations");
+    assert_eq!(minted, 0, "no locations: mint_id is not called");
+
+    // A valid PUT mints once per new entry (so the zeros above are not a
+    // closure that never counts).
+    let (result, minted) = put(None, &locs.all, 0, vec![new0()]);
+    expect_ok(result, "a valid put");
+    assert_eq!(minted, 1);
+}
+
+#[test]
+fn apply_put_checks_in_the_documented_order() {
+    let locs = locations(MAX_DESTINATIONS + 1);
+    let current = settings(3, vec![stored("a", &locs.all[0], every(24), true, 30)]);
+
+    // A stale revision wins over everything, even an empty list or no
+    // locations.
+    let (result, _) = put(Some(&current), &locs.all, 2, Vec::new());
+    expect_conflict(result, "stale revision with an empty list");
+    let (result, _) = put(
+        Some(&current),
+        &[],
+        2,
+        vec![entry(None, "loc_0123456789abcdef", every(24), true, 30)],
+    );
+    expect_conflict(result, "stale revision with no locations");
+    let (result, _) = put(
+        Some(&current),
+        &locs.all,
+        2,
+        vec![entry(None, &locs.all[1].id, every(24), true, 0)],
+    );
+    expect_conflict(result, "stale revision with a bad keep");
+
+    // No locations wins over a bad entry and over too many entries.
+    let (result, _) = put(
+        Some(&current),
+        &[],
+        3,
+        vec![entry(None, "loc_0123456789abcdef", every(24), true, 0)],
+    );
+    expect_not_configured(result, "no locations with a bad keep");
+    let many: Vec<PutEntry> = (0..MAX_DESTINATIONS + 1)
+        .map(|_| entry(None, "loc_0123456789abcdef", every(24), true, 30))
+        .collect();
+    let (result, _) = put(Some(&current), &[], 3, many);
+    expect_not_configured(result, "no locations with nine entries");
+
+    // An empty list needs no locations (R15).
+    let (result, _) = put(Some(&current), &[], 3, Vec::new());
+    assert_eq!(
+        expect_ok(result, "empty list, no locations"),
+        settings(4, Vec::new())
+    );
+
+    // Too many entries is refused as a count, before any entry is read: the
+    // message does not name the unknown location every entry carries.
+    let nine: Vec<PutEntry> = (0..MAX_DESTINATIONS + 1)
+        .map(|_| entry(None, "loc_ffffffffffffffff", every(24), true, 30))
+        .collect();
+    let (result, _) = put(Some(&current), &locs.all, 3, nine);
+    let msg = expect_invalid(result, "nine unknown locations");
+    assert!(
+        !msg.contains("loc_ffffffffffffffff"),
+        "the count is refused first: {msg:?}"
+    );
+}
+
+#[test]
+fn apply_put_revision_saturates_at_u64_max() {
+    let locs = locations(1);
+    let current = settings(u64::MAX, Vec::new());
+    let (result, _) = put(
+        Some(&current),
+        &locs.all,
+        u64::MAX,
+        vec![entry(None, &locs.all[0].id, every(24), true, 30)],
+    );
+    assert_eq!(expect_ok(result, "revision u64::MAX").revision, u64::MAX);
+}
