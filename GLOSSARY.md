@@ -128,7 +128,7 @@ The person's secret for a vault server, presented by the app; it is accepted on 
 _Avoid_: API key, password, app token
 
 **Agent token**:
-The secret an MCP client presents to a vault server; it is accepted only on a vault's MCP endpoint and the info routes.
+The secret an MCP client presents to a vault server; it is accepted only on a vault's MCP endpoint and its info route.
 _Avoid_: MCP key, agent key
 
 ## Agents (#390)
