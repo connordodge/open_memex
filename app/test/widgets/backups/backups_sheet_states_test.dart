@@ -1,0 +1,844 @@
+// WI #213 (U1a, Spec #197 R42, R45, R46, R5; rulings D18, D29 Q4, P7; design
+// pack 213, boards A2 · 2-4, A4 · 2, A5 · 2): the "on <server>" group's
+// states and the limit of 8 destinations of a kind.
+//
+// - offline (A2 · 2): the card's "back up now" disabled with "nas isn't
+//   answering" beside it, "as of 08:55" in the ON NAS header in place of its
+//   add button, server rows without a menu;
+// - nothing known yet (R42, no board; lead ruling: #315's "can't reach nas");
+// - not configured (A2 · 3): how to add --backup-dir; desktop still works;
+// - too old (A2 · 4): the read-only #315 server status and the update strip;
+// - vault gone from its server: no "on nas" group, back up now enabled;
+// - at 8 of a kind the group's add button is disabled (A5 · 2, A4 · 2).
+//
+// Same conventions as `backups_sheet_test.dart`: A0's `pumpBackupsSheet`
+// over a `FakeBackupsController`, rows and pages found only by A0's Keys,
+// local DateTimes with the zone seam on this machine's offset, Sketch copy.
+import 'dart:convert';
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/state/backup_controller.dart';
+import 'package:open_memex_app/src/state/backup_models.dart';
+import 'package:open_memex_app/src/state/backup_schedule.dart';
+import 'package:open_memex_app/src/state/vault_open_hosted.dart'
+    show hostedUnreachableMessage;
+import 'package:open_memex_app/src/state/vault_ref.dart';
+import 'package:open_memex_app/src/theme/colors.dart';
+import 'package:open_memex_app/src/widgets/backups/add_destination_page.dart';
+import 'package:open_memex_app/src/widgets/backups/backup_keys.dart';
+
+import '../../support/backup_harness.dart';
+import '../../support/fake_clock.dart';
+import '../../support/font_fetch_hold.dart';
+
+// ------------------------------------------------------------------ fixtures
+
+const _journal = LocalVaultRef('/vaults/journal');
+const _work = HostedVaultRef('srv-1', 'work');
+
+/// The boards' "now": saturday 28 nov 2026, 14:20 local.
+final _now = DateTime(2026, 11, 28, 14, 20);
+
+DateTime _at(int h, [int m = 0]) => DateTime(2026, 11, 28, h, m);
+
+Duration _machineOffset(DateTime t) => t.toLocal().timeZoneOffset;
+
+final _prefs = <String, Object>{
+  'memex.vault_servers': [
+    jsonEncode({
+      'id': 'srv-1',
+      'name': 'nas',
+      'url': 'https://nas.example.com',
+    }),
+  ],
+};
+
+const _tall = Size(1200, 2400);
+
+const _nasIsntAnswering = "nas isn't answering";
+
+const _command =
+    'memex serve --root /volume1/memex --backup-dir /volume2/backups';
+
+CloudPlace _googlePlace() => CloudPlace(
+  provider: BackupProvider.googleDrive,
+  account: 'connor@example.com',
+  path: '/vaults/cloud/GoogleDrive-connor@example.com/My Drive/Open Memex Backups',
+);
+
+ServerPlace _nasPlace(String locationPath, String id) =>
+    ServerPlace(serverName: 'nas', locationId: id, locationPath: locationPath);
+
+DestinationView _dest(
+  String id,
+  BackupPlace place, {
+  DateTime? success,
+  int? bytes,
+  DestinationFailure? failure,
+  DestinationWaiting? waiting,
+  DateTime? dueSince,
+  DateTime? next,
+  DateTime? asOf,
+}) => DestinationView(
+  id: id,
+  place: place,
+  schedule: const BackupScheduleEveryHours(6),
+  onlyWhenChanged: true,
+  keep: 14,
+  status: success == null && failure == null
+      ? null
+      : BackupStatus(
+          lastAttemptAt: failure?.at ?? success,
+          lastSuccessAt: success,
+          lastResult: failure?.code ?? 'created',
+          lastFileCreatedAt: success,
+          lastBytes: bytes,
+        ),
+  failure: failure,
+  waiting: waiting,
+  dueSince: dueSince,
+  nextRunAt: next,
+  asOf: asOf,
+);
+
+DestinationView _google({DestinationWaiting? waiting}) => _dest(
+  'd-google',
+  _googlePlace(),
+  success: _at(12),
+  bytes: 18600000,
+  waiting: waiting,
+  dueSince: waiting == null ? null : _at(9),
+  next: waiting == null ? _at(18) : null,
+);
+
+BackupCardView _okCard(int total) => BackupCardView(
+  state: BackupCardState.success,
+  newestSuccessAt: _at(12),
+  newestSuccessPlace: _googlePlace(),
+  newestBytes: 18600000,
+  backedUp: total,
+  total: total,
+);
+
+/// Board A2 · 2: nas doesn't answer; its last-known status is from 08:55.
+VaultBackupsView _offlineView() {
+  final asOf = _at(8, 55);
+  return VaultBackupsView(
+    vault: _work,
+    card: _okCard(3),
+    server: ServerGroupView(
+      serverName: 'nas',
+      state: ServerGroupState.offline,
+      asOf: asOf,
+      destinations: [
+        _dest(
+          'default',
+          _nasPlace('/backups', 'loc_b7e41f09c2d8a613'),
+          success: _at(4),
+          asOf: asOf,
+        ),
+        _dest(
+          'srv-archive',
+          _nasPlace('/mnt/archive', 'loc_0a1b2c3d4e5f6a7b'),
+          failure: DestinationFailure(
+            code: 'backup_destination_unavailable',
+            at: _at(8),
+          ),
+          asOf: asOf,
+        ),
+      ],
+    ),
+    desktop: [_google(waiting: DestinationWaiting.serverUnreachable)],
+    backUpNowDisabledReason: _nasIsntAnswering,
+  );
+}
+
+/// R42: nas doesn't answer and the app has nothing from it yet.
+VaultBackupsView _nothingKnownView() => VaultBackupsView(
+  vault: _work,
+  card: _okCard(1),
+  server: const ServerGroupView(
+    serverName: 'nas',
+    state: ServerGroupState.nothingKnownYet,
+  ),
+  desktop: [_google(waiting: DestinationWaiting.serverUnreachable)],
+  backUpNowDisabledReason: _nasIsntAnswering,
+);
+
+/// Board A2 · 3: nas runs without --backup-dir.
+VaultBackupsView _notConfiguredView() => VaultBackupsView(
+  vault: _work,
+  card: _okCard(1),
+  server: const ServerGroupView(
+    serverName: 'nas',
+    state: ServerGroupState.notConfigured,
+  ),
+  desktop: [_google()],
+);
+
+/// Board A2 · 4: nas predates the destinations API; #315's status read.
+VaultBackupsView _tooOldView() => VaultBackupsView(
+  vault: _work,
+  card: _okCard(2),
+  server: ServerGroupView(
+    serverName: 'nas',
+    state: ServerGroupState.tooOld,
+    legacyStatus: BackupStatus(
+      lastAttemptAt: _at(4),
+      lastSuccessAt: _at(4),
+      lastResult: 'created',
+      lastFileCreatedAt: _at(4),
+      lastBytes: 18500000,
+      enabled: true,
+      keep: 30,
+    ),
+  ),
+  desktop: [_google()],
+);
+
+/// The hosted vault is gone from its server: no "on nas" group.
+VaultBackupsView _vaultGoneView() =>
+    VaultBackupsView(vault: _work, card: _okCard(1), desktop: [_google()]);
+
+/// [count] desktop destinations (folders), for the limit.
+List<DestinationView> _folders(int count) => [
+  for (var i = 0; i < count; i++)
+    _dest(
+      'd-$i',
+      FolderPlace('/Volumes/disk-$i/backups'),
+      success: _at(12),
+      bytes: 1000,
+    ),
+];
+
+/// [count] server destinations, for the limit.
+List<DestinationView> _servers(int count) => [
+  for (var i = 0; i < count; i++)
+    _dest(
+      's-$i',
+      _nasPlace('/mnt/disk-$i', 'loc_${'$i'.padLeft(16, '0')}'),
+      success: _at(4),
+    ),
+];
+
+// ------------------------------------------------------------------ helpers
+
+Future<BackupHarness> _open(
+  WidgetTester tester,
+  VaultBackupsView view, {
+  Size size = _tall,
+  double textScale = 1,
+}) async {
+  // A fresh tree per open: a test that opens the sheet twice never stacks
+  // two sheets on one navigator.
+  await tester.pumpWidget(const SizedBox.shrink());
+  final h = await pumpBackupsSheet(
+    tester,
+    vault: view.vault,
+    views: [view],
+    clock: FakeClock(_now),
+    utcOffsetAt: _machineOffset,
+    prefs: _prefs,
+    surfaceSize: size,
+    textScale: textScale,
+  );
+  await _frames(tester);
+  return h;
+}
+
+Future<void> _frames(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 200));
+  await tester.pump();
+}
+
+final _sheet = find.byKey(backupsSheetKey);
+final _card = find.byKey(backupsCardKey);
+final _serverGroup = find.byKey(backupsServerGroupKey);
+final _desktopGroup = find.byKey(backupsDesktopGroupKey);
+final _serverState = find.byKey(backupsServerStateKey);
+final _addServer = find.byKey(backupsAddServerKey);
+final _addDesktop = find.byKey(backupsAddDesktopKey);
+final _now0 = find.byKey(backupsNowKey);
+
+String _norm(String s) =>
+    s.replaceAll(' ', ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+
+String _flat(WidgetTester tester, Finder of) {
+  expect(of, findsOneWidget, reason: '$of');
+  return _norm(
+    tester
+        .widgetList<RichText>(
+          find.descendant(of: of, matching: find.byType(RichText)),
+        )
+        .map((w) => w.text.toPlainText())
+        .join(' '),
+  );
+}
+
+Finder _exact(Finder of, String s) => find.descendant(
+  of: of,
+  matching: find.byWidgetPredicate(
+    (w) => w is RichText && _norm(w.text.toPlainText()) == s,
+  ),
+);
+
+Finder _row(String id) => find.byKey(backupDestinationRowKey(id));
+
+Future<void> _tap(WidgetTester tester, Finder f) async {
+  expect(f, findsOneWidget, reason: '$f');
+  await tester.ensureVisible(f);
+  await tester.pump();
+  await tester.tap(f, warnIfMissed: false);
+  await _frames(tester);
+}
+
+BackupSheetRoute _route(BackupHarness h) => h.read(backupSheetRouteProvider);
+
+int _backUpNowCalls(BackupHarness h) => h.backups!.callsTo('backUpNow').length;
+
+List<SemanticsNode> _semanticsIn(WidgetTester tester, Finder of) {
+  expect(of, findsOneWidget, reason: '$of');
+  final box = tester.getRect(of).inflate(2);
+  var root = tester.getSemantics(_sheet);
+  while (root.parent != null) {
+    root = root.parent!;
+  }
+  final out = <SemanticsNode>[];
+  void walk(SemanticsNode n, Matrix4 parent) {
+    final m = n.transform == null ? parent : parent.multiplied(n.transform!);
+    final r = MatrixUtils.transformRect(m, n.rect);
+    if (!n.isInvisible &&
+        r.width > 0 &&
+        box.contains(r.topLeft) &&
+        box.contains(r.bottomRight)) {
+      out.add(n);
+    }
+    n.visitChildren((c) {
+      walk(c, m);
+      return true;
+    });
+  }
+
+  walk(root, Matrix4.identity());
+  return out;
+}
+
+SemanticsNode _labelled(WidgetTester tester, Finder of, String label) {
+  final nodes = _semanticsIn(
+    tester,
+    of,
+  ).where((n) => n.label.toLowerCase().contains(label)).toList();
+  expect(nodes, isNotEmpty, reason: 'a semantics label "$label" in $of');
+  return nodes.first;
+}
+
+/// Tabs until the focused node is [of]'s box (same place, similar size).
+Future<void> _tabTo(WidgetTester tester, Finder of) async {
+  expect(of, findsOneWidget, reason: '$of');
+  final target = tester.getRect(of);
+  for (var i = 0; i < 60; i++) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus == null || focus.context == null) continue;
+    final r = focus.rect;
+    final a = r.width * r.height;
+    final b = target.width * target.height;
+    if (r.overlaps(target) && a <= 4 * b && b <= 4 * a) return;
+  }
+  fail('Tab never reached $of');
+}
+
+/// The colour [text] is drawn in under [of].
+Color? _textColor(WidgetTester tester, Finder of, String text) {
+  final f = _exact(of, text);
+  expect(f, findsOneWidget, reason: '"$text" under $of');
+  final span = tester.widget<RichText>(f).text;
+  Color? color = span.style?.color;
+  if (span is TextSpan) {
+    span.visitChildren((child) {
+      color = child.style?.color ?? color;
+      return true;
+    });
+  }
+  return color;
+}
+
+BoxDecoration _cardDecoration(WidgetTester tester) {
+  final f = find.descendant(
+    of: _card,
+    matchRoot: true,
+    matching: find.byWidgetPredicate(
+      (w) =>
+          w is DecoratedBox &&
+          w.decoration is BoxDecoration &&
+          (w.decoration as BoxDecoration).color == OmColors.surface3,
+    ),
+  );
+  expect(f, findsWidgets, reason: 'a surface3 box at backups-card');
+  return tester.widget<DecoratedBox>(f.first).decoration as BoxDecoration;
+}
+
+Color? _borderColor(BoxDecoration d) => switch (d.border) {
+  final Border b => b.top.color,
+  _ => null,
+};
+
+/// The desktop group's rows and add button still work (R45: "desktop
+/// destinations still work").
+Future<void> _expectDesktopWorks(WidgetTester tester, BackupHarness h) async {
+  expect(
+    find.descendant(of: _desktopGroup, matching: _row('d-google')),
+    findsOneWidget,
+  );
+  expect(_flat(tester, _desktopGroup), contains('ON THIS COMPUTER · 1'));
+  await _tap(tester, _addDesktop);
+  expect(_route(h), const BackupSheetAdd(DestinationKind.desktop));
+  expect(
+    tester.widget<AddDestinationPage>(find.byType(AddDestinationPage)).kind,
+    DestinationKind.desktop,
+  );
+}
+
+void main() {
+  holdFontFetches();
+
+  // ------------------------------------------------------------------
+  // AC5. Offline: board A2 · 2 (R42, D29 Q4)
+  // ------------------------------------------------------------------
+  group('AC5 offline', () {
+    testWidgets(
+      'offline disables back up now with nas isnt answering and shows as of in the on nas header',
+      (tester) async {
+        final h = await _open(tester, _offlineView());
+
+        // The card waits for nas.
+        expect(_exact(_card, 'waiting for nas to answer'), findsOneWidget);
+        expect(
+          _exact(
+            _card,
+            'nas keeps its own backups going; the one for this computer runs once as soon as nas answers. last heard from nas at 08:55.',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          _borderColor(_cardDecoration(tester)),
+          OmColors.warn.withAlpha(69),
+        );
+
+        // "back up now" disabled, the reason beside it.
+        final reason = find.byKey(backupsNowReasonKey);
+        expect(find.descendant(of: _card, matching: reason), findsOneWidget);
+        expect(_flat(tester, reason), _nasIsntAnswering);
+        final reasonRect = tester.getRect(reason);
+        final button = tester.getRect(_now0);
+        expect(
+          reasonRect.right,
+          lessThanOrEqualTo(button.left + 0.5),
+          reason: 'the reason sits to the left of the button',
+        );
+        expect(
+          reasonRect.center.dy,
+          closeTo(button.center.dy, button.height / 2),
+          reason: 'beside it, on its line',
+        );
+        final handle = tester.ensureSemantics();
+        await tester.pump();
+        expect(
+          _labelled(tester, _now0, 'back up now'),
+          isSemantics(isButton: true, hasEnabledState: true, isEnabled: false),
+        );
+        handle.dispose();
+        await tester.tap(_now0, warnIfMissed: false);
+        await _frames(tester);
+        expect(_backUpNowCalls(h), 0);
+
+        // The ON NAS header: "as of 08:55" in place of its add button.
+        final asOf = find.byKey(backupsServerAsOfKey);
+        expect(
+          find.descendant(of: _serverGroup, matching: asOf),
+          findsOneWidget,
+        );
+        expect(_flat(tester, asOf), 'as of 08:55');
+        expect(_addServer, findsNothing);
+        expect(_flat(tester, _serverGroup), contains('ON NAS · 2'));
+
+        // Server rows keep their last-known status, with no menu.
+        for (final id in ['default', 'srv-archive']) {
+          expect(
+            find.descendant(of: _serverGroup, matching: _row(id)),
+            findsOneWidget,
+            reason: id,
+          );
+          expect(find.byKey(backupDestinationMenuKey(id)), findsNothing);
+        }
+
+        // "on this computer" keeps its add button.
+        expect(
+          find.descendant(of: _desktopGroup, matching: _addDesktop),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'a disabled back up now ignores Enter and Space while nas is away',
+      (tester) async {
+        final h = await _open(tester, _offlineView());
+        expect(
+          find.descendant(of: _card, matching: find.byKey(backupsNowReasonKey)),
+          findsOneWidget,
+        );
+        // A disabled control stays reachable with Tab; Enter does nothing.
+        await _tabTo(tester, _now0);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await _frames(tester);
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await _frames(tester);
+        expect(_backUpNowCalls(h), 0);
+        expect(_sheet, findsOneWidget);
+      },
+    );
+  });
+
+  // ------------------------------------------------------------------
+  // AC6. Nothing known yet (R42; lead ruling: #315's can't-reach state)
+  // ------------------------------------------------------------------
+  group('AC6 nothing known yet', () {
+    testWidgets('nothing known yet shows the cant reach nas state', (
+      tester,
+    ) async {
+      await _open(tester, _nothingKnownView());
+      expect(
+        find.descendant(of: _serverGroup, matching: _serverState),
+        findsOneWidget,
+      );
+      final state = _flat(tester, _serverState);
+      expect(state, contains(hostedUnreachableMessage('nas')));
+      expect(state, contains("can't reach nas"));
+      expect(state, contains('its backups show as soon as nas answers.'));
+      expect(_addServer, findsNothing);
+      // No server rows: nothing is known.
+      expect(
+        find.descendant(
+          of: _serverGroup,
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith('backups-row-'),
+          ),
+        ),
+        findsNothing,
+      );
+      // The card's back up now waits for nas too.
+      expect(_flat(tester, find.byKey(backupsNowReasonKey)), _nasIsntAnswering);
+      // Desktop rows still show.
+      expect(
+        find.descendant(of: _desktopGroup, matching: _row('d-google')),
+        findsOneWidget,
+      );
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // AC7. Not configured: board A2 · 3 (R45)
+  // ------------------------------------------------------------------
+  group('AC7 not configured', () {
+    testWidgets(
+      'not configured shows how to add --backup-dir and desktop destinations still work',
+      (tester) async {
+        final h = await _open(tester, _notConfiguredView());
+        expect(_flat(tester, _serverGroup), contains('ON NAS · 0'));
+        expect(_addServer, findsNothing);
+        expect(
+          find.descendant(of: _serverGroup, matching: _serverState),
+          findsOneWidget,
+        );
+        final state = _flat(tester, _serverState);
+        expect(
+          state,
+          contains(
+            "nas wasn't started with a backup folder, so it can't keep backups of work on its own disks. add --backup-dir to memex serve on nas, once for each folder, and restart it:",
+          ),
+        );
+        expect(_exact(_serverState, _command), findsOneWidget);
+        expect(
+          state,
+          contains(
+            'backups on this computer work without it. full guide: docs/backups.md',
+          ),
+        );
+
+        // The card is the ok state of the one desktop destination.
+        expect(_exact(_card, 'backed up today at 12:00'), findsOneWidget);
+        expect(
+          _exact(_card, '1 destination · Google Drive · 18.6 MB'),
+          findsOneWidget,
+        );
+        await _tap(tester, _now0);
+        expect(_backUpNowCalls(h), 1, reason: 'back up now still works');
+
+        await _expectDesktopWorks(tester, h);
+      },
+    );
+
+    testWidgets('not configured copies the memex serve command', (
+      tester,
+    ) async {
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            final args = call.arguments as Map<Object?, Object?>;
+            copied.add(args['text']! as String);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await _open(tester, _notConfiguredView());
+      final copy = find.descendant(
+        of: _serverState,
+        matching: find.byWidgetPredicate(
+          (w) => w is Icon && w.icon == LucideIcons.copy,
+        ),
+      );
+      expect(copy, findsOneWidget);
+      await _tap(tester, copy);
+      expect(copied, [_command]);
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // AC8. Too old: board A2 · 4 (R46, P7)
+  // ------------------------------------------------------------------
+  group('AC8 too old', () {
+    testWidgets(
+      'too old shows the read only server status and the update memex strip',
+      (tester) async {
+        final h = await _open(tester, _tooOldView());
+        final group = _flat(tester, _serverGroup);
+        expect(group, contains('ON NAS · 1'));
+        expect(group, contains('READ-ONLY'));
+        expect(_addServer, findsNothing);
+        expect(
+          find.descendant(of: _serverGroup, matching: _serverState),
+          findsOneWidget,
+        );
+        final state = _flat(tester, _serverState);
+        expect(state, contains('set on nas with --backup-dir'));
+        expect(state, contains('today at 04:00'));
+        expect(state, contains('once a day when work changed · keep 30'));
+        expect(
+          state,
+          contains(
+            'update memex on nas to choose its backup folders and schedules here.',
+          ),
+        );
+        // Read-only: no menu anywhere in the server group.
+        expect(
+          find.descendant(
+            of: _serverGroup,
+            matching: find.byWidgetPredicate(
+              (w) =>
+                  w.key is ValueKey<String> &&
+                  (w.key! as ValueKey<String>).value.endsWith('-menu'),
+            ),
+          ),
+          findsNothing,
+        );
+
+        // P7: the card's back up now is the vault-wide action.
+        await _tap(tester, _now0);
+        expect(h.backups!.callsTo('backUpNow').map((c) => c.vault), [_work]);
+
+        await _expectDesktopWorks(tester, h);
+      },
+    );
+  });
+
+  // ------------------------------------------------------------------
+  // The hosted vault is gone from its server (lead design ruling)
+  // ------------------------------------------------------------------
+  group('vault gone', () {
+    testWidgets(
+      'a hosted vault gone from its server keeps back up now enabled and has no on nas group',
+      (tester) async {
+        final h = await _open(tester, _vaultGoneView());
+        expect(_serverGroup, findsNothing);
+        expect(_desktopGroup, findsOneWidget);
+        expect(find.byKey(backupsNowReasonKey), findsNothing);
+        final handle = tester.ensureSemantics();
+        await tester.pump();
+        expect(
+          _labelled(tester, _now0, 'back up now'),
+          isSemantics(isButton: true, hasEnabledState: true, isEnabled: true),
+        );
+        handle.dispose();
+        await _tap(tester, _now0);
+        expect(h.backups!.callsTo('backUpNow').map((c) => c.vault), [_work]);
+      },
+    );
+  });
+
+  // ------------------------------------------------------------------
+  // AC9. At 8 of a kind "add destination" is disabled (A5 · 2, R5)
+  // ------------------------------------------------------------------
+  group('AC9 limit', () {
+    testWidgets(
+      'add destination is disabled at 8 desktop destinations and enabled at 7',
+      (tester) async {
+        expect(maxDestinationsPerKind, 8);
+
+        var h = await _open(
+          tester,
+          VaultBackupsView(
+            vault: _journal,
+            card: _okCard(7),
+            desktop: _folders(7),
+          ),
+        );
+        expect(
+          _flat(tester, _desktopGroup),
+          isNot(contains('8 is the most a vault can have here')),
+        );
+        expect(
+          _textColor(tester, _addDesktop, 'add destination'),
+          OmColors.fg1,
+        );
+        await _tap(tester, _addDesktop);
+        expect(_route(h), const BackupSheetAdd(DestinationKind.desktop));
+
+        h = await _open(
+          tester,
+          VaultBackupsView(
+            vault: _journal,
+            card: _okCard(8),
+            desktop: _folders(8),
+          ),
+        );
+        expect(_flat(tester, _desktopGroup), contains('ON THIS COMPUTER · 8'));
+        expect(
+          _flat(tester, _desktopGroup),
+          contains('8 is the most a vault can have here'),
+        );
+        expect(
+          _textColor(tester, _addDesktop, 'add destination'),
+          OmColors.fg2,
+        );
+        final handle = tester.ensureSemantics();
+        await tester.pump();
+        expect(
+          _labelled(tester, _addDesktop, 'add destination'),
+          isSemantics(isButton: true, hasEnabledState: true, isEnabled: false),
+        );
+        handle.dispose();
+        await _tap(tester, _addDesktop);
+        expect(_route(h), const BackupSheetList());
+        expect(find.byKey(backupsAddPageKey), findsNothing);
+        expect(_card, findsOneWidget);
+      },
+    );
+
+    testWidgets('add destination is disabled at 8 server destinations', (
+      tester,
+    ) async {
+      final h = await _open(
+        tester,
+        VaultBackupsView(
+          vault: _work,
+          card: _okCard(9),
+          server: ServerGroupView(
+            serverName: 'nas',
+            state: ServerGroupState.listed,
+            destinations: _servers(8),
+          ),
+          desktop: [_google()],
+        ),
+      );
+      expect(_flat(tester, _serverGroup), contains('ON NAS · 8'));
+      expect(
+        _flat(tester, _serverGroup),
+        contains('8 is the most a vault can have here'),
+      );
+      expect(
+        _flat(tester, _desktopGroup),
+        isNot(contains('8 is the most a vault can have here')),
+        reason: 'the limit counts each kind on its own',
+      );
+      expect(_textColor(tester, _addServer, 'add destination'), OmColors.fg2);
+      await _tap(tester, _addServer);
+      expect(_route(h), const BackupSheetList());
+      // The desktop group, at 1, still adds.
+      await _tap(tester, _addDesktop);
+      expect(_route(h), const BackupSheetAdd(DestinationKind.desktop));
+    });
+
+    testWidgets(
+      'at 720 px and 1.3x text a full group and the offline header lay out without overflow',
+      (tester) async {
+        for (final view in [
+          VaultBackupsView(
+            vault: _journal,
+            card: _okCard(8),
+            desktop: _folders(8),
+          ),
+          _offlineView(),
+          _notConfiguredView(),
+          _tooOldView(),
+        ]) {
+          await _open(tester, view, size: const Size(720, 800), textScale: 1.3);
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: '${view.server?.state}',
+          );
+          expect(tester.getSize(_sheet).width, 620);
+          expect(_card, findsOneWidget);
+          expect(_desktopGroup, findsOneWidget);
+          expect(
+            _serverGroup,
+            view.server == null ? findsNothing : findsOneWidget,
+          );
+          for (final e
+              in find
+                  .descendant(of: _sheet, matching: find.byType(RichText))
+                  .evaluate()) {
+            final p = e.renderObject! as RenderParagraph;
+            // Rows are U1b's; everything else in the sheet is this WI's.
+            final inRow = find
+                .ancestor(
+                  of: find.byElementPredicate((x) => x == e),
+                  matching: find.byWidgetPredicate(
+                    (w) =>
+                        w.key is ValueKey<String> &&
+                        (w.key! as ValueKey<String>).value.startsWith(
+                          'backups-row-',
+                        ),
+                  ),
+                )
+                .evaluate()
+                .isNotEmpty;
+            if (inRow) continue;
+            expect(
+              p.didExceedMaxLines,
+              isFalse,
+              reason: '${view.server?.state}: "${p.text.toPlainText()}" is cut',
+            );
+          }
+        }
+      },
+    );
+  });
+}
