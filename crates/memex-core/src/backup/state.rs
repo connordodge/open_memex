@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -96,11 +96,12 @@ pub fn destination_key(destination: &Path) -> Result<String> {
 /// The vault's backup history. A missing file, bad JSON or a `format` other
 /// than 1 is no history: `{"format":1,"destinations":{}}`.
 pub fn read_state(vault: &Path) -> BackupState {
-    fs::read(vault.join(super::STATE_FILE))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<BackupState>(&bytes).ok())
-        .filter(|state| state.format == super::FORMAT)
-        .unwrap_or_else(empty)
+    read_state_at(&state_file(vault))
+}
+
+/// `<vault>/backup-state.json`.
+fn state_file(vault: &Path) -> PathBuf {
+    vault.join(super::STATE_FILE)
 }
 
 fn empty() -> BackupState {
@@ -112,23 +113,25 @@ fn empty() -> BackupState {
 
 /// The history recorded for `destination` (looked up by [`destination_key`]).
 pub fn destination_state(vault: &Path, destination: &Path) -> Option<DestinationState> {
-    let key = destination_key(destination).ok()?;
-    read_state(vault).destinations.remove(&key)
+    destination_state_at(&state_file(vault), destination)
 }
 
 /// The backup history in the state file `file` (the `backup-state.json`
 /// format, anywhere: a vault's own or a `--state-file`). A missing file, bad
 /// JSON or a `format` other than 1 is no history.
 pub fn read_state_at(file: &Path) -> BackupState {
-    let _ = file;
-    empty()
+    fs::read(file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<BackupState>(&bytes).ok())
+        .filter(|state| state.format == super::FORMAT)
+        .unwrap_or_else(empty)
 }
 
 /// The history the state file `file` records for `destination` (looked up
 /// by [`destination_key`]).
 pub fn destination_state_at(file: &Path, destination: &Path) -> Option<DestinationState> {
-    let _ = (file, destination);
-    None
+    let key = destination_key(destination).ok()?;
+    read_state_at(file).destinations.remove(&key)
 }
 
 /// The due rule (req 23, D12): no success yet, a clock that went backwards
@@ -150,28 +153,21 @@ pub fn record_created(
     bytes: u64,
     fingerprint: &str,
 ) -> Result<()> {
-    update(vault, destination, |_| DestinationState {
-        last_attempt_at: at_ms,
-        last_success_at: Some(at_ms),
-        last_result: "created".to_string(),
-        last_error: None,
-        last_file: Some(file_name.to_string()),
-        last_file_created_at: Some(at_ms),
-        last_bytes: Some(bytes),
-        last_fingerprint: Some(fingerprint.to_string()),
-    })
+    record_created_at(
+        &state_file(vault),
+        destination,
+        at_ms,
+        at_ms,
+        file_name,
+        bytes,
+        fingerprint,
+    )
 }
 
 /// Records a skipped backup (`unchanged`): the file fields and the
 /// fingerprint stay as they were.
 pub fn record_unchanged(vault: &Path, destination: &Path, at_ms: i64) -> Result<()> {
-    update(vault, destination, |old| DestinationState {
-        last_attempt_at: at_ms,
-        last_success_at: Some(at_ms),
-        last_result: "unchanged".to_string(),
-        last_error: None,
-        ..old.unwrap_or_else(no_history)
-    })
+    record_unchanged_at(&state_file(vault), destination, at_ms)
 }
 
 /// Records a failed attempt: `last_attempt_at`, `last_result` (the error's
@@ -182,12 +178,13 @@ pub fn record_failed(
     at_ms: i64,
     error: &MemexError,
 ) -> Result<()> {
-    update(vault, destination, |old| DestinationState {
-        last_attempt_at: at_ms,
-        last_result: error.code().to_string(),
-        last_error: Some(error.to_string()),
-        ..old.unwrap_or_else(no_history)
-    })
+    record_failure_at(
+        &state_file(vault),
+        destination,
+        at_ms,
+        error.code(),
+        &error.to_string(),
+    )
 }
 
 /// Records, in the state file `file`, a backup that wrote `file_name`
@@ -203,22 +200,28 @@ pub fn record_created_at(
     bytes: u64,
     fingerprint: &str,
 ) -> Result<()> {
-    let _ = (
-        file,
-        destination,
-        at_ms,
-        file_created_at,
-        file_name,
-        bytes,
-        fingerprint,
-    );
-    Ok(())
+    update(file, destination, |_| DestinationState {
+        last_attempt_at: at_ms,
+        last_success_at: Some(at_ms),
+        last_result: "created".to_string(),
+        last_error: None,
+        last_file: Some(file_name.to_string()),
+        last_file_created_at: Some(file_created_at),
+        last_bytes: Some(bytes),
+        last_fingerprint: Some(fingerprint.to_string()),
+    })
 }
 
-/// Records, in the state file `file`, a skipped backup (`unchanged`).
+/// Records, in the state file `file`, a skipped backup (`unchanged`): the
+/// file fields and the fingerprint stay as they were.
 pub fn record_unchanged_at(file: &Path, destination: &Path, at_ms: i64) -> Result<()> {
-    let _ = (file, destination, at_ms);
-    Ok(())
+    update(file, destination, |old| DestinationState {
+        last_attempt_at: at_ms,
+        last_success_at: Some(at_ms),
+        last_result: "unchanged".to_string(),
+        last_error: None,
+        ..old.unwrap_or_else(no_history)
+    })
 }
 
 /// Records, in the state file `file`, a failed attempt with the error code
@@ -230,8 +233,12 @@ pub fn record_failure_at(
     code: &str,
     message: &str,
 ) -> Result<()> {
-    let _ = (file, destination, at_ms, code, message);
-    Ok(())
+    update(file, destination, |old| DestinationState {
+        last_attempt_at: at_ms,
+        last_result: code.to_string(),
+        last_error: Some(message.to_string()),
+        ..old.unwrap_or_else(no_history)
+    })
 }
 
 /// A destination never recorded before: every success and file field null.
@@ -248,31 +255,35 @@ fn no_history() -> DestinationState {
     }
 }
 
-/// Replaces `destination`'s entry with `next(old entry)` and writes the file.
+/// Replaces `destination`'s entry in the state file `file` with
+/// `next(old entry)` and writes the file.
 fn update(
-    vault: &Path,
+    file: &Path,
     destination: &Path,
     next: impl FnOnce(Option<DestinationState>) -> DestinationState,
 ) -> Result<()> {
     let key = destination_key(destination)?;
-    let mut state = read_state(vault);
+    let mut state = read_state_at(file);
     let old = state.destinations.remove(&key);
     state.destinations.insert(key, next(old));
-    write_state(vault, &state)
+    write_state(file, &state)
 }
 
 /// Writes `state` atomically: pretty JSON plus a newline into a temp file in
-/// the vault folder, synced, then renamed over `backup-state.json`.
-fn write_state(vault: &Path, state: &BackupState) -> Result<()> {
+/// `file`'s folder, synced, then renamed over `file`.
+fn write_state(file: &Path, state: &BackupState) -> Result<()> {
+    let folder = match file.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
     let mut text = serde_json::to_string_pretty(state)?;
     text.push('\n');
     let mut temp = tempfile::Builder::new()
         .prefix(".backup-state.")
         .suffix(".tmp")
-        .tempfile_in(vault)?;
+        .tempfile_in(folder)?;
     temp.write_all(text.as_bytes())?;
     temp.as_file().sync_all()?;
-    temp.persist(vault.join(super::STATE_FILE))
-        .map_err(|e| MemexError::Io(e.error))?;
+    temp.persist(file).map_err(|e| MemexError::Io(e.error))?;
     Ok(())
 }

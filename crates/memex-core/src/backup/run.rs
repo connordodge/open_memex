@@ -8,12 +8,13 @@
 //! once, at the start, and that one value stamps the file name, backup.json's
 //! `created_at` and every time field recorded.
 
-mod archive;
+pub(crate) mod archive;
 
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use ulid::Ulid;
@@ -49,13 +50,13 @@ pub fn backup_with(r: &BackupRequest, s: &BackupSeams) -> Result<BackupOutcome> 
 }
 
 /// `manifest.json`: its bytes go into the zip as read here.
-struct Manifest {
-    bytes: Vec<u8>,
-    vault_id: String,
+pub(crate) struct Manifest {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) vault_id: String,
 }
 
 impl Manifest {
-    fn read(vault: &Path) -> Result<Self> {
+    pub(crate) fn read(vault: &Path) -> Result<Self> {
         let path = vault.join(MANIFEST_FILENAME);
         let bytes = fs::read(&path)?;
         let value: Value = serde_json::from_slice(&bytes).map_err(|e| {
@@ -98,7 +99,7 @@ impl Run<'_> {
         // (5)
         let mut partial = Partial::create(dest.join(&partial_name))?;
         // (6)
-        delete_leftover_partials(&dest, vault_id, &partial_name)?;
+        delete_leftover_partials(&dest, vault_id, &partial_name, self.now)?;
         // (7)
         let snapshot = snapshot::take_snapshot(r.vault)?;
         let objects_dir = r.vault.join(OBJECTS_DIR);
@@ -129,26 +130,13 @@ impl Run<'_> {
         }
 
         // (9)
-        let file = partial.take_file();
-        let sync = file
-            .try_clone()
-            .map_err(|e| failed(&format!("open {}", partial.path.display()), e))?;
-        let sink = (self.seams.wrap_archive)(file)
-            .map_err(|e| failed(&format!("open {}", partial.path.display()), e))?;
         let info = archive::Info {
             vault_id,
             schema_version: snapshot.schema_version,
             created_at: self.now,
             source: r.source,
         };
-        let fingerprint = content.write(sink, &info)?;
-        sync.sync_all()
-            .map_err(|e| failed(&format!("sync {}", partial.path.display()), e))?;
-        let bytes = sync
-            .metadata()
-            .map_err(|e| failed(&format!("stat {}", partial.path.display()), e))?
-            .len();
-        drop(sync);
+        let (fingerprint, bytes) = write_archive(&mut partial, &content, &info, self.seams)?;
         let final_path = dest.join(&final_name);
         partial.rename_to(&final_path)?;
         sync_folder(&dest);
@@ -176,18 +164,42 @@ impl Run<'_> {
     }
 }
 
+/// Step 9: writes the zip of `content` into `partial`'s file through the
+/// `wrap_archive` seam and syncs it. Returns the zip's fingerprint and size.
+pub(crate) fn write_archive(
+    partial: &mut Partial,
+    content: &archive::Content,
+    info: &archive::Info,
+    seams: &BackupSeams,
+) -> Result<(String, u64)> {
+    let file = partial.take_file();
+    let sync = file
+        .try_clone()
+        .map_err(|e| failed(&format!("open {}", partial.path.display()), e))?;
+    let sink = (seams.wrap_archive)(file)
+        .map_err(|e| failed(&format!("open {}", partial.path.display()), e))?;
+    let fingerprint = content.write(sink, info)?;
+    sync.sync_all()
+        .map_err(|e| failed(&format!("sync {}", partial.path.display()), e))?;
+    let bytes = sync
+        .metadata()
+        .map_err(|e| failed(&format!("stat {}", partial.path.display()), e))?
+        .len();
+    Ok((fingerprint, bytes))
+}
+
 /// A `backup_failed` for an I/O step.
-fn failed(what: &str, e: impl std::fmt::Display) -> MemexError {
+pub(crate) fn failed(what: &str, e: impl std::fmt::Display) -> MemexError {
     MemexError::BackupFailed(format!("{what}: {e}"))
 }
 
 /// Writing `backup-state.json` failed after the backup itself succeeded.
-fn not_recorded(e: MemexError) -> MemexError {
+pub(crate) fn not_recorded(e: MemexError) -> MemexError {
     failed("record backup-state.json", e)
 }
 
 /// The label of the vault folder's name (D10).
-fn label(vault_dir: &Path) -> String {
+pub(crate) fn label(vault_dir: &Path) -> String {
     let name = vault_dir
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -199,15 +211,7 @@ fn label(vault_dir: &Path) -> String {
 /// its [`state::destination_key`] as a path: every file this run writes,
 /// deletes or prints is under it.
 fn check_destination(destination: &Path, vault_dir: &Path) -> Result<PathBuf> {
-    let unavailable = |why: &dyn std::fmt::Display| {
-        MemexError::BackupDestinationUnavailable(format!("{}: {why}", destination.display()))
-    };
-    match fs::metadata(destination) {
-        Ok(meta) if meta.is_dir() => {}
-        Ok(_) => return Err(unavailable(&"not a folder")),
-        Err(e) => return Err(unavailable(&e)),
-    }
-    let dest = PathBuf::from(state::destination_key(destination).map_err(|e| unavailable(&e))?);
+    let dest = existing_destination(destination)?;
     // Component-wise: `<root>/my notes backups` is not inside `<root>/my notes`.
     if dest.starts_with(vault_dir) {
         return Err(MemexError::BackupDestinationInsideVault(format!(
@@ -219,18 +223,62 @@ fn check_destination(destination: &Path, vault_dir: &Path) -> Result<PathBuf> {
     Ok(dest)
 }
 
+/// `destination` is an existing folder (else `backup_destination_unavailable`,
+/// with nothing created). Returns its [`state::destination_key`] as a path.
+pub(crate) fn existing_destination(destination: &Path) -> Result<PathBuf> {
+    let unavailable = |why: &dyn std::fmt::Display| {
+        MemexError::BackupDestinationUnavailable(format!("{}: {why}", destination.display()))
+    };
+    match fs::metadata(destination) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(unavailable(&"not a folder")),
+        Err(e) => return Err(unavailable(&e)),
+    }
+    Ok(PathBuf::from(
+        state::destination_key(destination).map_err(|e| unavailable(&e))?,
+    ))
+}
+
 /// This run's `.partial` file: deleted on every way out except the rename
 /// to the final name (req 5).
-struct Partial {
+pub(crate) struct Partial {
     path: PathBuf,
     file: Option<File>,
     armed: bool,
 }
 
 impl Partial {
+    /// A new private file (mode 0600) at `path`, which must not exist yet:
+    /// an export's spool file. Deleted on every way out except [`Self::keep`].
+    pub(crate) fn create_private(path: PathBuf) -> Result<Self> {
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&path)
+            .map_err(|e| failed(&format!("create {}", path.display()), e))?;
+        Ok(Partial {
+            path,
+            file: Some(file),
+            armed: true,
+        })
+    }
+
+    /// The complete file stays where it is; returns its path.
+    pub(crate) fn keep(mut self) -> PathBuf {
+        self.armed = false;
+        std::mem::take(&mut self.path)
+    }
+
+    /// Where the file is.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// Step 5: create and truncate, so a leftover with this run's own name
     /// (an interrupted backup in the same second) starts empty.
-    fn create(path: PathBuf) -> Result<Self> {
+    pub(crate) fn create(path: PathBuf) -> Result<Self> {
         let file = OpenOptions::new()
             .write(true)
             .create(true)
@@ -255,7 +303,7 @@ impl Partial {
     }
 
     /// The open file, handed to the archive writer.
-    fn take_file(&mut self) -> File {
+    pub(crate) fn take_file(&mut self) -> File {
         self.file.take().expect("the partial's file is taken once")
     }
 
@@ -272,7 +320,7 @@ impl Partial {
 
     /// Renames the complete partial to `final_path` (replacing a backup of
     /// the same second, req 4).
-    fn rename_to(&mut self, final_path: &Path) -> Result<()> {
+    pub(crate) fn rename_to(&mut self, final_path: &Path) -> Result<()> {
         fs::rename(&self.path, final_path).map_err(|e| {
             failed(
                 &format!("rename {} to {}", self.path.display(), final_path.display()),
@@ -304,12 +352,32 @@ fn names_in(dest: &Path) -> Result<Vec<(String, fs::FileType)>> {
     Ok(out)
 }
 
+/// How old a leftover `.partial` must be before a run deletes it (Spec #197
+/// R11): younger, it may be another writer's backup in progress.
+const LEFTOVER_AGE_MS: i64 = 86_400_000;
+
 /// Step 6: deletes leftover `.partial` files of `vault_id` (any label), not
-/// this run's own. One that can't be deleted is left for the next run.
-fn delete_leftover_partials(dest: &Path, vault_id: &str, own: &str) -> Result<()> {
+/// this run's own, whose mtime is at or before `now - 24 h` (`now` is the
+/// run's clock; an mtime after `now` is never old enough). One that can't be
+/// deleted, or whose mtime can't be read, is left for the next run.
+pub(crate) fn delete_leftover_partials(
+    dest: &Path,
+    vault_id: &str,
+    own: &str,
+    now: i64,
+) -> Result<()> {
+    let Some(cutoff) = system_time(now.saturating_sub(LEFTOVER_AGE_MS)) else {
+        return Ok(());
+    };
     for (name, _) in names_in(dest)? {
         if name != own && names::is_partial_for(&name, vault_id) {
             let path = dest.join(&name);
+            let old_enough = fs::symlink_metadata(&path)
+                .and_then(|meta| meta.modified())
+                .is_ok_and(|mtime| mtime <= cutoff);
+            if !old_enough {
+                continue;
+            }
             if let Err(e) = fs::remove_file(&path) {
                 tracing::warn!(path = %path.display(), error = %e, "backup: could not delete a leftover partial");
             }
@@ -318,13 +386,24 @@ fn delete_leftover_partials(dest: &Path, vault_id: &str, own: &str) -> Result<()
     Ok(())
 }
 
+/// The instant `ms` unix milliseconds name (before 1970 too); `None` out of
+/// `SystemTime`'s range.
+fn system_time(ms: i64) -> Option<SystemTime> {
+    let span = Duration::from_millis(ms.unsigned_abs());
+    if ms >= 0 {
+        UNIX_EPOCH.checked_add(span)
+    } else {
+        UNIX_EPOCH.checked_sub(span)
+    }
+}
+
 /// Step 10 (req 11): of the files in `dest` that parse as backups of
 /// `vault_id`, keeps the one just written plus the newest `keep - 1` others
 /// by file-name timestamp, and deletes the rest. Nothing else is read or
 /// touched. Returns the deleted paths. It runs after the rename, so it never
 /// fails the run: a file that can't be deleted (or a folder that can't be
 /// listed) is logged, left in place and not returned.
-fn retention(dest: &Path, vault_id: &str, written: &str, keep: u16) -> Vec<PathBuf> {
+pub(crate) fn retention(dest: &Path, vault_id: &str, written: &str, keep: u16) -> Vec<PathBuf> {
     let names = match names_in(dest) {
         Ok(names) => names,
         Err(e) => {
@@ -360,7 +439,7 @@ fn retention(dest: &Path, vault_id: &str, written: &str, keep: u16) -> Vec<PathB
 
 /// Makes the rename durable. Some network filesystems refuse to sync a
 /// folder; the file itself is already synced, so that is not a failure.
-fn sync_folder(dest: &Path) {
+pub(crate) fn sync_folder(dest: &Path) {
     if let Err(e) = File::open(dest).and_then(|f| f.sync_all()) {
         tracing::debug!(path = %dest.display(), error = %e, "backup: folder sync skipped");
     }

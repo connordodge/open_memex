@@ -123,16 +123,17 @@ enum Member {
 }
 
 /// The validated archive: one entry per member, by index.
-struct Plan {
+pub(crate) struct Plan {
     members: Vec<(usize, Member)>,
-    vault_id: String,
+    pub(crate) vault_id: String,
     created_at: i64,
     schema_version: i64,
 }
 
 /// Step 3: the central directory, `manifest.json` and `backup.json`,
-/// all read into memory. Nothing is written.
-fn validate<R: Read + io::Seek>(archive: &mut ZipArchive<R>) -> Result<Plan> {
+/// all read into memory. Nothing is written. Also the check of a received
+/// backup (receive.rs).
+pub(crate) fn validate<R: Read + io::Seek>(archive: &mut ZipArchive<R>) -> Result<Plan> {
     // Duplicate names (which `ZipArchive` would otherwise drop silently),
     // local headers that disagree with the central directory, overlapping
     // or hidden entries.

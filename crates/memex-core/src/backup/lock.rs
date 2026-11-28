@@ -27,13 +27,20 @@ pub struct BackupLock {
 
 /// Takes the vault's backup lock, or fails with `backup_in_progress`.
 pub fn try_lock(vault: &Path) -> Result<BackupLock> {
-    let path = vault.join(LOCK_FILE);
+    try_lock_at(&vault.join(LOCK_FILE))
+}
+
+/// Takes an exclusive, non-blocking lock on the file `path` (created if
+/// missing, never truncated or deleted), or fails with `backup_in_progress`
+/// when another holder has it. `try_lock(vault)` is this on
+/// `<vault>/backup.lock`; `memex backup --remote` uses `<state-file>.lock`.
+pub fn try_lock_at(path: &Path) -> Result<BackupLock> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(&path)
+        .open(path)
         .map_err(|e| MemexError::BackupFailed(format!("open {}: {e}", path.display())))?;
     loop {
         // SAFETY: `file` owns a valid open descriptor for this whole call.
@@ -55,13 +62,4 @@ pub fn try_lock(vault: &Path) -> Result<BackupLock> {
             }
         }
     }
-}
-
-/// Takes an exclusive, non-blocking lock on the file `path` (created if
-/// missing, never truncated or deleted), or fails with `backup_in_progress`
-/// when another holder has it. `try_lock(vault)` is this on
-/// `<vault>/backup.lock`; `memex backup --remote` uses `<state-file>.lock`.
-pub fn try_lock_at(path: &Path) -> Result<BackupLock> {
-    let _ = path;
-    Err(MemexError::BackupFailed(String::new()))
 }
