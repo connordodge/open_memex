@@ -250,7 +250,8 @@ fn retry_at(schedule: &Schedule, attempt: i64, now: i64, clock: &dyn Clock) -> i
 pub fn last_slot_at_or_before(schedule: &Schedule, at_ms: i64, clock: &dyn Clock) -> Option<i64> {
     let today = local_date(at_ms, clock)?;
     (0..SLOT_SCAN_DAYS)
-        .filter_map(|back| slot_on(schedule, today - Duration::days(back), clock))
+        .filter_map(|back| today.checked_sub_signed(Duration::days(back)))
+        .filter_map(|date| slot_on(schedule, date, clock))
         .find(|&slot| slot <= at_ms)
 }
 
@@ -259,7 +260,8 @@ pub fn last_slot_at_or_before(schedule: &Schedule, at_ms: i64, clock: &dyn Clock
 pub fn first_slot_after(schedule: &Schedule, at_ms: i64, clock: &dyn Clock) -> Option<i64> {
     let today = local_date(at_ms, clock)?;
     (0..SLOT_SCAN_DAYS)
-        .filter_map(|ahead| slot_on(schedule, today + Duration::days(ahead), clock))
+        .filter_map(|ahead| today.checked_add_signed(Duration::days(ahead)))
+        .filter_map(|date| slot_on(schedule, date, clock))
         .find(|&slot| slot > at_ms)
 }
 
@@ -290,9 +292,11 @@ fn wall_to_instant(n: i64, clock: &dyn Clock) -> Option<i64> {
     })
 }
 
-/// The local calendar date of instant `t` in the clock's zone.
+/// The local calendar date of instant `t` in the clock's zone, or `None`
+/// when `t` (a persisted timestamp) is out of range.
 fn local_date(t: i64, clock: &dyn Clock) -> Option<NaiveDate> {
-    DateTime::from_timestamp_millis(t + offset_ms(t, clock)).map(|d| d.date_naive())
+    let local = t.checked_add(offset_ms(t, clock))?;
+    DateTime::from_timestamp_millis(local).map(|d| d.date_naive())
 }
 
 /// The clock's UTC offset at instant `t`, in milliseconds.
