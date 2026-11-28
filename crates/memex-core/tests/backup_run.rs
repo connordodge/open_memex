@@ -2312,6 +2312,30 @@ fn leftover_cutoff_before_1970_keeps_a_partial_stamped_after_it_and_deletes_one_
     );
 }
 
+/// 2100-01-01T00:00:00Z: far after any real file time.
+const FAR: i64 = 4_102_444_800_000;
+
+/// The run's own `.partial` is never one of its own leftovers. Its mtime is
+/// the real file time; with the injected clock far ahead (a destination whose
+/// clock lags the runner's, or a runner clock that jumped forward) it is
+/// "older than 24 h", and deleting it would fail the run at the rename.
+#[test]
+fn a_run_never_deletes_its_own_partial_even_when_the_clock_is_far_ahead_of_its_mtime() {
+    let fx = Fx::with_id(THIS);
+    // A genuine old leftover proves the cleanup ran with this clock.
+    let old = seed_partial(&fx, LABEL, T1 - 3 * DAY_MS, THIS, T1);
+
+    let (_, file, bytes, ..) = created(fx.run(FAR, 30, false).unwrap());
+
+    assert_eq!(file, fx.final_path(FAR), "the run created its backup");
+    assert_eq!(fs::metadata(&file).unwrap().len(), bytes);
+    let files = read_zip(&file).into_iter().filter(|m| !m.is_dir).count();
+    assert_eq!(files, MEMBER_ORDER.len(), "a whole zip");
+    assert!(!old.exists(), "the old leftover was cleaned by this clock");
+    assert!(partials(&fx.dest).is_empty(), "no .partial remains");
+    assert_eq!(fx.state().expect("recorded").last_result, "created");
+}
+
 #[test]
 fn snapshot_failure_is_recorded_and_leaves_no_partial() {
     let fx = Fx::new();

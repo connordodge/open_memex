@@ -17,7 +17,7 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
 use memex_core::backup::lock::{self, BackupLock};
@@ -28,9 +28,12 @@ use memex_core::backup::{
 };
 use memex_core::fs_guard::FsInfo;
 use memex_core::notes::{self, CreateNote};
+use memex_core::schema::APP_SCHEMA_VERSION;
 use memex_core::{Clock, Vault};
 use serde_json::{json, Value};
 use tempfile::TempDir;
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 /// The fixture vault ids (as in `file_names.json`).
 const THIS: &str = "01JCB7Q4M8V2X5N9R3T6W0YZAE";
@@ -43,6 +46,8 @@ const T2: i64 = 1_794_310_200_000;
 /// 2026-11-11T08:00:00.999Z.
 const T3: i64 = 1_794_384_000_999;
 const DAY_MS: i64 = 86_400_000;
+/// 2100-01-01T00:00:00Z: far after any real file time.
+const FAR: i64 = 4_102_444_800_000;
 
 // ---- seams ------------------------------------------------------------------------------------
 
@@ -712,4 +717,264 @@ fn receive_with_deletes_this_vaults_leftover_partials_older_than_24_hours_by_the
         ]),
         "23 h 59 m, after the clock, and another vault id's are kept"
     );
+}
+
+// ---- r1 #3: the run's own partial is never one of its own leftovers --------------------------
+
+/// The receive's own `.partial` has the real file time as its mtime. With the
+/// injected clock far ahead (a share whose clock lags the runner's, or a
+/// runner clock that jumped forward) it is "older than 24 h", and deleting it
+/// would fail the receive at the rename.
+#[test]
+fn receive_never_deletes_its_own_partial_even_when_the_clock_is_far_ahead_of_its_mtime() {
+    let fx = Fx::new();
+    let sent = fx.sent(THIS, T1);
+    // A genuine old leftover proves the cleanup ran with this clock.
+    let old = fx.seed(&partial_of(&final_of(LABEL, T1 - 3 * DAY_MS, THIS)));
+    set_mtime(&old, T1);
+
+    let mut body = Body::new(sent.bytes.clone(), &fx.dest, &sent.file_name);
+    let outcome = fx.receive(&fx.request(&sent, 30), &mut body, FAR).unwrap();
+
+    match outcome {
+        BackupOutcome::Created { file, bytes, .. } => {
+            assert_eq!(file, fx.dest.join(&sent.file_name));
+            assert_eq!(fs::read(&file).unwrap(), sent.bytes);
+            assert_eq!(bytes, sent.bytes.len() as u64);
+        }
+        other => panic!("expected created, got {other:?}"),
+    }
+    assert!(!old.exists(), "the old leftover was cleaned by this clock");
+    assert!(partials(&fx.dest).is_empty(), "no .partial remains");
+    assert_eq!(fx.state().unwrap().last_result, "created");
+}
+
+// ---- r1 #1: a same-named .partial is another writer's, never truncated ------------------------
+
+/// The server names a backup at one-second resolution, so two computers
+/// receiving into one shared folder (P1) can name the same `.partial`. The
+/// second never opens it for writing: it fails `backup_failed`, records that,
+/// and leaves the other writer's file (bytes and mtime) and the folder as they
+/// were. `existing_mtime` is the leftover's age against the clock `T2`.
+fn assert_existing_partial_is_left_alone(existing_mtime: i64) {
+    let fx = Fx::new();
+    let sent = fx.sent(THIS, T1);
+    let older = fx.seed(&final_of(LABEL, T1 - DAY_MS, THIS));
+    let theirs = fx.dest.join(partial_of(&sent.file_name));
+    fs::write(&theirs, b"another writer is streaming into this").unwrap();
+    set_mtime(&theirs, existing_mtime);
+    let before = names(&fx.dest);
+
+    let mut body = Body::new(sent.bytes.clone(), &fx.dest, &sent.file_name);
+    let err = fx
+        .receive(&fx.request(&sent, 1), &mut body, T2)
+        .expect_err("the name is taken");
+
+    assert_eq!(err.code(), "backup_failed", "{err:?}");
+    assert_eq!(
+        fs::read(&theirs).unwrap(),
+        b"another writer is streaming into this",
+        "the other writer's bytes are untouched"
+    );
+    let mtime = fs::metadata(&theirs).unwrap().modified().unwrap();
+    assert_eq!(
+        mtime,
+        std::time::UNIX_EPOCH + std::time::Duration::from_millis(existing_mtime as u64),
+        "the other writer's mtime is untouched"
+    );
+    assert_eq!(names(&fx.dest), before, "nothing created, nothing deleted");
+    assert!(!fx.dest.join(&sent.file_name).exists(), "no final file");
+    assert!(older.exists(), "keep 1 did not run: the older backup stays");
+    assert_eq!(
+        body.reads, 0,
+        "the stream is never read once the name is taken"
+    );
+    assert_eq!(
+        fx.state(),
+        Some(DestinationState {
+            last_attempt_at: T2,
+            last_success_at: None,
+            last_result: "backup_failed".to_string(),
+            last_error: Some(err.to_string()),
+            last_file: None,
+            last_file_created_at: None,
+            last_bytes: None,
+            last_fingerprint: None,
+        }),
+        "the failure is recorded with the returned error's code and message"
+    );
+}
+
+#[test]
+fn receive_with_a_young_partial_of_the_same_name_fails_and_leaves_it_untouched() {
+    assert_existing_partial_is_left_alone(T2 - 60_000);
+}
+
+/// Older than 24 h is a leftover cleanup's business, not the open's: even a
+/// stale same-named partial is not truncated by a receive that finds it.
+#[test]
+fn receive_with_a_stale_partial_of_the_same_name_fails_and_leaves_it_untouched() {
+    assert_existing_partial_is_left_alone(T2 - 3 * DAY_MS);
+}
+
+#[test]
+fn receive_with_a_symlink_named_like_its_partial_fails_and_never_writes_through_it() {
+    let fx = Fx::new();
+    let sent = fx.sent(THIS, T1);
+    let target = fx.root.join("elsewhere.txt");
+    fs::write(&target, b"not a backup").unwrap();
+    let missing = fx.root.join("not there yet.txt");
+    let live_name = sent.file_name.clone();
+    let dangling_name = final_of(LABEL, T1 + 1_000, THIS);
+    std::os::unix::fs::symlink(&target, fx.dest.join(partial_of(&live_name))).unwrap();
+    std::os::unix::fs::symlink(&missing, fx.dest.join(partial_of(&dangling_name))).unwrap();
+
+    for (case, file_name) in [("live", &live_name), ("dangling", &dangling_name)] {
+        let link = fx.dest.join(partial_of(file_name));
+        let r = ReceiveRequest {
+            file_name,
+            ..fx.request(&sent, 30)
+        };
+        let mut body = Body::new(sent.bytes.clone(), &fx.dest, file_name);
+        let err = fx
+            .receive(&r, &mut body, T2)
+            .expect_err("the name is taken by a symlink");
+        assert_eq!(err.code(), "backup_failed", "{case}: {err:?}");
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "{case}: the symlink is still there"
+        );
+        assert!(!fx.dest.join(file_name).exists(), "{case}: no final file");
+        assert_eq!(
+            fx.state().map(|s| s.last_result),
+            Some("backup_failed".to_string()),
+            "{case}: recorded"
+        );
+    }
+    assert_eq!(fs::read(&target).unwrap(), b"not a backup", "target intact");
+    assert!(!missing.exists(), "nothing was created through the link");
+}
+
+// ---- r1 #2: a backup of a newer schema is a valid download ------------------------------------
+
+/// `bytes`' zip with `backup.json`'s and/or the manifest's `schema_version`
+/// replaced; every other member is copied byte for byte, in order.
+fn with_schema(bytes: &[u8], backup_json: Option<i64>, manifest: Option<i64>) -> Vec<u8> {
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut out = ZipWriter::new(Cursor::new(Vec::new()));
+    let (mut changed_backup_json, mut changed_manifest) = (false, false);
+    for i in 0..archive.len() {
+        let mut member = archive.by_index(i).unwrap();
+        let name = member.name().unwrap().to_string();
+        let version = match name.as_str() {
+            "backup.json" => backup_json,
+            "manifest.json" => manifest,
+            _ => None,
+        };
+        let Some(version) = version else {
+            out.raw_copy_file(member).unwrap();
+            continue;
+        };
+        let mut json: Value = serde_json::from_reader(&mut member).unwrap();
+        json["schema_version"] = json!(version);
+        let opts = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .unix_permissions(0o644);
+        out.start_file(name.as_str(), opts).unwrap();
+        out.write_all(&serde_json::to_vec_pretty(&json).unwrap())
+            .unwrap();
+        if name == "backup.json" {
+            changed_backup_json = true;
+        } else {
+            changed_manifest = true;
+        }
+    }
+    assert_eq!(
+        (changed_backup_json, changed_manifest),
+        (backup_json.is_some(), manifest.is_some()),
+        "fixture: both members are in the zip"
+    );
+    out.finish().unwrap().into_inner()
+}
+
+/// R22's check is "a readable zip whose `backup.json` vault id matches": a
+/// server upgraded ahead of this app sends a newer-schema backup, which is
+/// valid (a newer `memex` restores it). It is received, not refused.
+#[test]
+fn receive_of_a_backup_with_a_newer_schema_is_created_not_refused() {
+    let newer = APP_SCHEMA_VERSION + 1;
+    for (case, backup_json, manifest) in [
+        ("backup.json newer", Some(newer), None),
+        ("manifest newer", None, Some(newer)),
+        ("both newer", Some(newer), Some(newer)),
+    ] {
+        let fx = Fx::new();
+        let sent = fx.sent(THIS, T1);
+        let bytes = with_schema(&sent.bytes, backup_json, manifest);
+        assert_ne!(bytes, sent.bytes, "{case}: fixture changed the zip");
+
+        let mut body = Body::new(bytes.clone(), &fx.dest, &sent.file_name);
+        let outcome = fx
+            .receive(&fx.request(&sent, 30), &mut body, T2)
+            .unwrap_or_else(|e| panic!("{case}: refused: {e}"));
+
+        match outcome {
+            BackupOutcome::Created { file, bytes: n, .. } => {
+                assert_eq!(file, fx.dest.join(&sent.file_name), "{case}");
+                assert_eq!(n, bytes.len() as u64, "{case}");
+                assert_eq!(fs::read(&file).unwrap(), bytes, "{case}");
+            }
+            other => panic!("{case}: expected created, got {other:?}"),
+        }
+        assert!(partials(&fx.dest).is_empty(), "{case}: no .partial");
+        assert_eq!(fx.state().unwrap().last_result, "created", "{case}");
+    }
+}
+
+/// The relaxed check is only the schema gate: a newer-schema zip of another
+/// vault id is still refused.
+#[test]
+fn receive_of_a_newer_schema_backup_of_another_vault_id_is_still_refused() {
+    let fx = Fx::new();
+    let theirs = fx.sent(OTHER, T1);
+    let bytes = with_schema(
+        &theirs.bytes,
+        Some(APP_SCHEMA_VERSION + 1),
+        Some(APP_SCHEMA_VERSION + 1),
+    );
+    let ours = fx.sent(THIS, T1);
+
+    let mut body = Body::new(bytes, &fx.dest, &ours.file_name);
+    let err = fx
+        .receive(&fx.request(&ours, 30), &mut body, T2)
+        .expect_err("another vault id");
+
+    assert_eq!(err.code(), "backup_failed", "{err:?}");
+    assert!(names(&fx.dest).is_empty(), "nothing written");
+}
+
+// ---- r1 nit: restore's structural validation, not just a backup.json read, gates the rename ----
+
+/// A zip that opens and whose `backup.json` names the request's vault id, but
+/// has no `manifest.json`: restore.rs's check refuses it, so nothing is renamed.
+#[test]
+fn receive_of_a_zip_with_the_right_vault_id_but_no_manifest_is_refused_and_leaves_no_file() {
+    let fx = Fx::new();
+    let sent = fx.sent(THIS, T1);
+    let mut archive = ZipArchive::new(Cursor::new(&sent.bytes[..])).unwrap();
+    let mut out = ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..archive.len() {
+        let member = archive.by_index(i).unwrap();
+        if member.name().unwrap() != "manifest.json" {
+            out.raw_copy_file(member).unwrap();
+        }
+    }
+    let bytes = out.finish().unwrap().into_inner();
+    assert!(bytes.len() < sent.bytes.len(), "fixture: a member is gone");
+
+    let mut body = Body::new(bytes, &fx.dest, &sent.file_name);
+    assert_bad_stream_fails(&fx, &sent, &mut body);
 }
