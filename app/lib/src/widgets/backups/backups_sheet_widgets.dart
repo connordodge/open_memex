@@ -556,19 +556,29 @@ class _TooOld extends StatelessWidget {
     required this.server,
     required this.vault,
     required this.status,
+    required this.failure,
     required this.now,
   });
 
   final String server;
   final String vault;
   final BackupStatus? status;
+
+  /// The legacy status's last attempt failed: shown in place of the last
+  /// good backup.
+  final DestinationFailure? failure;
   final DateTime now;
 
   @override
   Widget build(BuildContext context) {
     final status = this.status;
+    final failure = this.failure;
     final at = status?.lastFileCreatedAt ?? status?.lastSuccessAt;
-    final last = at == null ? null : backupWhen(at, now);
+    final last = failure != null
+        ? _tooOldFailed(failure.at, now)
+        : at == null
+        ? null
+        : backupWhen(at, now);
     return _ServerState(
       children: [
         Padding(
@@ -608,7 +618,14 @@ class _TooOld extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (last != null) ...[
+                        if (failure != null) ...[
+                          const Icon(
+                            LucideIcons.triangleAlert,
+                            size: 14,
+                            color: OmColors.danger,
+                          ),
+                          const SizedBox(width: 6),
+                        ] else if (last != null) ...[
                           const Icon(
                             LucideIcons.check,
                             size: 14,
@@ -700,6 +717,45 @@ class _CantReach extends StatelessWidget {
                 children: [
                   Text(
                     hostedUnreachableMessage(server),
+                    style: OmType.sans(size: 14, height: 1.4),
+                  ),
+                  Text(_unreachableBody(server), style: _hintStyle),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
+/// No board (#315's checking state): the server hasn't answered yet, so
+/// nothing is claimed about its backups and nothing can be added.
+class _Checking extends StatelessWidget {
+  const _Checking({required this.server});
+
+  final String server;
+
+  @override
+  Widget build(BuildContext context) => _ServerState(
+    children: [
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 2),
+              child: Icon(LucideIcons.server, size: 16, color: OmColors.fg1),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _checkingTitle(server),
                     style: OmType.sans(size: 14, height: 1.4),
                   ),
                   Text(_unreachableBody(server), style: _hintStyle),

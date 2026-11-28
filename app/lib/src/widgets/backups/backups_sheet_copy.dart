@@ -85,6 +85,9 @@ String _notAnswering(String server) => "$server isn't answering";
 String _unreachableBody(String server) =>
     'its backups show as soon as $server answers.';
 
+/// No board (#315's copy): the server's destinations aren't known yet.
+String _checkingTitle(String server) => 'checking backups on $server…';
+
 String _notConfiguredBody(String server, String vault) =>
     "$server wasn't started with a backup folder, so it can't keep backups of "
     '$vault on its own disks. add --backup-dir to memex serve on $server, '
@@ -94,6 +97,10 @@ String _tooOldTitle(String server) => 'set on $server with --backup-dir';
 
 String _tooOldMeta(String vault, int keep) =>
     'once a day when $vault changed · keep $keep';
+
+/// The read-only row's last attempt failed: "failed at 14:00".
+String _tooOldFailed(DateTime? at, DateTime now) =>
+    at == null ? 'failed' : 'failed ${_failedAt(at, now)}';
 
 String _tooOldStrip(String server) =>
     'update memex on $server to choose its backup folders and schedules here.';
@@ -114,11 +121,12 @@ String _neverSub(int total, DateTime? firstRun, DateTime now) {
       : '$head; the first run is ${backupWhen(firstRun, now)}';
 }
 
-/// "started 14:20 · 1 of 3 done".
-String? _runningSub(DateTime? startedAt, int backedUp, int total) {
+/// "started 14:20 · 1 of 3 done". [done] is null when the run's start is
+/// unknown.
+String? _runningSub(DateTime? startedAt, int? done, int total) {
   final parts = <String>[
     if (startedAt != null) 'started ${_clock(startedAt)}',
-    if (total > 1) '$backedUp of $total done',
+    if (total > 1 && done != null) '$done of $total done',
   ];
   return parts.isEmpty ? null : parts.join(' · ');
 }
@@ -132,6 +140,11 @@ String _severalFailed(int n, DateTime? at, DateTime now) => at == null
     : '$n destinations failed ${_failedAt(at, now)}';
 
 String _placeFailed(BackupPlace place) => '${_cardLabel(place)} failed';
+
+/// "nas failed at 14:00", for a place [destinationFailedAtLine] can't name
+/// (a too-old server's legacy destination).
+String _placeFailedAt(BackupPlace place, DateTime at, DateTime now) =>
+    '${_cardLabel(place)} failed ${_failedAt(at, now)}';
 
 /// "newest backup today at 12:00 in Google Drive" or "… on nas".
 String _newestLine(DateTime at, BackupPlace place, DateTime now) {
@@ -183,8 +196,10 @@ String _clock(DateTime at) {
 }
 
 /// The card's label of [place] (as [destinationFailedAtLine] writes it):
-/// [destinationTitle] without a cloud account.
+/// [destinationTitle] without a cloud account; a too-old server's legacy
+/// destination is the server's name.
 String _cardLabel(BackupPlace place) => switch (place) {
+  ServerPlace(:final serverName) when _isLegacyPlace(place) => serverName,
   CloudPlace(:final provider, :final path) => destinationTitle(
     CloudPlace(provider: provider, path: path),
   ),
