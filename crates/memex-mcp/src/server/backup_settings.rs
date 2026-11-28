@@ -8,17 +8,17 @@
 //! it with the core's `apply_put` (the revision first), write it, and answer
 //! the new GET body, so two PUTs at one revision never both win (R53). A run
 //! queues one destination with [`BackupService::enqueue_destination`] and
-//! answers the GET body built after it was queued.
+//! answers the GET body with that destination in progress.
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use memex_core::backup::settings::{self, PutEntry, PutError, SettingsRead, MAX_DESTINATIONS};
+use memex_core::backup::settings::{self, PutEntry, PutError, SettingsRead};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::backup::{location_missing_message, BackupService, EnqueueError};
+use super::backup::{location_missing_message, BackupService, DestinationViews, EnqueueError};
 use super::error::ApiError;
 use super::request_clock::SharedClock;
 
@@ -63,6 +63,11 @@ pub async fn body(
     vault: &Path,
 ) -> Result<Value, ApiError> {
     let views = service.destination_views(vault).await.map_err(internal)?;
+    Ok(body_of(service, clock, &views))
+}
+
+/// The GET body of `views` (R51), at the clock's now.
+fn body_of(service: &BackupService, clock: &SharedClock, views: &DestinationViews) -> Value {
     let locations: Vec<Value> = service
         .locations()
         .iter()
@@ -94,14 +99,14 @@ pub async fn body(
             })
         })
         .collect::<Vec<_>>();
-    Ok(json!({
+    json!({
         "locations": locations,
         "default_keep": service.default_keep(),
         "time_zone": service.time_zone(clock.now_ms()),
         "saved": views.saved,
         "revision": views.revision,
         "destinations": destinations,
-    }))
+    })
 }
 
 /// Saves the vault folder `vault`'s server destinations (R53) under its
@@ -118,14 +123,18 @@ pub async fn put(
     vault: &Path,
     request: PutRequest,
 ) -> Result<Value, ApiError> {
-    let lock = locks.of(vault);
-    let _held = lock.lock().await;
+    // The guard moves into the blocking task, so the vault stays locked
+    // until its read, check and write are done even when this request is
+    // dropped (a client that disconnects) while the task runs.
+    let held = locks.of(vault).lock_owned().await;
     let locations = service.locations().to_vec();
     let default_keep = service.default_keep();
     let dir = vault.to_path_buf();
-    tokio::task::spawn_blocking(move || save(&dir, &locations, default_keep, request))
-        .await
-        .map_err(|e| internal(format!("could not save the backup settings: {e}")))??;
+    let (saved, _held) =
+        tokio::task::spawn_blocking(move || (save(&dir, &locations, default_keep, request), held))
+            .await
+            .map_err(|e| internal(format!("could not save the backup settings: {e}")))?;
+    saved?;
     body(service, clock, vault).await
 }
 
@@ -147,7 +156,6 @@ fn save(
         destinations: entries,
     } = request;
     let same_location = same_location(&entries);
-    let count = entries.len();
     let next = settings::apply_put(
         current.as_ref(),
         locations,
@@ -167,8 +175,11 @@ fn save(
         PutError::NotConfigured(_) => ApiError::new("backups_not_configured", NOT_CONFIGURED),
         PutError::InvalidArgument(message) => ApiError::new(
             "invalid_argument",
+            // The server's wording replaces the core's only when the core
+            // refused the list for that duplicate; any other refusal keeps
+            // the core's message.
             match same_location {
-                Some(m) if count <= MAX_DESTINATIONS => m,
+                Some(SameLocation { core, server }) if message == core => server,
                 _ => message,
             },
         ),
@@ -177,21 +188,32 @@ fn save(
     Ok(())
 }
 
-/// `backup destinations {i} and {j} use the same location {id}` (1-based
-/// entry numbers) for the first entry whose location an earlier entry
-/// already uses.
-fn same_location(entries: &[PutEntry]) -> Option<String> {
+/// The refusal of the first entry whose location an earlier entry already
+/// uses, as the core words it and as the server answers it.
+struct SameLocation {
+    /// The core's `apply_put` message for this duplicate.
+    core: String,
+    /// `backup destinations {i} and {j} use the same location {id}`
+    /// (1-based entry numbers).
+    server: String,
+}
+
+/// The [`SameLocation`] refusal of `entries`, if two share a location. The
+/// core checks entries in order and stops at the first fault, so when its
+/// refusal is a duplicate location it is this first one.
+fn same_location(entries: &[PutEntry]) -> Option<SameLocation> {
     entries.iter().enumerate().find_map(|(j, later)| {
         entries[..j]
             .iter()
             .position(|earlier| earlier.location == later.location)
-            .map(|i| {
-                format!(
+            .map(|i| SameLocation {
+                core: format!("two destinations on backup location {:?}", later.location),
+                server: format!(
                     "backup destinations {} and {} use the same location {}",
                     i + 1,
                     j + 1,
                     later.location
-                )
+                ),
             })
     })
 }
@@ -203,9 +225,11 @@ fn mint_id() -> String {
 
 /// Queues a backup of the vault folder `vault`'s server destination `id`
 /// (R54: it always writes a file) and answers the GET body built after it
-/// was queued. 404 `backup_destination_not_found` for an id the vault has
-/// no destination with; 409 `backup_in_progress` while that destination is
-/// queued or running; 409 `backup_location_missing` naming its stored
+/// was queued, with `id` in progress (next/retry null) even when its backup
+/// already finished while the body was read. 404
+/// `backup_destination_not_found` for an id the vault has no destination
+/// with; 409 `backup_in_progress` while that destination is queued or
+/// running; 409 `backup_location_missing` naming its stored
 /// location; 500 `internal` naming the file when the settings file is
 /// invalid (D6).
 pub async fn run(
@@ -232,7 +256,17 @@ pub async fn run(
             EnqueueError::NotConfigured => ApiError::new("backups_not_configured", NOT_CONFIGURED),
             EnqueueError::InvalidSettings(message) => internal(message),
         })?;
-    body(service, clock, vault).await
+    let mut views = service.destination_views(vault).await.map_err(internal)?;
+    for view in views
+        .destinations
+        .iter_mut()
+        .filter(|v| v.destination.id == id)
+    {
+        view.in_progress = true;
+        view.next_run_at = None;
+        view.retry_at = None;
+    }
+    Ok(body_of(service, clock, &views))
 }
 
 fn internal(message: String) -> ApiError {
