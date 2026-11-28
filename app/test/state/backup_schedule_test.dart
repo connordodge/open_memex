@@ -1192,5 +1192,137 @@ void main() {
         expect(_first(_daily(3, 0), min + _hour, back2), isNull);
       },
     );
+
+    test('a last success near the largest instant with a real now gives no next run and does not throw', () {
+      const max = 8640000000000000;
+      final now = _utc(2026, 11, 25, 12, 0);
+      final zones = {
+        'utc': _utcZone,
+        '+14:00': _fixed(840),
+        '-12:00': _fixed(-720),
+      };
+      final schedules = {
+        'daily': _daily(3, 0),
+        'weekly': _weekly(BackupWeekday.wed, 3, 0),
+      };
+      for (final MapEntry(key: zoneName, value: zone) in zones.entries) {
+        for (final MapEntry(key: scheduleName, value: schedule)
+            in schedules.entries) {
+          // From inside the last day to a few days before it: the slots
+          // scanned past the success run off the end of the range.
+          for (var back = 0; back <= 10 * _day; back += 7 * _hour) {
+            final success = max - back;
+            final reason = '$scheduleName $zoneName success max-$back ms';
+            final ScheduleEvaluation e;
+            try {
+              e = evaluateSchedule(
+                schedule,
+                _succeeded(success, 'created'),
+                _t(now),
+                zone,
+              );
+            } on Object catch (error) {
+              fail('$reason threw $error');
+            }
+            expect(e.due, isFalse, reason: '$reason is not due');
+            expect(e.failurePending, isFalse, reason: reason);
+            expect(e.retryAt, isNull, reason: reason);
+            _expectUtc(e.nextRunAt, reason);
+            // A next run is never before the success it follows.
+            final next = e.nextRunAt?.millisecondsSinceEpoch;
+            if (next != null) {
+              expect(next, greaterThan(success), reason: reason);
+            }
+          }
+        }
+      }
+      // Exactly at the end of the range, the next slot is out of it.
+      final atMax = evaluateSchedule(
+        _daily(3, 0),
+        _succeeded(max, 'created'),
+        _t(now),
+        _utcZone,
+      );
+      expect(atMax.nextRunAt, isNull);
+      expect(atMax.due, isFalse);
+      // every_hours has no slot scan: a success after now is due now.
+      expect(
+        _evalAt(_every(6), _succeeded(max - _hour, 'created'), now, _utcZone),
+        _ev(true, false, now, null),
+        reason: 'every_hours, success after now',
+      );
+    });
+
+    test('a failed attempt near the smallest instant with a real now retries without throwing', () {
+      const min = -8640000000000000;
+      final now = _utc(2026, 11, 25, 12, 0);
+      final zones = {
+        'utc': _utcZone,
+        '+14:00': _fixed(840),
+        '-12:00': _fixed(-720),
+      };
+      final schedules = {
+        'daily': _daily(3, 0),
+        'weekly': _weekly(BackupWeekday.wed, 3, 0),
+      };
+      for (final MapEntry(key: zoneName, value: zone) in zones.entries) {
+        for (final MapEntry(key: scheduleName, value: schedule)
+            in schedules.entries) {
+          for (var fwd = 0; fwd <= 10 * _day; fwd += 7 * _hour) {
+            final attempt = min + fwd;
+            final reason = '$scheduleName $zoneName attempt min+$fwd ms';
+            final ScheduleEvaluation e;
+            try {
+              e = evaluateSchedule(
+                schedule,
+                _failed(attempt, null),
+                _t(now),
+                zone,
+              );
+            } on Object catch (error) {
+              fail('$reason threw $error');
+            }
+            // The attempt is long past, so the failure is pending and its
+            // retry is already due.
+            expect(e.failurePending, isTrue, reason: reason);
+            expect(e.due, isTrue, reason: '$reason is due');
+            _expectUtc(e.retryAt, reason);
+            final retry = e.retryAt?.millisecondsSinceEpoch;
+            if (retry != null) {
+              expect(retry, greaterThan(attempt), reason: reason);
+              expect(retry, lessThanOrEqualTo(attempt + _hour));
+            }
+          }
+        }
+      }
+      // every_hours takes no slot scan: attempt + 1 h.
+      expect(
+        _evalAt(_every(6), _failed(min + _hour, null), now, _utcZone),
+        _ev(true, true, now, min + 2 * _hour),
+        reason: 'every_hours, attempt near the smallest instant',
+      );
+    });
+
+    test('a failed attempt near the largest instant retries at once without throwing', () {
+      const max = 8640000000000000;
+      final now = _utc(2026, 11, 25, 12, 0);
+      for (final schedule in [
+        _every(6),
+        _daily(3, 0),
+        _weekly(BackupWeekday.mon, 3, 0),
+      ]) {
+        for (var back = 0; back <= 3 * _day; back += 5 * _hour) {
+          final e = evaluateSchedule(
+            schedule,
+            _failed(max - back, null),
+            _t(now),
+            _fixed(840),
+          );
+          expect(e.failurePending, isTrue, reason: '$schedule max-$back');
+          expect(e.retryAt, _t(now), reason: '$schedule max-$back');
+          expect(e.due, isTrue, reason: '$schedule max-$back');
+        }
+      }
+    });
   });
 }
