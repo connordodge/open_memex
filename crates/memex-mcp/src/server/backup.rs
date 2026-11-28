@@ -593,6 +593,13 @@ impl BackupService {
         }
     }
 
+    /// The server's base clock and its archive hook, for a backup download's
+    /// build (R55, ruling D34): the download is stamped by the clock every
+    /// backup reads and writes through the same hook.
+    pub(crate) fn export_parts(&self) -> (SharedClock, Option<BackupArchiveHook>) {
+        (self.clock.clone(), self.hook.clone())
+    }
+
     /// The server's backup locations (`--backup-dir`), in the order given,
     /// each with its id ([`Location::new`]); empty without `--backup-dir`.
     pub fn locations(&self) -> &[Location] {
