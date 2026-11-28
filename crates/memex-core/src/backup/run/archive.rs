@@ -28,7 +28,7 @@ const BACKUP_JSON: &str = "backup.json";
 
 /// One `objects/` entry, by its `/`-joined path relative to `objects/`.
 #[derive(Debug)]
-pub(super) enum Entry {
+pub(crate) enum Entry {
     /// A folder; its path ends in `/`.
     Folder(String),
     File(String),
@@ -52,7 +52,7 @@ fn failed(what: &str, e: impl std::fmt::Display) -> MemexError {
 /// the backup: it is never skipped (D9). The one exception is a store's temp
 /// file, `objects/.tmp-*` (Spec #123 R2), which is left out. No `objects/`
 /// folder is no objects.
-pub(super) fn list_objects(objects_dir: &Path) -> Result<Vec<Entry>> {
+pub(crate) fn list_objects(objects_dir: &Path) -> Result<Vec<Entry>> {
     match fs::symlink_metadata(objects_dir) {
         Ok(meta) if meta.is_dir() => {}
         Ok(_) => {
@@ -134,7 +134,7 @@ fn open_snapshot(path: &Path) -> Result<(File, u64)> {
 }
 
 /// What a backup holds, read from disk as it is fingerprinted or written.
-pub(super) struct Content<'a> {
+pub(crate) struct Content<'a> {
     /// The snapshot of `memex.db` (a temp file).
     pub snapshot: &'a Path,
     /// `manifest.json`'s bytes.
@@ -145,7 +145,7 @@ pub(super) struct Content<'a> {
 }
 
 /// The fields of `backup.json` (req 3) other than the fingerprint.
-pub(super) struct Info<'a> {
+pub(crate) struct Info<'a> {
     pub vault_id: &'a str,
     pub schema_version: i64,
     pub created_at: i64,
@@ -166,7 +166,7 @@ struct BackupJson<'a> {
 
 impl Content<'_> {
     /// The `--if-changed` pre-pass: the fingerprint without writing.
-    pub(super) fn fingerprint(&self) -> Result<String> {
+    pub(crate) fn fingerprint(&self) -> Result<String> {
         let mut fp = Fingerprinter::new();
         fp.snapshot(&mut open_snapshot(self.snapshot)?.0)?;
         fp.manifest(self.manifest);
@@ -181,7 +181,7 @@ impl Content<'_> {
 
     /// Writes the zip into `sink` and returns its fingerprint. On failure
     /// the archive is abandoned without writing anything more.
-    pub(super) fn write(&self, sink: Box<dyn ArchiveSink>, info: &Info) -> Result<String> {
+    pub(crate) fn write(&self, sink: Box<dyn ArchiveSink>, info: &Info) -> Result<String> {
         let aborted = Cell::new(false);
         let mut zip = ZipWriter::new(Abortable {
             inner: BufWriter::new(sink),
