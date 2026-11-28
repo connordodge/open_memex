@@ -1413,9 +1413,9 @@ async fn agent_token_is_refused_on_legacy_post_backup() {
     assert_refused(&r, "POST …/backup");
 }
 
-// Until the destinations routes land (R6) this request reaches the router's
-// fallback, which has no `MatchedPath`: the allow-list refuses it. The test
-// pins that deny-by-default, so it still holds once the route is registered.
+// The destinations routes (R6) are registered; the allow-list is keyed on the
+// matched route template and has none of them, so the agent token is refused
+// (deny-by-default, R61).
 #[tokio::test]
 async fn agent_token_is_refused_on_get_backup_destinations() {
     let srv = agent_server().await;
@@ -1437,8 +1437,7 @@ async fn agent_token_is_refused_on_put_backup_destinations() {
     );
 }
 
-// Same as `agent_token_is_refused_on_get_backup_destinations`: deny-by-default
-// before R6 registers the route, the allow-list afterwards.
+// Same as `agent_token_is_refused_on_get_backup_destinations`.
 #[tokio::test]
 async fn agent_token_is_refused_on_post_backup_destination_run() {
     let srv = agent_server().await;
