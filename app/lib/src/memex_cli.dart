@@ -62,7 +62,12 @@ class MemexCli {
     Duration? timeout,
     Map<String, String>? environment,
   }) async {
-    final proc = await Process.start(binaryPath, args, runInShell: false);
+    final proc = await Process.start(
+      binaryPath,
+      args,
+      environment: environment,
+      runInShell: false,
+    );
     if (timeout != null) {
       return _runWithTimeout(proc, args, stdinBody, timeout);
     }

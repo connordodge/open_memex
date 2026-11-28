@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../state/backup_models.dart';
 import '../../state/vault_ref.dart';
+import 'backup_keys.dart';
 
 /// The page that adds a destination of [kind] to [vault] (R43).
 class AddDestinationPage extends StatelessWidget {
@@ -17,5 +18,5 @@ class AddDestinationPage extends StatelessWidget {
   final DestinationKind kind;
 
   @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
+  Widget build(BuildContext context) => const SizedBox(key: backupsAddPageKey);
 }

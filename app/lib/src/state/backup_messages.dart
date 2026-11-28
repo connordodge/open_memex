@@ -278,19 +278,72 @@ String backupSize(int bytes) {
 /// "OneDrive · Personal", or a chosen folder's own name (its last path
 /// component, ignoring a trailing slash). A cloud place without an account
 /// reads as the provider alone.
-String destinationTitle(BackupPlace place) => '';
+String destinationTitle(BackupPlace place) => switch (place) {
+  ServerPlace(:final serverName, :final locationPath) =>
+    '$serverName · $locationPath',
+  CloudPlace(:final provider, :final account) => switch (account) {
+    null => _providerTitle(provider),
+    final account => '${_providerTitle(provider)} · $account',
+  },
+  FolderPlace(:final path) => _lastComponent(path),
+};
 
 /// A destination's label in running copy (R49, lower case per #315):
 /// "nas · /mnt/archive" for a server place, "icloud drive", "google drive" or
 /// "onedrive" for a cloud folder (never the account), and a chosen folder's
 /// own name.
-String destinationRunningLabel(BackupPlace place) => '';
+String destinationRunningLabel(BackupPlace place) => switch (place) {
+  ServerPlace(:final serverName, :final locationPath) =>
+    '$serverName · $locationPath',
+  CloudPlace(:final provider) => switch (provider) {
+    BackupProvider.icloud => 'icloud drive',
+    BackupProvider.googleDrive => 'google drive',
+    BackupProvider.oneDrive => 'onedrive',
+  },
+  FolderPlace(:final path) => _lastComponent(path),
+};
 
 /// The sidebar row's and the vault picker's warning (R49, R50) for a vault
 /// whose destinations are [destinations]: "`<label>` backup failed" when
 /// exactly one destination's last attempt failed ([destinationRunningLabel]),
-/// "`<k>` of `<n>` backups failed" when several did (n counts every
-/// destination), and
-/// null when none did. A waiting destination (R23) never counts as failed,
+/// "`<label>` backup location missing" when that one is a missing server
+/// location (D25, D29: never "failed at"), "`<k>` of `<n>` backups failed"
+/// when several did (n counts every destination), and null when none did. A waiting destination (R23) never counts as failed,
 /// whatever its last recorded attempt; `backup_location_missing` does (D25).
-String? backupWarningLine(Iterable<DestinationView> destinations) => null;
+String? backupWarningLine(Iterable<DestinationView> destinations) {
+  final all = destinations.toList();
+  final failed = all.where(_warns).toList();
+  if (failed.isEmpty) return null;
+  if (failed.length == 1) {
+    final only = failed.single;
+    final label = destinationRunningLabel(only.place);
+    return _locationMissing(only)
+        ? '$label backup location missing'
+        : '$label backup failed';
+  }
+  return '${failed.length} of ${all.length} backups failed';
+}
+
+const _locationMissingCode = 'backup_location_missing';
+
+/// D25: a failed server destination whose stored location is gone (the
+/// failure's code or the last result says so).
+bool _locationMissing(DestinationView d) =>
+    d.failure?.code == _locationMissingCode ||
+    d.status?.lastResult == _locationMissingCode;
+
+/// A destination counts toward the warning when it has a failure and is not
+/// waiting (R23). Its status alone never counts.
+bool _warns(DestinationView d) => d.waiting == null && d.failure != null;
+
+String _providerTitle(BackupProvider provider) => switch (provider) {
+  BackupProvider.icloud => 'iCloud Drive',
+  BackupProvider.googleDrive => 'Google Drive',
+  BackupProvider.oneDrive => 'OneDrive',
+};
+
+/// [path]'s last component, ignoring trailing slashes.
+String _lastComponent(String path) {
+  final parts = path.split('/').where((part) => part.isNotEmpty);
+  return parts.isEmpty ? path : parts.last;
+}

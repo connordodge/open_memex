@@ -159,24 +159,25 @@ const backupsRemoveCancelKey = Key('backups-remove-cancel');
 const vaultPickerBackupWarningKey = Key('vault-picker-backup-warning');
 
 /// `backups-row-<id>`: destination [id]'s row container, without its strip.
-Key backupDestinationRowKey(String id) => const Key('');
+Key backupDestinationRowKey(String id) => Key('backups-row-$id');
 
 /// `backups-row-<id>-strip`: the tinted strip under destination [id]'s row.
-Key backupDestinationStripKey(String id) => const Key('');
+Key backupDestinationStripKey(String id) => Key('backups-row-$id-strip');
 
 /// `backups-row-<id>-menu`: destination [id]'s menu button hit box.
-Key backupDestinationMenuKey(String id) => const Key('');
+Key backupDestinationMenuKey(String id) => Key('backups-row-$id-menu');
 
 /// `backups-row-<id>-status`: destination [id]'s last attempt (right side).
-Key backupDestinationStatusKey(String id) => const Key('');
+Key backupDestinationStatusKey(String id) => Key('backups-row-$id-status');
 
 /// `backups-row-<id>-next`: destination [id]'s next run text.
-Key backupDestinationNextKey(String id) => const Key('');
+Key backupDestinationNextKey(String id) => Key('backups-row-$id-next');
 
 /// `backups-schedule-<kind>`: the schedule editor's segment for the R52 wire
 /// kind [kind] (`off`, `every_hours`, `daily`, `weekly`).
-Key backupScheduleKindKey(String kind) => const Key('');
+Key backupScheduleKindKey(String kind) => Key('backups-schedule-$kind');
 
 /// `backups-location-<id>`: the kind picker's row for the server location
 /// [locationId].
-Key backupLocationOptionKey(String locationId) => const Key('');
+Key backupLocationOptionKey(String locationId) =>
+    Key('backups-location-$locationId');

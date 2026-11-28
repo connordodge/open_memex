@@ -3,6 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/vault_ref.dart';
+import 'backup_keys.dart';
 
 /// The page that edits [vault]'s destination [destinationId] (R6, R44).
 class EditDestinationPage extends StatelessWidget {
@@ -16,5 +17,5 @@ class EditDestinationPage extends StatelessWidget {
   final String destinationId;
 
   @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
+  Widget build(BuildContext context) => const SizedBox(key: backupsEditPageKey);
 }

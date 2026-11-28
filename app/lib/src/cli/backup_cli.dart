@@ -16,7 +16,8 @@ import '../state/vault_state.dart';
 abstract class BackupRunner {
   /// `memex backup --vault <vaultPath> --dest <destination> --keep <keep>`,
   /// plus `--if-changed` when [ifChanged]. Never throws for a CLI failure or
-  /// a spawn failure: those are results.
+  /// a spawn failure: those are results. A run still going after
+  /// [desktopBackupTimeout] is stopped and throws `MemexCliTimeout` (WI #206).
   Future<BackupRunResult> backup({
     required String vaultPath,
     required String destination,
@@ -81,20 +82,11 @@ class CliBackupRunner implements BackupRunner {
         '--keep',
         '$keep',
         if (ifChanged) '--if-changed',
-      ]);
+      ], timeout: desktopBackupTimeout);
     } on ProcessException {
       return const BackupBinaryNotFound();
     }
-    if (r.exitCode == 2) return const BackupTooOld();
-    if (r.exitCode == 0) {
-      return _parseBackupOutput(r.stdout) ??
-          const BackupFailure(
-            code: 'internal',
-            message: 'memex backup printed output the app cannot read',
-          );
-    }
-    final failure = _failure('backup', r);
-    return BackupFailure(code: failure.code, message: failure.message);
+    return _backupResult(r);
   }
 
   @override
@@ -106,7 +98,51 @@ class CliBackupRunner implements BackupRunner {
     required int keep,
     required bool ifChanged,
     required String stateFile,
-  }) async => const BackupBinaryNotFound();
+  }) async {
+    final cli = this.cli;
+    if (cli == null) return const BackupBinaryNotFound();
+    final server = serverUrl.endsWith('/')
+        ? serverUrl.substring(0, serverUrl.length - 1)
+        : serverUrl;
+    final MemexResult r;
+    try {
+      r = await cli.run(
+        [
+          'backup',
+          '--remote',
+          '$server/vaults/${Uri.encodeComponent(vaultName)}',
+          '--dest',
+          destination,
+          '--keep',
+          '$keep',
+          if (ifChanged) '--if-changed',
+          '--state-file',
+          stateFile,
+        ],
+        timeout: desktopBackupTimeout,
+        // The token only ever travels in the environment, never in argv.
+        environment: {'MEMEX_ACCESS_TOKEN': accessToken},
+      );
+    } on ProcessException {
+      return const BackupBinaryNotFound();
+    }
+    return _backupResult(r);
+  }
+
+  /// A finished `memex backup` run read: exit 2 is too old, exit 0 the
+  /// result object, anything else the C1 failure.
+  BackupRunResult _backupResult(MemexResult r) {
+    if (r.exitCode == 2) return const BackupTooOld();
+    if (r.exitCode == 0) {
+      return _parseBackupOutput(r.stdout) ??
+          const BackupFailure(
+            code: 'internal',
+            message: 'memex backup printed output the app cannot read',
+          );
+    }
+    final failure = _failure('backup', r);
+    return BackupFailure(code: failure.code, message: failure.message);
+  }
 
   @override
   Future<RestoreRunResult> restore({

@@ -3,8 +3,10 @@
 // `backupDestinationRowKey(destination.id)` showing the row title.
 import 'package:material_ui/material_ui.dart';
 
+import '../../state/backup_messages.dart';
 import '../../state/backup_models.dart';
 import '../../state/vault_ref.dart';
+import 'backup_keys.dart';
 
 /// One destination of [vault] in the Backups sheet (R38-R42).
 class DestinationRow extends StatelessWidget {
@@ -18,5 +20,8 @@ class DestinationRow extends StatelessWidget {
   final DestinationView destination;
 
   @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
+  Widget build(BuildContext context) => SizedBox(
+    key: backupDestinationRowKey(destination.id),
+    child: Text(destinationTitle(destination.place)),
+  );
 }

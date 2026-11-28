@@ -7,7 +7,7 @@ import 'dart:io' show Directory, FileSystemException;
 import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide Radio, Switch;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -27,6 +27,7 @@ import '../../theme/typography.dart';
 import '../atoms.dart';
 import '../memex_too_old_dialog.dart' show locateMemexBinary;
 import 'backup_keys.dart';
+import 'backup_sheet_primitives.dart';
 
 part 'backups_sheet_copy.dart';
 part 'backups_sheet_widgets.dart';
@@ -36,8 +37,6 @@ const _closeKey = Key('backups-close');
 const _cancelKey = Key('backups-cancel');
 const _turnOnKey = Key('backups-turn-on');
 const _menuKey = Key('backups-destination-menu');
-const _keepDecKey = Key('backups-keep-dec');
-const _keepIncKey = Key('backups-keep-inc');
 const _copyCommandKey = Key('backups-copy-command');
 const _guideLinkKey = Key('backups-guide-link');
 const _closeButtonKey = Key('backups-close-button');
@@ -466,7 +465,7 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
     return serverId;
   }
 
-  Widget _shell(BuildContext context, String eyebrow, Widget body) {
+  Widget _shell(BuildContext context, String eyebrowText, Widget body) {
     final window = MediaQuery.sizeOf(context);
     final width = math.max(0.0, math.min(620.0, window.width - 32));
     return Material(
@@ -515,9 +514,9 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
                         constraints: const BoxConstraints(minHeight: 24),
                         child: Row(
                           children: [
-                            Expanded(child: _eyebrow(eyebrow)),
+                            Expanded(child: eyebrow(eyebrowText)),
                             const SizedBox(width: 8),
-                            _IconBtn(
+                            IconBtn(
                               key: _closeKey,
                               icon: LucideIcons.x,
                               iconSize: 14,
@@ -569,7 +568,7 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
       children: [
         _localCard(view, now, app, stored, busy: busy),
         const SizedBox(height: 20),
-        _eyebrow(_settingsEyebrow),
+        eyebrow(_settingsEyebrow),
         const SizedBox(height: 8),
         _Group(
           children: [
@@ -580,17 +579,17 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
         ),
         if (_saveError case final error?) ...[
           const SizedBox(height: 10),
-          Text(error, style: _smallStyle.copyWith(color: OmColors.danger)),
+          Text(error, style: smallStyle.copyWith(color: OmColors.danger)),
         ],
         const SizedBox(height: 14),
         if (_menuOpen)
-          _small(_oldFolderNote)
+          small(_oldFolderNote)
         else
           Row(
             children: [
-              Flexible(child: _small(_req25)),
+              Flexible(child: small(_req25)),
               const SizedBox(width: 16),
-              _SheetButton(
+              SheetButton(
                 key: backupsToggleKey,
                 kind: OmButtonKind.ghost,
                 small: true,
@@ -608,10 +607,10 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _StatusCard(
-          tone: _Tone.normal,
+          tone: Tone.normal,
           icon: LucideIcons.archive,
           title: _offTitle,
-          body: [_small(_offBody)],
+          body: [small(_offBody)],
           action: _CardAction(
             key: backupsToggleKey,
             label: _turnOnEllipsis,
@@ -674,13 +673,13 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _StatusCard(
-          tone: error == null ? _Tone.normal : _Tone.error,
+          tone: error == null ? Tone.normal : Tone.error,
           icon: error == null ? LucideIcons.archive : LucideIcons.triangleAlert,
           title: _pickTitle,
-          body: [_small(error ?? _pickBody)],
+          body: [small(error ?? _pickBody)],
         ),
         const SizedBox(height: 20),
-        _eyebrow(_settingsEyebrow),
+        eyebrow(_settingsEyebrow),
         const SizedBox(height: 8),
         _Group(
           children: [
@@ -690,7 +689,7 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(_destinationLabel, style: _labelStyle),
-                  _small(options.isEmpty ? _noProviderSub : _foundOnThisMac),
+                  small(options.isEmpty ? _noProviderSub : _foundOnThisMac),
                   const SizedBox(height: 8),
                   DecoratedBox(
                     decoration: BoxDecoration(
@@ -730,7 +729,7 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
                   ),
                   if (options.isNotEmpty) ...[
                     const SizedBox(height: 8),
-                    _small(_pickNote),
+                    small(_pickNote),
                   ],
                 ],
               ),
@@ -743,14 +742,14 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            _SheetButton(
+            SheetButton(
               key: _cancelKey,
               kind: OmButtonKind.ghost,
               label: _cancel,
               onPressed: _turningOn ? null : _cancelPicking,
             ),
             const SizedBox(width: 8),
-            _SheetButton(key: _turnOnKey, label: _turnOn, onPressed: turnOn),
+            SheetButton(key: _turnOnKey, label: _turnOn, onPressed: turnOn),
           ],
         ),
       ],
@@ -789,11 +788,11 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
       case BackupSheetMode.backingUp:
         final started = view.startedAt;
         return _StatusCard(
-          tone: _Tone.running,
+          tone: Tone.running,
           icon: LucideIcons.loaderCircle,
           title: _backingUpTitle,
           body: [
-            _small(
+            small(
               '${started == null ? '' : _startedLine(started)}$_backingUpBody',
             ),
           ],
@@ -811,14 +810,14 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
                 compact: _menuOpen,
               );
         return _StatusCard(
-          tone: _Tone.ok,
+          tone: Tone.ok,
           icon: LucideIcons.check,
           title: at == null ? 'backed up' : 'backed up ${backupWhen(at, now)}',
           body: [
             if (file != null && !_menuOpen) _fileName(file),
             if (saved != null) ...[
               if (file != null && !_menuOpen) const SizedBox(height: 6),
-              _small(saved),
+              small(saved),
             ],
           ],
           action: _nowAction(view, busy: busy),
@@ -826,13 +825,13 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
       case BackupSheetMode.error:
         final message = view.message;
         return _StatusCard(
-          tone: _Tone.error,
+          tone: Tone.error,
           icon: LucideIcons.triangleAlert,
           title: message?.title ?? _failedFallback,
           body: [
             if (message != null) _paragraph(message.detail),
             const SizedBox(height: 6),
-            _small(_lastGoodLine(status, now, retries: stored.automatic)),
+            small(_lastGoodLine(status, now, retries: stored.automatic)),
           ],
           action: _retryAction(busy: busy, icon: LucideIcons.refreshCw),
         );
@@ -840,14 +839,14 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
         final message = view.message;
         final binary = app.memexBinaryPath;
         return _StatusCard(
-          tone: _Tone.error,
+          tone: Tone.error,
           icon: LucideIcons.triangleAlert,
           title: message?.title ?? _failedFallback,
           body: [
             if (message != null) _paragraph(message.detail),
             if (binary != null) Text(binary, style: _monoSubStyle),
             const SizedBox(height: 10),
-            _SheetButton(
+            SheetButton(
               kind: OmButtonKind.ghost,
               small: true,
               label: _locateBinary,
@@ -859,10 +858,10 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
         );
       case _:
         return _StatusCard(
-          tone: _Tone.normal,
+          tone: Tone.normal,
           icon: LucideIcons.archive,
           title: _neverTitle,
-          body: [if (stored.automatic) _small(_neverBody)],
+          body: [if (stored.automatic) small(_neverBody)],
           action: _nowAction(view, busy: busy),
         );
     }
@@ -905,17 +904,17 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
                   skipTraversal: true,
                   child: Material(
                     type: MaterialType.transparency,
-                    child: _MenuPanel(
+                    child: MenuPanel(
                       providers: [
                         for (final (option, key) in options)
-                          _MenuItem(
+                          MenuItem(
                             key: key,
                             label: _optionName(option),
                             current: _canonicalPath(option.path!) == current,
                             onTap: () => _menuSelect(option),
                           ),
                       ],
-                      choose: _MenuItem(
+                      choose: MenuItem(
                         key: backupsDestinationChooseKey,
                         label: _chooseFolder,
                         current: false,
@@ -943,8 +942,8 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
   Widget _keepRow(VaultBackupSettings stored) => _SettingRow(
     label: _keepLabel,
     sub: _keepSub,
-    controlWidth: _KeepStepper.width,
-    control: _KeepStepper(
+    controlWidth: KeepStepper.width,
+    control: KeepStepper(
       keep: stored.keep,
       controller: _keepText,
       focusNode: _keepFocus,
@@ -957,7 +956,7 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
     label: _automaticLabel,
     sub: _automaticSub,
     controlWidth: 32,
-    control: _Switch(
+    control: Switch(
       key: backupsAutomaticKey,
       value: stored.automatic,
       label: _automaticLabel,
@@ -981,10 +980,10 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _StatusCard(
-              tone: _Tone.normal,
+              tone: Tone.normal,
               icon: LucideIcons.server,
               title: _notConfiguredTitle,
-              body: [_small(_notConfiguredBody(server, vaultName))],
+              body: [small(_notConfiguredBody(server, vaultName))],
             ),
             const SizedBox(height: 8),
             const _CommandRow(),
@@ -994,11 +993,11 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
         );
       case BackupSheetMode.hostedUnreachable:
         return _StatusCard(
-          tone: _Tone.warn,
+          tone: Tone.warn,
           alertBorder: true,
           icon: LucideIcons.wifiOff,
           title: hostedUnreachableMessage(server),
-          body: [_small(_unreachableBody(server))],
+          body: [small(_unreachableBody(server))],
           action: _nowAction(view, busy: busy),
         );
       case BackupSheetMode.hostedServerTooOld:
@@ -1006,10 +1005,10 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _StatusCard(
-              tone: _Tone.warn,
+              tone: Tone.warn,
               icon: LucideIcons.server,
               title: _tooOldTitle(server),
-              body: [_small(_tooOldBody(server))],
+              body: [small(_tooOldBody(server))],
             ),
             const SizedBox(height: 20),
             const _GuideFooter(),
@@ -1019,10 +1018,10 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
         // The server's status isn't read yet: claim nothing about it, and
         // send nothing until it is known.
         return _StatusCard(
-          tone: _Tone.normal,
+          tone: Tone.normal,
           icon: LucideIcons.server,
           title: _hostedCheckingTitle(server),
-          body: [_small(_unreachableBody(server))],
+          body: [small(_unreachableBody(server))],
           action: const _CardAction(
             key: backupsNowKey,
             label: _backUpNow,
@@ -1040,7 +1039,7 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
           children: [
             _hostedCard(view, now, server, busy: busy),
             const SizedBox(height: 20),
-            _eyebrow('ON ${server.toUpperCase()}'),
+            eyebrow('ON ${server.toUpperCase()}'),
             const SizedBox(height: 8),
             _Group(
               children: [
@@ -1058,7 +1057,7 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
                 ),
               ],
             ),
-            if (note) ...[const SizedBox(height: 14), _small(_hostedNote)],
+            if (note) ...[const SizedBox(height: 14), small(_hostedNote)],
           ],
         );
     }
@@ -1079,43 +1078,43 @@ class _BackupsSheetState extends ConsumerState<_BackupsSheet> {
             ? ' last backup: ${_whenAndSize(at, status.lastBytes, now)}.'
             : '';
         return _StatusCard(
-          tone: _Tone.running,
+          tone: Tone.running,
           icon: LucideIcons.loaderCircle,
           title: _hostedBackingUpTitle(server),
-          body: [_small('${_hostedBackingUpBody(server)}$last')],
+          body: [small('${_hostedBackingUpBody(server)}$last')],
           action: _nowAction(view, busy: busy),
         );
       case BackupSheetMode.success when hasBackup:
         final file = status.lastFile;
         return _StatusCard(
-          tone: _Tone.ok,
+          tone: Tone.ok,
           icon: LucideIcons.check,
           title: 'backed up ${backupWhen(at, now)}',
           body: [
             if (file != null) ...[_fileName(file), const SizedBox(height: 6)],
-            _small('${_sizePrefix(status.lastBytes)}on $server'),
+            small('${_sizePrefix(status.lastBytes)}on $server'),
           ],
           action: _nowAction(view, busy: busy),
         );
       case BackupSheetMode.error:
         final message = view.message;
         return _StatusCard(
-          tone: _Tone.error,
+          tone: Tone.error,
           icon: LucideIcons.triangleAlert,
           title: message?.title ?? _failedFallback,
           body: [
             if (message != null) _paragraph(message.detail),
             const SizedBox(height: 6),
-            _small(_lastGoodLine(status, now, server: server, retries: true)),
+            small(_lastGoodLine(status, now, server: server, retries: true)),
           ],
           action: _retryAction(busy: busy, icon: LucideIcons.refreshCw),
         );
       case _:
         return _StatusCard(
-          tone: _Tone.normal,
+          tone: Tone.normal,
           icon: LucideIcons.archive,
           title: _neverTitle,
-          body: [_small(_hostedNeverBody(server))],
+          body: [small(_hostedNeverBody(server))],
           action: _nowAction(view, busy: busy),
         );
     }

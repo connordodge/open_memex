@@ -693,6 +693,21 @@ final class ServerPlace extends BackupPlace {
 
   /// The location's path on the server, e.g. `/backups`.
   final String locationPath;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ServerPlace &&
+          other.serverName == serverName &&
+          other.locationId == locationId &&
+          other.locationPath == locationPath;
+
+  @override
+  int get hashCode =>
+      Object.hash(ServerPlace, serverName, locationId, locationPath);
+
+  @override
+  String toString() => 'ServerPlace($serverName, $locationId, $locationPath)';
 }
 
 /// A cloud folder of [provider] (R3, R4): [account] tells two Google Drive
@@ -705,6 +720,20 @@ final class CloudPlace extends BackupPlace {
   final BackupProvider provider;
   final String? account;
   final String path;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CloudPlace &&
+          other.provider == provider &&
+          other.account == account &&
+          other.path == path;
+
+  @override
+  int get hashCode => Object.hash(CloudPlace, provider, account, path);
+
+  @override
+  String toString() => 'CloudPlace(${provider.wireId}, $account, $path)';
 }
 
 /// A folder chosen with "choose folder…": its resolved [path].
@@ -712,6 +741,16 @@ final class FolderPlace extends BackupPlace {
   const FolderPlace(this.path);
 
   final String path;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) || other is FolderPlace && other.path == path;
+
+  @override
+  int get hashCode => Object.hash(FolderPlace, path);
+
+  @override
+  String toString() => 'FolderPlace($path)';
 }
 
 /// One desktop destination as stored under A2's keys (D14):
@@ -734,8 +773,58 @@ class DesktopDestination {
   /// or `provider`, a cloud destination without a provider, a missing or
   /// wrong-typed `id`, `path`, `only_when_changed` or `keep`, a keep outside
   /// [backupKeepMin]..[backupKeepMax], or a bad `schedule` (R52).
-  factory DesktopDestination.fromJson(Map<String, Object?> json) =>
-      throw UnimplementedError();
+  factory DesktopDestination.fromJson(Map<String, Object?> json) {
+    final id = _requireString(json, 'id');
+    final kindText = json['kind'];
+    final kind = switch (kindText) {
+      'cloud' => DesktopDestinationKind.cloud,
+      'folder' => DesktopDestinationKind.folder,
+      _ => throw FormatException('unknown destination kind', kindText),
+    };
+    final providerText = _readString(json, 'provider');
+    BackupProvider? provider;
+    if (providerText != null) {
+      provider = BackupProvider.values
+          .where((p) => p.wireId == providerText)
+          .firstOrNull;
+      if (provider == null) {
+        throw FormatException('unknown provider', providerText);
+      }
+    }
+    if (kind == DesktopDestinationKind.cloud && provider == null) {
+      throw const FormatException('a cloud destination needs a provider');
+    }
+    final account = _readString(json, 'account');
+    final path = _requireString(json, 'path');
+    final scheduleJson = json['schedule'];
+    if (scheduleJson is! Map) {
+      throw FormatException('"schedule" must be an object', scheduleJson);
+    }
+    final schedule = BackupSchedule.fromJson(
+      Map<String, Object?>.from(scheduleJson),
+    );
+    final onlyWhenChanged = _readBool(json, 'only_when_changed');
+    if (onlyWhenChanged == null) {
+      throw const FormatException('"only_when_changed" is missing');
+    }
+    final keep = _readInt(json, 'keep');
+    if (keep == null) throw const FormatException('"keep" is missing');
+    if (keep < backupKeepMin || keep > backupKeepMax) {
+      throw FormatException(
+        'keep must be $backupKeepMin to $backupKeepMax, got $keep',
+      );
+    }
+    return DesktopDestination(
+      id: id,
+      kind: kind,
+      provider: provider,
+      account: account,
+      path: path,
+      schedule: schedule,
+      onlyWhenChanged: onlyWhenChanged,
+      keep: keep,
+    );
+  }
 
   /// Stable id, minted when the destination is added.
   final String id;
@@ -758,10 +847,55 @@ class DesktopDestination {
   final int keep;
 
   /// The stored shape (see the class doc).
-  Map<String, Object?> toJson() => const {};
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'kind': kind.name,
+    if (provider != null) 'provider': provider!.wireId,
+    if (account != null) 'account': account,
+    'path': path,
+    'schedule': schedule.toJson(),
+    'only_when_changed': onlyWhenChanged,
+    'keep': keep,
+  };
 
   /// [CloudPlace] for a cloud destination, [FolderPlace] for a folder.
-  BackupPlace get place => throw UnimplementedError();
+  BackupPlace get place => switch (kind) {
+    DesktopDestinationKind.cloud => CloudPlace(
+      // fromJson refuses a cloud destination without a provider.
+      provider: provider!,
+      account: account,
+      path: path,
+    ),
+    DesktopDestinationKind.folder => FolderPlace(path),
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DesktopDestination &&
+          other.id == id &&
+          other.kind == kind &&
+          other.provider == provider &&
+          other.account == account &&
+          other.path == path &&
+          other.schedule == schedule &&
+          other.onlyWhenChanged == onlyWhenChanged &&
+          other.keep == keep;
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    kind,
+    provider,
+    account,
+    path,
+    schedule,
+    onlyWhenChanged,
+    keep,
+  );
+
+  @override
+  String toString() => 'DesktopDestination(${toJson()})';
 }
 
 /// A destination's last attempt failed (R24-R26, D25): recorded in a state
@@ -789,6 +923,23 @@ class DestinationFailure {
 
   /// False for a failure kept only in memory (R26).
   final bool recorded;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DestinationFailure &&
+          other.code == code &&
+          other.message == message &&
+          other.at == at &&
+          other.recorded == recorded;
+
+  @override
+  int get hashCode => Object.hash(code, message, at, recorded);
+
+  @override
+  String toString() =>
+      'DestinationFailure($code, $message, $at, '
+      'recorded: $recorded)';
 }
 
 /// Why a destination is waiting instead of failing (R23). Waiting never warns.
@@ -1079,12 +1230,13 @@ class HostedDestinationEntry {
 
 /// Whether one more desktop destination may be added to a vault that has
 /// [current] (R5: at most [maxDestinationsPerKind]).
-bool canAddDesktopDestination(Iterable<DesktopDestination> current) => false;
+bool canAddDesktopDestination(Iterable<DesktopDestination> current) =>
+    current.length < maxDestinationsPerKind;
 
 /// Whether one more server destination may be added to a vault that has
 /// [current], by the same limit.
 bool canAddServerDestination(Iterable<HostedServerDestination> current) =>
-    false;
+    current.length < maxDestinationsPerKind;
 
 /// Whether [candidate] is already one of [existing] (R5, R43): two server
 /// places by location id; two desktop places (cloud or folder) by resolved
@@ -1093,7 +1245,28 @@ bool canAddServerDestination(Iterable<HostedServerDestination> current) =>
 bool isDuplicateDestination(
   BackupPlace candidate,
   Iterable<BackupPlace> existing,
-) => false;
+) => existing.any((e) => _samePlace(candidate, e));
+
+bool _samePlace(BackupPlace a, BackupPlace b) => switch ((a, b)) {
+  (ServerPlace(locationId: final x), ServerPlace(locationId: final y)) =>
+    x == y,
+  (ServerPlace(), _) || (_, ServerPlace()) => false,
+  _ => _trimSlash(_desktopPath(a)) == _trimSlash(_desktopPath(b)),
+};
+
+String _desktopPath(BackupPlace place) => switch (place) {
+  CloudPlace(:final path) || FolderPlace(:final path) => path,
+  ServerPlace(:final locationPath) => locationPath,
+};
+
+/// [path] without trailing slashes; the root `/` stays `/`.
+String _trimSlash(String path) {
+  var end = path.length;
+  while (end > 1 && path[end - 1] == '/') {
+    end--;
+  }
+  return path.substring(0, end);
+}
 
 /// The page the Backups sheet shows (U1a/U2 navigate with
 /// `backupSheetRouteProvider`).
@@ -1104,6 +1277,15 @@ sealed class BackupSheetRoute {
 /// The card and the destination groups.
 final class BackupSheetList extends BackupSheetRoute {
   const BackupSheetList();
+
+  @override
+  bool operator ==(Object other) => other is BackupSheetList;
+
+  @override
+  int get hashCode => (BackupSheetList).hashCode;
+
+  @override
+  String toString() => 'BackupSheetList()';
 }
 
 /// The add page for a destination of [kind].
@@ -1111,6 +1293,16 @@ final class BackupSheetAdd extends BackupSheetRoute {
   const BackupSheetAdd(this.kind);
 
   final DestinationKind kind;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) || other is BackupSheetAdd && other.kind == kind;
+
+  @override
+  int get hashCode => Object.hash(BackupSheetAdd, kind);
+
+  @override
+  String toString() => 'BackupSheetAdd(${kind.name})';
 }
 
 /// The edit page of the destination [destinationId].
@@ -1118,7 +1310,19 @@ final class BackupSheetEdit extends BackupSheetRoute {
   const BackupSheetEdit(this.destinationId);
 
   final String destinationId;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BackupSheetEdit && other.destinationId == destinationId;
+
+  @override
+  int get hashCode => Object.hash(BackupSheetEdit, destinationId);
+
+  @override
+  String toString() => 'BackupSheetEdit($destinationId)';
 }
+
 // JSON readers: a missing or null key is null; any other type is a
 // FormatException.
 
@@ -1128,6 +1332,9 @@ String? _readString(Map<String, Object?> json, String key) {
   if (v is String) return v;
   throw FormatException('"$key" must be a string, got ${v.runtimeType}');
 }
+
+String _requireString(Map<String, Object?> json, String key) =>
+    _readString(json, key) ?? (throw FormatException('"$key" is missing'));
 
 int? _readInt(Map<String, Object?> json, String key) {
   final v = json[key];

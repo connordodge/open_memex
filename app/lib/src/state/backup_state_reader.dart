@@ -37,7 +37,12 @@ abstract class BackupStateReader {
 /// `<appSupport>/backups/<serverId>/<Uri.encodeComponent(vaultName)>.backup-state.json`.
 /// The vault name is percent-encoded, so a `/` or a space never makes a path
 /// component of its own.
-String hostedBackupStateFile(String appSupport, HostedVaultRef ref) => '';
+String hostedBackupStateFile(String appSupport, HostedVaultRef ref) => p.join(
+  appSupport,
+  'backups',
+  ref.serverId,
+  '${Uri.encodeComponent(ref.vaultName)}.backup-state.json',
+);
 
 /// The real reader over the file system.
 class FileBackupStateReader implements BackupStateReader {
@@ -47,11 +52,18 @@ class FileBackupStateReader implements BackupStateReader {
   Future<BackupStatus?> read({
     required String vaultPath,
     required String destination,
+  }) => readFile(
+    stateFile: p.join(vaultPath, _stateFileName),
+    destination: destination,
+  );
+
+  @override
+  Future<BackupStatus?> readFile({
+    required String stateFile,
+    required String destination,
   }) async {
     try {
-      final text = utf8.decode(
-        await File(p.join(vaultPath, _stateFileName)).readAsBytes(),
-      );
+      final text = utf8.decode(await File(stateFile).readAsBytes());
       final json = jsonDecode(text);
       if (json is! Map<String, Object?>) return null;
       final format = json['format'];
@@ -67,12 +79,6 @@ class FileBackupStateReader implements BackupStateReader {
       return null;
     }
   }
-
-  @override
-  Future<BackupStatus?> readFile({
-    required String stateFile,
-    required String destination,
-  }) async => null;
 }
 
 /// The state file's name inside a vault folder.
