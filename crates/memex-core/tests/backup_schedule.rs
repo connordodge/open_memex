@@ -981,3 +981,121 @@ fn unchanged_is_not_a_failure_and_counts_as_the_slot_success() {
         "backup_failed attempt after the success"
     );
 }
+
+// ---------------------------------------------------------------------------
+// D30: a failed attempt before the last success (the clock went back)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn failed_attempt_before_the_last_success_is_still_pending() {
+    // The success is after now (the clock went back), and the attempt
+    // failed: the attempt is before the success, not after it.
+    let now = utc(2026, 11, 25, 10, 0);
+    let success = now + 2 * HOUR_MS;
+
+    // every_hours: pending, waits an hour from the attempt; not hammered.
+    let attempt = now - 30 * MIN_MS;
+    let s = failed(attempt, Some(success));
+    assert_eq!(
+        eval_at(&every(6), Some(&s), now, utc_zone()),
+        ev(false, true, Some(now), Some(attempt + HOUR_MS)),
+        "every_hours, attempt 30 minutes before now"
+    );
+    // At the retry the schedule is due (success still after the clock).
+    let at_retry = attempt + HOUR_MS;
+    assert_eq!(
+        eval_at(&every(6), Some(&s), at_retry, utc_zone()),
+        ev(true, true, Some(at_retry), Some(at_retry)),
+        "every_hours, at the retry"
+    );
+    assert_eq!(
+        eval_at(&every(6), Some(&s), at_retry - 1, utc_zone()),
+        ev(false, true, Some(at_retry - 1), Some(at_retry)),
+        "every_hours, 1 ms before the retry"
+    );
+    // An attempt exactly at now, success 1 ms later, is still pending.
+    let s = failed(now, Some(now + 1));
+    assert_eq!(
+        eval_at(&every(6), Some(&s), now, utc_zone()),
+        ev(false, true, Some(now), Some(now + HOUR_MS)),
+        "every_hours, success 1 ms after the attempt"
+    );
+
+    // daily 03:00: the success Thursday 01:00 is after Wednesday's slot.
+    let next_slot = utc(2026, 11, 26, 3, 0);
+    let attempt = utc(2026, 11, 25, 9, 20);
+    let thursday_success = utc(2026, 11, 26, 1, 0);
+    let s = failed(attempt, Some(thursday_success));
+    assert_eq!(
+        eval_at(&daily(3, 0), Some(&s), now, utc_zone()),
+        ev(false, true, Some(next_slot), Some(attempt + HOUR_MS)),
+        "daily, retry in 20 minutes"
+    );
+    assert_eq!(
+        eval_at(&daily(3, 0), Some(&s), attempt + HOUR_MS, utc_zone()),
+        ev(true, true, Some(next_slot), Some(attempt + HOUR_MS)),
+        "daily, at the retry"
+    );
+
+    // weekly monday 03:00: the next slot after the success is Monday.
+    let monday = utc(2026, 11, 30, 3, 0);
+    assert_eq!(
+        eval_at(&weekly(Weekday::Mon, 3, 0), Some(&s), now, utc_zone()),
+        ev(false, true, Some(monday), Some(attempt + HOUR_MS)),
+        "weekly, retry in 20 minutes"
+    );
+    assert_eq!(
+        eval_at(
+            &weekly(Weekday::Mon, 3, 0),
+            Some(&s),
+            attempt + HOUR_MS,
+            utc_zone()
+        ),
+        ev(true, true, Some(monday), Some(attempt + HOUR_MS)),
+        "weekly, at the retry"
+    );
+
+    // off: the failure is reported, nothing retries.
+    assert_eq!(
+        eval_at(&Schedule::Off, Some(&s), now, utc_zone()),
+        ev(false, true, None, None),
+        "off"
+    );
+}
+
+#[test]
+fn only_a_failure_at_the_success_instant_is_not_pending() {
+    let now = utc(2026, 11, 25, 10, 0);
+    let at = now - 30 * MIN_MS;
+    // A failure code on the very instant of the success is the success's
+    // own attempt: not pending, no retry.
+    let s = state(at, Some(at), "backup_failed");
+    assert_eq!(
+        eval_at(&every(6), Some(&s), now, utc_zone()),
+        ev(false, false, Some(at + 6 * HOUR_MS), None),
+        "attempt == success"
+    );
+    // One millisecond either side is pending.
+    for (attempt, success) in [(at - 1, at), (at + 1, at)] {
+        let s = state(attempt, Some(success), "backup_failed");
+        assert_eq!(
+            eval_at(&every(6), Some(&s), now, utc_zone()),
+            ev(
+                false,
+                true,
+                Some(success + 6 * HOUR_MS),
+                Some(attempt + HOUR_MS)
+            ),
+            "attempt {attempt} vs success {success}"
+        );
+    }
+    // A success result is never a failure, whatever the order.
+    for result in ["created", "unchanged"] {
+        let s = state(at - HOUR_MS, Some(at), result);
+        assert_eq!(
+            eval_at(&every(6), Some(&s), now, utc_zone()),
+            ev(false, false, Some(at + 6 * HOUR_MS), None),
+            "{result} attempt before the success"
+        );
+    }
+}
