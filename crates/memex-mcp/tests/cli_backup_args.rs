@@ -121,7 +121,7 @@ fn backup_parses_vault_dest_keep_and_if_changed() {
         "--if-changed",
     ])
     .unwrap();
-    assert_eq!(a.vault, PathBuf::from("/Users/person/my notes"));
+    assert_eq!(a.vault, Some(PathBuf::from("/Users/person/my notes")));
     assert_eq!(
         a.dest,
         PathBuf::from("/Users/person/Library/CloudStorage/My Drive")
@@ -136,7 +136,7 @@ fn backup_keep_defaults_to_30_and_if_changed_to_off() {
     assert_eq!(a.keep, 30);
     assert_eq!(a.keep, KEEP_DEFAULT);
     assert!(!a.if_changed);
-    assert_eq!(a.vault, PathBuf::from("v"));
+    assert_eq!(a.vault, Some(PathBuf::from("v")));
     assert_eq!(a.dest, PathBuf::from("d"));
 }
 
@@ -189,6 +189,133 @@ fn backup_and_restore_require_every_path_flag() {
         let err = parse_restore(&args).expect_err(missing);
         assert!(err.to_string().contains(missing), "{missing}: {err}");
     }
+}
+
+/// WI #208 AC 9 (ruling D11): `--state-file` needs `--remote`; without it
+/// the line is a clap usage error, with `--vault` or without.
+#[test]
+fn backup_state_file_without_remote_is_a_clap_usage_error() {
+    assert!(
+        parse_backup(&["--vault", "v", "--dest", "d"]).is_ok(),
+        "control"
+    );
+    for args in [
+        vec!["--vault", "v", "--dest", "d", "--state-file", "s.json"],
+        vec!["--dest", "d", "--state-file", "s.json"],
+    ] {
+        let err = parse_backup(&args).expect_err("--state-file needs --remote");
+        assert_eq!(err.exit_code(), 2, "{args:?}: {err}");
+        assert!(err.to_string().contains("--remote"), "{args:?}: {err}");
+    }
+}
+
+#[test]
+fn memex_backup_state_file_without_remote_exits_2_and_touches_nothing() {
+    let fx = Fx::new();
+    let state_file = fx.dest.with_file_name("hosted.backup-state.json");
+    let vault_before = listing(&fx.vault);
+    let out = memex(&[
+        "backup",
+        "--vault",
+        fx.v(),
+        "--dest",
+        fx.d(),
+        "--state-file",
+        state_file.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(2), "{}", describe(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("--remote"),
+        "clap names --remote: {}",
+        describe(&out)
+    );
+    assert!(out.stdout.is_empty(), "{}", describe(&out));
+    assert_eq!(listing(&fx.dest), Vec::<String>::new());
+    assert_eq!(listing(&fx.vault), vault_before);
+    assert!(!state_file.exists());
+}
+
+/// WI #208 AC 9 (verify): `--remote` and `--state-file` parse into their
+/// fields, with no `--vault`; a bad URL is not clap's to refuse.
+#[test]
+fn backup_parses_remote_and_state_file_without_a_vault_and_leaves_the_url_unchecked() {
+    let a = parse_backup(&[
+        "--remote",
+        "http://nas.local:7878/vaults/notes",
+        "--state-file",
+        "Application Support/x.backup-state.json",
+        "--dest",
+        "d",
+        "--keep",
+        "9",
+        "--if-changed",
+    ])
+    .unwrap();
+    assert_eq!(a.vault, None);
+    assert_eq!(
+        a.remote.as_deref(),
+        Some("http://nas.local:7878/vaults/notes")
+    );
+    assert_eq!(
+        a.state_file,
+        Some(PathBuf::from("Application Support/x.backup-state.json"))
+    );
+    assert_eq!(a.keep, 9);
+    assert!(a.if_changed);
+    // The URL is checked in `run` (exit 1), never by clap (exit 2).
+    let bad = parse_backup(&["--remote", "not a url", "--state-file", "s", "--dest", "d"]).unwrap();
+    assert_eq!(bad.remote.as_deref(), Some("not a url"));
+    // Local backups carry neither.
+    let local = parse_backup(&["--vault", "v", "--dest", "d"]).unwrap();
+    assert_eq!((local.remote, local.state_file), (None, None));
+}
+
+/// `--remote` without `--state-file` is a clap usage error (exit 2).
+#[test]
+fn memex_backup_remote_without_state_file_exits_2_and_touches_nothing() {
+    let fx = Fx::new();
+    let err = parse_backup(&["--remote", "http://h/vaults/n", "--dest", "d"])
+        .expect_err("--remote needs --state-file");
+    assert_eq!(err.exit_code(), 2, "{err}");
+    let out = memex(&[
+        "backup",
+        "--remote",
+        "http://127.0.0.1:9/vaults/notes",
+        "--dest",
+        fx.d(),
+    ]);
+    assert_eq!(out.status.code(), Some(2), "{}", describe(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("--state-file"),
+        "clap names --state-file: {}",
+        describe(&out)
+    );
+    assert!(out.stdout.is_empty(), "{}", describe(&out));
+    assert_eq!(listing(&fx.dest), Vec::<String>::new());
+}
+
+/// `--vault` together with `--remote` is C1 `invalid_argument` (exit 1,
+/// from `run`), not a clap error, and touches nothing.
+#[test]
+fn memex_backup_vault_with_remote_exits_1_invalid_argument_and_touches_nothing() {
+    let fx = Fx::new();
+    let state_file = fx.dest.with_file_name("both.backup-state.json");
+    let out = memex(&[
+        "backup",
+        "--vault",
+        fx.v(),
+        "--remote",
+        "http://127.0.0.1:9/vaults/notes",
+        "--state-file",
+        state_file.to_str().unwrap(),
+        "--dest",
+        fx.d(),
+    ]);
+    assert_one_c1_line(&out);
+    let v: Value = serde_json::from_str(String::from_utf8_lossy(&out.stderr).trim_end()).unwrap();
+    assert_eq!(v["error"]["code"], json!("invalid_argument"), "{v}");
+    assert_eq!(listing(&fx.dest), Vec::<String>::new());
+    assert!(!state_file.exists());
 }
 
 #[test]

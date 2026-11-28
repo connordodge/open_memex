@@ -36,10 +36,10 @@ use ulid::Ulid;
 
 use memex_core::agents::presence::HEARTBEAT_MS;
 
-use super::registry::validate_vault_name;
 use super::request_clock::SharedClock;
 use crate::caller_tz::format_utc_offset;
 use crate::cli::{CodedError, InvalidArgument};
+use crate::remote_url;
 
 /// The header carrying this machine's current UTC offset (D5).
 const OFFSET_HEADER: &str = "x-memex-utc-offset";
@@ -120,36 +120,12 @@ pub fn check_remote_url(raw: &str) -> Result<(), String> {
 }
 
 fn target(raw: &str) -> Result<Target, String> {
-    const SHAPE: &str = "expected <server-url>/vaults/<name>/mcp";
-    let url = Url::parse(raw).map_err(|e| format!("not a URL ({e}); {SHAPE}"))?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err(format!("the URL must be http or https; {SHAPE}"));
-    }
-    if url.host_str().is_none_or(str::is_empty) {
-        return Err(format!("the URL has no host; {SHAPE}"));
-    }
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err("the URL must not carry credentials; set MEMEX_ACCESS_TOKEN instead".into());
-    }
-    if url.query().is_some() || url.fragment().is_some() {
-        return Err(format!(
-            "the URL must not have a query or fragment; {SHAPE}"
-        ));
-    }
-    let vault = url
-        .path()
-        .strip_prefix("/vaults/")
-        .and_then(|rest| rest.strip_suffix("/mcp"))
-        .filter(|name| validate_vault_name(name).is_ok())
-        .ok_or_else(|| format!("the path must be exactly /vaults/<name>/mcp; {SHAPE}"))?
-        .to_string();
-    let mut info = url.clone();
-    info.set_path(&format!("/vaults/{vault}/api/v1/info"));
+    let remote = remote_url::check_mcp(raw)?;
     Ok(Target {
-        origin: url.origin().ascii_serialization(),
-        mcp: url,
-        info,
-        vault,
+        info: remote.endpoint("api/v1/info"),
+        mcp: remote.url,
+        origin: remote.origin,
+        vault: remote.vault,
     })
 }
 
