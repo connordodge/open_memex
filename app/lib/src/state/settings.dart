@@ -334,17 +334,20 @@ class SettingsController extends StateNotifier<AppSettings> {
     );
   }
 
-  /// Writes the hosted or the local desktop destination key from [all], then
-  /// makes [all] the state.
+  /// Makes [all] the state, then writes the hosted or the local desktop
+  /// destination key from it. The state changes before the await, so a
+  /// second write started while this one is in flight builds on this one's
+  /// change instead of dropping it (SharedPreferences updates its cache
+  /// before the await too).
   Future<void> _writeDesktopDestinations(
     Map<VaultRef, List<DesktopDestination>> all, {
     required bool hosted,
   }) async {
+    state = state.copyWith(desktopDestinations: all);
     await _prefs.setString(
       hosted ? _kHostedDestinations : _kLocalDestinations,
       hosted ? _encodeHostedDestinations(all) : _encodeLocalDestinations(all),
     );
-    state = state.copyWith(desktopDestinations: all);
   }
 
   /// Turns spelling checking on or off and persists it.
@@ -431,7 +434,9 @@ class SettingsController extends StateNotifier<AppSettings> {
 
   /// Edits the saved server [id]; the id never changes. A [url] that differs
   /// from the saved one (after normalising) also deletes the server's agent
-  /// token entry ([agentTokenStoreId]), after settings are written (P8).
+  /// token entry ([agentTokenStoreId]) first (P8), before anything is
+  /// written: a failed delete throws and leaves the old URL and access token
+  /// saved, so the old server's agent token never pairs with the new URL.
   Future<SavedServer> updateServer(
     String id, {
     String? name,
@@ -447,13 +452,13 @@ class SettingsController extends StateNotifier<AppSettings> {
       name: name ?? old.name,
       url: url ?? old.url,
     );
+    if (url != null && normalizeServerUrl(url) != normalizeServerUrl(old.url)) {
+      await _tokens.delete(agentTokenStoreId(id));
+    }
     if (token != null) await _tokens.write(id, token);
     await _writeServers([
       for (final s in state.savedServers) s.id == id ? server : s,
     ]);
-    if (url != null && normalizeServerUrl(url) != normalizeServerUrl(old.url)) {
-      await _tokens.delete(agentTokenStoreId(id));
-    }
     return server;
   }
 
