@@ -30,6 +30,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:open_memex_app/src/memex_cli.dart' show MemexException;
 import 'package:open_memex_app/src/state/app_support_dir.dart';
 import 'package:open_memex_app/src/state/backup_controller.dart';
 import 'package:open_memex_app/src/state/backup_models.dart';
@@ -704,6 +705,35 @@ void main() {
       r.up(_wi212NasId);
       await r.tick(3);
       expect(r.jobs, [(_wi212Work, 'w-icloud', false)]);
+    });
+
+    test('a hosted server is not probed while none of its vaults has a due desktop destination', () async {
+      final d = _wi212Cloud('w-icloud');
+      final r = await _wi212rig(
+        open: _wi212Work,
+        desktop: {
+          _wi212Work: [d],
+          _wi212Notes: const [],
+        },
+        before: (r) => r.setHosted(_wi212Work, d, _wi212Ok(_wi212T0)),
+      );
+      await r.tick(5);
+      expect(r.servers.probes, isEmpty, reason: 'nothing due, nothing probed');
+      expect(r.queue.enqueueCalls, 0);
+    });
+
+    test('a hosted desktop destination that never ran is due and enqueued once its server answers', () async {
+      final d = _wi212Cloud('w-icloud');
+      final r = await _wi212rig(
+        open: _wi212Work,
+        desktop: {
+          _wi212Work: [d],
+        },
+      );
+      expect(r.jobs, [(_wi212Work, 'w-icloud', false)]);
+      expect(r.servers.probesOf(_wi212NasId), 1);
+      await r.tick(2);
+      expect(r.jobs, hasLength(1), reason: 'once');
     });
 
     test('the default probe sends GET /api/v1/info with the saved access token and reads the keychain once for many probes', () async {
@@ -1504,6 +1534,109 @@ void main() {
     });
   });
 
+  group('desktop checks, edges', () {
+    test('a local vault whose folder is gone waits as vault folder not found and runs once the folder is back', () async {
+      final a = _wi212LocalVault('My Vault');
+      final d = _wi212Cloud('a-icloud');
+      Directory(a.path).deleteSync();
+      final r = await _wi212rig(
+        open: a,
+        desktop: {
+          a: [d],
+        },
+      );
+      await r.tick(2);
+      expect(r.queue.enqueueCalls, 0, reason: 'no run for a missing folder');
+      final row = _wi212Row(r.view(a), 'a-icloud');
+      expect(row.waiting, DestinationWaiting.vaultFolderMissing);
+      expect(row.overdue, isFalse);
+      expect(
+        r.view(a).warningLine,
+        isNull,
+        reason: 'a waiting row never warns',
+      );
+
+      Directory(a.path).createSync();
+      await r.tick();
+      expect(r.jobs, [(a, 'a-icloud', false)]);
+      expect(_wi212Row(r.view(a), 'a-icloud').waiting, isNull);
+    });
+
+    test('a run that found the vault locked is not a failure and runs at the next check', () async {
+      final a = _wi212LocalVault('My Vault');
+      final d = _wi212Cloud('a-icloud');
+      final r = await _wi212rig(
+        open: a,
+        desktop: {
+          a: [d],
+        },
+        before: (r) => r.setLocal(
+          a,
+          d,
+          _wi212Ok(_wi212T0.subtract(const Duration(hours: 30))),
+        ),
+      );
+      expect(r.jobs, hasLength(1));
+      r.queue.finish(
+        'a-icloud',
+        _wi212T0,
+        failure: DestinationFailure(
+          code: 'backup_in_progress',
+          message: 'another backup is running',
+          at: _wi212T0,
+        ),
+      );
+      await r.settle();
+      expect(_wi212Row(r.view(a), 'a-icloud').failure, isNull);
+      expect(r.view(a).warningLine, isNull);
+
+      await r.tick();
+      expect(r.jobs, hasLength(2), reason: 'the next check runs it again');
+    });
+
+    test('a missing backup location reads as a failure with no time', () async {
+      final a = _wi212LocalVault('My Vault');
+      final d = _wi212Cloud('a-icloud');
+      final r = await _wi212rig(
+        open: a,
+        desktop: {
+          a: [d],
+        },
+        before: (r) => r.setLocal(
+          a,
+          d,
+          _wi212Failed(
+            _wi212T0.subtract(const Duration(minutes: 5)),
+            lastSuccess: _wi212T0.subtract(const Duration(hours: 3)),
+            code: 'backup_location_missing',
+          ),
+        ),
+      );
+      final failure = _wi212Row(r.view(a), 'a-icloud').failure;
+      expect(failure?.code, 'backup_location_missing');
+      expect(failure?.at, isNull, reason: 'D25: never "failed at <time>"');
+    });
+
+    test(
+      'a row back up now on a hosted vault whose server is down starts nothing',
+      () async {
+        final d = _wi212Cloud('w-icloud');
+        final r = await _wi212rig(
+          open: _wi212Work,
+          desktop: {
+            _wi212Work: [d],
+          },
+          down: {_wi212NasId},
+          before: (r) => r.setHosted(_wi212Work, d, _wi212Ok(_wi212T0)),
+        );
+        await r.controller.backUpDestinationNow(_wi212Work, 'w-icloud');
+        await r.controller.backUpNow(_wi212Work);
+        await r.settle();
+        expect(r.queue.enqueueCalls, 0);
+      },
+    );
+  });
+
   group('desktop destination actions', () {
     test('adding a desktop destination stores the whole list through A2 and shows the row', () async {
       final a = _wi212LocalVault('My Vault');
@@ -1524,6 +1657,35 @@ void main() {
       expect(r.desktop.saves.single.$1, a);
       expect(r.desktop.saves.single.$2, [d1, d2]);
       expect(r.view(a).desktop.map((d) => d.id), ['a-icloud', 'a-folder']);
+    });
+
+    test('editing onto another destination\'s folder, an unknown id or removing an unknown id makes no save', () async {
+      final a = _wi212LocalVault('My Vault');
+      final d1 = _wi212Folder('f1', '/media/usb1/Memex Backups');
+      final d2 = _wi212Folder('f2', '/media/usb2/Memex Backups');
+      final r = await _wi212rig(
+        open: a,
+        desktop: {
+          a: [d1, d2],
+        },
+      );
+
+      final onto = _wi212Folder('f2', '/media/usb1/Memex Backups');
+      expect(await r.controller.updateDesktopDestination(a, onto), isFalse);
+      final unknown = _wi212Folder('nope', '/media/usb9/Memex Backups');
+      expect(await r.controller.updateDesktopDestination(a, unknown), isFalse);
+      await r.controller.removeDesktopDestination(a, 'nope');
+      await r.settle();
+      expect(r.desktop.saves, isEmpty);
+      expect(r.view(a).desktop.map((d) => d.id), ['f1', 'f2']);
+
+      final same = _wi212Folder(
+        'f1',
+        '/media/usb1/Memex Backups',
+        schedule: const BackupScheduleEveryHours(12),
+      );
+      expect(await r.controller.updateDesktopDestination(a, same), isTrue);
+      expect(r.desktop.saves, hasLength(1), reason: 'its own folder is fine');
     });
 
     test('a ninth desktop destination and a duplicate folder are refused without a save', () async {
@@ -1631,6 +1793,79 @@ void main() {
         );
       },
     );
+
+    test(
+      'a saved server with no saved token is unauthorized and sends nothing',
+      () async {
+        final tokens = FakeTokenStore();
+        final requests = <http.Request>[];
+        final client = MockClient((request) async {
+          requests.add(request);
+          return http.Response('{}', 200);
+        });
+        final h = await createBackupContainer(
+          clock: FakeClock(_wi212T0),
+          noHostedApi: true,
+          prefs: _wi212Prefs,
+          overrides: [
+            tokenStoreProvider.overrideWithValue(tokens),
+            hostedHttpClientProvider.overrideWithValue(client),
+          ],
+        );
+
+        final probe = await h.read(backupServerProbeProvider)(_wi212NasId);
+        expect(probe.kind == ServerProbeKind.unauthorized, isTrue);
+        expect(requests, isEmpty, reason: 'no token, nothing sent');
+
+        // An empty token reads as none.
+        tokens.tokens[_wi212MiniId] = '';
+        final empty = await h.read(backupServerProbeProvider)(_wi212MiniId);
+        expect(empty.kind == ServerProbeKind.unauthorized, isTrue);
+        expect(requests, isEmpty);
+      },
+    );
+
+    test('the api of a vault that is not open answers unauthorized without a saved token and sends nothing', () async {
+      final requests = <http.Request>[];
+      final client = MockClient((request) async {
+        requests.add(request);
+        return http.Response('{}', 200);
+      });
+      final h = await createBackupContainer(
+        clock: FakeClock(_wi212T0),
+        noHostedApi: true,
+        prefs: _wi212Prefs,
+        overrides: [
+          tokenStoreProvider.overrideWithValue(FakeTokenStore()),
+          hostedHttpClientProvider.overrideWithValue(client),
+        ],
+      );
+      final api = h.read(backupsHostedApiProvider(_wi212Work));
+      expect(api, isNotNull, reason: 'the server is saved');
+
+      expect(await api!.destinations(), isA<DestinationsUnauthorized>());
+      expect(
+        await api.saveDestinations(1, const []),
+        isA<DestinationsUnauthorized>(),
+      );
+      expect(
+        await api.runDestination('dest-1'),
+        isA<DestinationsUnauthorized>(),
+      );
+      await expectLater(
+        api.status(),
+        throwsA(
+          isA<MemexException>().having((e) => e.code, 'code', 'unauthorized'),
+        ),
+      );
+      await expectLater(
+        api.start(),
+        throwsA(
+          isA<MemexException>().having((e) => e.code, 'code', 'unauthorized'),
+        ),
+      );
+      expect(requests, isEmpty);
+    });
   });
 
   // -------------------------------------------------------------------------
