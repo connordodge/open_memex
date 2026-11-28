@@ -805,6 +805,18 @@ async fn if_changed_from_a_stale_fingerprint_answers_200_with_a_new_backup() {
     assert_eq!(env.hooks.count("notes"), 1, "a new archive was built");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_empty_if_changed_from_never_matches_and_answers_200_with_a_new_backup() {
+    let env = Env::start(&["notes"]).await;
+    let d = env.download("notes", Some(""), TEST_TOKEN).await;
+    assert_eq!(d.status, 200, "{}", d.text());
+    assert!(!d.body.is_empty(), "a backup is sent");
+    assert!(d
+        .header(FINGERPRINT_HEADER)
+        .is_some_and(|fp| !fp.is_empty()));
+    assert_eq!(env.hooks.count("notes"), 1, "a new archive was built");
+}
+
 // ---------------------------------------------------------------------------
 // AC 3: the runner is released before sending (TD8)
 // ---------------------------------------------------------------------------
@@ -999,6 +1011,46 @@ fn clean_spool_deletes_every_leftover_in_the_spool_folder_and_nothing_else() {
     clean_spool(&tmp.path().join("missing root"));
 }
 
+#[test]
+fn clean_spool_deletes_sub_folders_and_links_without_following_them() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("vault root");
+    fs::create_dir(&root).unwrap();
+    let spool = spool_dir_of(&root);
+    fs::create_dir_all(spool.join("half-built").join("inner")).unwrap();
+    fs::write(spool.join("half-built").join("inner").join("part"), b"x").unwrap();
+
+    // Things outside the spool folder, which links in it point at.
+    let outside = tmp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("precious"), b"keep me").unwrap();
+    let outside_file = tmp.path().join("outside-file");
+    fs::write(&outside_file, b"keep me too").unwrap();
+    symlink(&outside, spool.join("link-to-folder")).unwrap();
+    symlink(&outside_file, spool.join("link-to-file")).unwrap();
+
+    clean_spool(&root);
+
+    let left: Vec<_> = fs::read_dir(&spool)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name())
+        .collect();
+    assert!(left.is_empty(), "the spool folder is empty: {left:?}");
+    assert_eq!(
+        fs::read(outside.join("precious")).unwrap(),
+        b"keep me",
+        "a link to a folder is removed, not followed"
+    );
+    assert_eq!(
+        fs::read(&outside_file).unwrap(),
+        b"keep me too",
+        "a link to a file is removed, not followed"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // AC 6: a client gone while queued makes no build
 // ---------------------------------------------------------------------------
@@ -1099,6 +1151,33 @@ async fn the_spool_file_is_mode_0600_in_root_memex_tmp_while_built_and_while_sen
     }
     let length = raw.content_length();
     assert_eq!(raw.read_rest().await, length);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_spool_folder_the_build_creates_is_mode_0700() {
+    let env = Env::start_with(Opts::default(), |root| {
+        make_vault(root, "alpha");
+        add_big_object(&root.join("alpha"));
+    })
+    .await;
+    assert!(
+        !env.spool_dir().exists(),
+        "no spool folder before a download"
+    );
+    let gate = env.hooks.hold("alpha");
+    let sock = raw_request(env.addr, "alpha", TEST_TOKEN).await;
+    env.wait_building(&sock, "alpha").await;
+
+    let mode = fs::metadata(env.spool_dir()).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode, 0o700, "{} while built", env.spool_dir().display());
+
+    gate.open();
+    let mut raw = Raw::head(sock).await;
+    assert_eq!(raw.status, 200, "{:?}", raw.headers);
+    let length = raw.content_length();
+    assert_eq!(raw.read_rest().await, length);
+    let mode = fs::metadata(env.spool_dir()).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode, 0o700, "and after the send");
 }
 
 // ---------------------------------------------------------------------------
