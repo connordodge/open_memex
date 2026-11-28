@@ -12,10 +12,13 @@ import 'package:open_memex_app/src/state/backup_models.dart';
 import 'package:open_memex_app/src/state/backup_schedule.dart';
 import 'package:open_memex_app/src/state/backup_settings_state.dart';
 import 'package:open_memex_app/src/state/desktop_backup_queue.dart';
+import 'package:open_memex_app/src/state/settings.dart';
 import 'package:open_memex_app/src/state/vault_ref.dart';
 import 'package:open_memex_app/src/vault_access/hosted/backup.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/backup_fakes.dart';
+import '../support/token_store_fakes.dart';
 
 // Unix ms of 2026-11-09 09:00:00 UTC.
 const _t1Ms = 1794214800000;
@@ -1275,7 +1278,16 @@ void main() {
   // ------------------------------------------------------------------
   group('seam providers with no override', () {
     test('the destinations seam providers read with no override', () async {
-      final container = ProviderContainer();
+      // The settings-backed providers read `settingsProvider`, which only
+      // `main()` supplies (WI #209, Q1 TEST-CHANGE): a loaded controller with
+      // no stored destinations stands in; nothing else is overridden.
+      SharedPreferences.setMockInitialValues({});
+      final settings = await loadSettingsKeepingPickedBinary(
+        tokenStore: FakeTokenStore(),
+      );
+      final container = ProviderContainer(
+        overrides: [settingsProvider.overrideWith((_) => settings)],
+      );
       addTearDown(container.dispose);
       const local = LocalVaultRef('/Volumes/vaults/work');
 
