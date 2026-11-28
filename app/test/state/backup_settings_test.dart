@@ -848,6 +848,40 @@ void _wi209DesktopDestinationTests() {
       },
     );
 
+    test(
+      'a duplicate anywhere in a longer list is refused and nothing is written',
+      () async {
+        final rig = await _Wi209Rig.load();
+        const vault = LocalVaultRef(_wi209Local);
+        final first = _wi209Dest(1);
+        expect(await rig.save(vault, [first]), isTrue);
+        final before = await _wi209Raw(_wi209LocalKey);
+        expect(before, isNotNull);
+
+        // The repeat is neither the last item nor next to its twin only: a
+        // check of the last item alone, or of neighbours alone, accepts one
+        // of these.
+        final lists = {
+          'middle': [first, _wi209Dest(2, path: first.path), _wi209Dest(3)],
+          'last, not adjacent': [
+            first,
+            _wi209Dest(3),
+            _wi209Dest(2, path: first.path),
+          ],
+          'first two of three, trailing slash': [
+            first,
+            _wi209Dest(2, path: '${first.path}/'),
+            _wi209Dest(4),
+          ],
+        };
+        for (final e in lists.entries) {
+          expect(await rig.save(vault, e.value), isFalse, reason: e.key);
+          expect(await _wi209Raw(_wi209LocalKey), before, reason: e.key);
+          expect(rig.of(vault), [first], reason: e.key);
+        }
+      },
+    );
+
     test('a refused duplicate on a new vault stores no entry for it', () async {
       final rig = await _Wi209Rig.load();
       const vault = LocalVaultRef(_wi209Local);
@@ -878,6 +912,109 @@ void _wi209DesktopDestinationTests() {
       expect(rig.of(const LocalVaultRef(_wi209Local)), [a]);
       expect(rig.of(const LocalVaultRef(_wi209OtherLocal)), [b]);
       expect(rig.of(const HostedVaultRef('srv-a', 'v')), [h]);
+    });
+  });
+
+  group('desktop destination writes that overlap (review r1 #1)', () {
+    test('two unawaited saves for different local vaults both stay', () async {
+      final rig = await _Wi209Rig.load();
+      const a = LocalVaultRef(_wi209Local);
+      const b = LocalVaultRef(_wi209OtherLocal);
+      final da = _wi209Dest(1);
+      final db = _wi209Dest(2);
+      final fa = rig.save(a, [da]);
+      final fb = rig.save(b, [db]);
+      expect(await Future.wait([fa, fb]), [true, true]);
+      expect(rig.of(a), [da]);
+      expect(rig.of(b), [db]);
+      expect(await _wi209Json(_wi209LocalKey), {
+        'format': 1,
+        'vaults': {
+          _wi209Local: [_wi209Wire(da)],
+          _wi209OtherLocal: [_wi209Wire(db)],
+        },
+      });
+      final container = await _wi209Relaunch();
+      expect(container.read(desktopDestinationsProvider(a)), [da]);
+      expect(container.read(desktopDestinationsProvider(b)), [db]);
+    });
+
+    test(
+      'an unawaited save and remove for different vaults both apply',
+      () async {
+        final da = _wi209Dest(1);
+        final db = _wi209Dest(2);
+        final rig = await _Wi209Rig.load(
+          prefs: {
+            _wi209LocalKey: _wi209LocalValue({
+              _wi209Local: [da],
+            }),
+          },
+        );
+        const a = LocalVaultRef(_wi209Local);
+        const b = LocalVaultRef(_wi209OtherLocal);
+        final fb = rig.save(b, [db]);
+        final fa = rig.settings.removeDesktopDestinations(a);
+        await Future.wait([fb, fa]);
+        expect(rig.of(a), isEmpty);
+        expect(rig.of(b), [db]);
+        expect(await _wi209Json(_wi209LocalKey), {
+          'format': 1,
+          'vaults': {
+            _wi209OtherLocal: [_wi209Wire(db)],
+          },
+        });
+      },
+    );
+
+    test('an unawaited local save and hosted save both stay, and a later local save keeps the first', () async {
+      final rig = await _Wi209Rig.load();
+      const local = LocalVaultRef(_wi209Local);
+      const hosted = HostedVaultRef('srv-a', 'My Vault');
+      const other = LocalVaultRef(_wi209OtherLocal);
+      final dl = _wi209Dest(1);
+      final dh = _wi209Dest(2);
+      final fl = rig.save(local, [dl]);
+      final fh = rig.save(hosted, [dh]);
+      expect(await Future.wait([fl, fh]), [true, true]);
+      expect(rig.of(local), [dl]);
+      expect(rig.of(hosted), [dh]);
+
+      // A later local save must not wipe the first one from disk.
+      final d3 = _wi209Dest(3);
+      expect(await rig.save(other, [d3]), isTrue);
+      expect(await _wi209Json(_wi209LocalKey), {
+        'format': 1,
+        'vaults': {
+          _wi209Local: [_wi209Wire(dl)],
+          _wi209OtherLocal: [_wi209Wire(d3)],
+        },
+      });
+      expect(await _wi209Json(_wi209HostedKey), {
+        'format': 1,
+        'servers': {
+          'srv-a': {
+            'My Vault': [_wi209Wire(dh)],
+          },
+        },
+      });
+    });
+
+    test('two unawaited saves for one vault end on the second list', () async {
+      final rig = await _Wi209Rig.load();
+      const vault = LocalVaultRef(_wi209Local);
+      final first = [_wi209Dest(1)];
+      final second = [_wi209Dest(2), _wi209Dest(3)];
+      final f1 = rig.save(vault, first);
+      final f2 = rig.save(vault, second);
+      await Future.wait([f1, f2]);
+      expect(rig.of(vault), second);
+      expect(await _wi209Json(_wi209LocalKey), {
+        'format': 1,
+        'vaults': {
+          _wi209Local: [for (final d in second) _wi209Wire(d)],
+        },
+      });
     });
   });
 
@@ -1263,6 +1400,69 @@ void _wi209DesktopDestinationTests() {
         expect(rig.tokens.tokens[serverA.id], 'access-a3');
         expect(rig.count('delete ${agentTokenStoreId(serverB.id)}'), 0);
         expect(rig.settings.state.savedServers.first.url, moved);
+      },
+    );
+
+    test('updateServer with a failing agent token delete keeps the old URL and access token', () async {
+      SharedPreferences.setMockInitialValues({
+        'memex.binary_path': 'fake-memex',
+        _wi209ServersKey: _wi209ServersPref([serverA, serverB]),
+      });
+      final agentA = agentTokenStoreId(serverA.id);
+      final store = _Wi209FailingDeleteStore(failOn: agentA, {
+        serverA.id: 'access-a',
+        agentA: 'agent-a',
+        serverB.id: 'access-b',
+      });
+      final settings = await loadSettingsKeepingPickedBinary(tokenStore: store);
+      final serversBefore = (await SharedPreferences.getInstance())
+          .getStringList(_wi209ServersKey);
+
+      await expectLater(
+        settings.updateServer(
+          serverA.id,
+          name: 'moved',
+          url: 'http://elsewhere.local:7878',
+          token: 'access-new',
+        ),
+        throwsA(isA<StateError>()),
+      );
+
+      // Fails closed: the saved server still has its old URL and name, the
+      // access token was not replaced, and the delete was tried once.
+      expect(settings.state.savedServers.first.url, serverA.url);
+      expect(settings.state.savedServers.first.name, serverA.name);
+      expect(
+        (await SharedPreferences.getInstance()).getStringList(_wi209ServersKey),
+        serversBefore,
+      );
+      expect(store.tokens[serverA.id], 'access-a');
+      expect(store.calls.where((c) => c == 'delete $agentA'), hasLength(1));
+      expect(store.calls.where((c) => c.startsWith('write')), isEmpty);
+      final relaunched = await relaunchSettings(tokenStore: FakeTokenStore());
+      expect(relaunched.state.savedServers.first.url, serverA.url);
+    });
+
+    test(
+      'updateServer deletes the agent token before it writes the new URL',
+      () async {
+        final rig = await rigWithServers();
+        final agentA = agentTokenStoreId(serverA.id);
+        // A listener on the settings sees the moment the new URL is stored:
+        // the agent token must be gone by then.
+        var agentTokenWhenUrlChanged = 'not seen';
+        rig.settings.addListener((s) {
+          if (s.savedServers.first.url == 'http://moved.local:7878') {
+            agentTokenWhenUrlChanged = rig.tokens.tokens[agentA] ?? 'deleted';
+          }
+        }, fireImmediately: false);
+        await rig.settings.updateServer(
+          serverA.id,
+          url: 'http://moved.local:7878',
+          token: 'access-new',
+        );
+        expect(agentTokenWhenUrlChanged, 'deleted');
+        expect(rig.tokens.tokens[serverA.id], 'access-new');
       },
     );
 
