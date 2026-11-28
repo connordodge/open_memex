@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../cli/backup_cli.dart';
 import '../vault_access/errors.dart';
 import '../vault_access/hosted/backup.dart';
+import '../vault_access/hosted/hosted_client.dart';
 import 'backup_messages.dart';
 import 'backup_models.dart';
 import 'backup_settings_state.dart';
@@ -900,6 +901,33 @@ class _PendingBackupsController extends BackupsController {
   @override
   void pickerOpened(List<VaultRef> vaults) {}
 }
+
+// ---------------------------------------------------------------------------
+// WI #212 (A4b, D16): the seams `LiveBackupsController` reaches vaults that
+// aren't open through. Tests override both; nothing else reads them.
+// ---------------------------------------------------------------------------
+
+/// One `GET /api/v1/info` (`HostedClient.probeServer`) of the saved vault
+/// server [serverId], with its saved access token. The controller compares
+/// the kind `== ServerProbeKind.connected`, never switching on it.
+typedef BackupServerProbe = Future<ServerProbe> Function(String serverId);
+
+/// Probes a saved vault server for the destinations controller (R20, R23).
+/// The access token of a server is read from the token store at most once
+/// per app run, never per tick (residual risk of #212). A server id with no
+/// saved server or no token answers [ServerProbeKind.unauthorized].
+final backupServerProbeProvider = Provider<BackupServerProbe>(
+  (ref) =>
+      (serverId) async => const ServerProbe(ServerProbeKind.unreachable),
+);
+
+/// The backup routes of hosted vault [vault], open or not (R50 picker
+/// fetches, R51-R54). For the open hosted vault it answers
+/// `hostedBackupApiProvider`'s api; for another vault on a saved server, an
+/// api over that server's saved access token; null when [vault]'s server is
+/// not saved.
+final backupsHostedApiProvider =
+    Provider.family<HostedBackupApi?, HostedVaultRef>((ref, vault) => null);
 
 /// The page the open Backups sheet shows. It starts on the list, and resets
 /// when no sheet watches it.
