@@ -1098,49 +1098,6 @@ fn server_registers_backup_download_and_backup_settings_and_merges_the_download_
     );
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn backup_download_answers_exactly_as_an_unknown_path_does_today() {
-    let root = tempfile::tempdir().unwrap();
-    materialize_seed(root.path());
-    let srv = TestServer::start_in(root).await;
-    for method in ["GET", "POST", "PUT", "DELETE"] {
-        let unknown = call(&srv, method, UNROUTED).await;
-        assert_eq!(unknown.status, 404, "{method} {UNROUTED}: {}", unknown.body);
-        for path in [
-            DOWNLOAD.to_string(),
-            format!("{DOWNLOAD}?if_changed_from=abc123"),
-        ] {
-            let reply = call(&srv, method, &path).await;
-            assert_eq!(
-                (reply.status, reply.json()),
-                (unknown.status, unknown.json()),
-                "{method} {path} answers as an unrouted path (R55 not served yet)"
-            );
-        }
-    }
-}
-
-#[tokio::test]
-async fn backup_download_router_alone_serves_no_route() {
-    use tower::ServiceExt;
-    let app = memex_mcp::server::api::backup_download::router();
-    for path in [
-        "/backup/download",
-        "/backup/download?if_changed_from=abc123",
-    ] {
-        let response = app
-            .clone()
-            .oneshot(
-                axum::http::Request::get(path)
-                    .body(axum::body::Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
-    }
-}
-
 // ---------------------------------------------------------------------------
 // AC 6: download header and query names
 // ---------------------------------------------------------------------------

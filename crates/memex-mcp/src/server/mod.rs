@@ -384,6 +384,7 @@ pub async fn run_with_probe(
     // agent token leaves no new access-token file behind.
     let (resolved, agent) = token::resolve_both(&root, env_token, env_agent)?;
     let _log_guard = log::init(&root, filter)?;
+    backup_download::clean_spool(&root);
 
     if from_file && resolved.generated.is_none() {
         warn_if_readable_by_others(&token::token_path(&root), "access");

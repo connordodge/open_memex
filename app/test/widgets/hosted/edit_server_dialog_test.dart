@@ -10,6 +10,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/state/hosted_connection_state.dart';
+import 'package:open_memex_app/src/state/token_store.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 
 import '../../support/fake_vault_server.dart';
@@ -425,11 +426,14 @@ void main() {
         expect(env.result, isNull);
         expect(_servers(env), before, reason: 'name and url restored');
         expect(env.tokens.tokens, {id: _stored});
+        // The URL changed, so each updateServer (the edit, then the undo that
+        // restores the old URL) deletes the server's agent token entry (WI
+        // #209, P8). The access token is neither written nor deleted.
         expect(
           env.tokens.calls
               .skip(callsBefore)
               .where((c) => !c.startsWith('read')),
-          isEmpty,
+          [for (var i = 0; i < 2; i++) 'delete ${agentTokenStoreId(id)}'],
           reason: 'no pasted token replaced it, so the undo writes none back',
         );
       },
