@@ -49,11 +49,40 @@ fn spool_dir(root: &Path) -> PathBuf {
     root.join(".memex").join("tmp")
 }
 
-/// Deletes every spool file left in `<root>/.memex/tmp/` (a download cut
-/// short by a crash), once at start-up before the server serves. A missing
+/// The name suffix of every spool file core's export writes
+/// (`<file_name>.<ulid>.spool`).
+const SPOOL_SUFFIX: &str = ".spool";
+
+/// Whether `dir` is a real folder: not a symbolic link, even to a folder.
+/// `Ok(None)` when nothing is there.
+fn real_dir(dir: &Path) -> io::Result<Option<bool>> {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) => Ok(Some(meta.is_dir())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Deletes the spool files left in `<root>/.memex/tmp/` (a download cut
+/// short by a crash), once at start-up before the server serves. Only
+/// entries named `*.spool` that are not folders are deleted; links are
+/// removed, never followed. A spool folder that is a symbolic link is left
+/// alone (with a warning), as is everything else in the folder. A missing
 /// folder is not an error.
 pub fn clean_spool(root: &std::path::Path) {
     let dir = spool_dir(root);
+    match real_dir(&dir) {
+        Ok(Some(true)) => {}
+        Ok(None) => return,
+        Ok(Some(false)) => {
+            tracing::warn!(path = %dir.display(), "backup download: the spool folder is not a real folder (a symbolic link?); not cleaning it");
+            return;
+        }
+        Err(e) => {
+            tracing::warn!(path = %dir.display(), error = %e, "backup download: could not read the spool folder");
+            return;
+        }
+    }
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return,
@@ -63,13 +92,18 @@ pub fn clean_spool(root: &std::path::Path) {
         }
     };
     for entry in entries.filter_map(Result::ok) {
+        let is_spool_name = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.ends_with(SPOOL_SUFFIX));
+        // `file_type` does not follow links, so a link is removed, not
+        // followed.
+        let is_dir = entry.file_type().map_or(true, |t| t.is_dir());
+        if !is_spool_name || is_dir {
+            continue;
+        }
         let path = entry.path();
-        let removed = match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_dir() => fs::remove_dir_all(&path),
-            Ok(_) => fs::remove_file(&path),
-            Err(e) => Err(e),
-        };
-        match removed {
+        match fs::remove_file(&path) {
             Ok(()) => {
                 tracing::info!(path = %path.display(), "backup download: deleted a spool file left from an earlier run")
             }
@@ -151,6 +185,13 @@ fn build(
                 spool_dir.display()
             ))
         })?;
+    // Never spool through a link: clean_spool leaves a linked folder alone.
+    if !matches!(real_dir(spool_dir), Ok(Some(true))) {
+        return Err(memex_core::MemexError::BackupFailed(format!(
+            "the spool folder {} is not a real folder (a symbolic link?)",
+            spool_dir.display()
+        )));
+    }
     let wrap_archive = |file: File| -> io::Result<Box<dyn ArchiveSink>> {
         match hook.as_deref() {
             Some(hook) => hook(vault, file),
