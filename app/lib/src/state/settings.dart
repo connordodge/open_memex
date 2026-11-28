@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../memex_cli.dart';
 import 'backup_models.dart';
+import 'backup_schedule.dart';
 import 'token_store.dart';
 import 'vault_ref.dart';
 
@@ -32,6 +33,7 @@ class AppSettings {
     VaultRef? lastVaultRef,
     List<SavedServer>? savedServers,
     Map<String, VaultBackupSettings>? vaultBackups,
+    Map<VaultRef, List<DesktopDestination>>? desktopDestinations,
     this.checkSpelling = true,
     this.checkGrammar = true,
   }) : recentRefs = List.unmodifiable(
@@ -47,6 +49,9 @@ class AppSettings {
        savedServers = List.unmodifiable(savedServers ?? const <SavedServer>[]),
        vaultBackups = Map.unmodifiable(
          vaultBackups ?? const <String, VaultBackupSettings>{},
+       ),
+       desktopDestinations = Map.unmodifiable(
+         desktopDestinations ?? const <VaultRef, List<DesktopDestination>>{},
        );
 
   final String? memexBinaryPath;
@@ -64,6 +69,13 @@ class AppSettings {
   /// Per-vault backup settings (D22), keyed by the local vault path as
   /// opened. Unmodifiable. Absent key = the defaults.
   final Map<String, VaultBackupSettings> vaultBackups;
+
+  /// Each vault's desktop destinations (Spec #197 R68, D14), in order: a
+  /// local vault keyed by its path (`memex.local_vault_backups`), a hosted
+  /// one by server id and vault name (`memex.hosted_vault_backups`). A
+  /// stored `[]` is an entry. Unmodifiable; the controller stores each list
+  /// unmodifiable too.
+  final Map<VaultRef, List<DesktopDestination>> desktopDestinations;
 
   /// Spelling is checked while typing (Spec #392 req 19).
   final bool checkSpelling;
@@ -92,6 +104,7 @@ class AppSettings {
     VaultRef? lastVaultRef,
     List<SavedServer>? savedServers,
     Map<String, VaultBackupSettings>? vaultBackups,
+    Map<VaultRef, List<DesktopDestination>>? desktopDestinations,
     bool? checkSpelling,
     bool? checkGrammar,
   }) => AppSettings(
@@ -109,6 +122,7 @@ class AppSettings {
                   : LocalVaultRef(lastVault))),
     savedServers: savedServers ?? this.savedServers,
     vaultBackups: vaultBackups ?? this.vaultBackups,
+    desktopDestinations: desktopDestinations ?? this.desktopDestinations,
     checkSpelling: checkSpelling ?? this.checkSpelling,
     checkGrammar: checkGrammar ?? this.checkGrammar,
   );
@@ -158,7 +172,18 @@ class SettingsController extends StateNotifier<AppSettings> {
   static const _kServers = 'memex.vault_servers';
 
   // Per-vault backup settings (D22): a JSON object, vault path -> toJson.
+  // Since Spec #197 it is read by [AppSettings.vaultBackups] and by the
+  // one-time migration to [_kLocalDestinations]. Only [setVaultBackup] and
+  // [removeVaultBackup] write it; load never does, so a rolled-back build
+  // still finds its single destination.
   static const _kVaultBackups = 'memex.vault_backups';
+
+  // Desktop destinations (Spec #197 R68, D14):
+  // `{"format":1,"vaults":{path:[dest]}}` and
+  // `{"format":1,"servers":{serverId:{vaultName:[dest]}}}`.
+  static const _kLocalDestinations = 'memex.local_vault_backups';
+  static const _kHostedDestinations = 'memex.hosted_vault_backups';
+  static const _destinationsFormat = 1;
 
   // App-wide spelling flags (Spec #392 req 19). Absent = on.
   static const _kCheckSpelling = 'memex.check_spelling';
@@ -210,6 +235,28 @@ class SettingsController extends StateNotifier<AppSettings> {
         ?_decodeServer(e),
     ];
 
+    // Desktop destinations. Each old `memex.vault_backups` path with no entry
+    // under the new local key is migrated once, and the new key is written
+    // at once; the old key is never written.
+    final local = _decodeDestinationLists(
+      _readStoredMap(prefs.get(_kLocalDestinations), 'vaults'),
+    );
+    final migrated = _migrateVaultBackups(
+      prefs.get(_kVaultBackups),
+      local.keys.toSet(),
+    );
+    final destinations = <VaultRef, List<DesktopDestination>>{
+      for (final e in {...local, ...migrated}.entries)
+        LocalVaultRef(e.key): e.value,
+      ..._decodeHostedDestinations(prefs.get(_kHostedDestinations)),
+    };
+    if (migrated.isNotEmpty) {
+      await prefs.setString(
+        _kLocalDestinations,
+        _encodeLocalDestinations(destinations),
+      );
+    }
+
     return SettingsController._(
       prefs,
       tokenStore ?? const KeychainTokenStore(),
@@ -219,6 +266,7 @@ class SettingsController extends StateNotifier<AppSettings> {
         lastVaultRef: last,
         savedServers: servers,
         vaultBackups: _decodeVaultBackups(prefs.get(_kVaultBackups)),
+        desktopDestinations: destinations,
         checkSpelling: _boolOrOn(prefs.get(_kCheckSpelling)),
         checkGrammar: _boolOrOn(prefs.get(_kCheckGrammar)),
       ),
@@ -250,6 +298,56 @@ class SettingsController extends StateNotifier<AppSettings> {
       jsonEncode({for (final e in updated.entries) e.key: e.value.toJson()}),
     );
     state = state.copyWith(vaultBackups: updated);
+  }
+
+  /// Stores [list] as [vault]'s whole desktop destination list and returns
+  /// true. Returns false, storing nothing, when the list holds more than
+  /// [maxDestinationsPerKind] (A0's [canAddDesktopDestination]) or the same
+  /// place twice (A0's [isDuplicateDestination], within this vault's list).
+  /// An empty list is stored as `[]`, an entry, so the migration never brings
+  /// a removed destination back.
+  Future<bool> setDesktopDestinations(
+    VaultRef vault,
+    List<DesktopDestination> list,
+  ) async {
+    for (var i = 0; i < list.length; i++) {
+      final before = list.sublist(0, i);
+      if (!canAddDesktopDestination(before) ||
+          isDuplicateDestination(list[i].place, before.map((d) => d.place))) {
+        return false;
+      }
+    }
+    await _writeDesktopDestinations({
+      ...state.desktopDestinations,
+      vault: List.unmodifiable(list),
+    }, hosted: vault is HostedVaultRef);
+    return true;
+  }
+
+  /// Removes [vault]'s desktop destination entry, `[]` included, and changes
+  /// no other vault's; a no-op when there is none.
+  Future<void> removeDesktopDestinations(VaultRef vault) async {
+    if (!state.desktopDestinations.containsKey(vault)) return;
+    await _writeDesktopDestinations(
+      {...state.desktopDestinations}..remove(vault),
+      hosted: vault is HostedVaultRef,
+    );
+  }
+
+  /// Makes [all] the state, then writes the hosted or the local desktop
+  /// destination key from it. The state changes before the await, so a
+  /// second write started while this one is in flight builds on this one's
+  /// change instead of dropping it (SharedPreferences updates its cache
+  /// before the await too).
+  Future<void> _writeDesktopDestinations(
+    Map<VaultRef, List<DesktopDestination>> all, {
+    required bool hosted,
+  }) async {
+    state = state.copyWith(desktopDestinations: all);
+    await _prefs.setString(
+      hosted ? _kHostedDestinations : _kLocalDestinations,
+      hosted ? _encodeHostedDestinations(all) : _encodeLocalDestinations(all),
+    );
   }
 
   /// Turns spelling checking on or off and persists it.
@@ -334,7 +432,11 @@ class SettingsController extends StateNotifier<AppSettings> {
     return server;
   }
 
-  /// Edits the saved server [id]; the id never changes.
+  /// Edits the saved server [id]; the id never changes. A [url] that differs
+  /// from the saved one (after normalising) also deletes the server's agent
+  /// token entry ([agentTokenStoreId]) first (P8), before anything is
+  /// written: a failed delete throws and leaves the old URL and access token
+  /// saved, so the old server's agent token never pairs with the new URL.
   Future<SavedServer> updateServer(
     String id, {
     String? name,
@@ -350,6 +452,9 @@ class SettingsController extends StateNotifier<AppSettings> {
       name: name ?? old.name,
       url: url ?? old.url,
     );
+    if (url != null && normalizeServerUrl(url) != normalizeServerUrl(old.url)) {
+      await _tokens.delete(agentTokenStoreId(id));
+    }
     if (token != null) await _tokens.write(id, token);
     await _writeServers([
       for (final s in state.savedServers) s.id == id ? server : s,
@@ -357,10 +462,12 @@ class SettingsController extends StateNotifier<AppSettings> {
     return server;
   }
 
-  /// Removes the saved server [id]: drops it, its hosted recents and the last
-  /// vault if it was one of them, then deletes its access token. Settings are
-  /// written first, so a failed token delete (which still throws) never
-  /// leaves the removed server saved.
+  /// Removes the saved server [id]: drops it, its hosted recents, the last
+  /// vault if it was one of them and its hosted desktop destinations (P8),
+  /// then deletes its access token and its agent token
+  /// ([agentTokenStoreId]). Settings are written first, so a failed token
+  /// delete (which still throws) never leaves the removed server saved; the
+  /// agent token delete runs even when the access token delete throws.
   Future<void> removeServer(String id) async {
     bool onServer(VaultRef? r) => r is HostedVaultRef && r.serverId == id;
 
@@ -370,7 +477,17 @@ class SettingsController extends StateNotifier<AppSettings> {
     final clearLast = onServer(state.lastVaultRef);
     if (clearLast) await _prefs.remove(_kLastRef);
     state = state.copyWith(recentRefs: refs, clearLastVault: clearLast);
-    await _tokens.delete(id);
+    if (state.desktopDestinations.keys.any(onServer)) {
+      await _writeDesktopDestinations({
+        for (final e in state.desktopDestinations.entries)
+          if (!onServer(e.key)) e.key: e.value,
+      }, hosted: true);
+    }
+    try {
+      await _tokens.delete(id);
+    } finally {
+      await _tokens.delete(agentTokenStoreId(id));
+    }
   }
 
   /// Writes the typed recents and mirrors their local paths, in order, to
@@ -393,13 +510,18 @@ class SettingsController extends StateNotifier<AppSettings> {
 
   /// An opaque, random server id, never derived from the URL or the access
   /// token.
-  static String _mintServerId() {
+  static String _mintServerId() => 'srv-${_randomHex()}';
+
+  /// An opaque, random desktop destination id, minted once and stored.
+  static String _mintDestinationId() => 'dst-${_randomHex()}';
+
+  /// 16 random bytes as 32 hex digits.
+  static String _randomHex() {
     final rng = Random.secure();
-    final hex = [
+    return [
       for (var i = 0; i < 16; i++)
         rng.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ].join();
-    return 'srv-$hex';
   }
 
   static String _encodeRef(VaultRef ref) => jsonEncode(switch (ref) {
@@ -437,29 +559,197 @@ class SettingsController extends StateNotifier<AppSettings> {
   /// A stored `keep` outside 1-365 is clamped into range (the model only
   /// asserts it in debug builds).
   static Map<String, VaultBackupSettings> _decodeVaultBackups(Object? stored) {
-    if (stored is! String) return const {};
-    final decoded = _tryDecode(stored);
-    if (decoded is! Map) return const {};
+    final decoded = _readOldVaultBackups(stored);
+    if (decoded == null) return const {};
     final result = <String, VaultBackupSettings>{};
     for (final e in decoded.entries) {
       final key = e.key;
-      final value = e.value;
-      if (key is! String || value is! Map) continue;
-      final json = <String, Object?>{
-        for (final f in value.entries)
-          if (f.key is String) f.key as String: f.value,
-      };
-      final keep = json['keep'];
-      if (keep is int) {
-        json['keep'] = max(backupKeepMin, min(backupKeepMax, keep));
-      }
+      if (key is! String) continue;
+      // A malformed entry drops only this vault.
+      final settings = _readVaultBackup(e.value);
+      if (settings != null) result[key] = settings;
+    }
+    return result;
+  }
+
+  /// The stored `memex.vault_backups` value as a JSON object, or null when
+  /// it is absent, wrong-typed or not a JSON object.
+  static Map<Object?, Object?>? _readOldVaultBackups(Object? stored) {
+    if (stored is! String) return null;
+    final decoded = _tryDecode(stored);
+    return decoded is Map ? decoded : null;
+  }
+
+  /// One stored `memex.vault_backups` entry, or null when it is malformed. A
+  /// `keep` outside 1-365 is clamped first.
+  static VaultBackupSettings? _readVaultBackup(Object? value) {
+    if (value is! Map) return null;
+    final json = <String, Object?>{
+      for (final f in value.entries)
+        if (f.key is String) f.key as String: f.value,
+    };
+    final keep = json['keep'];
+    if (keep is int) {
+      json['keep'] = max(backupKeepMin, min(backupKeepMax, keep));
+    }
+    try {
+      return VaultBackupSettings.fromJson(json);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// The one-time migration (R68, D14) of each `memex.vault_backups` path not
+  /// in [done] (the paths with an entry under the new local key, `[]`
+  /// included): an enabled entry with a destination becomes one desktop
+  /// destination ([_migratedDestination]); a disabled, destination-less or
+  /// malformed entry becomes `[]`.
+  static Map<String, List<DesktopDestination>> _migrateVaultBackups(
+    Object? stored,
+    Set<String> done,
+  ) {
+    final decoded = _readOldVaultBackups(stored);
+    if (decoded == null) return const {};
+    final result = <String, List<DesktopDestination>>{};
+    for (final e in decoded.entries) {
+      final path = e.key;
+      if (path is! String || done.contains(path)) continue;
+      final old = _readVaultBackup(e.value);
+      final destination = old?.destination;
+      result[path] =
+          (old == null ||
+              !old.enabled ||
+              destination == null ||
+              destination.isEmpty)
+          ? const <DesktopDestination>[]
+          : List.unmodifiable([_migratedDestination(destination, old)]);
+    }
+    return result;
+  }
+
+  /// The desktop destination an enabled old entry becomes: its folder, kept
+  /// as stored (the resolved path `backup-state.json` keys its history by),
+  /// and its keep; every 24 hours when changed, or off when it was not
+  /// automatic. A folder at a provider's `Open Memex Backups` path is that
+  /// provider's cloud destination (D36, a string match only); any other is
+  /// a chosen folder.
+  static DesktopDestination _migratedDestination(
+    String path,
+    VaultBackupSettings old,
+  ) {
+    final cloud = _cloudFolderOf(path);
+    return DesktopDestination(
+      id: _mintDestinationId(),
+      kind: cloud == null
+          ? DesktopDestinationKind.folder
+          : DesktopDestinationKind.cloud,
+      provider: cloud?.provider,
+      account: cloud?.account,
+      path: path,
+      schedule: old.automatic
+          ? const BackupScheduleEveryHours(24)
+          : const BackupScheduleOff(),
+      onlyWhenChanged: true,
+      keep: old.keep,
+    );
+  }
+
+  /// The provider and account of the cloud folder at [path] (trailing
+  /// slashes ignored), or null when it is no provider's backup folder.
+  static ({BackupProvider provider, String? account})? _cloudFolderOf(
+    String path,
+  ) {
+    var trimmed = path;
+    while (trimmed.length > 1 && trimmed.endsWith('/')) {
+      trimmed = trimmed.substring(0, trimmed.length - 1);
+    }
+    if (_iCloudFolder.hasMatch(trimmed)) {
+      return (provider: BackupProvider.icloud, account: null);
+    }
+    final google = _googleDriveFolder.firstMatch(trimmed);
+    if (google != null) {
+      return (provider: BackupProvider.googleDrive, account: google[1]);
+    }
+    final oneDrive = _oneDriveFolder.firstMatch(trimmed);
+    if (oneDrive != null) {
+      return (provider: BackupProvider.oneDrive, account: oneDrive[1]);
+    }
+    return null;
+  }
+
+  /// The [field] object of a stored desktop destination key, or null when
+  /// the key is absent, not JSON, not format 1 or lacks the object.
+  static Map<String, Object?>? _readStoredMap(Object? stored, String field) {
+    if (stored is! String) return null;
+    final decoded = _tryDecode(stored);
+    if (decoded is! Map || decoded['format'] != _destinationsFormat) {
+      return null;
+    }
+    final inner = decoded[field];
+    return inner is Map<String, Object?> ? inner : null;
+  }
+
+  /// Each key's destination list. A value that is not a list reads as `[]`
+  /// (still an entry); a destination that does not read is dropped.
+  static Map<String, List<DesktopDestination>> _decodeDestinationLists(
+    Map<String, Object?>? stored,
+  ) => {
+    for (final e in (stored ?? const <String, Object?>{}).entries)
+      e.key: _decodeDestinationList(e.value),
+  };
+
+  static List<DesktopDestination> _decodeDestinationList(Object? value) {
+    if (value is! List) return const <DesktopDestination>[];
+    final result = <DesktopDestination>[];
+    for (final d in value) {
+      if (d is! Map<String, Object?>) continue;
       try {
-        result[key] = VaultBackupSettings.fromJson(json);
+        result.add(DesktopDestination.fromJson(d));
       } on FormatException {
-        // Only this vault's entry is dropped.
+        // Only this destination is dropped.
+      }
+    }
+    return List.unmodifiable(result);
+  }
+
+  static Map<VaultRef, List<DesktopDestination>> _decodeHostedDestinations(
+    Object? stored,
+  ) {
+    final result = <VaultRef, List<DesktopDestination>>{};
+    final servers = _readStoredMap(stored, 'servers');
+    for (final server in (servers ?? const <String, Object?>{}).entries) {
+      final vaults = server.value;
+      if (vaults is! Map<String, Object?>) continue;
+      for (final v in _decodeDestinationLists(vaults).entries) {
+        result[HostedVaultRef(server.key, v.key)] = v.value;
       }
     }
     return result;
+  }
+
+  static String _encodeLocalDestinations(
+    Map<VaultRef, List<DesktopDestination>> all,
+  ) => jsonEncode({
+    'format': _destinationsFormat,
+    'vaults': {
+      for (final e in all.entries)
+        if (e.key case LocalVaultRef(:final path))
+          path: [for (final d in e.value) d.toJson()],
+    },
+  });
+
+  static String _encodeHostedDestinations(
+    Map<VaultRef, List<DesktopDestination>> all,
+  ) {
+    final servers = <String, Map<String, Object?>>{};
+    for (final e in all.entries) {
+      if (e.key case HostedVaultRef(:final serverId, :final vaultName)) {
+        (servers[serverId] ??= {})[vaultName] = [
+          for (final d in e.value) d.toJson(),
+        ];
+      }
+    }
+    return jsonEncode({'format': _destinationsFormat, 'servers': servers});
   }
 
   static Object? _tryDecode(String text) {
@@ -470,6 +760,19 @@ class SettingsController extends StateNotifier<AppSettings> {
     }
   }
 }
+
+// The provider folders a migrated destination is matched against (D36): the
+// same `<provider folder>/Open Memex Backups` patterns as #315's
+// `_providerOf` (backup_controller.dart). The group is the account.
+final _iCloudFolder = RegExp(
+  r'/Library/Mobile Documents/com~apple~CloudDocs/Open Memex Backups$',
+);
+final _googleDriveFolder = RegExp(
+  r'/Library/CloudStorage/GoogleDrive-([^/]+)/My Drive/Open Memex Backups$',
+);
+final _oneDriveFolder = RegExp(
+  r'/Library/CloudStorage/OneDrive-([^/]+)/Open Memex Backups$',
+);
 
 /// The effective spelling flags (Spec #392 req 19): grammar is checked only
 /// while spelling is.
