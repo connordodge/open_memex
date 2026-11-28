@@ -68,6 +68,7 @@ pub struct ServerConfig {
     clock: SharedClock,
     backups: Option<BackupConfig>,
     backup_archive_hook: Option<BackupArchiveHook>,
+    time_zone_name: Option<String>,
     extractor: Option<ChildExtractor>,
 }
 
@@ -82,6 +83,7 @@ impl ServerConfig {
             clock: Arc::new(SystemClock),
             backups: None,
             backup_archive_hook: None,
+            time_zone_name: None,
             extractor: None,
         }
     }
@@ -153,6 +155,13 @@ impl ServerConfig {
         self.backup_archive_hook = Some(Arc::new(hook));
         self
     }
+
+    /// The server's time zone name (`TZ`, read once by [`run`]); `None`
+    /// when unset (TD7).
+    pub fn with_time_zone_name(mut self, name: Option<String>) -> Self {
+        self.time_zone_name = name;
+        self
+    }
 }
 
 /// The whole vault server: every route, then the auth layer, the body limit
@@ -188,6 +197,7 @@ fn app_parts(config: ServerConfig) -> (Router, Arc<BackupService>, Arc<Registry>
         config.backup_archive_hook.clone(),
         registry.clone(),
         config.clock(),
+        config.time_zone_name.clone(),
     ));
     let router = routes(&config, registry.clone(), service.clone());
     (router, service, registry)
@@ -306,7 +316,11 @@ pub async fn run_with_probe(
     let root = vault_root(&opts.root, probe)?;
     let backups = match opts.backup {
         Some(b) => Some(BackupConfig {
-            dir: backup::check_dir(&b.dir, &root)?,
+            dirs: b
+                .dirs
+                .iter()
+                .map(|dir| backup::check_dir(dir, &root))
+                .collect::<Result<Vec<_>>>()?,
             keep: b.keep,
         }),
         None => None,
@@ -362,7 +376,7 @@ pub async fn run_with_probe(
     let scheduled = backups.is_some();
     if let Some(backups) = backups {
         tracing::info!(
-            backup_dir = %backups.dir.display(),
+            backup_dirs = ?backups.dirs,
             keep = backups.keep,
             "backups on"
         );
@@ -462,7 +476,7 @@ mod tests {
     use super::BACKUP_CHECK_EVERY;
 
     #[test]
-    fn the_backup_due_check_runs_every_hour() {
-        assert_eq!(BACKUP_CHECK_EVERY.as_secs(), 3600);
+    fn the_backup_due_check_runs_every_minute() {
+        assert_eq!(BACKUP_CHECK_EVERY.as_secs(), 60);
     }
 }

@@ -3378,7 +3378,7 @@ fn wi328_server_status() -> (Value, Value, u16) {
             let mut config = ServerConfig::new(root.clone(), server::TEST_TOKEN);
             if configured {
                 config = config.with_backups(BackupConfig {
-                    dir: dir.clone(),
+                    dirs: vec![dir.clone()],
                     keep: 30,
                 });
             }

@@ -547,3 +547,224 @@ async fn sigterm_during_a_backup_exits_without_waiting_for_it_and_no_final_named
         "nothing recorded: the backup was still running when the process exited"
     );
 }
+
+// ===========================================================================
+// WI #207 (Spec #197 R12, R14, R59): a repeatable `--backup-dir`
+// ===========================================================================
+
+/// Saves `entries` (id, location) as `vault`'s server destinations: every
+/// 24 h when changed, keep 30.
+fn save_destinations(vault: &Path, entries: &[(&str, &Path)]) {
+    use memex_core::backup::schedule::Schedule;
+    use memex_core::backup::settings::{self, BackupSettings, StoredDestination};
+    let destinations = entries
+        .iter()
+        .map(|(id, location)| StoredDestination {
+            id: id.to_string(),
+            location_id: settings::location_id(location).expect("a location id"),
+            location_path: location.to_path_buf(),
+            schedule: Schedule::EveryHours { hours: 24 },
+            only_when_changed: true,
+            keep: 30,
+        })
+        .collect();
+    settings::write_settings(
+        vault,
+        &BackupSettings {
+            format: 1,
+            revision: 1,
+            destinations,
+        },
+    )
+    .expect("write backup-settings.json");
+}
+
+/// Polls until `done`, up to [`WAIT`].
+async fn wait_for(child: &ServeChild, what: &str, done: impl Fn() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(
+            started.elapsed() < WAIT,
+            "{what}: not after {WAIT:?}\nstderr={}",
+            child.stderr()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+// ---------- #207 AC 1: two locations ----------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_backup_dirs_start_with_both_locations_and_unsaved_vaults_back_up_to_the_first_kept_backup_keep(
+) {
+    let r = Root::new();
+    make_vault(&r.root, "fresh");
+    let (a, b) = (r.path("disk a"), r.path("disk b"));
+    fs::create_dir(&a).unwrap();
+    fs::create_dir(&b).unwrap();
+    // notes was saved with a destination on each location; fresh never was.
+    save_destinations(&r.root.join("notes"), &[("on-a", &a), ("on-b", &b)]);
+
+    let mut child = serve(&[
+        "--root",
+        s(&r.root),
+        "--listen",
+        ANY_PORT,
+        "--backup-dir",
+        s(&a),
+        "--backup-dir",
+        s(&b),
+        "--backup-keep",
+        "10",
+    ])
+    .spawn();
+    let addr = child.ready().await;
+
+    let (notes_a, notes_b, fresh_a) = (a.join("notes"), b.join("notes"), a.join("fresh"));
+    wait_for(&child, "a backup of notes in each location", || {
+        named(&notes_a, ".memex.zip").len() == 1 && named(&notes_b, ".memex.zip").len() == 1
+    })
+    .await;
+    let v = wait_backup_result(&child, addr, "fresh").await;
+    assert_eq!(v["last_result"], "created", "{v}");
+    assert_eq!(
+        v["keep"],
+        Value::from(10),
+        "--backup-keep is the default keep"
+    );
+    assert_eq!(named(&fresh_a, ".memex.zip").len(), 1);
+    assert!(
+        !b.join("fresh").exists(),
+        "an unsaved vault backs up to the first --backup-dir only"
+    );
+    child.stop();
+}
+
+#[test]
+fn the_same_backup_dir_twice_or_through_a_symlink_fails_start_up_with_invalid_argument() {
+    let r = Root::new();
+    let a = r.path("disk a");
+    fs::create_dir(&a).unwrap();
+    let link = r.path("link to disk a");
+    std::os::unix::fs::symlink(&a, &link).unwrap();
+    let busy = StdTcpListener::bind("127.0.0.1:0").unwrap();
+    let listen = busy.local_addr().unwrap().to_string();
+    let other = r.path("disk a").join("..").join("disk a");
+    let cases: Vec<(&str, &Path)> = vec![
+        ("the same path twice", &a),
+        ("a symlink to the first", &link),
+        ("another spelling of the first", &other),
+    ];
+    for (case, second) in cases {
+        let out = serve(&[
+            "--root",
+            s(&r.root),
+            "--listen",
+            &listen,
+            "--backup-dir",
+            s(&a),
+            "--backup-dir",
+            s(second),
+        ])
+        .run_within(LIMIT);
+        assert_eq!(out.code, Some(1), "{case}: exit 1\n{}", out.describe());
+        let (code, message) = c1(&out);
+        assert_eq!(
+            code,
+            "invalid_argument",
+            "{case}: refused before binding\n{}",
+            out.describe()
+        );
+        assert!(
+            message.contains("--backup-dir"),
+            "{case}: the message names --backup-dir: {message}"
+        );
+        assert!(!out.stderr.contains("listening"), "{case}: never listened");
+    }
+}
+
+#[test]
+fn a_second_backup_dir_inside_the_root_fails_start_up_with_invalid_argument() {
+    let r = Root::new();
+    let a = r.path("disk a");
+    fs::create_dir(&a).unwrap();
+    let inside = r.root.join("backups");
+    let busy = StdTcpListener::bind("127.0.0.1:0").unwrap();
+    let listen = busy.local_addr().unwrap().to_string();
+    let with_second = |second: &Path| -> Finished {
+        serve(&[
+            "--root",
+            s(&r.root),
+            "--listen",
+            &listen,
+            "--backup-dir",
+            s(&a),
+            "--backup-dir",
+            s(second),
+        ])
+        .run_within(LIMIT)
+    };
+
+    let out = with_second(&inside);
+    assert_eq!(out.code, Some(1), "exit 1\n{}", out.describe());
+    let (code, message) = c1(&out);
+    assert_eq!(code, "invalid_argument", "{}", out.describe());
+    assert!(message.contains("--backup-dir"), "{message}");
+    assert!(!inside.exists(), "created {}", inside.display());
+
+    // A top-level dot folder is allowed as a second location too: only the
+    // busy port stops it.
+    let dot = r.root.join(".backups");
+    let out = with_second(&dot);
+    assert_eq!(out.code, Some(1), "{}", out.describe());
+    let (code, _) = c1(&out);
+    assert_ne!(code, "invalid_argument", "{}", out.describe());
+}
+
+// ---------- #207 AC 12: `serve --help` ----------
+
+fn serve_help() -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_memex"))
+        .args(["serve", "--help"])
+        .output()
+        .expect("run memex serve --help");
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).expect("UTF-8 help")
+}
+
+#[test]
+fn serve_help_matches_its_golden_text() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/help/serve.txt");
+    let golden =
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("golden {}: {e}", path.display()));
+    let got = serve_help();
+    assert_eq!(
+        got, golden,
+        "memex serve --help\n--- golden\n{golden}--- got\n{got}"
+    );
+}
+
+#[test]
+fn serve_help_shows_a_repeatable_backup_dir_and_that_unsaved_vaults_use_the_first() {
+    let help = serve_help();
+    let line = |flag: &str| -> String {
+        help.lines()
+            .find(|l| l.trim_start().starts_with(flag))
+            .unwrap_or_else(|| panic!("no {flag} row in\n{help}"))
+            .to_lowercase()
+    };
+    let dir = line("--backup-dir ");
+    assert!(
+        dir.contains("repeatable") || dir.contains("more than once"),
+        "--backup-dir says it can be given more than once: {dir}"
+    );
+    assert!(
+        dir.contains("first --backup-dir"),
+        "--backup-dir says unsaved vaults back up to the first: {dir}"
+    );
+    let keep = line("--backup-keep ");
+    assert!(
+        keep.contains("default keep"),
+        "--backup-keep is the default keep: {keep}"
+    );
+}

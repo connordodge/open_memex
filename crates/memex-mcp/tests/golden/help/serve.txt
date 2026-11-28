@@ -1,0 +1,14 @@
+Run as an MCP server over stdio, as the vault server over HTTP, or as a stdio bridge to a hosted vault
+
+Usage: memex serve [OPTIONS] <--vault <VAULT>|--root <ROOT>|--remote <REMOTE>>
+
+Options:
+      --vault <VAULT>              Serve this vault directory over stdio (MCP)
+      --root <ROOT>                Serve every vault in this directory over HTTP (needs --listen)
+      --listen <LISTEN>            Address the vault server listens on, as <host:port> (needs --root)
+      --remote <REMOTE>            Bridge stdio MCP to a hosted vault's /mcp URL, <server-url>/vaults/<name>/mcp (token from MEMEX_ACCESS_TOKEN)
+      --with-embeddings            Use real embeddings (downloads BGE-small on first search/index)
+      --log-level <LOG_LEVEL>      Log level filter (default: info). Logs go to <vault>/.memex/mcp.log, or <root>/.memex/server.log for the vault server
+      --backup-dir <BACKUP_DIR>    A backup location: served vaults back up into <dir>/<vault folder name>/. Repeatable; a vault whose server destinations were never saved backs up to the first --backup-dir (needs --root)
+      --backup-keep <BACKUP_KEEP>  The default keep of a server destination, 1-365 (default 30; needs --backup-dir)
+  -h, --help                       Print help

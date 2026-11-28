@@ -97,7 +97,7 @@ pub async fn run(args: ServeArgs) -> Result<()> {
                 with_embeddings: args.with_embeddings,
                 log_level,
                 backup: args.backup_dir.map(|dir| BackupConfig {
-                    dir,
+                    dirs: vec![dir],
                     keep: args.backup_keep.unwrap_or(KEEP_DEFAULT),
                 }),
             })
