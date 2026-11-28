@@ -221,8 +221,123 @@ void main() {
         'kind hourly',
         'every_hours 5',
         'daily at 24:00',
+        'off with hours',
+        'daily with a day',
+        'weekly with hours',
       ]) {
         expect(names, contains(want));
+      }
+    });
+
+    test('BackupSchedule.fromJson rejects a key the shape does not list', () {
+      final shapes = <Map<String, Object?>>[
+        {'kind': 'off'},
+        {'kind': 'every_hours', 'hours': 6},
+        {'kind': 'daily', 'at': '03:00'},
+        {'kind': 'weekly', 'day': 'mon', 'at': '03:00'},
+      ];
+      for (final shape in shapes) {
+        expect(BackupSchedule.fromJson(shape).toJson(), shape);
+        for (final extra in <String, Object?>{
+          'hours': 6,
+          'at': '03:00',
+          'day': 'mon',
+          'tz': 'UTC',
+          'kind2': null,
+        }.entries) {
+          if (shape.containsKey(extra.key)) continue;
+          final json = {...shape, extra.key: extra.value};
+          expect(
+            () => BackupSchedule.fromJson(json),
+            _throwsFormat(),
+            reason: '$json',
+          );
+        }
+      }
+    });
+
+    test('BackupSchedule values compare by value and print their fields', () {
+      // Built from run-time values, so equal values are distinct objects.
+      BackupWallTime at(String hhmm) {
+        final parts = hhmm.split(':').map(int.parse).toList();
+        return BackupWallTime(parts[0], parts[1]);
+      }
+
+      final a = at('03:00');
+      expect(a, at('03:00'));
+      expect(a.hashCode, at('03:00').hashCode);
+      expect(a, isNot(at('03:01')));
+      expect(a, isNot(at('04:00')));
+      expect(a.toString(), 'BackupWallTime(03:00)');
+
+      final groups = <List<BackupSchedule>>[
+        [
+          const BackupScheduleOff(),
+          BackupSchedule.fromJson({'kind': 'off'}),
+        ],
+        [
+          BackupScheduleEveryHours(int.parse('6')),
+          BackupSchedule.fromJson({'kind': 'every_hours', 'hours': 6}),
+        ],
+        [
+          BackupScheduleDaily(at('03:00')),
+          BackupSchedule.fromJson({'kind': 'daily', 'at': '03:00'}),
+        ],
+        [
+          BackupScheduleWeekly(BackupWeekday.mon, at('03:00')),
+          BackupSchedule.fromJson({
+            'kind': 'weekly',
+            'day': 'mon',
+            'at': '03:00',
+          }),
+        ],
+      ];
+      for (final group in groups) {
+        expect(group[0], group[1], reason: '${group[0]}');
+        expect(group[0].hashCode, group[1].hashCode, reason: '${group[0]}');
+        expect({group[0]}, contains(group[1]));
+      }
+      // Different values, and different kinds with the same numbers, differ.
+      final different = <BackupSchedule>[
+        BackupScheduleEveryHours(int.parse('12')),
+        BackupScheduleDaily(at('03:01')),
+        BackupScheduleDaily(at('04:00')),
+        BackupScheduleWeekly(BackupWeekday.tue, at('03:00')),
+        BackupScheduleWeekly(BackupWeekday.mon, at('03:01')),
+        BackupScheduleEveryHours(int.parse('3')),
+      ];
+      for (final other in different) {
+        for (final group in groups) {
+          expect(group[0], isNot(other), reason: '${group[0]} vs $other');
+        }
+      }
+      expect(
+        BackupScheduleDaily(at('03:00')),
+        isNot(BackupScheduleWeekly(BackupWeekday.mon, at('03:00'))),
+      );
+
+      expect(const BackupScheduleOff().toString(), 'BackupScheduleOff()');
+      expect(
+        BackupScheduleEveryHours(int.parse('6')).toString(),
+        'BackupScheduleEveryHours(6)',
+      );
+      expect(
+        BackupScheduleDaily(at('03:00')).toString(),
+        'BackupScheduleDaily(03:00)',
+      );
+      expect(
+        BackupScheduleWeekly(BackupWeekday.mon, at('03:00')).toString(),
+        'BackupScheduleWeekly(mon, 03:00)',
+      );
+    });
+
+    test('BackupWallTime rejects a time outside 00:00 to 23:59', () {
+      for (final (h, m) in [(24, 0), (0, 60), (-1, 0), (0, -1), (99, 99)]) {
+        expect(
+          () => BackupWallTime(h, m),
+          throwsA(isA<AssertionError>()),
+          reason: '$h:$m',
+        );
       }
     });
   });
@@ -249,6 +364,80 @@ void main() {
         }
       },
     );
+
+    // CI runs in UTC, where a constant zero offset passes the test above. A
+    // child `flutter test` under a real TZ is the only way to see the default
+    // follow a zone that has DST (or a +05:30 offset).
+    test('utcOffsetAtProvider follows the zone the process runs in, with and without DST', () async {
+      const probe = '''
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:open_memex_app/src/state/backup_schedule.dart';
+
+void main() {
+  test('the default offset in this process zone', () {
+    final want = jsonDecode(Platform.environment['ZONE_PROBE_EXPECT']!) as List;
+    final c = ProviderContainer();
+    addTearDown(c.dispose);
+    final offsetAt = c.read(utcOffsetAtProvider);
+    for (final [iso as String, minutes as int] in want.cast<List<Object?>>()) {
+      expect(offsetAt(DateTime.parse(iso)).inMinutes, minutes, reason: iso);
+    }
+  });
+}
+''';
+      final zones = <String, List<List<Object>>>{
+        // America/New_York: EST and EDT, each side of both 2026 changes.
+        'America/New_York': [
+          ['2027-01-15T12:00:00Z', -300],
+          ['2027-07-15T12:00:00Z', -240],
+          ['2026-03-08T06:59:59Z', -300],
+          ['2026-03-08T07:00:00Z', -240],
+          ['2026-11-01T05:59:59Z', -240],
+          ['2026-11-01T06:00:00Z', -300],
+        ],
+        // Asia/Kolkata: +05:30 all year.
+        'Asia/Kolkata': [
+          ['2027-01-15T12:00:00Z', 330],
+          ['2027-07-15T12:00:00Z', 330],
+        ],
+      };
+      final dir = Directory(
+        '${Directory.current.path}/.dart_tool/zone_probe_$pid',
+      )..createSync(recursive: true);
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/zone_probe_test.dart')
+        ..writeAsStringSync(probe);
+
+      // One child at a time: two `flutter test` runs in one package race on
+      // the native-assets build ("Failed to code sign binary"). A child that
+      // loses that race with another flutter command is run again.
+      for (final z in zones.entries) {
+        late ProcessResult run;
+        for (var attempt = 0; attempt < 5; attempt++) {
+          run = await Process.run(
+            'flutter',
+            ['test', '--no-pub', file.path],
+            workingDirectory: Directory.current.path,
+            environment: {
+              'TZ': z.key,
+              'ZONE_PROBE_EXPECT': jsonEncode(z.value),
+            },
+          );
+          final output = '${run.stdout}${run.stderr}';
+          if (run.exitCode == 0 || !output.contains('native_assets')) break;
+          await Future<void>.delayed(Duration(seconds: 1 + attempt));
+        }
+        expect(
+          run.exitCode,
+          0,
+          reason: '${z.key}:\n${run.stdout}\n${run.stderr}',
+        );
+      }
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     testWidgets('utcOffsetAtProvider can be overridden in a ProviderScope', (
       tester,

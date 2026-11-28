@@ -234,6 +234,89 @@ fn schedule_cases_json_covers_every_ac1_case() {
         trs.windows(2)
             .any(|w| w[1].1 < w[0].1 && (now(r) - w[1].0).abs() < DAY_MS)
     });
+    // clock went back after a failed attempt (last attempt after now): retry at
+    // once, under every kind that retries
+    for k in ["every_hours", "daily", "weekly"] {
+        any(
+            &format!("{k} with a failed attempt after now retrying at once"),
+            &|r| {
+                kind(r) == k
+                    && expected_bool(r, "failure_pending")
+                    && attempt(r).is_some_and(|a| a > now(r))
+                    && expected_ms(r, "retry_at") == Some(now(r))
+                    && expected_bool(r, "due")
+            },
+        );
+    }
+    // the attempt boundary: a failed attempt exactly now waits the full hour
+    any("a failed attempt exactly now (not after it)", &|r| {
+        kind(r) == "every_hours"
+            && expected_bool(r, "failure_pending")
+            && attempt(r) == Some(now(r))
+            && expected_ms(r, "retry_at") == Some(now(r) + HOUR_MS)
+            && !expected_bool(r, "due")
+    });
+    // clock went back past a slot: the next run is a slot after the success
+    for k in ["daily", "weekly"] {
+        any(
+            &format!("{k} clock back with the next run after the last success"),
+            &|r| {
+                kind(r) == k
+                    && !is_failure_pending(r)
+                    && success(r).is_some_and(|s| s > now(r))
+                    && expected_ms(r, "next_run_at").is_some_and(|n| n > success(r).unwrap())
+            },
+        );
+    }
+    // slot-exact: a failed attempt exactly at the slot retries an hour later
+    // (the slot itself is not "the first slot after" the attempt)
+    for k in ["daily", "weekly"] {
+        any(&format!("{k} failed attempt exactly at a slot"), &|r| {
+            kind(r) == k
+                && expected_bool(r, "failure_pending")
+                && attempt(r).is_some_and(|a| {
+                    a <= now(r)
+                        && expected_ms(r, "next_run_at") == Some(a)
+                        && expected_ms(r, "retry_at") == Some(a + HOUR_MS)
+                        && !expected_bool(r, "due")
+                })
+        });
+        // a success exactly at the slot with now at the slot: the next run is
+        // the slot after, not the same instant
+        any(
+            &format!("{k} success at a slot with now at the slot"),
+            &|r| {
+                kind(r) == k
+                    && !is_failure_pending(r)
+                    && success(r) == Some(now(r))
+                    && expected_ms(r, "next_run_at").is_some_and(|n| n > now(r))
+                    && !expected_bool(r, "due")
+            },
+        );
+    }
+    // weekly rows whose slot's local date is not its UTC date, so a weekday
+    // taken from the UTC date picks the wrong day, in both directions
+    for (what, want_ahead) in [("ahead of", true), ("behind", false)] {
+        any(
+            &format!("a weekly slot whose local date is {what} UTC's"),
+            &|r| {
+                if kind(r) != "weekly" {
+                    return false;
+                }
+                let Some(slot) = expected_ms(r, "next_run_at") else {
+                    return false;
+                };
+                let off = offset_at(&zone(&t, r["zone"].as_str().unwrap()), slot) * 60_000;
+                let local_day = (slot + off).div_euclid(DAY_MS);
+                let utc_day = slot.div_euclid(DAY_MS);
+                if want_ahead {
+                    local_day > utc_day
+                } else {
+                    local_day < utc_day
+                }
+            },
+        );
+    }
     // unchanged counts as a success
     any("unchanged counting as a success", &|r| {
         result(r) == Some("unchanged")
@@ -286,7 +369,12 @@ fn schedule_cases_rows_obey_the_due_rule_invariants() {
             let retry = retry.unwrap_or_else(|| panic!("{n}: a pending failure has retry_at"));
             let att = attempt(row).unwrap();
             assert_eq!(due, now >= retry, "{n}: due at retry_at");
-            if kind(row) == "every_hours" {
+            if att > now {
+                assert_eq!(
+                    retry, now,
+                    "{n}: a last attempt after now (the clock went back) retries at once"
+                );
+            } else if kind(row) == "every_hours" {
                 assert_eq!(
                     retry,
                     att + RETRY_AFTER_MS,
@@ -305,6 +393,14 @@ fn schedule_cases_rows_obey_the_due_rule_invariants() {
                 next <= now,
                 "{n}: due exactly when next_run_at has come"
             );
+        }
+        if kind(row) != "every_hours" {
+            if let Some(s) = success(row).filter(|s| *s > now) {
+                assert!(
+                    next > s,
+                    "{n}: after a clock-back the next run is a slot after the last success"
+                );
+            }
         }
         if kind(row) == "every_hours" {
             let hours = i64::from(row["schedule"]["hours"].as_u64().unwrap() as u8);
@@ -545,8 +641,43 @@ fn schedule_rejects_every_invalid_schedule_in_the_table() {
         "kind hourly",
         "every_hours 5",
         "daily at 24:00",
+        "off with hours",
+        "daily with a day",
+        "weekly with hours",
     ] {
         assert!(names.contains(&want), "invalid_schedules has {want:?}");
+    }
+}
+
+#[test]
+fn schedule_rejects_a_key_the_shape_does_not_list() {
+    let shapes = [
+        json!({"kind": "off"}),
+        json!({"kind": "every_hours", "hours": 6}),
+        json!({"kind": "daily", "at": "03:00"}),
+        json!({"kind": "weekly", "day": "mon", "at": "03:00"}),
+    ];
+    for shape in shapes {
+        serde_json::from_value::<Schedule>(shape.clone())
+            .unwrap_or_else(|e| panic!("{shape} parses: {e}"));
+        for (key, value) in [
+            ("hours", json!(6)),
+            ("at", json!("03:00")),
+            ("day", json!("mon")),
+            ("tz", json!("UTC")),
+            ("kind2", json!(null)),
+        ] {
+            if shape.get(key).is_some() {
+                continue;
+            }
+            let mut with_extra = shape.clone();
+            with_extra[key] = value;
+            let parsed = serde_json::from_value::<Schedule>(with_extra.clone());
+            assert!(
+                parsed.is_err(),
+                "{with_extra} is rejected (an extra key), got {parsed:?}"
+            );
+        }
     }
 }
 
@@ -557,7 +688,7 @@ fn schedule_constants_match_the_spec() {
 }
 
 // ---------------------------------------------------------------------------
-// AC 7: backup/mod.rs registers the new modules; the skeletons are doc-only
+// AC 7: backup/mod.rs registers the new modules; the skeleton files exist
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -585,15 +716,9 @@ fn backup_mod_declares_schedule_settings_export_and_receive() {
         ],
         "backup/mod.rs declares the new modules in its sorted pub mod block"
     );
+    // The skeleton files exist. #203 (R2) and #204 (R3) fill them, so what they
+    // hold is not pinned here.
     for skeleton in ["settings.rs", "export.rs", "receive.rs"] {
-        let path = dir.join(skeleton);
-        let text =
-            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-        assert!(!lines.is_empty(), "{skeleton} has a doc comment");
-        assert!(
-            lines.iter().all(|l| l.starts_with("//!")),
-            "{skeleton} holds only a //! doc comment"
-        );
+        assert!(dir.join(skeleton).is_file(), "{skeleton} exists");
     }
 }
