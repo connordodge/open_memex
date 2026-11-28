@@ -121,7 +121,7 @@ fn backup_parses_vault_dest_keep_and_if_changed() {
         "--if-changed",
     ])
     .unwrap();
-    assert_eq!(a.vault, PathBuf::from("/Users/person/my notes"));
+    assert_eq!(a.vault, Some(PathBuf::from("/Users/person/my notes")));
     assert_eq!(
         a.dest,
         PathBuf::from("/Users/person/Library/CloudStorage/My Drive")
@@ -136,7 +136,7 @@ fn backup_keep_defaults_to_30_and_if_changed_to_off() {
     assert_eq!(a.keep, 30);
     assert_eq!(a.keep, KEEP_DEFAULT);
     assert!(!a.if_changed);
-    assert_eq!(a.vault, PathBuf::from("v"));
+    assert_eq!(a.vault, Some(PathBuf::from("v")));
     assert_eq!(a.dest, PathBuf::from("d"));
 }
 
@@ -189,6 +189,50 @@ fn backup_and_restore_require_every_path_flag() {
         let err = parse_restore(&args).expect_err(missing);
         assert!(err.to_string().contains(missing), "{missing}: {err}");
     }
+}
+
+/// WI #208 AC 9 (ruling D11): `--state-file` needs `--remote`; without it
+/// the line is a clap usage error, with `--vault` or without.
+#[test]
+fn backup_state_file_without_remote_is_a_clap_usage_error() {
+    assert!(
+        parse_backup(&["--vault", "v", "--dest", "d"]).is_ok(),
+        "control"
+    );
+    for args in [
+        vec!["--vault", "v", "--dest", "d", "--state-file", "s.json"],
+        vec!["--dest", "d", "--state-file", "s.json"],
+    ] {
+        let err = parse_backup(&args).expect_err("--state-file needs --remote");
+        assert_eq!(err.exit_code(), 2, "{args:?}: {err}");
+        assert!(err.to_string().contains("--remote"), "{args:?}: {err}");
+    }
+}
+
+#[test]
+fn memex_backup_state_file_without_remote_exits_2_and_touches_nothing() {
+    let fx = Fx::new();
+    let state_file = fx.dest.with_file_name("hosted.backup-state.json");
+    let vault_before = listing(&fx.vault);
+    let out = memex(&[
+        "backup",
+        "--vault",
+        fx.v(),
+        "--dest",
+        fx.d(),
+        "--state-file",
+        state_file.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(2), "{}", describe(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("--remote"),
+        "clap names --remote: {}",
+        describe(&out)
+    );
+    assert!(out.stdout.is_empty(), "{}", describe(&out));
+    assert_eq!(listing(&fx.dest), Vec::<String>::new());
+    assert_eq!(listing(&fx.vault), vault_before);
+    assert!(!state_file.exists());
 }
 
 #[test]

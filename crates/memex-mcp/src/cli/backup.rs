@@ -10,8 +10,14 @@ use memex_core::backup::{self, BackupRequest, BackupSource, KEEP_DEFAULT};
 #[derive(Args, Debug)]
 pub struct BackupArgs {
     /// Vault directory.
+    #[arg(long, required_unless_present = "remote")]
+    pub vault: Option<PathBuf>,
+    // Skeleton (WI #208): the `--remote` and `--state-file` flags; their
+    // help text and rules are the implementer's.
     #[arg(long)]
-    pub vault: PathBuf,
+    pub remote: Option<String>,
+    #[arg(long)]
+    pub state_file: Option<PathBuf>,
     /// Destination folder (must already exist).
     #[arg(long)]
     pub dest: PathBuf,
@@ -24,9 +30,13 @@ pub struct BackupArgs {
 }
 
 /// One backup; prints the req 17 line after every effect is done.
-pub fn run(args: BackupArgs) -> anyhow::Result<()> {
+pub async fn run(args: BackupArgs) -> anyhow::Result<()> {
+    let Some(vault) = args.vault else {
+        // `memex backup --remote`: WI #208.
+        return Ok(());
+    };
     let outcome = backup::backup(&BackupRequest {
-        vault: &args.vault,
+        vault: &vault,
         destination: &args.dest,
         keep: args.keep,
         if_changed: args.if_changed,
