@@ -668,3 +668,48 @@ fn receive_api_has_its_d7_shape() {
     }
     let _ = fields;
 }
+
+// ---- R11 (P1): a receive cleans only old leftovers of its own vault id ------------------------
+
+/// Sets `path`'s modification time to `at_ms` (unix ms).
+fn set_mtime(path: &Path, at_ms: i64) {
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(at_ms as u64);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(at)
+        .unwrap();
+}
+
+#[test]
+fn receive_with_deletes_this_vaults_leftover_partials_older_than_24_hours_by_the_clock_and_keeps_the_rest(
+) {
+    let fx = Fx::new();
+    let sent = fx.sent(THIS, T1);
+    let old = fx.seed(&partial_of(&final_of(LABEL, T1 - 3 * DAY_MS, THIS)));
+    set_mtime(&old, T2 - DAY_MS - 1_000);
+    let at_boundary = fx.seed(&partial_of(&final_of("notes", T1 - 4 * DAY_MS, THIS)));
+    set_mtime(&at_boundary, T2 - DAY_MS);
+    let young = fx.seed(&partial_of(&final_of(LABEL, T1 - 5 * DAY_MS, THIS)));
+    set_mtime(&young, T2 - DAY_MS + 60_000);
+    let ahead = fx.seed(&partial_of(&final_of(LABEL, T1 - 6 * DAY_MS, THIS)));
+    set_mtime(&ahead, T2 + 3_600_000);
+    let theirs = fx.seed(&partial_of(&final_of(LABEL, T1 - 3 * DAY_MS, OTHER)));
+    set_mtime(&theirs, T2 - 30 * DAY_MS);
+
+    let mut body = Body::new(sent.bytes.clone(), &fx.dest, &sent.file_name);
+    fx.receive(&fx.request(&sent, 30), &mut body, T2).unwrap();
+
+    assert!(!old.exists(), "older than 24 h by the clock: deleted");
+    assert!(!at_boundary.exists(), "exactly 24 h old: deleted");
+    assert_eq!(
+        partials(&fx.dest),
+        BTreeSet::from([
+            partial_of(&final_of(LABEL, T1 - 5 * DAY_MS, THIS)),
+            partial_of(&final_of(LABEL, T1 - 6 * DAY_MS, THIS)),
+            partial_of(&final_of(LABEL, T1 - 3 * DAY_MS, OTHER)),
+        ]),
+        "23 h 59 m, after the clock, and another vault id's are kept"
+    );
+}

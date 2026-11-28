@@ -1811,6 +1811,8 @@ fn retention_keeps_the_newest_keep_and_spares_every_look_alike() {
         for name in &all {
             fx.seed(name);
         }
+        // R11 (#204): only a leftover older than 24 h by the run's clock goes.
+        set_mtime(&fx.dest.join(&this_partial), T1 - 2 * DAY_MS);
         // A look-alike nobody may read.
         let sealed = ModeGuard::set(&fx.dest.join("x.memex.zip"), 0o000);
 
@@ -2283,6 +2285,31 @@ fn an_unchanged_run_deletes_only_leftover_partials_older_than_24_hours() {
 
     assert!(!old.exists(), "older than 24 h: deleted");
     assert_seed_untouched(&young, T2 - DAY_MS + 60_000, "23 h 59 m old");
+}
+
+#[test]
+fn leftover_cutoff_before_1970_keeps_a_partial_stamped_after_it_and_deletes_one_before_it() {
+    // A clock one hour past the epoch puts `now - 24 h` before 1970.
+    let fx = Fx::with_id(THIS);
+    let now = 3_600_000;
+    let at_epoch = seed_partial(&fx, LABEL, 0, THIS, 0);
+    let before_cutoff = fx.seed(&partial_of(&final_of(LABEL, 1_000, THIS)));
+    let before = std::time::UNIX_EPOCH
+        - std::time::Duration::from_millis(DAY_MS as u64 - now as u64 + 60_000);
+    OpenOptions::new()
+        .write(true)
+        .open(&before_cutoff)
+        .unwrap()
+        .set_modified(before)
+        .unwrap();
+
+    fx.run(now, 30, false).unwrap();
+
+    assert_seed_untouched(&at_epoch, 0, "mtime at the epoch, after now - 24 h");
+    assert!(
+        !before_cutoff.exists(),
+        "mtime a minute before now - 24 h is deleted"
+    );
 }
 
 #[test]
