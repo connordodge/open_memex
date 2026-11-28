@@ -357,6 +357,7 @@ pub async fn run_with_probe(
 ) -> Result<()> {
     let filter = log::filter(&opts.log_level)?;
     let root = vault_root(&opts.root, probe)?;
+    backup_download::clean_spool(&root);
     let backups = match opts.backup {
         Some(b) => Some(BackupConfig {
             dirs: backup::check_dirs(&b.dirs, &root)?,
