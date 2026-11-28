@@ -54,8 +54,19 @@ pub const API_VERSION: u32 = 1;
 /// attachment upload takes more (Spec #123 R40): see [`body_limit`].
 pub const BODY_LIMIT: usize = 8 * 1024 * 1024;
 
-/// How often the vault server checks which vaults are due a backup (req 28).
-const BACKUP_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+/// How often the vault server checks which server destinations are due a
+/// backup (Spec #197 R17).
+const BACKUP_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The environment variable naming the server's time zone (TD7).
+const TZ_ENV: &str = "TZ";
+
+/// The server's time zone name from the value of `TZ` (TD7): `None` when it
+/// is unset, empty or not UTF-8.
+fn time_zone_name(tz: Option<std::ffi::OsString>) -> Option<String> {
+    tz.and_then(|value| value.into_string().ok())
+        .filter(|name| !name.is_empty())
+}
 
 /// What the vault server needs to build its router. The tokens are already
 /// resolved and trimmed; `router()` never reads the environment. No `Debug`,
@@ -70,6 +81,7 @@ pub struct ServerConfig {
     clock: SharedClock,
     backups: Option<BackupConfig>,
     backup_archive_hook: Option<BackupArchiveHook>,
+    time_zone_name: Option<String>,
     extractor: Option<ChildExtractor>,
 }
 
@@ -86,6 +98,7 @@ impl ServerConfig {
             clock: Arc::new(SystemClock),
             backups: None,
             backup_archive_hook: None,
+            time_zone_name: None,
             extractor: None,
         }
     }
@@ -165,6 +178,13 @@ impl ServerConfig {
         self.backup_archive_hook = Some(Arc::new(hook));
         self
     }
+
+    /// The server's time zone name (`TZ`, read once by [`run`]); `None`
+    /// when unset (TD7).
+    pub fn with_time_zone_name(mut self, name: Option<String>) -> Self {
+        self.time_zone_name = name;
+        self
+    }
 }
 
 /// The whole vault server: every route, then the auth layer, the body limit
@@ -200,6 +220,7 @@ fn app_parts(config: ServerConfig) -> (Router, Arc<BackupService>, Arc<Registry>
         config.backup_archive_hook.clone(),
         registry.clone(),
         config.clock(),
+        config.time_zone_name.clone(),
     ));
     let router = routes(&config, registry.clone(), service.clone());
     (router, service, registry)
@@ -338,11 +359,12 @@ pub async fn run_with_probe(
     let root = vault_root(&opts.root, probe)?;
     let backups = match opts.backup {
         Some(b) => Some(BackupConfig {
-            dir: backup::check_dir(&b.dir, &root)?,
+            dirs: backup::check_dirs(&b.dirs, &root)?,
             keep: b.keep,
         }),
         None => None,
     };
+    let time_zone = time_zone_name(std::env::var_os(TZ_ENV));
     let embedder = if opts.with_embeddings {
         Some(warm_embedder(&root).await?)
     } else {
@@ -395,14 +417,15 @@ pub async fn run_with_probe(
 
     let mut config = ServerConfig::new(root, resolved.token)
         .with_agent_token(agent.token)
-        .with_embeddings(opts.with_embeddings);
+        .with_embeddings(opts.with_embeddings)
+        .with_time_zone_name(time_zone);
     if let Some(embedder) = embedder {
         config = config.with_embedder(embedder);
     }
     let scheduled = backups.is_some();
     if let Some(backups) = backups {
         tracing::info!(
-            backup_dir = %backups.dir.display(),
+            backup_dirs = ?backups.dirs,
             keep = backups.keep,
             "backups on"
         );
@@ -413,7 +436,7 @@ pub async fn run_with_probe(
     // The hourly presence sweep of every served vault (#390 req 6).
     presence::spawn_presence_sweeps(registry, clock, presence::SWEEP_EVERY);
     if scheduled {
-        // The hourly due check (D16). The task is dropped at shutdown, and a
+        // The minute due check (R17). The task is dropped at shutdown, and a
         // running backup's thread is never waited for (req 29).
         spawn_backup_checks(service);
     }
@@ -443,17 +466,17 @@ fn warn_if_readable_by_others(path: &Path, which: &str) {
     }
 }
 
-/// Starts the due check of every served vault: now, and then one
-/// [`BACKUP_CHECK_EVERY`] after each check starts, never sooner and never in
-/// a burst after a check that overran (D16, req 29). The task ends when the
-/// returned handle is aborted or the runtime is dropped.
+/// Starts the due check of every served vault's server destinations: now,
+/// and then one [`BACKUP_CHECK_EVERY`] after each check starts, never sooner
+/// and never in a burst after a check that overran (D16, req 29). The task
+/// ends when the returned handle is aborted or the runtime is dropped.
 #[doc(hidden)]
 pub fn spawn_backup_checks(service: Arc<BackupService>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut every_hour = tokio::time::interval(BACKUP_CHECK_EVERY);
-        every_hour.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut every_minute = tokio::time::interval(BACKUP_CHECK_EVERY);
+        every_minute.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            every_hour.tick().await;
+            every_minute.tick().await;
             service.run_due_checks().await;
         }
     })
@@ -512,10 +535,30 @@ pub(crate) async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
-    use super::BACKUP_CHECK_EVERY;
+    use super::{time_zone_name, BACKUP_CHECK_EVERY};
+    use std::ffi::OsString;
 
     #[test]
-    fn the_backup_due_check_runs_every_hour() {
-        assert_eq!(BACKUP_CHECK_EVERY.as_secs(), 3600);
+    fn the_backup_due_check_runs_every_minute() {
+        assert_eq!(BACKUP_CHECK_EVERY.as_secs(), 60);
+    }
+
+    #[test]
+    fn the_time_zone_name_is_tz_when_it_is_set_and_none_when_unset_empty_or_not_utf8() {
+        assert_eq!(
+            time_zone_name(Some(OsString::from("America/Denver"))),
+            Some("America/Denver".to_string())
+        );
+        assert_eq!(time_zone_name(None), None, "unset");
+        assert_eq!(time_zone_name(Some(OsString::new())), None, "empty");
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            assert_eq!(
+                time_zone_name(Some(OsString::from_vec(vec![0x66, 0xff, 0x6f]))),
+                None,
+                "not UTF-8"
+            );
+        }
     }
 }
