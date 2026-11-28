@@ -54,4 +54,4 @@ final tokenStoreProvider = Provider<TokenStore>(
 
 /// The token store entry id of [serverId]'s agent token, kept next to its
 /// access token (Spec #197 TD11; ruling D17).
-String agentTokenStoreId(String serverId) => '';
+String agentTokenStoreId(String serverId) => '$serverId#agent';

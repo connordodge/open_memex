@@ -4,13 +4,13 @@
 //! `backup --remote` imports them.
 
 /// Response header carrying the backed-up vault's id.
-pub const VAULT_ID_HEADER: &str = "";
+pub const VAULT_ID_HEADER: &str = "X-Memex-Vault-Id";
 
 /// Response header (200 and 204) carrying the vault's backup fingerprint.
-pub const FINGERPRINT_HEADER: &str = "";
+pub const FINGERPRINT_HEADER: &str = "X-Memex-Backup-Fingerprint";
 
 /// Response header carrying the backup's creation time, in unix ms.
-pub const CREATED_AT_HEADER: &str = "";
+pub const CREATED_AT_HEADER: &str = "X-Memex-Backup-Created-At";
 
 /// Query parameter holding the fingerprint of the client's last backup.
-pub const IF_CHANGED_FROM_QUERY: &str = "";
+pub const IF_CHANGED_FROM_QUERY: &str = "if_changed_from";
