@@ -1196,10 +1196,23 @@ async fn run_with_dropped_download_is_backup_failed_recorded_with_no_partial() {
         guarded("dropped", run_with(fx.options(wire.remote()), roomy())).await,
     );
     assert_eq!(code, "backup_failed", "{message}");
-    assert_eq!(
-        fx.recorded().expect("recorded").last_result,
-        "backup_failed"
-    );
+    // R57: the message says which failure happened, so a drop is not told
+    // as a corrupt backup.
+    let recorded = fx.recorded().expect("recorded");
+    assert_eq!(recorded.last_result, "backup_failed");
+    for (what, text) in [
+        ("message", message.to_lowercase()),
+        (
+            "recorded last_error",
+            recorded.last_error.unwrap_or_default().to_lowercase(),
+        ),
+    ] {
+        assert!(text.contains("dropped"), "{what} says dropped: {text}");
+        assert!(
+            !text.contains("not a valid backup"),
+            "{what} does not blame the zip: {text}"
+        );
+    }
     assert!(
         fx.dest_listing().is_empty(),
         "no partial, no file: {:?}",
@@ -1217,10 +1230,21 @@ async fn run_with_a_body_that_is_not_a_backup_zip_is_backup_failed_recorded_with
         guarded("bad zip", run_with(fx.options(wire.remote()), roomy())).await,
     );
     assert_eq!(code, "backup_failed", "{message}");
-    assert_eq!(
-        fx.recorded().expect("recorded").last_result,
-        "backup_failed"
-    );
+    let recorded = fx.recorded().expect("recorded");
+    assert_eq!(recorded.last_result, "backup_failed");
+    for (what, text) in [
+        ("message", message.to_lowercase()),
+        (
+            "recorded last_error",
+            recorded.last_error.unwrap_or_default().to_lowercase(),
+        ),
+    ] {
+        assert!(
+            text.contains("not a valid backup"),
+            "{what} says the file is not a valid backup: {text}"
+        );
+        assert!(!text.contains("dropped"), "{what}: {text}");
+    }
     assert!(fx.dest_listing().is_empty(), "{:?}", fx.dest_listing());
 }
 
@@ -1496,6 +1520,29 @@ async fn run_with_while_the_state_file_lock_is_held_is_backup_in_progress_record
     assert!(wire.seen().is_empty(), "no request: {:?}", wire.seen());
     assert_eq!(fx.state_bytes(), state_before, "not recorded");
     assert_eq!(fx.dest_listing(), listing_before);
+}
+
+/// The lock is taken before --dest is checked: a missing --dest records
+/// `backup_destination_unavailable`, and recording is for the lock holder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_with_while_the_state_file_lock_is_held_and_dest_is_missing_is_backup_in_progress_and_writes_nothing(
+) {
+    let fx = Fx::new();
+    fx.seed_history("abcdef");
+    let state_before = fx.state_bytes();
+    let _held = lock::try_lock_at(&fx.lock_file()).expect("the test holds <state-file>.lock");
+    let wire = Wire::start(Reply::zip(&fx.zip)).await;
+    let missing = fx.root.join("unplugged drive");
+    let mut opts = fx.options(wire.remote());
+    opts.dest = missing.clone();
+    let (code, message) = expect_failure(
+        "lock held, dest missing",
+        guarded("lock held, dest missing", run_with(opts, roomy())).await,
+    );
+    assert_eq!(code, "backup_in_progress", "{message}");
+    assert!(wire.seen().is_empty(), "no request: {:?}", wire.seen());
+    assert_eq!(fx.state_bytes(), state_before, "not recorded");
+    assert!(!missing.exists(), "--dest is not created");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
