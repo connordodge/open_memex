@@ -1092,6 +1092,212 @@ void main() {
     });
   });
 
+  group('verify: unpinned contracts of the parser', () {
+    Map<String, Object?> saved() => _copy(_fixture('get_saved.json'));
+    Map<String, Object?> dest(Map<String, Object?> body, int i) =>
+        (body['destinations']! as List)[i] as Map<String, Object?>;
+
+    /// Required keys: removing one, or sending null for it, is a typed error.
+    final required = <(String, void Function(Map<String, Object?>, bool))>[
+      for (final key in [
+        'locations',
+        'default_keep',
+        'time_zone',
+        'saved',
+        'revision',
+        'destinations',
+      ])
+        (key, (b, drop) => drop ? b.remove(key) : b[key] = null),
+      (
+        'utc_offset_minutes',
+        (b, drop) => drop
+            ? (b['time_zone']! as Map).remove('utc_offset_minutes')
+            : (b['time_zone']! as Map)['utc_offset_minutes'] = null,
+      ),
+      for (final key in ['id', 'path'])
+        (
+          'location $key',
+          (b, drop) => drop
+              ? ((b['locations']! as List)[0] as Map).remove(key)
+              : ((b['locations']! as List)[0] as Map)[key] = null,
+        ),
+      for (final key in [
+        'id',
+        'location',
+        'path',
+        'schedule',
+        'only_when_changed',
+        'keep',
+        'in_progress',
+      ])
+        (
+          'destination $key',
+          (b, drop) => drop ? dest(b, 1).remove(key) : dest(b, 1)[key] = null,
+        ),
+    ];
+
+    test(
+      'a missing or null required field is an error result on each call',
+      () async {
+        for (final drop in [true, false]) {
+          for (final (field, mutate) in required) {
+            final body = saved();
+            mutate(body, drop);
+            final env = _env();
+            env.server
+              ..route('GET', _destinationsPath, json: body)
+              ..route('PUT', _destinationsPath, json: body)
+              ..route('POST', _runPath('default'), status: 202, json: body);
+            final api = env.api();
+            final reason = '${drop ? 'missing' : 'null'} $field';
+
+            for (final result in [
+              await api.destinations(),
+              await api.saveDestinations(3, _putEntries()),
+              await api.runDestination('default'),
+            ]) {
+              expect(result, isA<DestinationsError>(), reason: reason);
+              expect((result as DestinationsError).code, 'internal');
+              expect(result.message, isNotEmpty, reason: reason);
+            }
+          }
+        }
+      },
+    );
+
+    test('a missing optional key reads as null', () async {
+      final body = saved();
+      (body['time_zone']! as Map).remove('name');
+      for (final d in body['destinations']! as List) {
+        for (final key in [
+          'next_run_at',
+          'retry_at',
+          'last_attempt_at',
+          'last_success_at',
+          'last_result',
+          'last_error',
+          'last_file',
+          'last_file_created_at',
+          'last_bytes',
+        ]) {
+          (d as Map).remove(key);
+        }
+      }
+      final env = _env()..server.route('GET', _destinationsPath, json: body);
+
+      final view = _view(await env.api().destinations());
+
+      expect(view.timeZone.name, isNull);
+      expect(view.destinations, hasLength(3));
+      for (final d in view.destinations) {
+        expect(d.nextRunAt, isNull);
+        expect(d.retryAt, isNull);
+        expect(d.status.lastAttemptAt, isNull);
+        expect(d.status.lastSuccessAt, isNull);
+        expect(d.status.lastResult, isNull);
+        expect(d.status.lastError, isNull);
+        expect(d.status.lastFile, isNull);
+        expect(d.status.lastFileCreatedAt, isNull);
+        expect(d.status.lastBytes, isNull);
+        expect(d.status.lastAttemptFailed, isFalse);
+      }
+    });
+
+    test(
+      'a time at the edge of DateTime is read and one past it is an error',
+      () async {
+        final edge = int.parse('8640000000000000');
+        Future<DestinationsResult> read(String key, int ms) async {
+          final body = saved();
+          dest(body, 1)[key] = ms;
+          final env = _env()
+            ..server.route('GET', _destinationsPath, json: body);
+          return env.api().destinations();
+        }
+
+        final top = _view(await read('next_run_at', edge));
+        expect(top.destinations[1].nextRunAt, _ms(edge));
+        expect(top.destinations[1].nextRunAt!.isUtc, isTrue);
+        final bottom = _view(await read('retry_at', -edge));
+        expect(bottom.destinations[1].retryAt, _ms(-edge));
+        expect(await read('next_run_at', edge + 1), isA<DestinationsError>());
+        expect(await read('retry_at', -edge - 1), isA<DestinationsError>());
+        expect(
+          await read('next_run_at', int.parse('9223372036854775807')),
+          isA<DestinationsError>(),
+        );
+        expect(
+          await read('retry_at', int.parse('-9223372036854775808')),
+          isA<DestinationsError>(),
+        );
+      },
+    );
+
+    test(
+      'a destination status mirrors in_progress and has no keep or enabled',
+      () async {
+        final env = _env();
+        env.server.route(
+          'POST',
+          _runPath('default'),
+          status: 202,
+          json: _fixture('run_accepted.json'),
+        );
+        env.server.route('GET', _destinationsPath, json: saved());
+
+        final running = _view(await env.api().runDestination('default'));
+        final idle = _view(await env.api().destinations());
+
+        expect(running.destinations[0].inProgress, isTrue);
+        expect(running.destinations[0].status.inProgress, isTrue);
+        expect(running.destinations[1].status.inProgress, isFalse);
+        for (final d in [...running.destinations, ...idle.destinations]) {
+          expect(d.status.inProgress, d.inProgress, reason: d.id);
+          expect(d.status.keep, isNull, reason: '${d.id}: not --backup-keep');
+          expect(d.status.enabled, isNull, reason: d.id);
+        }
+      },
+    );
+
+    test(
+      'an unreadable answer has the internal code and names the call',
+      () async {
+        final env = _env();
+        env.server
+          ..route('GET', _destinationsPath, body: '[]')
+          ..route('PUT', _destinationsPath, body: '"saved"')
+          ..route('POST', _runPath('default'), status: 202, body: 'null');
+        final api = env.api();
+
+        final results = [
+          await api.destinations(),
+          await api.saveDestinations(0, _putEntries()),
+          await api.runDestination('default'),
+        ];
+
+        for (final r in results) {
+          expect(r, isA<DestinationsError>());
+          expect((r as DestinationsError).code, 'internal');
+        }
+        final bad = _env();
+        bad.server
+          ..route('GET', _destinationsPath, json: {'revision': 'x'})
+          ..route('PUT', _destinationsPath, json: {'revision': 'x'})
+          ..route('POST', _runPath('default'), status: 202, json: {'x': 1});
+        final badApi = bad.api();
+        final errors = [
+          await badApi.destinations(),
+          await badApi.saveDestinations(0, _putEntries()),
+          await badApi.runDestination('default'),
+        ].cast<DestinationsError>();
+        expect(errors.map((e) => e.code), ['internal', 'internal', 'internal']);
+        expect(errors[0].message, contains('backup destinations failed'));
+        expect(errors[1].message, contains('backup destinations save failed'));
+        expect(errors[2].message, contains('backup destination run failed'));
+      },
+    );
+  });
+
   group('hostedBackupApiProvider destinations', () {
     const hosted = HostedVaultRef(fakeServerId, seedVaultName);
 
