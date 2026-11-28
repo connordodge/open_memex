@@ -153,7 +153,8 @@ pub enum Weekday {
 pub struct Evaluation {
     /// A run should start now.
     pub due: bool,
-    /// The last attempt failed and no success came after it.
+    /// The last attempt failed and was not the last success's attempt (D30:
+    /// it counts even when made before that success, after a clock-back).
     pub failure_pending: bool,
     /// The schedule's next run, or `None` for `off`.
     pub next_run_at: Option<i64>,
@@ -170,10 +171,12 @@ pub fn evaluate(
     clock: &dyn Clock,
 ) -> Evaluation {
     let now = clock.now_ms();
+    // D30: an attempt before the last success (made after the clock went
+    // back) is still pending; only an attempt at the success instant is not.
     let failure_pending = state.is_some_and(|s| {
         !SUCCESS_RESULTS.contains(&s.last_result.as_str())
             && s.last_success_at
-                .is_none_or(|success| s.last_attempt_at > success)
+                .is_none_or(|success| s.last_attempt_at != success)
     });
     let last_success = state.and_then(|s| s.last_success_at);
 
