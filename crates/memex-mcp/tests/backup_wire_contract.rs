@@ -283,6 +283,31 @@ fn assert_get_body(body: &Value, what: &str) {
         for k in ["last_result", "last_error", "last_file"] {
             assert!(d[k].is_string() || d[k].is_null(), "{at}: {k}");
         }
+        // D17: `last_result` is the outcome of the attempt made at
+        // `last_attempt_at`. A success is that attempt (the two times
+        // agree); a failure is a later attempt than the last success, so
+        // R31's "failure pending" holds and "failed at <time>" is the
+        // failure's own time.
+        match d["last_result"].as_str() {
+            None => assert!(
+                d["last_attempt_at"].is_null(),
+                "{at}: no result, no attempt"
+            ),
+            Some("created") => assert_eq!(
+                d["last_attempt_at"], d["last_success_at"],
+                "{at}: a success is its own last attempt"
+            ),
+            Some(failure) => {
+                let attempt = d["last_attempt_at"]
+                    .as_u64()
+                    .unwrap_or_else(|| panic!("{at}: {failure} has a last_attempt_at"));
+                assert!(
+                    d["last_success_at"].is_null()
+                        || attempt > d["last_success_at"].as_u64().unwrap(),
+                    "{at}: the failure {failure} is a later attempt than the last success"
+                );
+            }
+        }
         assert!(
             d["last_bytes"].is_u64() || d["last_bytes"].is_null(),
             "{at}: last_bytes"
@@ -403,6 +428,19 @@ fn glossary_section_of(glossary: &str, term: &str) -> String {
 // AC 1: api_v1/backup_destinations/
 // ---------------------------------------------------------------------------
 
+/// The backup_destinations rows whose body holds no location path or id.
+/// #218 flips them to served rows once the server answers them, so the
+/// contract tests index them without pinning `dart_only`.
+fn flips_to_served(response: &str) -> bool {
+    [
+        "run_not_found.json",
+        "run_in_progress.json",
+        "put_conflict.json",
+        "put_not_configured.json",
+    ]
+    .contains(&response)
+}
+
 #[test]
 fn backup_destinations_index_names_every_r51_to_r54_row_as_dart_only() {
     let rows = rows_of("backup_destinations");
@@ -466,7 +504,12 @@ fn backup_destinations_index_names_every_r51_to_r54_row_as_dart_only() {
         let r = row(&rows, method, &path, response);
         assert_eq!(r.request.as_deref(), request, "{r:?}");
         assert_eq!(r.status, status, "{r:?}");
-        assert!(r.dart_only, "D3: every new row starts dart_only: {r:?}");
+        // D3: every new row starts dart_only. The rows whose bodies hold no
+        // location path or id are served later (#218 flips them), so only
+        // the rows that stay dart_only for good are pinned.
+        if !flips_to_served(response) {
+            assert!(r.dart_only, "D3: this row stays dart_only: {r:?}");
+        }
         if request.is_some() {
             assert_eq!(
                 r.headers.get("Content-Type").map(String::as_str),
@@ -648,11 +691,65 @@ fn backup_destinations_put_error_rows_cover_each_r53_code_at_its_status() {
             "the server answers {code} with the row's status"
         );
     }
-    let conflict = read_json(&dir, "put_conflict.request.json");
+    let get = read_json(&dir, "get_saved.json");
     let ok = read_json(&dir, "put.request.json");
+    let conflict = read_json(&dir, "put_conflict.request.json");
     assert_ne!(
         conflict["revision"], ok["revision"],
         "the conflict row sends a stale revision"
+    );
+    let stale = conflict["revision"].as_u64().unwrap();
+    let current = get["revision"].as_u64().unwrap();
+    assert!(
+        stale < current,
+        "R53: put_conflict sends revision {stale}, behind the server's {current}"
+    );
+    let message = read_json(&dir, "put_conflict.json")["error"]["message"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    assert!(
+        message.contains(&format!("revision {stale}"))
+            && message.contains(&format!("now {current}")),
+        "the conflict message names both revisions: {message}"
+    );
+
+    // put_invalid: the request breaks an R53 rule (a location used twice, an
+    // unknown location, or more than 8 entries) at the current revision.
+    let invalid = read_json(&dir, "put_invalid.request.json");
+    assert_eq!(
+        invalid["revision"], get["revision"],
+        "put_invalid is not stale: its 400 comes from the entries"
+    );
+    let entries = invalid["destinations"].as_array().unwrap();
+    let known: BTreeSet<&str> = get["locations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["id"].as_str().unwrap())
+        .collect();
+    let used: Vec<&str> = entries
+        .iter()
+        .map(|e| e["location"].as_str().unwrap())
+        .collect();
+    let distinct: BTreeSet<&str> = used.iter().copied().collect();
+    assert!(
+        distinct.len() < used.len() || used.iter().any(|l| !known.contains(l)) || entries.len() > 8,
+        "put_invalid breaks an R53 rule: {used:?} against {known:?}"
+    );
+
+    // put_not_configured: a non-empty list on a vault with no locations, at
+    // its (never saved) revision. R53 lets an empty list through.
+    let none = read_json(&dir, "get_no_locations.json");
+    let unconfigured = read_json(&dir, "put_not_configured.request.json");
+    assert_eq!(none["locations"], json!([]), "no --backup-dir");
+    assert_eq!(
+        unconfigured["revision"], none["revision"],
+        "put_not_configured is not stale"
+    );
+    assert!(
+        !unconfigured["destinations"].as_array().unwrap().is_empty(),
+        "R53: an empty list succeeds, so the 409 row sends at least one entry"
     );
 }
 
@@ -711,8 +808,8 @@ fn backup_destinations_run_rows_answer_202_with_the_get_body_and_each_r54_error(
 fn agent_token_fixture_is_the_r63_body_in_a_dart_only_row() {
     let rows = rows_of("agent_token");
     let r = row(&rows, "GET", AGENT_TOKEN, "agent_token.json");
+    // #205 flips this row to served, so `dart_only` is not pinned here.
     assert_eq!(r.status, 200, "{r:?}");
-    assert!(r.dart_only, "D3: {r:?}");
     assert!(r.request.is_none() && r.headers.is_empty(), "{r:?}");
     let body = read_json(&domain("agent_token"), "agent_token.json");
     assert_eq!(keys(&body), set(&["agent_token"]), "R63: {body}");
@@ -728,8 +825,19 @@ fn errors_agent_token_not_allowed_is_a_dart_only_403_c1_row() {
     let dir = domain("errors");
     let rows = rows_of("errors");
     let r = row(&rows, "GET", DOWNLOAD, "agent_token_not_allowed.json");
+    // #205 flips this row to served, so `dart_only` is not pinned here.
     assert_eq!(r.status, 403, "{r:?}");
-    assert!(r.dart_only, "D3: {r:?}");
+    // R62: the access token is accepted everywhere, so the row must send the
+    // agent token (the R63 fixture's value) to get this 403.
+    let token = read_json(&domain("agent_token"), "agent_token.json")["agent_token"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    assert_eq!(
+        r.headers.get("Authorization").map(String::as_str),
+        Some(format!("Bearer {token}").as_str()),
+        "the row sends the agent token, not the access token: {r:?}"
+    );
     assert_c1(
         &read_json(&dir, "agent_token_not_allowed.json"),
         "agent_token_not_allowed",
@@ -1089,6 +1197,10 @@ fn glossary_defines_agent_token_next_to_access_token() {
     assert!(
         definition.contains("only"),
         "R61 accepted only on…: {definition}"
+    );
+    assert!(
+        definition.contains("its info route") && !definition.contains("info routes"),
+        "R61: only a vault's info route, never GET /api/v1/info: {definition}"
     );
     assert_eq!(
         glossary_section_of(&glossary, "Agent token"),

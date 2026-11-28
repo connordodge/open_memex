@@ -71,7 +71,7 @@
       "only_when_changed": true,
       "keep": 30,
       "in_progress": false,
-      "last_attempt_at": 1794031200000,
+      "last_attempt_at": 1794052800000,
       "last_success_at": 1794031200000,
       "last_result": "backup_location_missing",
       "last_error": "backup location missing: /mnt/old-disk is not a --backup-dir of this server",
