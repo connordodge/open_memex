@@ -308,8 +308,12 @@ String destinationRunningLabel(BackupPlace place) => switch (place) {
 /// exactly one destination's last attempt failed ([destinationRunningLabel]),
 /// "`<label>` backup location missing" when that one is a missing server
 /// location (D25, D29: never "failed at"), "`<k>` of `<n>` backups failed"
-/// when several did (n counts every destination), and null when none did. A waiting destination (R23) never counts as failed,
-/// whatever its last recorded attempt; `backup_location_missing` does (D25).
+/// when several did (n counts every destination), and null when none did.
+/// A waiting destination (R23) never counts as failed, whatever its last
+/// recorded attempt. A destination whose `last_result` is
+/// `backup_location_missing` counts with or without a [DestinationFailure]
+/// (D25 keys on the last result alone, never on failure pending); any other
+/// failed last result counts only with a [DestinationFailure].
 String? backupWarningLine(Iterable<DestinationView> destinations) {
   final all = destinations.toList();
   final failed = all.where(_warns).toList();
@@ -324,6 +328,39 @@ String? backupWarningLine(Iterable<DestinationView> destinations) {
   return '${failed.length} of ${all.length} backups failed';
 }
 
+/// The status card's title while a vault-wide run goes (D29, board A5
+/// "backing up all"): "backing up to 1 destination…" for one destination,
+/// "backing up to 3 destinations…" for several. [destinations] counts the
+/// vault's destinations, at least 1.
+String backupRunningTitle(int destinations) {
+  assert(destinations >= 1, 'a run backs up to at least one destination');
+  return destinations == 1
+      ? 'backing up to 1 destination…'
+      : 'backing up to $destinations destinations…';
+}
+
+/// The status card's failure line for one destination (D29): "`<label>`
+/// failed at 09:00" for a failure today, "`<label>` failed yesterday at
+/// 09:00" or "`<label>` failed 9 nov at 09:00" before (see [backupWhen]).
+/// With exactly one destination this is the whole summary, never "0 of 1
+/// destinations backed up". The card's label keeps the names' proper case and
+/// leaves out the account: "nas · /mnt/archive", "Google Drive", "iCloud
+/// Drive", "OneDrive", or a chosen folder's own name. [failedAt] is the
+/// failure's time; a `backup_location_missing` destination has none and
+/// never reads "failed at" (D25).
+String destinationFailedAtLine(
+  BackupPlace place,
+  DateTime failedAt,
+  DateTime now,
+) => '${_cardLabel(place)} failed ${_failedAtText(failedAt, now)}';
+
+/// The card's label for [place]: [destinationTitle] without a cloud
+/// account.
+String _cardLabel(BackupPlace place) => switch (place) {
+  CloudPlace(:final provider) => _providerTitle(provider),
+  _ => destinationTitle(place),
+};
+
 const _locationMissingCode = 'backup_location_missing';
 
 /// D25: a failed server destination whose stored location is gone (the
@@ -332,9 +369,14 @@ bool _locationMissing(DestinationView d) =>
     d.failure?.code == _locationMissingCode ||
     d.status?.lastResult == _locationMissingCode;
 
-/// A destination counts toward the warning when it has a failure and is not
-/// waiting (R23). Its status alone never counts.
-bool _warns(DestinationView d) => d.waiting == null && d.failure != null;
+/// A destination counts toward the warning when it is not waiting (R23) and
+/// either has a failure or its last result is `backup_location_missing` (D25:
+/// the server overlay keeps the stored times, so failure pending may be false
+/// and the controller may set no failure). Any other status alone never
+/// counts.
+bool _warns(DestinationView d) =>
+    d.waiting == null &&
+    (d.failure != null || d.status?.lastResult == _locationMissingCode);
 
 String _providerTitle(BackupProvider provider) => switch (provider) {
   BackupProvider.icloud => 'iCloud Drive',
