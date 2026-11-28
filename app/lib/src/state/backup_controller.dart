@@ -780,3 +780,129 @@ final backupControllerProvider =
 final backupInFlightProvider = StateProvider<Set<String>>(
   (ref) => const <String>{},
 );
+
+// ---------------------------------------------------------------------------
+// WI #206 (A0, Spec #197, ruling D13, D16): the destinations controller's
+// public API, beside the #315 one above (which U5 deletes). A4b (#212) fills
+// `LiveBackupsController`; U1a-U3 read only `backupsControllerProvider`.
+// ---------------------------------------------------------------------------
+
+/// Backups of every vault with destinations, open or not (R19-R26, R36-R50).
+/// [state] holds each vault's [VaultBackupsView], so a widget watching the
+/// provider rebuilds when one changes.
+abstract class BackupsController
+    extends StateNotifier<Map<VaultRef, VaultBackupsView>> {
+  BackupsController(super.state);
+
+  /// [vault]'s view. A vault the controller hasn't seen reads as a view with
+  /// no destinations.
+  VaultBackupsView viewOf(VaultRef vault);
+
+  /// The card's "back up now" (R37): every destination of [vault], always
+  /// writing a file. A destination already running or queued is skipped.
+  Future<void> backUpNow(VaultRef vault);
+
+  /// A row menu's "back up now" (R40): the destination [destinationId] only.
+  Future<void> backUpDestinationNow(VaultRef vault, String destinationId);
+
+  /// Saves [vault]'s server destinations as [entries] against [revision]
+  /// (R53). A [DestinationsConflict] re-reads the list and sets the server
+  /// group's `conflict` (P6); a [DestinationsSaved] body becomes the view.
+  Future<SaveDestinationsResult> saveServerDestinations(
+    HostedVaultRef vault, {
+    required int revision,
+    required List<HostedDestinationEntry> entries,
+  });
+
+  /// Adds [destination] to [vault]'s desktop destinations (through A2's
+  /// save). False when the limit or the duplicate rule refuses it.
+  Future<bool> addDesktopDestination(
+    VaultRef vault,
+    DesktopDestination destination,
+  );
+
+  /// Replaces the desktop destination with [destination]'s id (schedule,
+  /// only-when-changed and keep, R6). False when refused.
+  Future<bool> updateDesktopDestination(
+    VaultRef vault,
+    DesktopDestination destination,
+  );
+
+  /// Removes the desktop destination [destinationId]; deletes no backup file
+  /// (R7).
+  Future<void> removeDesktopDestination(VaultRef vault, String destinationId);
+
+  /// The Backups sheet opened on [vault] (re-reads, and polls a hosted
+  /// vault's destinations every 2 s while a run is in progress).
+  void openSheet(VaultRef vault);
+
+  /// The sheet closed: polling stops.
+  void closeSheet(VaultRef vault);
+
+  /// The vault picker opened listing [vaults] (P5: their warning lines).
+  void pickerOpened(List<VaultRef> vaults);
+}
+
+/// The destinations controller. A0's default knows nothing and does nothing;
+/// A4b replaces it with `LiveBackupsController`.
+final backupsControllerProvider =
+    StateNotifierProvider<BackupsController, Map<VaultRef, VaultBackupsView>>(
+      (ref) => _PendingBackupsController(),
+    );
+
+class _PendingBackupsController extends BackupsController {
+  _PendingBackupsController() : super(const <VaultRef, VaultBackupsView>{});
+
+  @override
+  VaultBackupsView viewOf(VaultRef vault) =>
+      state[vault] ?? VaultBackupsView(vault: vault);
+
+  @override
+  Future<void> backUpNow(VaultRef vault) async {}
+
+  @override
+  Future<void> backUpDestinationNow(
+    VaultRef vault,
+    String destinationId,
+  ) async {}
+
+  @override
+  Future<SaveDestinationsResult> saveServerDestinations(
+    HostedVaultRef vault, {
+    required int revision,
+    required List<HostedDestinationEntry> entries,
+  }) async => const DestinationsServerTooOld();
+
+  @override
+  Future<bool> addDesktopDestination(
+    VaultRef vault,
+    DesktopDestination destination,
+  ) async => false;
+
+  @override
+  Future<bool> updateDesktopDestination(
+    VaultRef vault,
+    DesktopDestination destination,
+  ) async => false;
+
+  @override
+  Future<void> removeDesktopDestination(
+    VaultRef vault,
+    String destinationId,
+  ) async {}
+
+  @override
+  void openSheet(VaultRef vault) {}
+
+  @override
+  void closeSheet(VaultRef vault) {}
+
+  @override
+  void pickerOpened(List<VaultRef> vaults) {}
+}
+
+/// The page the open Backups sheet shows. It starts on the list, and resets
+/// when no sheet watches it.
+final backupSheetRouteProvider = StateProvider.autoDispose<BackupSheetRoute>(
+  (ref) => const BackupSheetList(),
+);

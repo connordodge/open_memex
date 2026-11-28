@@ -267,3 +267,144 @@ String backupSize(int bytes) {
   }
   return '${(bytes / 1000000000).toStringAsFixed(1)} GB';
 }
+
+// ---------------------------------------------------------------------------
+// WI #206 (A0, Spec #197 R38, R49, R50): destination labels and the warning
+// line. Fully implemented here (not stubs); U1a-U3 and A4b only call them.
+// ---------------------------------------------------------------------------
+
+/// A destination's row title (R38), names in their proper case:
+/// "nas · /backups", "iCloud Drive", "Google Drive · connor@example.com",
+/// "OneDrive · Personal", or a chosen folder's own name (its last path
+/// component, ignoring a trailing slash). A cloud place without an account
+/// reads as the provider alone.
+String destinationTitle(BackupPlace place) => switch (place) {
+  ServerPlace(:final serverName, :final locationPath) =>
+    '$serverName · $locationPath',
+  CloudPlace(:final provider, :final account) => switch (account) {
+    null => _providerTitle(provider),
+    final account => '${_providerTitle(provider)} · $account',
+  },
+  FolderPlace(:final path) => _lastComponent(path),
+};
+
+/// A destination's label in running copy (R49, lower case per #315):
+/// "nas · /mnt/archive" for a server place, "icloud drive", "google drive" or
+/// "onedrive" for a cloud folder (never the account), and a chosen folder's
+/// own name.
+String destinationRunningLabel(BackupPlace place) => switch (place) {
+  ServerPlace(:final serverName, :final locationPath) =>
+    '$serverName · $locationPath',
+  CloudPlace(:final provider) => switch (provider) {
+    BackupProvider.icloud => 'icloud drive',
+    BackupProvider.googleDrive => 'google drive',
+    BackupProvider.oneDrive => 'onedrive',
+  },
+  FolderPlace(:final path) => _lastComponent(path),
+};
+
+/// The sidebar row's and the vault picker's warning (R49, R50) for a vault
+/// whose destinations are [destinations]: "`<label>` backup failed" when
+/// exactly one destination's last attempt failed ([destinationRunningLabel]),
+/// "`<label>` backup location missing" when that one is a missing server
+/// location (D25, D29: never "failed at"), "`<k>` of `<n>` backups failed"
+/// when several did (n counts every destination), and null when none did.
+/// A waiting destination (R23) never counts as failed, whatever its last
+/// recorded attempt. A destination whose `last_result` is
+/// `backup_location_missing` counts with or without a [DestinationFailure]
+/// (D25 keys on the last result alone, never on failure pending); any other
+/// failed last result counts only with a [DestinationFailure].
+String? backupWarningLine(Iterable<DestinationView> destinations) {
+  final all = destinations.toList();
+  final failed = all.where(_warns).toList();
+  if (failed.isEmpty) return null;
+  if (failed.length == 1) {
+    final only = failed.single;
+    return _locationMissing(only)
+        ? _locationMissingLine(only.place)
+        : '${destinationRunningLabel(only.place)} backup failed';
+  }
+  return '${failed.length} of ${all.length} backups failed';
+}
+
+/// The status card's summary for a vault whose only destination is a missing
+/// server location (D29a): "nas · /mnt/old-disk backup location missing",
+/// the same string [backupWarningLine] gives the sidebar and the picker.
+/// Never "failed at" or "tries again" (D25). Null when the vault has no
+/// destination or more than one, or when its one destination is not a
+/// location-missing failure as [backupWarningLine] counts it (a waiting
+/// destination never is).
+String? backupLocationMissingSummary(Iterable<DestinationView> destinations) {
+  final all = destinations.toList();
+  if (all.length != 1) return null;
+  final only = all.single;
+  return _warns(only) && _locationMissing(only)
+      ? _locationMissingLine(only.place)
+      : null;
+}
+
+/// "`<label>` backup location missing", [destinationRunningLabel] of [place].
+String _locationMissingLine(BackupPlace place) =>
+    '${destinationRunningLabel(place)} backup location missing';
+
+/// The status card's title while a vault-wide run goes (D29, board A5
+/// "backing up all"): "backing up to 1 destination…" for one destination,
+/// "backing up to 3 destinations…" for several. [destinations] counts the
+/// vault's destinations, at least 1.
+String backupRunningTitle(int destinations) {
+  assert(destinations >= 1, 'a run backs up to at least one destination');
+  return destinations == 1
+      ? 'backing up to 1 destination…'
+      : 'backing up to $destinations destinations…';
+}
+
+/// The status card's failure line for one destination (D29): "`<label>`
+/// failed at 09:00" for a failure today, "`<label>` failed yesterday at
+/// 09:00" or "`<label>` failed 9 nov at 09:00" before (see [backupWhen]).
+/// With exactly one destination this is the whole summary, never "0 of 1
+/// destinations backed up". The card's label keeps the names' proper case and
+/// leaves out the account: "nas · /mnt/archive", "Google Drive", "iCloud
+/// Drive", "OneDrive", or a chosen folder's own name. [failedAt] is the
+/// failure's time; a `backup_location_missing` destination has none and
+/// never reads "failed at" (D25).
+String destinationFailedAtLine(
+  BackupPlace place,
+  DateTime failedAt,
+  DateTime now,
+) => '${_cardLabel(place)} failed ${_failedAtText(failedAt, now)}';
+
+/// The card's label for [place]: [destinationTitle] without a cloud
+/// account.
+String _cardLabel(BackupPlace place) => switch (place) {
+  CloudPlace(:final provider) => _providerTitle(provider),
+  _ => destinationTitle(place),
+};
+
+const _locationMissingCode = 'backup_location_missing';
+
+/// D25: a failed server destination whose stored location is gone (the
+/// failure's code or the last result says so).
+bool _locationMissing(DestinationView d) =>
+    d.failure?.code == _locationMissingCode ||
+    d.status?.lastResult == _locationMissingCode;
+
+/// A destination counts toward the warning when it is not waiting (R23) and
+/// either has a failure or its last result is `backup_location_missing` (D25:
+/// the server overlay keeps the stored times, so failure pending may be false
+/// and the controller may set no failure). Any other status alone never
+/// counts.
+bool _warns(DestinationView d) =>
+    d.waiting == null &&
+    (d.failure != null || d.status?.lastResult == _locationMissingCode);
+
+String _providerTitle(BackupProvider provider) => switch (provider) {
+  BackupProvider.icloud => 'iCloud Drive',
+  BackupProvider.googleDrive => 'Google Drive',
+  BackupProvider.oneDrive => 'OneDrive',
+};
+
+/// [path]'s last component, ignoring trailing slashes.
+String _lastComponent(String path) {
+  final parts = path.split('/').where((part) => part.isNotEmpty);
+  return parts.isEmpty ? path : parts.last;
+}

@@ -786,12 +786,75 @@ void main() {
       'restoreDialogKey': ('restore-dialog', restoreDialogKey),
       'restoreNameKey': ('restore-name', restoreNameKey),
       'restoreErrorKey': ('restore-error', restoreErrorKey),
+      // WI #206 (A0, Spec #197 R48, D18): the destinations sheet's Keys.
+      // Added after A0 only by ruling.
+      'backupsCardKey': ('backups-card', backupsCardKey),
+      'backupsNowReasonKey': ('backups-now-reason', backupsNowReasonKey),
+      'backupsServerGroupKey': ('backups-group-server', backupsServerGroupKey),
+      'backupsDesktopGroupKey': (
+        'backups-group-desktop',
+        backupsDesktopGroupKey,
+      ),
+      'backupsAddServerKey': ('backups-add-server', backupsAddServerKey),
+      'backupsAddDesktopKey': ('backups-add-desktop', backupsAddDesktopKey),
+      'backupsServerStateKey': ('backups-server-state', backupsServerStateKey),
+      'backupsServerAsOfKey': ('backups-server-as-of', backupsServerAsOfKey),
+      'backupsMenuNowKey': ('backups-menu-now', backupsMenuNowKey),
+      'backupsMenuEditKey': ('backups-menu-edit', backupsMenuEditKey),
+      'backupsMenuRemoveKey': ('backups-menu-remove', backupsMenuRemoveKey),
+      'backupsAddPageKey': ('backups-add-page', backupsAddPageKey),
+      'backupsEditPageKey': ('backups-edit-page', backupsEditPageKey),
+      'backupsPageBackKey': ('backups-page-back', backupsPageBackKey),
+      'backupsPageSaveKey': ('backups-page-save', backupsPageSaveKey),
+      'backupsPageCancelKey': ('backups-page-cancel', backupsPageCancelKey),
+      'backupsPageErrorKey': ('backups-page-error', backupsPageErrorKey),
+      'backupsConflictKey': ('backups-conflict', backupsConflictKey),
+      'backupsScheduleHoursKey': (
+        'backups-schedule-hours',
+        backupsScheduleHoursKey,
+      ),
+      'backupsScheduleDayKey': ('backups-schedule-day', backupsScheduleDayKey),
+      'backupsScheduleTimeKey': (
+        'backups-schedule-time',
+        backupsScheduleTimeKey,
+      ),
+      'backupsOnlyWhenChangedKey': (
+        'backups-only-when-changed',
+        backupsOnlyWhenChangedKey,
+      ),
+      'backupsRemoveDialogKey': (
+        'backups-remove-dialog',
+        backupsRemoveDialogKey,
+      ),
+      'backupsRemoveConfirmKey': (
+        'backups-remove-confirm',
+        backupsRemoveConfirmKey,
+      ),
+      'backupsRemoveCancelKey': (
+        'backups-remove-cancel',
+        backupsRemoveCancelKey,
+      ),
+      'vaultPickerBackupWarningKey': (
+        'vault-picker-backup-warning',
+        vaultPickerBackupWarningKey,
+      ),
+    };
+
+    // WI #206: the Keys built per destination, schedule kind or location.
+    const parametric = {
+      'backupDestinationKey',
+      'backupDestinationRowKey',
+      'backupDestinationStripKey',
+      'backupDestinationMenuKey',
+      'backupDestinationStatusKey',
+      'backupDestinationNextKey',
+      'backupScheduleKindKey',
+      'backupLocationOptionKey',
     };
 
     test('backup_keys.dart holds exactly the frozen Keys', () {
-      final source = File(
-        'lib/src/widgets/backups/backup_keys.dart',
-      ).readAsStringSync();
+      final source = File('lib/src/widgets/backups/backup_keys.dart')
+          .readAsStringSync();
       final declared = <String>{
         for (final m in RegExp(
           r'^(?:const|final)\s+(?:\w+(?:<\w+>)?\s+)?(\w+)\s*=',
@@ -804,7 +867,7 @@ void main() {
         ).allMatches(source))
           m.group(1)!,
       };
-      expect(declared, {...frozen.keys, 'backupDestinationKey'});
+      expect(declared, {...frozen.keys, ...parametric});
       for (final e in frozen.entries) {
         expect(e.value.$2, Key(e.value.$1), reason: e.key);
       }
@@ -834,6 +897,48 @@ void main() {
         backupDestinationKey(BackupProvider.oneDrive, 2),
         const Key('backups-destination-onedrive-2'),
       );
+    });
+
+    test('destination Keys name the destination id', () {
+      // Run-time ids, as the controller mints them.
+      final id = String.fromCharCodes('01M5F3J8T6W2YB4D7G9K1N3Q5S'.codeUnits);
+      expect(backupDestinationRowKey(id), Key('backups-row-$id'));
+      expect(backupDestinationStripKey(id), Key('backups-row-$id-strip'));
+      expect(backupDestinationMenuKey(id), Key('backups-row-$id-menu'));
+      expect(backupDestinationStatusKey(id), Key('backups-row-$id-status'));
+      expect(backupDestinationNextKey(id), Key('backups-row-$id-next'));
+      expect(
+        backupDestinationRowKey('default'),
+        const Key('backups-row-default'),
+      );
+      for (final kind in ['off', 'every_hours', 'daily', 'weekly']) {
+        expect(backupScheduleKindKey(kind), Key('backups-schedule-$kind'));
+      }
+      expect(
+        backupLocationOptionKey('loc_b7e41f09c2d8a613'),
+        const Key('backups-location-loc_b7e41f09c2d8a613'),
+      );
+    });
+
+    test('destination Keys are distinct from every other backup Key', () {
+      final statics = {for (final e in frozen.values) e.$2};
+      final built = <Key>[
+        for (final id in ['default', 'dest-1']) ...[
+          backupDestinationRowKey(id),
+          backupDestinationStripKey(id),
+          backupDestinationMenuKey(id),
+          backupDestinationStatusKey(id),
+          backupDestinationNextKey(id),
+        ],
+        for (final kind in ['off', 'every_hours', 'daily', 'weekly'])
+          backupScheduleKindKey(kind),
+        backupLocationOptionKey('loc_1'),
+        backupLocationOptionKey('loc_2'),
+        for (final provider in BackupProvider.values)
+          backupDestinationKey(provider, 0),
+      ];
+      expect(built.toSet(), hasLength(built.length));
+      expect(built.toSet().intersection(statics), isEmpty);
     });
   });
 
@@ -1295,41 +1400,38 @@ void main() {
   });
 
   group('FakeCloudFolderProbe', () {
-    test(
-      'FakeCloudFolderProbe serves a fake home with no access to the real Library',
-      () async {
-        final probe = FakeCloudFolderProbe()
-          ..seedIcloud()
-          ..seedGoogleDrive('me@example.com')
-          ..seedGoogleDrive('you@example.com')
-          ..seedOneDrive('Work');
-        final realHome = Platform.environment['HOME'];
-        expect(await probe.home(), fakeHome);
-        expect(await probe.home(), isNot(realHome));
-        expect(await probe.isDirectory(probe.icloudFolder), isTrue);
-        expect(
-          probe.icloudFolder,
-          '$fakeHome/Library/Mobile Documents/com~apple~CloudDocs',
+    test('FakeCloudFolderProbe serves a fake home with no access to the real Library', () async {
+      final probe = FakeCloudFolderProbe()
+        ..seedIcloud()
+        ..seedGoogleDrive('me@example.com')
+        ..seedGoogleDrive('you@example.com')
+        ..seedOneDrive('Work');
+      final realHome = Platform.environment['HOME'];
+      expect(await probe.home(), fakeHome);
+      expect(await probe.home(), isNot(realHome));
+      expect(await probe.isDirectory(probe.icloudFolder), isTrue);
+      expect(
+        probe.icloudFolder,
+        '$fakeHome/Library/Mobile Documents/com~apple~CloudDocs',
+      );
+      expect(await probe.listNames('$fakeHome/Library/CloudStorage'), [
+        'GoogleDrive-me@example.com',
+        'GoogleDrive-you@example.com',
+        'OneDrive-Work',
+      ], reason: 'insertion order: a caller must sort');
+      expect(
+        await probe.isDirectory(probe.googleDriveFolder('me@example.com')),
+        isTrue,
+      );
+      expect(await probe.isDirectory(probe.oneDriveFolder('Home')), isFalse);
+      if (realHome != null) {
+        expect(await probe.isDirectory('$realHome/Library'), isFalse);
+        await expectLater(
+          probe.listNames('$realHome/Library/CloudStorage'),
+          throwsA(isA<FileSystemException>()),
         );
-        expect(await probe.listNames('$fakeHome/Library/CloudStorage'), [
-          'GoogleDrive-me@example.com',
-          'GoogleDrive-you@example.com',
-          'OneDrive-Work',
-        ], reason: 'insertion order: a caller must sort');
-        expect(
-          await probe.isDirectory(probe.googleDriveFolder('me@example.com')),
-          isTrue,
-        );
-        expect(await probe.isDirectory(probe.oneDriveFolder('Home')), isFalse);
-        if (realHome != null) {
-          expect(await probe.isDirectory('$realHome/Library'), isFalse);
-          await expectLater(
-            probe.listNames('$realHome/Library/CloudStorage'),
-            throwsA(isA<FileSystemException>()),
-          );
-        }
-      },
-    );
+      }
+    });
 
     test('FakeCloudFolderProbe reproduces file system failures', () async {
       final probe = FakeCloudFolderProbe()
@@ -1456,9 +1558,8 @@ void main() {
   });
   group('backup seam test layout', () {
     test('seam test file holds no stub-neutral tests', () {
-      final source = File(
-        'test/state/backup_seam_test.dart',
-      ).readAsStringSync();
+      final source = File('test/state/backup_seam_test.dart')
+          .readAsStringSync();
       // Needles are split so this test's own source does not match them.
       final needles = <String>[
         'stubs filled'
@@ -1492,9 +1593,8 @@ void main() {
     test('seam test file does not import the stub-only support', () {
       // The filler files own these imports; backup_seam_test.dart must not
       // grow a dependency a filler would have to delete.
-      final source = File(
-        'test/state/backup_seam_test.dart',
-      ).readAsStringSync();
+      final source = File('test/state/backup_seam_test.dart')
+          .readAsStringSync();
       expect(
         source.contains(
           'src/state/backup_'

@@ -10,6 +10,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/state/backup_models.dart';
 import 'package:open_memex_app/src/state/backup_state_reader.dart';
+import 'package:open_memex_app/src/state/vault_ref.dart';
+import 'package:path/path.dart' as p;
 
 const _fixturePath = 'test/fixtures/backup/backup_state.json';
 
@@ -80,8 +82,7 @@ void main() {
               'notes-20261109T090000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip',
           lastFileCreatedAt: _ms(1794214800000),
           lastBytes: 48213,
-          lastFingerprint:
-              '406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791',
+          lastFingerprint: '406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791',
         ),
       ),
       (
@@ -96,8 +97,7 @@ void main() {
               'notes-20261108T090000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip',
           lastFileCreatedAt: _ms(1794128400000),
           lastBytes: 47990,
-          lastFingerprint:
-              'aaa8d3c8d74ad3e8f6b1772aa9c7e0eaa528cb42fc93599ce2f125b00d4c424c',
+          lastFingerprint: 'aaa8d3c8d74ad3e8f6b1772aa9c7e0eaa528cb42fc93599ce2f125b00d4c424c',
         ),
       ),
       (
@@ -112,8 +112,7 @@ void main() {
               'notes-20261108T090000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip',
           lastFileCreatedAt: _ms(1794128400000),
           lastBytes: 47990,
-          lastFingerprint:
-              'e0aa81dd500c530a70b5511fc95959ae1e19dc19a01034e223bfc5ed78e3bdef',
+          lastFingerprint: 'e0aa81dd500c530a70b5511fc95959ae1e19dc19a01034e223bfc5ed78e3bdef',
         ),
       ),
       (
@@ -146,8 +145,7 @@ void main() {
               'notes-20260601T080000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip',
           lastFileCreatedAt: _ms(1780300800000),
           lastBytes: 30112,
-          lastFingerprint:
-              '4a85141335ea88e1921d480435429b0f22195e2af33214a94d790ad8e245d192',
+          lastFingerprint: '4a85141335ea88e1921d480435429b0f22195e2af33214a94d790ad8e245d192',
         ),
       ),
     ]) {
@@ -431,4 +429,143 @@ void main() {
       expect(status?.lastResult, 'backup_failed');
     });
   });
+
+  // ------------------------------------------------------------------------
+  // WI #206 (A0, Spec #197 TD3, D13): a hosted vault's desktop history lives
+  // in a `--state-file` under the app's support folder, one per hosted
+  // vault; `readFile` reads it by the same rules as `read`.
+  // ------------------------------------------------------------------------
+  group('readFile', () {
+    test(
+      'readFile reads a destination entry from a given state file',
+      () async {
+        final file = _hostedStateFile(File(_fixturePath).readAsStringSync());
+        final vault = _vaultWithFixture();
+
+        final google = await _reader.readFile(
+          stateFile: file.path,
+          destination: _google,
+        );
+        final icloud = await _reader.readFile(
+          stateFile: file.path,
+          destination: _icloud,
+        );
+
+        expect(google, isNotNull);
+        expect(google, await _read(vault, _google));
+        expect(google!.lastResult, 'created');
+        expect(icloud?.lastResult, 'backup_failed');
+        expect(icloud, await _read(vault, _icloud));
+      },
+    );
+
+    test('readFile answers null for a missing or bad state file and reads it once fixed', () async {
+      final dir = Directory.systemTemp.createTempSync('om206-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/My%20Vault.backup-state.json';
+      Future<BackupStatus?> readIt([String destination = _google]) =>
+          _reader.readFile(stateFile: path, destination: destination);
+
+      // Missing.
+      expect(await readIt(), isNull);
+      // Not JSON, not UTF-8, the wrong format, an entry it cannot read.
+      File(path).writeAsStringSync('{not json');
+      expect(await readIt(), isNull);
+      File(path).writeAsBytesSync([0xff, 0xfe, 0xfd]);
+      expect(await readIt(), isNull);
+      final good = _fixtureJson();
+      File(path).writeAsStringSync(jsonEncode({...good, 'format': 2}));
+      expect(await readIt(), isNull);
+      File(path).writeAsStringSync(
+        jsonEncode({
+          ...good,
+          'destinations': {
+            _google: {'last_attempt_at': 'yesterday'},
+          },
+        }),
+      );
+      expect(await readIt(), isNull);
+      // No entry for the destination.
+      File(path).writeAsStringSync(jsonEncode(good));
+      expect(await readIt('/Volumes/never-used'), isNull);
+      // A folder where the file should be.
+      final folder = Directory('${dir.path}/folder.backup-state.json')
+        ..createSync();
+      expect(
+        await _reader.readFile(stateFile: folder.path, destination: _google),
+        isNull,
+      );
+
+      // Fixed: the same path now reads.
+      expect((await readIt())?.lastResult, 'created');
+    });
+
+    test('readFile through the provider reads from disk', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final file = _hostedStateFile(File(_fixturePath).readAsStringSync());
+
+      final status = await container
+          .read(backupStateReaderProvider)
+          .readFile(stateFile: file.path, destination: _nas);
+
+      expect(status, isNotNull);
+    });
+  });
+
+  group('hostedBackupStateFile', () {
+    test('hostedBackupStateFile builds the path from its parts', () {
+      final appSupport = Directory.systemTemp.createTempSync('om206-').path;
+      addTearDown(() => Directory(appSupport).deleteSync(recursive: true));
+      final serverId = 'srv-${appSupport.hashCode.toRadixString(16)}';
+
+      final path = hostedBackupStateFile(
+        appSupport,
+        HostedVaultRef(serverId, 'work'),
+      );
+
+      expect(
+        path,
+        p.join(appSupport, 'backups', serverId, 'work.backup-state.json'),
+      );
+    });
+
+    test(
+      'hostedBackupStateFile percent-encodes a name with a slash or spaces',
+      () {
+        final appSupport = Directory.systemTemp.createTempSync('om206-').path;
+        addTearDown(() => Directory(appSupport).deleteSync(recursive: true));
+        const serverId = 'srv-1';
+        final folder = p.join(appSupport, 'backups', serverId);
+
+        for (final (name, file) in [
+          ('My Vault', 'My%20Vault.backup-state.json'),
+          ('team/notes', 'team%2Fnotes.backup-state.json'),
+          ('a/b c', 'a%2Fb%20c.backup-state.json'),
+          ('notes', 'notes.backup-state.json'),
+        ]) {
+          final path = hostedBackupStateFile(
+            appSupport,
+            HostedVaultRef(serverId, name),
+          );
+          expect(path, p.join(folder, file), reason: name);
+          // One component per vault: a `/` never adds a folder.
+          expect(p.dirname(path), folder, reason: name);
+          expect(p.basename(path), Uri.encodeComponent(name) + _stateSuffix);
+        }
+      },
+    );
+  });
+}
+
+const _stateSuffix = '.backup-state.json';
+
+/// A hosted state file (not named `backup-state.json`) holding [content],
+/// removed at test end.
+File _hostedStateFile(String content) {
+  final dir = Directory.systemTemp.createTempSync('om206-');
+  addTearDown(() => dir.deleteSync(recursive: true));
+  final file = File('${dir.path}/My%20Vault$_stateSuffix')
+    ..writeAsStringSync(content);
+  return file;
 }
