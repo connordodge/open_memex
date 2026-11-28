@@ -614,7 +614,7 @@ void main() {
           expect(result, isA<DestinationsError>());
           final e = result as DestinationsError;
           expect(e.code, 'internal');
-          expect(e.message, contains('disk on fire'));
+          expect(e.message, 'disk on fire', reason: 'the server text alone');
         }
       },
     );
@@ -724,10 +724,9 @@ void main() {
         expect(invalid.code, 'invalid_argument');
         expect(
           invalid.message,
-          contains(
-            'backup destinations 1 and 2 use the same location '
-            'loc_5d0c8e3f1a7b2946',
-          ),
+          'backup destinations 1 and 2 use the same location '
+          'loc_5d0c8e3f1a7b2946',
+          reason: "the server's text, without the client's label",
         );
       },
     );
@@ -751,7 +750,12 @@ void main() {
       expect(result, isA<DestinationsInvalid>());
       final invalid = result as DestinationsInvalid;
       expect(invalid.code, 'backups_not_configured');
-      expect(invalid.message, contains('start it with --backup-dir'));
+      expect(
+        invalid.message,
+        'backups are not configured on this vault server; '
+        'start it with --backup-dir',
+        reason: "the server's text, without the client's label",
+      );
     });
 
     test(
@@ -912,7 +916,9 @@ void main() {
         expect(result, isA<DestinationRunLocationMissing>());
         expect(
           (result as DestinationRunLocationMissing).message,
-          contains('/mnt/old-disk is not a --backup-dir of this server'),
+          'backup location missing: /mnt/old-disk is not a --backup-dir of '
+          'this server',
+          reason: "the server's text, without the client's label",
         );
         expect(env.server.requests.single.url.path, _runPath(_missingId));
       },
@@ -1090,6 +1096,48 @@ void main() {
       expect(await api.runDestination('default'), isA<DestinationsError>());
       expect(env.server.requests, hasLength(3));
     });
+
+    test('a refusal message never carries the client label', () async {
+      final env = _env();
+      env.server
+        ..route(
+          'GET',
+          _destinationsPath,
+          status: 500,
+          json: {
+            'error': {'code': 'internal', 'message': 'disk on fire'},
+          },
+        )
+        ..route(
+          'PUT',
+          _destinationsPath,
+          status: 400,
+          json: {
+            'error': {'code': 'something_else', 'message': 'no way'},
+          },
+        )
+        ..route(
+          'POST',
+          _runPath('default'),
+          status: 409,
+          json: {
+            'error': {'code': 'something_else', 'message': 'not now'},
+          },
+        );
+      final api = env.api();
+
+      final errors = [
+        await api.destinations(),
+        await api.saveDestinations(0, _putEntries()),
+        await api.runDestination('default'),
+      ].cast<DestinationsError>();
+
+      expect(errors.map((e) => e.message), [
+        'disk on fire',
+        'no way',
+        'not now',
+      ]);
+    });
   });
 
   group('verify: unpinned contracts of the parser', () {
@@ -1164,6 +1212,36 @@ void main() {
         }
       },
     );
+
+    test('unknown keys from a newer server are ignored', () async {
+      final body = saved()
+        ..['future_top'] = {'a': 1}
+        ..['time_zone'] = {
+          ...(saved()['time_zone']! as Map<String, Object?>),
+          'future_zone': true,
+        };
+      for (final l in body['locations']! as List) {
+        (l as Map)['future_location'] = 'x';
+      }
+      for (final d in body['destinations']! as List) {
+        (d as Map)['future_destination'] = [1, 2];
+      }
+      final env = _env()
+        ..server.route('GET', _destinationsPath, json: body)
+        ..server.route('PUT', _destinationsPath, json: body)
+        ..server.route('POST', _runPath('default'), status: 202, json: body);
+      final api = env.api();
+
+      final views = [
+        _view(await api.destinations()),
+        _view(await api.saveDestinations(3, _putEntries())),
+        _view(await api.runDestination('default')),
+      ];
+
+      for (final view in views) {
+        expect(_wire(view), _fixture('get_saved.json'));
+      }
+    });
 
     test('a missing optional key reads as null', () async {
       final body = saved();
