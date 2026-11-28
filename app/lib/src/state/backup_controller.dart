@@ -874,18 +874,19 @@ final backupsControllerProvider =
 typedef BackupServerProbe = Future<ServerProbe> Function(String serverId);
 
 /// Probes a saved vault server for the destinations controller (R20, R23).
-/// The access token of a server is read from the token store at most once
-/// per app run, never per tick (residual risk of #212). A server id with no
-/// saved server or no token answers [ServerProbeKind.unauthorized] and sends
-/// nothing.
+/// The access token of a server is read from the token store once and kept
+/// until the server's saved settings change (the edit-server dialog saved a
+/// token, name or URL) or the server refuses it, never per tick (residual
+/// risk of #212). A server id with no saved server or no token answers
+/// [ServerProbeKind.unauthorized] and sends nothing.
 final backupServerProbeProvider = Provider<BackupServerProbe>((ref) {
   final tokens = ref.watch(_backupServerTokensProvider);
   return (serverId) async {
     final server = _savedServer(ref, serverId);
     if (server == null) return const ServerProbe(ServerProbeKind.unauthorized);
-    final token = await tokens.of(serverId);
+    final token = await tokens.of(server);
     if (token == null) return const ServerProbe(ServerProbeKind.unauthorized);
-    return HostedClient(
+    final probe = await HostedClient(
       ref,
       serverId: server.id,
       serverName: server.name,
@@ -893,6 +894,10 @@ final backupServerProbeProvider = Provider<BackupServerProbe>((ref) {
       accessToken: token,
       httpClient: ref.read(hostedHttpClientProvider),
     ).probeServer();
+    if (probe.kind == ServerProbeKind.unauthorized) {
+      tokens.refused(server, token);
+    }
+    return probe;
   };
 });
 
@@ -929,15 +934,44 @@ SavedServer? _savedServer(Ref ref, String serverId) {
   return null;
 }
 
-/// Each saved server's access token, read from the token store once per app
-/// run (a missing or unreadable token reads as null, and stays so).
+/// Each saved server's access token, read from the token store once per
+/// saved-settings object of that server. Every in-app token write
+/// (`SettingsController.saveServer` / `updateServer`) replaces the
+/// [SavedServer], so a changed token is read again on the next use; so is a
+/// token the server refused. A missing or unreadable token reads as null and
+/// is not kept: the next use reads again.
 class _ServerTokens {
   _ServerTokens(this._store);
 
   final TokenStore _store;
-  final Map<String, Future<String?>> _tokens = {};
+  final Map<String, (SavedServer, Future<String?>)> _tokens = {};
 
-  Future<String?> of(String serverId) => _tokens[serverId] ??= _load(serverId);
+  /// [server]'s access token, or null.
+  Future<String?> of(SavedServer server) async {
+    final kept = _tokens[server.id];
+    if (kept != null && identical(kept.$1, server)) return kept.$2;
+    final read = _load(server.id);
+    _tokens[server.id] = (server, read);
+    final token = await read;
+    if (token == null && identical(_tokens[server.id]?.$2, read)) {
+      _tokens.remove(server.id);
+    }
+    return token;
+  }
+
+  /// [server] refused [token] (401): the next use reads the store again.
+  void refused(SavedServer server, String token) {
+    final kept = _tokens[server.id];
+    if (kept == null || !identical(kept.$1, server)) return;
+    // Only the entry that produced [token]; a newer read stays.
+    unawaited(
+      kept.$2.then((current) {
+        if (current == token && identical(_tokens[server.id], kept)) {
+          _tokens.remove(server.id);
+        }
+      }),
+    );
+  }
 
   Future<String?> _load(String serverId) async {
     try {
@@ -954,56 +988,84 @@ final _backupServerTokensProvider = Provider<_ServerTokens>(
 );
 
 /// [HostedBackupApi] of a hosted vault that isn't open: a
-/// [ClientHostedBackupApi] over its saved server, made on the first call
-/// once the access token is read. Without a token the destinations routes
-/// answer [DestinationsUnauthorized] and the legacy ones throw.
+/// [ClientHostedBackupApi] over its saved server and access token, made
+/// again when either changes (an edited server, a replaced token). Without a
+/// token the destinations routes answer [DestinationsUnauthorized] and the
+/// legacy ones throw.
 class _SavedServerBackupApi implements HostedBackupApi {
   _SavedServerBackupApi(this._ref, this._vault, this._tokens);
 
   final Ref _ref;
   final HostedVaultRef _vault;
   final _ServerTokens _tokens;
-  ClientHostedBackupApi? _api;
+  _Made? _made;
 
-  Future<ClientHostedBackupApi?> _client() async {
-    final made = _api;
-    if (made != null) return made;
+  Future<_Made?> _client() async {
     final server = _savedServer(_ref, _vault.serverId);
     if (server == null) return null;
-    final token = await _tokens.of(server.id);
+    final token = await _tokens.of(server);
     if (token == null) return null;
-    return _api ??= ClientHostedBackupApi(
-      client: HostedClient(
-        _ref,
-        serverId: server.id,
-        serverName: server.name,
-        serverUrl: server.url,
-        accessToken: token,
-        httpClient: _ref.read(hostedHttpClientProvider),
+    final made = _made;
+    if (made != null && identical(made.server, server) && made.token == token) {
+      return made;
+    }
+    return _made = _Made(
+      server,
+      token,
+      ClientHostedBackupApi(
+        client: HostedClient(
+          _ref,
+          serverId: server.id,
+          serverName: server.name,
+          serverUrl: server.url,
+          accessToken: token,
+          httpClient: _ref.read(hostedHttpClientProvider),
+        ),
+        vaultName: _vault.vaultName,
       ),
-      vaultName: _vault.vaultName,
     );
   }
 
-  Future<ClientHostedBackupApi> _legacy(String operation) async =>
-      await _client() ??
-      (throw MemexException(
+  /// [result], after dropping a token the server refused.
+  T _seen<T>(_Made made, T result) {
+    if (result is DestinationsUnauthorized) {
+      _tokens.refused(made.server, made.token);
+    }
+    return result;
+  }
+
+  Future<HostedBackupResult> _legacy(
+    String operation,
+    Future<HostedBackupResult> Function(ClientHostedBackupApi api) call,
+  ) async {
+    final made = await _client();
+    if (made == null) {
+      throw MemexException(
         '$operation failed: no access token is saved',
         code: 'unauthorized',
-      ));
+      );
+    }
+    try {
+      return await call(made.api);
+    } on MemexException catch (e) {
+      if (e.code == 'unauthorized') _tokens.refused(made.server, made.token);
+      rethrow;
+    }
+  }
 
   @override
-  Future<HostedBackupResult> status() async =>
-      (await _legacy('backup status')).status();
+  Future<HostedBackupResult> status() =>
+      _legacy('backup status', (api) => api.status());
 
   @override
-  Future<HostedBackupResult> start() async =>
-      (await _legacy('backup start')).start();
+  Future<HostedBackupResult> start() =>
+      _legacy('backup start', (api) => api.start());
 
   @override
   Future<DestinationsResult> destinations() async {
-    final api = await _client();
-    return api == null ? const DestinationsUnauthorized() : api.destinations();
+    final made = await _client();
+    if (made == null) return const DestinationsUnauthorized();
+    return _seen(made, await made.api.destinations());
   }
 
   @override
@@ -1011,19 +1073,27 @@ class _SavedServerBackupApi implements HostedBackupApi {
     int revision,
     List<HostedDestinationEntry> entries,
   ) async {
-    final api = await _client();
-    return api == null
-        ? const DestinationsUnauthorized()
-        : api.saveDestinations(revision, entries);
+    final made = await _client();
+    if (made == null) return const DestinationsUnauthorized();
+    return _seen(made, await made.api.saveDestinations(revision, entries));
   }
 
   @override
   Future<RunDestinationResult> runDestination(String id) async {
-    final api = await _client();
-    return api == null
-        ? const DestinationsUnauthorized()
-        : api.runDestination(id);
+    final made = await _client();
+    if (made == null) return const DestinationsUnauthorized();
+    return _seen(made, await made.api.runDestination(id));
   }
+}
+
+/// A [ClientHostedBackupApi] with the saved server and token it was made
+/// for.
+class _Made {
+  const _Made(this.server, this.token, this.api);
+
+  final SavedServer server;
+  final String token;
+  final ClientHostedBackupApi api;
 }
 
 // ---------------------------------------------------------------------------
@@ -1077,12 +1147,14 @@ class _ServerList {
 }
 
 /// One desktop destination's state file entry, with the folder it was read
-/// for (an edit keeps the id; a different folder has no history yet).
+/// for (an edit keeps the id; a different folder has no history yet) and
+/// how many of its run ends the controller had seen when the read started.
 class _History {
-  const _History(this.path, this.status);
+  const _History(this.path, this.status, this.ends);
 
   final String path;
   final BackupStatus? status;
+  final int ends;
 }
 
 /// The live [BackupsController] over A1's `evaluateSchedule`, A2's desktop
@@ -1129,6 +1201,9 @@ class LiveBackupsController extends BackupsController {
 
   /// When the queue last reported a run of a destination id ended.
   final Map<String, DateTime> _endedAt = {};
+
+  /// How many run ends of each destination id the queue reported.
+  final Map<String, int> _ends = {};
 
   /// When a check first found a hosted desktop destination due and not run.
   final Map<(VaultRef, String), DateTime> _firstDue = {};
@@ -1183,6 +1258,11 @@ class LiveBackupsController extends BackupsController {
       if (_reach[vault.serverId] == false) return;
       await _serverBackUpNow(vault);
       if (!mounted) return;
+      // The server side found it not answering: no desktop runs either.
+      if (_reach[vault.serverId] == false) {
+        _publishAll();
+        return;
+      }
     }
     for (final d in _desktopOf(vault)) {
       _enqueue(vault, d, manual: true);
@@ -1310,6 +1390,7 @@ class LiveBackupsController extends BackupsController {
     _history.remove((vault, destinationId));
     _firstDue.remove((vault, destinationId));
     _endedAt.remove(destinationId);
+    _ends.remove(destinationId);
     _publishAll();
   }
 
@@ -1406,6 +1487,17 @@ class LiveBackupsController extends BackupsController {
       await _readHistory(vault, list);
       if (!mounted) return;
     }
+    // A run that ended while later vaults were read left its history behind:
+    // read it again before judging it due.
+    for (final MapEntry(key: vault, value: list) in all.entries) {
+      final stale = [
+        for (final d in list)
+          if (_stale(vault, d)) d,
+      ];
+      if (stale.isEmpty) continue;
+      await _readHistory(vault, stale);
+      if (!mounted) return;
+    }
     final now = _clock.now();
     final offsetAt = _ref.read(utcOffsetAtProvider);
     final hostedDue = <String, List<(HostedVaultRef, DesktopDestination)>>{};
@@ -1415,6 +1507,8 @@ class LiveBackupsController extends BackupsController {
       }
       for (final d in list) {
         final key = (vault, d.id);
+        // Still stale (it ended again): the next check judges it.
+        if (_stale(vault, d)) continue;
         final due =
             !_queue.isQueuedOrRunning(d.id) &&
             _evaluate(vault, d, now, offsetAt).due;
@@ -1439,6 +1533,8 @@ class LiveBackupsController extends BackupsController {
       if (!mounted) return;
       if (!answers) continue;
       for (final (vault, d) in due) {
+        // A run of it ended during the probe: the next check judges it.
+        if (_stale(vault, d)) continue;
         if (_enqueue(vault, d, manual: false)) _firstDue.remove((vault, d.id));
       }
     }
@@ -1479,6 +1575,7 @@ class LiveBackupsController extends BackupsController {
     final vault = end.job.vault;
     final id = end.job.destination.id;
     _endedAt[id] = end.at;
+    _ends[id] = (_ends[id] ?? 0) + 1;
     _firstDue.remove((vault, id));
     final current =
         _desktopOf(vault).where((d) => d.id == id).firstOrNull ??
@@ -1507,6 +1604,7 @@ class LiveBackupsController extends BackupsController {
       stateFile = hostedBackupStateFile(support, vault);
     }
     for (final d in list) {
+      final ends = _ends[d.id] ?? 0;
       BackupStatus? status;
       try {
         status = switch (vault) {
@@ -1523,8 +1621,17 @@ class LiveBackupsController extends BackupsController {
         status = null;
       }
       if (!mounted) return;
-      _history[(vault, d.id)] = _History(d.path, status);
+      final key = (vault, d.id);
+      // A read started after a later run end already landed: keep it.
+      if ((_history[key]?.ends ?? 0) > ends) continue;
+      _history[key] = _History(d.path, status, ends);
     }
+  }
+
+  /// Whether a run of [d] ended after its history was read.
+  bool _stale(VaultRef vault, DesktopDestination d) {
+    final history = _history[(vault, d.id)];
+    return history != null && history.ends < (_ends[d.id] ?? 0);
   }
 
   /// The app-support folder, read only when a hosted vault's history is
@@ -1718,7 +1825,10 @@ class LiveBackupsController extends BackupsController {
   void _setListing(_ServerList list, HostedDestinations destinations) {
     list
       ..listing = destinations
-      ..kind = destinations.locations.isEmpty
+      // A server restarted without its `--backup-dir` still lists the saved
+      // destinations, each location-missing (R16, D25): keep those rows.
+      ..kind =
+          destinations.locations.isEmpty && destinations.destinations.isEmpty
           ? _ListKind.notConfigured
           : _ListKind.listed
       ..legacy = null
