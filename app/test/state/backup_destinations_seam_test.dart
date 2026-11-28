@@ -342,9 +342,90 @@ void main() {
         ),
       );
 
+      // D29: a location-missing failure reads "backup location missing", never
+      // "failed" (and never "failed at" or "tries again").
+      final line = backupWarningLine([_row(_server('/backups')), missing]);
+      expect(line, 'nas · /mnt/old-disk backup location missing');
+      expect(line, isNot(contains('failed')));
+      expect(line, isNot(contains('tries again')));
+    });
+
+    test(
+      'backupWarningLine reads one location missing from the failure code or the last result alone',
+      () {
+        // D29 keys on last_result == "backup_location_missing"; the failure
+        // carries the same code, so either alone gives the same line.
+        final byCode = _row(
+          _server('/mnt/old-disk'),
+          failed: true,
+          code: 'backup_location_missing',
+        );
+        expect(
+          backupWarningLine([byCode]),
+          'nas · /mnt/old-disk backup location missing',
+        );
+
+        final byResultOnly = DestinationView(
+          id: _rt('01M5F3KXA4C6E8G0J2P4N6R8T1'),
+          place: _server('/mnt/old-disk'),
+          schedule: BackupScheduleEveryHours(int.parse('6')),
+          onlyWhenChanged: true,
+          keep: 30,
+          status: BackupStatus(
+            lastAttemptAt: _t1,
+            lastResult: _rt('backup_location_missing'),
+          ),
+          failure: DestinationFailure(
+            code: _rt('backup_failed'),
+            message: _rt('could not write'),
+            at: _t1,
+          ),
+        );
+        expect(
+          backupWarningLine([byResultOnly]),
+          'nas · /mnt/old-disk backup location missing',
+        );
+      },
+    );
+
+    test(
+      'backupWarningLine counts a location missing destination among several failures as k of n',
+      () {
+        final missing = _row(
+          _server('/mnt/old-disk'),
+          failed: true,
+          code: 'backup_location_missing',
+        );
+        expect(
+          backupWarningLine([
+            _row(_server('/backups')),
+            missing,
+            _row(_cloud(_google, account: 'connor@example.com'), failed: true),
+          ]),
+          '2 of 3 backups failed',
+        );
+      },
+    );
+
+    test('backupWarningLine ignores a failed last result without a failure', () {
+      final statusOnly = DestinationView(
+        id: _rt('01M5F3KXA4C6E8G0J2P4N6R8T2'),
+        place: _server('/mnt/archive'),
+        schedule: BackupScheduleEveryHours(int.parse('6')),
+        onlyWhenChanged: true,
+        keep: 30,
+        status: BackupStatus(
+          lastAttemptAt: _t1,
+          lastResult: _rt('backup_failed'),
+        ),
+      );
+      expect(backupWarningLine([statusOnly]), isNull);
       expect(
-        backupWarningLine([_row(_server('/backups')), missing]),
-        'nas · /mnt/old-disk backup failed',
+        backupWarningLine([
+          statusOnly,
+          _row(_cloud(BackupProvider.icloud), failed: true),
+        ]),
+        'iCloud Drive backup failed'.toLowerCase(),
       );
     });
   });
