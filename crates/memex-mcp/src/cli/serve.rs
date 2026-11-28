@@ -66,12 +66,14 @@ pub struct ServeArgs {
     /// or <root>/.memex/server.log for the vault server.
     #[arg(long)]
     pub log_level: Option<String>,
-    /// Back up every served vault into <dir>/<vault folder name>/ (needs
-    /// --root).
+    /// A backup location: served vaults back up into
+    /// <dir>/<vault folder name>/. Repeatable; a vault whose server
+    /// destinations were never saved backs up to the first --backup-dir
+    /// (needs --root).
     #[arg(long, requires = "root", conflicts_with_all = ["vault", "remote"])]
-    pub backup_dir: Option<PathBuf>,
-    /// The backups of each vault the vault server keeps, 1-365 (default
-    /// 30; needs --backup-dir).
+    pub backup_dir: Vec<PathBuf>,
+    /// The default keep of a server destination, 1-365 (default 30; needs
+    /// --backup-dir).
     #[arg(
         long,
         requires = "backup_dir",
@@ -96,8 +98,8 @@ pub async fn run(args: ServeArgs) -> Result<()> {
                 listen,
                 with_embeddings: args.with_embeddings,
                 log_level,
-                backup: args.backup_dir.map(|dir| BackupConfig {
-                    dir,
+                backup: (!args.backup_dir.is_empty()).then(|| BackupConfig {
+                    dirs: args.backup_dir,
                     keep: args.backup_keep.unwrap_or(KEEP_DEFAULT),
                 }),
             })

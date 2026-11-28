@@ -27,8 +27,9 @@ async fn status(
 }
 
 /// `POST …/backup`: 202 with the GET body and `in_progress` true, without
-/// waiting for the backup. 409 `backup_in_progress` or
-/// `backups_not_configured`.
+/// waiting for the backup. 409 `backup_in_progress`,
+/// `backups_not_configured` or `backup_location_missing`; 500 `internal`
+/// when the backup settings file is invalid (D31).
 async fn start(
     Extension(service): Extension<Arc<BackupService>>,
     ServedVault(entry): ServedVault,
