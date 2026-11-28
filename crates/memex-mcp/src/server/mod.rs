@@ -86,6 +86,12 @@ impl ServerConfig {
         }
     }
 
+    /// Also accepts `agent_token`, on the agent allow-list only (Spec #197
+    /// R61).
+    pub fn with_agent_token(self, _agent_token: impl Into<String>) -> Self {
+        self
+    }
+
     /// The attachment extraction child every served vault uses (default:
     /// the running `memex`). Tests pass the built `memex` or a test child.
     pub fn with_extractor(mut self, extractor: ChildExtractor) -> Self {

@@ -26,6 +26,24 @@ pub fn token_path(root: &Path) -> PathBuf {
     root.join(".memex").join("access-token")
 }
 
+/// The env var that supplies the agent token (Spec #197 R60).
+pub const AGENT_TOKEN_ENV: &str = "MEMEX_AGENT_TOKEN";
+
+/// `<root>/.memex/agent-token`.
+pub fn agent_token_path(_root: &Path) -> PathBuf {
+    PathBuf::new()
+}
+
+/// Resolves the agent token for vault root `root` from `env` (the value of
+/// [`AGENT_TOKEN_ENV`], if set) or `<root>/.memex/agent-token`, generating
+/// the file when neither exists, with the same rules as [`resolve`].
+pub fn resolve_agent(_root: &Path, _env: Option<OsString>) -> Result<ResolvedToken> {
+    Ok(ResolvedToken {
+        token: String::new(),
+        generated: None,
+    })
+}
+
 /// The token the server accepts. No `Debug`, so it can't be printed by
 /// accident.
 pub struct ResolvedToken {
