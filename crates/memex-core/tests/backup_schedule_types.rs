@@ -716,9 +716,16 @@ fn backup_mod_declares_schedule_settings_export_and_receive() {
         ],
         "backup/mod.rs declares the new modules in its sorted pub mod block"
     );
-    // The skeleton files exist. #203 (R2) and #204 (R3) fill them, so what they
-    // hold is not pinned here.
+    // Each skeleton file opens with a `//!` module doc. #203 (R2) and #204 (R3)
+    // fill the rest, so only the stable part (the leading doc) is pinned here.
     for skeleton in ["settings.rs", "export.rs", "receive.rs"] {
-        assert!(dir.join(skeleton).is_file(), "{skeleton} exists");
+        let path = dir.join(skeleton);
+        let text =
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let first = text.lines().find(|l| !l.trim().is_empty());
+        assert!(
+            first.is_some_and(|l| l.starts_with("//!")),
+            "{skeleton} opens with a //! module doc, got {first:?}"
+        );
     }
 }
