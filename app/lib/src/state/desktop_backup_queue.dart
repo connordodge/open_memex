@@ -81,10 +81,6 @@ const String desktopBackupTimedOutCode = 'backup_timed_out';
 const String desktopBackupTimedOutMessage =
     'the backup was stopped after 45 minutes';
 
-/// The C1 codes `memex backup` answers before it takes the vault lock, so it
-/// records them nowhere: the queue keeps them in memory (R26).
-const Set<String> _unrecordedFailureCodes = {'network_filesystem', 'internal'};
-
 /// The C1 codes that mean "waiting", not failed (R23): nothing is recorded
 /// and the failure kept in memory, if any, stays as it was.
 const Set<String> _waitingCodes = {'backup_in_progress', 'server_unreachable'};
@@ -102,8 +98,8 @@ sealed class _Outcome {
   const _Outcome();
 }
 
-/// The run's result is recorded in the destination's state file (or it
-/// succeeded): any failure kept in memory is no longer the last attempt.
+/// The run succeeded, or the CLI recorded its failure in the destination's
+/// state file: any failure kept in memory is no longer the last attempt.
 final class _Clear extends _Outcome {
   const _Clear();
 }
@@ -113,7 +109,8 @@ final class _Keep extends _Outcome {
   const _Keep();
 }
 
-/// A failure the CLI recorded nowhere (R26).
+/// A failure the CLI recorded nowhere (R26): one `memex` answered before
+/// it took the vault lock, or one it could not write to the state file.
 final class _Fail extends _Outcome {
   const _Fail(this.code, [this.message]);
 
@@ -122,11 +119,15 @@ final class _Fail extends _Outcome {
 }
 
 /// The live [DesktopBackupQueue]: one run at a time across every vault, in
-/// enqueue order. The only writer of [backupInFlightProvider] for desktop
-/// destination runs: a local vault's path is in it while any of that vault's
-/// jobs is queued or running.
+/// enqueue order. A local vault's path is in [backupInFlightProvider] while
+/// any of that vault's jobs is queued or running. Until U5 the #315
+/// controller writes the same set with the same keys, so the queue never
+/// takes out a path that writer added, and puts back a path of its own that
+/// writer took out.
 class LiveDesktopBackupQueue implements DesktopBackupQueue {
-  LiveDesktopBackupQueue(this._ref);
+  LiveDesktopBackupQueue(this._ref) {
+    _ref.listen<Set<String>>(backupInFlightProvider, _onInFlightChanged);
+  }
 
   final Ref _ref;
   final Queue<DesktopBackupJob> _waiting = Queue();
@@ -138,8 +139,15 @@ class LiveDesktopBackupQueue implements DesktopBackupQueue {
   /// Queued or running jobs per local vault path.
   final Map<String, int> _localJobs = {};
 
+  /// Paths of [_localJobs] that were already in [backupInFlightProvider]
+  /// when the queue took them (another writer's run of that vault). The
+  /// queue leaves them in the set when its own jobs end; that writer takes
+  /// them out when its run ends.
+  final Set<String> _sharedPaths = {};
+
   final Map<String, DestinationFailure> _failures = {};
   DesktopBackupJob? _running;
+  bool _restoreScheduled = false;
   bool _disposed = false;
 
   @override
@@ -218,39 +226,50 @@ class LiveDesktopBackupQueue implements DesktopBackupQueue {
     final destination = job.destination;
     final ifChanged = !job.manual && destination.onlyWhenChanged;
     final runner = _ref.read(backupRunnerProvider);
+    final reader = _ref.read(backupStateReaderProvider);
     switch (job.vault) {
       case LocalVaultRef(:final path):
-        return _outcomeOf(
-          await runner.backup(
-            vaultPath: path,
-            destination: destination.path,
-            keep: destination.keep,
-            ifChanged: ifChanged,
-          ),
+        Future<BackupStatus?> entry() =>
+            reader.read(vaultPath: path, destination: destination.path);
+        final before = await entry();
+        final result = await runner.backup(
+          vaultPath: path,
+          destination: destination.path,
+          keep: destination.keep,
+          ifChanged: ifChanged,
         );
+        return _outcomeOf(result, before: before, after: entry);
       case final HostedVaultRef hosted:
         final server = _savedServer(hosted.serverId);
         // P8: removing a saved server removes its destinations; nothing to
         // run or record.
         if (server == null) return const _Keep();
+        // Read once per run, so a token entered again is used next run.
         final token = await _ref.read(tokenStoreProvider).read(server.id);
-        if (token == null) return const _Fail('unauthorized');
+        // An empty token is no token (as when the vault opens).
+        if (token == null || token.trim().isEmpty) {
+          return const _Fail('unauthorized');
+        }
         final stateFile = hostedBackupStateFile(
           _ref.read(appSupportDirProvider),
           hosted,
         );
         await Directory(p.dirname(stateFile)).create(recursive: true);
-        return _outcomeOf(
-          await runner.backupRemote(
-            serverUrl: server.url,
-            vaultName: hosted.vaultName,
-            accessToken: token,
-            destination: destination.path,
-            keep: destination.keep,
-            ifChanged: ifChanged,
-            stateFile: stateFile,
-          ),
+        Future<BackupStatus?> entry() => reader.readFile(
+          stateFile: stateFile,
+          destination: destination.path,
         );
+        final before = await entry();
+        final result = await runner.backupRemote(
+          serverUrl: server.url,
+          vaultName: hosted.vaultName,
+          accessToken: token,
+          destination: destination.path,
+          keep: destination.keep,
+          ifChanged: ifChanged,
+          stateFile: stateFile,
+        );
+        return _outcomeOf(result, before: before, after: entry);
     }
   }
 
@@ -261,37 +280,91 @@ class LiveDesktopBackupQueue implements DesktopBackupQueue {
     return null;
   }
 
-  static _Outcome _outcomeOf(BackupRunResult result) => switch (result) {
-    BackupCreated() || BackupUnchanged() => const _Clear(),
-    BackupBinaryNotFound() => const _Fail(desktopBackupBinaryNotFoundCode),
-    BackupTooOld() => const _Fail(desktopBackupMemexTooOldCode),
-    BackupFailure(:final code, :final message) =>
-      _unrecordedFailureCodes.contains(code)
-          ? _Fail(code, message)
-          : _waitingCodes.contains(code)
-          ? const _Keep()
-          : const _Clear(),
-  };
+  /// A failed run is recorded when the destination's state-file entry has a
+  /// new last attempt after it ([before] is the entry the run started
+  /// from). `memex` records nothing for a failure before the vault lock
+  /// (`network_filesystem`, `internal`, a bad manifest or lock file's
+  /// `backup_failed`, `--remote`'s `invalid_argument` and
+  /// `access_token_missing`), nor one it could not write: those are kept in
+  /// memory (R26).
+  static Future<_Outcome> _outcomeOf(
+    BackupRunResult result, {
+    required BackupStatus? before,
+    required Future<BackupStatus?> Function() after,
+  }) async {
+    switch (result) {
+      case BackupCreated() || BackupUnchanged():
+        return const _Clear();
+      case BackupBinaryNotFound():
+        return const _Fail(desktopBackupBinaryNotFoundCode);
+      case BackupTooOld():
+        return const _Fail(desktopBackupMemexTooOldCode);
+      case BackupFailure(:final code) when _waitingCodes.contains(code):
+        return const _Keep();
+      case BackupFailure(:final code, :final message):
+        final attempt = (await after())?.lastAttemptAt;
+        final recorded = attempt != null && attempt != before?.lastAttemptAt;
+        return recorded ? const _Clear() : _Fail(code, message);
+    }
+  }
 
   void _holdVault(VaultRef vault) {
     if (vault is! LocalVaultRef) return;
-    final n = _localJobs[vault.path] ?? 0;
-    _localJobs[vault.path] = n + 1;
-    if (n == 0) {
-      final inFlight = _ref.read(backupInFlightProvider.notifier);
-      inFlight.state = {...inFlight.state, vault.path};
+    final path = vault.path;
+    final n = _localJobs[path] ?? 0;
+    _localJobs[path] = n + 1;
+    if (n > 0) return;
+    final inFlight = _ref.read(backupInFlightProvider.notifier);
+    if (inFlight.state.contains(path)) {
+      _sharedPaths.add(path);
+    } else {
+      inFlight.state = {...inFlight.state, path};
     }
   }
 
   void _releaseVault(VaultRef vault) {
     if (vault is! LocalVaultRef) return;
-    final n = (_localJobs[vault.path] ?? 1) - 1;
+    final path = vault.path;
+    final n = (_localJobs[path] ?? 1) - 1;
     if (n > 0) {
-      _localJobs[vault.path] = n;
+      _localJobs[path] = n;
       return;
     }
-    _localJobs.remove(vault.path);
+    _localJobs.remove(path);
+    // Another writer's run of this vault is still going: it takes the path
+    // out when it ends.
+    if (_sharedPaths.remove(path)) return;
     final inFlight = _ref.read(backupInFlightProvider.notifier);
-    inFlight.state = {...inFlight.state}..remove(vault.path);
+    inFlight.state = {...inFlight.state}..remove(path);
+  }
+
+  /// Another writer took out a path the queue still holds: its run ended,
+  /// the queue's has not. The queue's hold is now its own, and the path goes
+  /// back in after this change has reached every listener (putting it back
+  /// inside the notification would reach later listeners out of order).
+  void _onInFlightChanged(Set<String>? previous, Set<String> next) {
+    if (_disposed) return;
+    var lost = false;
+    for (final path in _localJobs.keys) {
+      if (!next.contains(path)) {
+        _sharedPaths.remove(path);
+        lost = true;
+      }
+    }
+    if (!lost || _restoreScheduled) return;
+    _restoreScheduled = true;
+    scheduleMicrotask(_restoreHeldPaths);
+  }
+
+  void _restoreHeldPaths() {
+    _restoreScheduled = false;
+    if (_disposed) return;
+    final inFlight = _ref.read(backupInFlightProvider.notifier);
+    final missing = [
+      for (final path in _localJobs.keys)
+        if (!inFlight.state.contains(path)) path,
+    ];
+    if (missing.isEmpty) return;
+    inFlight.state = {...inFlight.state, ...missing};
   }
 }
