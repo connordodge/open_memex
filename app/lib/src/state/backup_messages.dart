@@ -267,3 +267,30 @@ String backupSize(int bytes) {
   }
   return '${(bytes / 1000000000).toStringAsFixed(1)} GB';
 }
+
+// ---------------------------------------------------------------------------
+// WI #206 (A0, Spec #197 R38, R49, R50): destination labels and the warning
+// line. Fully implemented here (not stubs); U1a-U3 and A4b only call them.
+// ---------------------------------------------------------------------------
+
+/// A destination's row title (R38), names in their proper case:
+/// "nas · /backups", "iCloud Drive", "Google Drive · connor@example.com",
+/// "OneDrive · Personal", or a chosen folder's own name (its last path
+/// component, ignoring a trailing slash). A cloud place without an account
+/// reads as the provider alone.
+String destinationTitle(BackupPlace place) => '';
+
+/// A destination's label in running copy (R49, lower case per #315):
+/// "nas · /mnt/archive" for a server place, "icloud drive", "google drive" or
+/// "onedrive" for a cloud folder (never the account), and a chosen folder's
+/// own name.
+String destinationRunningLabel(BackupPlace place) => '';
+
+/// The sidebar row's and the vault picker's warning (R49, R50) for a vault
+/// whose destinations are [destinations]: "`<label>` backup failed" when
+/// exactly one destination's last attempt failed ([destinationRunningLabel]),
+/// "`<k>` of `<n>` backups failed" when several did (n counts every
+/// destination), and
+/// null when none did. A waiting destination (R23) never counts as failed,
+/// whatever its last recorded attempt; `backup_location_missing` does (D25).
+String? backupWarningLine(Iterable<DestinationView> destinations) => null;

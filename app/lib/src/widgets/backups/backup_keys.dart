@@ -64,3 +64,119 @@ const restoreErrorKey = Key('restore-error');
 /// in list order (the second Google Drive account is `google_drive-1`).
 Key backupDestinationKey(BackupProvider provider, int index) =>
     Key('backups-destination-${provider.wireId}-$index');
+
+// ---------------------------------------------------------------------------
+// WI #206 (A0, Spec #197 R48, ruling D13, D18): the Keys of the destinations
+// sheet (design option A). Added after A0 only by ruling: the guard in
+// `test/state/backup_seam_test.dart` lists every one. The card's "back up
+// now" keeps `backupsNowKey`, the keep stepper `backupsKeepKey`, the kind
+// picker's cloud rows `backupDestinationKey` and "choose folder…"
+// `backupsDestinationChooseKey`.
+// ---------------------------------------------------------------------------
+
+/// `backups-card`: the status card's box (R36).
+const backupsCardKey = Key('backups-card');
+
+/// `backups-now-reason`: the text beside a disabled "back up now" ("nas isn't
+/// answering", R42).
+const backupsNowReasonKey = Key('backups-now-reason');
+
+/// `backups-group-server`: the "on `<server>`" group's box, header included.
+const backupsServerGroupKey = Key('backups-group-server');
+
+/// `backups-group-desktop`: the "on this computer" group's box, header
+/// included.
+const backupsDesktopGroupKey = Key('backups-group-desktop');
+
+/// `backups-add-server`: the "on `<server>`" group's "add destination…" hit box.
+const backupsAddServerKey = Key('backups-add-server');
+
+/// `backups-add-desktop`: the "on this computer" group's "add destination…"
+/// hit box.
+const backupsAddDesktopKey = Key('backups-add-desktop');
+
+/// `backups-server-state`: the server group's state box in place of its rows
+/// (not configured, too old, can't reach).
+const backupsServerStateKey = Key('backups-server-state');
+
+/// `backups-server-as-of`: the server group's "as of <time>" text (R42).
+const backupsServerAsOfKey = Key('backups-server-as-of');
+
+/// `backups-menu-now`: the row menu's "back up now" item's hit box.
+const backupsMenuNowKey = Key('backups-menu-now');
+
+/// `backups-menu-edit`: the row menu's "edit…" item's hit box.
+const backupsMenuEditKey = Key('backups-menu-edit');
+
+/// `backups-menu-remove`: the row menu's "remove…" item's hit box.
+const backupsMenuRemoveKey = Key('backups-menu-remove');
+
+/// `backups-add-page`: the add page's whole box inside the sheet.
+const backupsAddPageKey = Key('backups-add-page');
+
+/// `backups-edit-page`: the edit page's whole box inside the sheet.
+const backupsEditPageKey = Key('backups-edit-page');
+
+/// `backups-page-back`: a page's back arrow hit box.
+const backupsPageBackKey = Key('backups-page-back');
+
+/// `backups-page-save`: a page's "add" / "save" button.
+const backupsPageSaveKey = Key('backups-page-save');
+
+/// `backups-page-cancel`: a page's "cancel" button.
+const backupsPageCancelKey = Key('backups-page-cancel');
+
+/// `backups-page-error`: a page's inline refusal text (limit, duplicate).
+const backupsPageErrorKey = Key('backups-page-error');
+
+/// `backups-conflict`: the edit page's "these settings changed on another
+/// computer" notice (P6).
+const backupsConflictKey = Key('backups-conflict');
+
+/// `backups-schedule-hours`: the "every N hours" dropdown.
+const backupsScheduleHoursKey = Key('backups-schedule-hours');
+
+/// `backups-schedule-day`: the weekly day dropdown.
+const backupsScheduleDayKey = Key('backups-schedule-day');
+
+/// `backups-schedule-time`: the HH:MM field.
+const backupsScheduleTimeKey = Key('backups-schedule-time');
+
+/// `backups-only-when-changed`: the "only when changed" control.
+const backupsOnlyWhenChangedKey = Key('backups-only-when-changed');
+
+/// `backups-remove-dialog`: the remove confirm dialog.
+const backupsRemoveDialogKey = Key('backups-remove-dialog');
+
+/// `backups-remove-confirm`: the remove dialog's "remove" button.
+const backupsRemoveConfirmKey = Key('backups-remove-confirm');
+
+/// `backups-remove-cancel`: the remove dialog's "cancel" button.
+const backupsRemoveCancelKey = Key('backups-remove-cancel');
+
+/// `vault-picker-backup-warning`: a vault picker row's backup warning line
+/// (R50). It takes no presses.
+const vaultPickerBackupWarningKey = Key('vault-picker-backup-warning');
+
+/// `backups-row-<id>`: destination [id]'s row container, without its strip.
+Key backupDestinationRowKey(String id) => const Key('');
+
+/// `backups-row-<id>-strip`: the tinted strip under destination [id]'s row.
+Key backupDestinationStripKey(String id) => const Key('');
+
+/// `backups-row-<id>-menu`: destination [id]'s menu button hit box.
+Key backupDestinationMenuKey(String id) => const Key('');
+
+/// `backups-row-<id>-status`: destination [id]'s last attempt (right side).
+Key backupDestinationStatusKey(String id) => const Key('');
+
+/// `backups-row-<id>-next`: destination [id]'s next run text.
+Key backupDestinationNextKey(String id) => const Key('');
+
+/// `backups-schedule-<kind>`: the schedule editor's segment for the R52 wire
+/// kind [kind] (`off`, `every_hours`, `daily`, `weekly`).
+Key backupScheduleKindKey(String kind) => const Key('');
+
+/// `backups-location-<id>`: the kind picker's row for the server location
+/// [locationId].
+Key backupLocationOptionKey(String locationId) => const Key('');

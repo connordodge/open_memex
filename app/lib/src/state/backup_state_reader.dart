@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
 import 'backup_models.dart';
+import 'vault_ref.dart';
 
 /// Reads a local vault's backup history directly from its state file (the app
 /// reads vault files, and writes only through `memex`).
@@ -19,7 +20,24 @@ abstract class BackupStateReader {
     required String vaultPath,
     required String destination,
   });
+
+  /// WI #206 (A0, TD3): the entry for [destination] in the state file at
+  /// [stateFile] (a hosted vault's `--state-file`, see
+  /// [hostedBackupStateFile]), by the same rules as [read]: null when the
+  /// file is missing, unreadable or malformed, or has no entry for
+  /// [destination]. Never throws.
+  Future<BackupStatus?> readFile({
+    required String stateFile,
+    required String destination,
+  });
 }
+
+/// WI #206 (A0, TD3, D13): where the app keeps a hosted vault's desktop
+/// backup history:
+/// `<appSupport>/backups/<serverId>/<Uri.encodeComponent(vaultName)>.backup-state.json`.
+/// The vault name is percent-encoded, so a `/` or a space never makes a path
+/// component of its own.
+String hostedBackupStateFile(String appSupport, HostedVaultRef ref) => '';
 
 /// The real reader over the file system.
 class FileBackupStateReader implements BackupStateReader {
@@ -49,6 +67,12 @@ class FileBackupStateReader implements BackupStateReader {
       return null;
     }
   }
+
+  @override
+  Future<BackupStatus?> readFile({
+    required String stateFile,
+    required String destination,
+  }) async => null;
 }
 
 /// The state file's name inside a vault folder.

@@ -8,6 +8,8 @@
 // `created_at`), and `fromJson` converts with `isUtc: true`.
 
 import 'backup_messages.dart';
+import 'backup_schedule.dart';
+import 'vault_ref.dart';
 
 /// Smallest and largest `--keep` (Spec req 12) and its default.
 const int backupKeepMin = 1;
@@ -648,6 +650,475 @@ class BackupViewState {
       'options: $options, warning: $warning)';
 }
 
+// ---------------------------------------------------------------------------
+// WI #206 (A0, Spec #197, ruling D13): the destinations seam. New names beside
+// the #315 API above, which stays as it is until U5 (#220) deletes it. Every
+// app filler of #196 (A2-A4b, U1a-U3) builds on these and changes them only
+// by ruling. Pinned by `test/state/backup_destinations_seam_test.dart`.
+// ---------------------------------------------------------------------------
+
+/// The most server destinations, and the most desktop destinations, one vault
+/// may have (R5).
+const int maxDestinationsPerKind = 8;
+
+/// Which group a destination belongs to (R1): written by the vault server, or
+/// by the app on this computer.
+enum DestinationKind { server, desktop }
+
+/// What a desktop destination is (D14 `kind`): a provider's cloud folder, or
+/// a folder chosen with "choose folder…". Wire ids `cloud` and `folder`.
+enum DesktopDestinationKind { cloud, folder }
+
+/// Where a destination writes, as the labels name it (R38): a server's backup
+/// location, a cloud folder or a chosen folder. [destinationTitle],
+/// [destinationRunningLabel] and [isDuplicateDestination] read it.
+sealed class BackupPlace {
+  const BackupPlace();
+}
+
+/// A server destination: [locationPath] on the server called [serverName],
+/// found by [locationId] (R13).
+final class ServerPlace extends BackupPlace {
+  const ServerPlace({
+    required this.serverName,
+    required this.locationId,
+    required this.locationPath,
+  });
+
+  /// The vault server's display name, e.g. `nas`.
+  final String serverName;
+
+  /// The location id the server lists (`loc_` + 16 hex).
+  final String locationId;
+
+  /// The location's path on the server, e.g. `/backups`.
+  final String locationPath;
+}
+
+/// A cloud folder of [provider] (R3, R4): [account] tells two Google Drive
+/// or OneDrive accounts apart (the email, or the OneDrive name such as
+/// `Personal`); null for iCloud Drive. [path] is the resolved folder the
+/// backups go to (`<provider folder>/Open Memex Backups`).
+final class CloudPlace extends BackupPlace {
+  const CloudPlace({required this.provider, this.account, required this.path});
+
+  final BackupProvider provider;
+  final String? account;
+  final String path;
+}
+
+/// A folder chosen with "choose folder…": its resolved [path].
+final class FolderPlace extends BackupPlace {
+  const FolderPlace(this.path);
+
+  final String path;
+}
+
+/// One desktop destination as stored under A2's keys (D14):
+/// `{id, kind ("cloud"|"folder"), provider?, account?, path, schedule,
+/// only_when_changed, keep}`. `provider` is the [BackupProvider.wireId];
+/// `provider` and `account` are left out when null.
+class DesktopDestination {
+  const DesktopDestination({
+    required this.id,
+    required this.kind,
+    this.provider,
+    this.account,
+    required this.path,
+    required this.schedule,
+    required this.onlyWhenChanged,
+    required this.keep,
+  });
+
+  /// Reads the stored shape. Throws [FormatException] for an unknown `kind`
+  /// or `provider`, a cloud destination without a provider, a missing or
+  /// wrong-typed `id`, `path`, `only_when_changed` or `keep`, a keep outside
+  /// [backupKeepMin]..[backupKeepMax], or a bad `schedule` (R52).
+  factory DesktopDestination.fromJson(Map<String, Object?> json) =>
+      throw UnimplementedError();
+
+  /// Stable id, minted when the destination is added.
+  final String id;
+  final DesktopDestinationKind kind;
+
+  /// Cloud destinations only.
+  final BackupProvider? provider;
+
+  /// Cloud destinations only: the account or name that tells two accounts of
+  /// [provider] apart; null for iCloud Drive.
+  final String? account;
+
+  /// The resolved folder (symlinks resolved), the `backup-state.json`
+  /// destination key.
+  final String path;
+  final BackupSchedule schedule;
+  final bool onlyWhenChanged;
+
+  /// 1-365.
+  final int keep;
+
+  /// The stored shape (see the class doc).
+  Map<String, Object?> toJson() => const {};
+
+  /// [CloudPlace] for a cloud destination, [FolderPlace] for a folder.
+  BackupPlace get place => throw UnimplementedError();
+}
+
+/// A destination's last attempt failed (R24-R26, D25): recorded in a state
+/// file or by the server, or kept in memory because the CLI recorded nothing
+/// (binary not found, exit 2, `network_filesystem`, `internal` before the
+/// lock, the 45-minute stop).
+class DestinationFailure {
+  const DestinationFailure({
+    required this.code,
+    this.message,
+    this.at,
+    this.recorded = true,
+  });
+
+  /// The C1 code, e.g. `backup_destination_unavailable`,
+  /// `backup_location_missing`, `vault_not_found`.
+  final String code;
+
+  /// The raw message, when there is one.
+  final String? message;
+
+  /// When it failed. Null for `backup_location_missing` (D25: never "failed
+  /// at <time>").
+  final DateTime? at;
+
+  /// False for a failure kept only in memory (R26).
+  final bool recorded;
+}
+
+/// Why a destination is waiting instead of failing (R23). Waiting never warns.
+enum DestinationWaiting {
+  /// "waiting for `<server>` to answer · due since `<time>`".
+  serverUnreachable,
+
+  /// "vault folder not found".
+  vaultFolderMissing,
+}
+
+/// One row of the Backups sheet (R38-R42): everything U1b's `DestinationRow`
+/// shows. The controller (A4b) builds it.
+class DestinationView {
+  const DestinationView({
+    required this.id,
+    required this.place,
+    required this.schedule,
+    required this.onlyWhenChanged,
+    required this.keep,
+    this.serverTimeZone,
+    this.status,
+    this.failure,
+    this.waiting,
+    this.dueSince,
+    this.nextRunAt,
+    this.retryAt,
+    this.overdue = false,
+    this.inProgress = false,
+    this.startedAt,
+    this.asOf,
+  });
+
+  /// The destination id (`default` or a minted id on the server; a minted id
+  /// on this computer).
+  final String id;
+
+  /// Where it writes; [ServerPlace] for a server destination.
+  final BackupPlace place;
+
+  /// Schedule text inputs (R39, R41).
+  final BackupSchedule schedule;
+  final bool onlyWhenChanged;
+
+  /// Set for a server destination whose zone differs from this computer's:
+  /// its schedule reads in server time ("daily at 03:00 nas time (UTC)").
+  final HostedTimeZone? serverTimeZone;
+  final int keep;
+
+  /// The last known history (last success, last file, bytes).
+  final BackupStatus? status;
+
+  /// The last attempt failed; null when it did not (or there was none).
+  final DestinationFailure? failure;
+
+  /// Set while the destination waits (R23).
+  final DestinationWaiting? waiting;
+
+  /// For [waiting]: when it became due.
+  final DateTime? dueSince;
+
+  /// The next scheduled run; null for `off`, while running, and for a
+  /// missing location.
+  final DateTime? nextRunAt;
+
+  /// When a pending failure is retried (R31); null when none is pending.
+  final DateTime? retryAt;
+
+  /// A desktop destination that is due and not yet run: "when open memex
+  /// next runs".
+  final bool overdue;
+  final bool inProgress;
+
+  /// For [inProgress]: when the run started.
+  final DateTime? startedAt;
+
+  /// While the server doesn't answer: when its last-known status was read
+  /// ("as of 08:55", R42). Null otherwise.
+  final DateTime? asOf;
+}
+
+/// The card's state (R36).
+enum BackupCardState { empty, neverBackedUp, backingUp, success, failed }
+
+/// The status card on top of the sheet (R36, R37).
+class BackupCardView {
+  const BackupCardView({
+    this.state = BackupCardState.empty,
+    this.newestSuccessAt,
+    this.newestSuccessPlace,
+    this.newestBytes,
+    this.backedUp = 0,
+    this.total = 0,
+    this.failed = const <DestinationView>[],
+    this.startedAt,
+  });
+
+  final BackupCardState state;
+
+  /// The newest success across destinations, and where it went.
+  final DateTime? newestSuccessAt;
+  final BackupPlace? newestSuccessPlace;
+  final int? newestBytes;
+
+  /// "`<backedUp>` of `<total>` destinations backed up".
+  final int backedUp;
+  final int total;
+
+  /// The destinations whose last attempt failed, in list order.
+  final List<DestinationView> failed;
+
+  /// For [BackupCardState.backingUp].
+  final DateTime? startedAt;
+}
+
+/// The "on `<server>`" group's state (R42, R45, R46).
+enum ServerGroupState {
+  /// The destinations API answered: rows and "add destination…".
+  listed,
+
+  /// The server has no `--backup-dir` (R45).
+  notConfigured,
+
+  /// The server predates the destinations API (R46): #315's read-only status.
+  tooOld,
+
+  /// The server doesn't answer and its last-known status is shown "as of"
+  /// (R42): rows without menus.
+  offline,
+
+  /// The server doesn't answer and nothing is known yet: #315's "can't reach
+  /// `<server>`" (R42).
+  nothingKnownYet,
+}
+
+/// The "on `<server>`" group of a hosted vault.
+class ServerGroupView {
+  const ServerGroupView({
+    required this.serverName,
+    required this.state,
+    this.destinations = const <DestinationView>[],
+    this.locations = const <HostedBackupLocation>[],
+    this.defaultKeep = backupKeepDefault,
+    this.revision = 0,
+    this.timeZone,
+    this.asOf,
+    this.legacyStatus,
+    this.conflict = false,
+  });
+
+  final String serverName;
+  final ServerGroupState state;
+  final List<DestinationView> destinations;
+
+  /// The server's backup locations, for the add page's kind picker.
+  final List<HostedBackupLocation> locations;
+  final int defaultKeep;
+
+  /// The revision a save must send (R53).
+  final int revision;
+  final HostedTimeZone? timeZone;
+
+  /// For [ServerGroupState.offline]: when the last-known status was read.
+  final DateTime? asOf;
+
+  /// For [ServerGroupState.tooOld]: the legacy `GET …/backup` status.
+  final BackupStatus? legacyStatus;
+
+  /// A save met 409 `backup_settings_conflict` and the list was re-read (P6).
+  final bool conflict;
+}
+
+/// Everything the Backups sheet, the sidebar row and the vault picker show for
+/// one vault (D13). `backupsControllerProvider` holds one per vault.
+class VaultBackupsView {
+  const VaultBackupsView({
+    required this.vault,
+    this.card = const BackupCardView(),
+    this.server,
+    this.desktop = const <DestinationView>[],
+    this.backUpNowDisabledReason,
+    this.warningLine,
+  });
+
+  final VaultRef vault;
+  final BackupCardView card;
+
+  /// The "on `<server>`" group; null for a local vault.
+  final ServerGroupView? server;
+
+  /// The "on this computer" group's rows, in order.
+  final List<DestinationView> desktop;
+
+  /// Set when the card's "back up now" is disabled, with the text beside it
+  /// ("nas isn't answering", R42).
+  final String? backUpNowDisabledReason;
+
+  /// [backupWarningLine] of every destination of the vault.
+  final String? warningLine;
+}
+
+/// One backup location of a vault server (R51 `locations`).
+class HostedBackupLocation {
+  const HostedBackupLocation({required this.id, required this.path});
+
+  final String id;
+  final String path;
+}
+
+/// The vault server's zone (R51 `time_zone`).
+class HostedTimeZone {
+  const HostedTimeZone({this.name, required this.utcOffsetMinutes});
+
+  /// `TZ` when the server has one, e.g. `America/Denver`.
+  final String? name;
+  final int utcOffsetMinutes;
+}
+
+/// One server destination as `GET …/backup/destinations` lists it (R51).
+class HostedServerDestination {
+  const HostedServerDestination({
+    required this.id,
+    required this.locationId,
+    required this.path,
+    required this.schedule,
+    required this.onlyWhenChanged,
+    required this.keep,
+    this.inProgress = false,
+    this.status = const BackupStatus(),
+    this.nextRunAt,
+    this.retryAt,
+  });
+
+  final String id;
+
+  /// R51 `location`.
+  final String locationId;
+
+  /// `<location>/<vault folder name>`.
+  final String path;
+  final BackupSchedule schedule;
+  final bool onlyWhenChanged;
+  final int keep;
+  final bool inProgress;
+
+  /// The D17 status keys.
+  final BackupStatus status;
+  final DateTime? nextRunAt;
+  final DateTime? retryAt;
+}
+
+/// The `GET …/backup/destinations` body (R51), also the PUT and run bodies.
+class HostedDestinations {
+  const HostedDestinations({
+    this.locations = const <HostedBackupLocation>[],
+    this.defaultKeep = backupKeepDefault,
+    this.timeZone = const HostedTimeZone(utcOffsetMinutes: 0),
+    this.saved = false,
+    this.revision = 0,
+    this.destinations = const <HostedServerDestination>[],
+  });
+
+  final List<HostedBackupLocation> locations;
+  final int defaultKeep;
+  final HostedTimeZone timeZone;
+  final bool saved;
+  final int revision;
+  final List<HostedServerDestination> destinations;
+}
+
+/// One entry of a `PUT …/backup/destinations` (R53): [id] null for a new
+/// destination (the server mints one).
+class HostedDestinationEntry {
+  const HostedDestinationEntry({
+    this.id,
+    required this.locationId,
+    required this.schedule,
+    required this.onlyWhenChanged,
+    required this.keep,
+  });
+
+  final String? id;
+  final String locationId;
+  final BackupSchedule schedule;
+  final bool onlyWhenChanged;
+  final int keep;
+}
+
+/// Whether one more desktop destination may be added to a vault that has
+/// [current] (R5: at most [maxDestinationsPerKind]).
+bool canAddDesktopDestination(Iterable<DesktopDestination> current) => false;
+
+/// Whether one more server destination may be added to a vault that has
+/// [current], by the same limit.
+bool canAddServerDestination(Iterable<HostedServerDestination> current) =>
+    false;
+
+/// Whether [candidate] is already one of [existing] (R5, R43): two server
+/// places by location id; two desktop places (cloud or folder) by resolved
+/// path, ignoring a trailing slash. A server place never equals a desktop one.
+/// The caller resolves symlinks first (the stored paths are resolved).
+bool isDuplicateDestination(
+  BackupPlace candidate,
+  Iterable<BackupPlace> existing,
+) => false;
+
+/// The page the Backups sheet shows (U1a/U2 navigate with
+/// `backupSheetRouteProvider`).
+sealed class BackupSheetRoute {
+  const BackupSheetRoute();
+}
+
+/// The card and the destination groups.
+final class BackupSheetList extends BackupSheetRoute {
+  const BackupSheetList();
+}
+
+/// The add page for a destination of [kind].
+final class BackupSheetAdd extends BackupSheetRoute {
+  const BackupSheetAdd(this.kind);
+
+  final DestinationKind kind;
+}
+
+/// The edit page of the destination [destinationId].
+final class BackupSheetEdit extends BackupSheetRoute {
+  const BackupSheetEdit(this.destinationId);
+
+  final String destinationId;
+}
 // JSON readers: a missing or null key is null; any other type is a
 // FormatException.
 

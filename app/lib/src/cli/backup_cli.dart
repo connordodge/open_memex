@@ -27,7 +27,30 @@ abstract class BackupRunner {
   /// `memex restore --from <from> --to <to>`. Never throws for a CLI failure
   /// or a spawn failure.
   Future<RestoreRunResult> restore({required String from, required String to});
+
+  /// WI #206 (A0, R57, D11): one backup of a hosted vault, downloaded from its
+  /// vault server:
+  /// `memex backup --remote <serverUrl>/vaults/<encoded vaultName>`
+  /// `--dest <destination> --keep <keep> [--if-changed]`
+  /// `--state-file <stateFile>`, with [accessToken] as `MEMEX_ACCESS_TOKEN` in
+  /// the process environment and never in its arguments. Results are read as
+  /// [backup]'s. A run still going after [desktopBackupTimeout] throws
+  /// `MemexCliTimeout` (the queue keeps it as a failure, R21, R26).
+  Future<BackupRunResult> backupRemote({
+    required String serverUrl,
+    required String vaultName,
+    required String accessToken,
+    required String destination,
+    required int keep,
+    required bool ifChanged,
+    required String stateFile,
+  });
 }
+
+/// WI #206 (R21): a desktop backup run that has not ended after this is
+/// stopped and counts as a failure. [CliBackupRunner] passes it to
+/// `MemexCli.run` for `backup` and `backupRemote`.
+const desktopBackupTimeout = Duration(minutes: 45);
 
 /// [BackupRunner] over [MemexCli]: always passes `--keep`; exit 2 is "too
 /// old" whatever stderr says; a `ProcessException` is "binary not found"; any
@@ -73,6 +96,17 @@ class CliBackupRunner implements BackupRunner {
     final failure = _failure('backup', r);
     return BackupFailure(code: failure.code, message: failure.message);
   }
+
+  @override
+  Future<BackupRunResult> backupRemote({
+    required String serverUrl,
+    required String vaultName,
+    required String accessToken,
+    required String destination,
+    required int keep,
+    required bool ifChanged,
+    required String stateFile,
+  }) async => const BackupBinaryNotFound();
 
   @override
   Future<RestoreRunResult> restore({
