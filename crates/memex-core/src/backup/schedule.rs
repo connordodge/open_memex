@@ -3,7 +3,11 @@
 //! The schedule types and their JSON shape. The due rule is pinned by the
 //! shared table `app/test/fixtures/backup/schedule_cases.json`.
 
+use chrono::{DateTime, Datelike, Duration, NaiveDate};
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
+
+use super::state::DestinationState;
+use crate::Clock;
 
 /// The hour counts an `every_hours` schedule may use (R28).
 pub const EVERY_HOURS: [u8; 8] = [1, 2, 3, 4, 6, 8, 12, 24];
@@ -142,4 +146,177 @@ pub enum Weekday {
     Fri,
     Sat,
     Sun,
+}
+
+/// What a destination's schedule says at the clock's now (R29-R33; D2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Evaluation {
+    /// A run should start now.
+    pub due: bool,
+    /// The last attempt failed and was not the last success's attempt (D30:
+    /// it counts even when made before that success, after a clock-back).
+    pub failure_pending: bool,
+    /// The schedule's next run, or `None` for `off`.
+    pub next_run_at: Option<i64>,
+    /// When a pending failure is tried again, or `None`.
+    pub retry_at: Option<i64>,
+}
+
+/// Evaluates `schedule` for a destination with history `state` at
+/// `clock.now_ms()`; wall times become instants only through
+/// `clock.utc_offset_at`. The shared table pins the rule.
+pub fn evaluate(
+    schedule: &Schedule,
+    state: Option<&DestinationState>,
+    clock: &dyn Clock,
+) -> Evaluation {
+    let now = clock.now_ms();
+    // D30: an attempt before the last success (made after the clock went
+    // back) is still pending; only an attempt at the success instant is not.
+    let failure_pending = state.is_some_and(|s| {
+        !SUCCESS_RESULTS.contains(&s.last_result.as_str())
+            && s.last_success_at
+                .is_none_or(|success| s.last_attempt_at != success)
+    });
+    let last_success = state.and_then(|s| s.last_success_at);
+
+    let next_run_at = match *schedule {
+        Schedule::Off => {
+            return Evaluation {
+                due: false,
+                failure_pending,
+                next_run_at: None,
+                retry_at: None,
+            }
+        }
+        Schedule::EveryHours { hours } => Some(match last_success {
+            Some(success) if success <= now => success + i64::from(hours) * HOUR_MS,
+            _ => now,
+        }),
+        Schedule::Daily { .. } | Schedule::Weekly { .. } => {
+            match (last_slot_at_or_before(schedule, now, clock), last_success) {
+                (Some(slot), None) => Some(slot),
+                (Some(slot), Some(success)) if success < slot => Some(slot),
+                (_, success) => first_slot_after(schedule, now.max(success.unwrap_or(now)), clock),
+            }
+        }
+    };
+
+    let retry_at = match state {
+        Some(s) if failure_pending => Some(retry_at(schedule, s.last_attempt_at, now, clock)),
+        _ => None,
+    };
+    let due = match retry_at {
+        Some(retry) => now >= retry,
+        None => next_run_at.is_some_and(|next| next <= now),
+    };
+    Evaluation {
+        due,
+        failure_pending,
+        next_run_at,
+        retry_at,
+    }
+}
+
+const MINUTE_MS: i64 = 60_000;
+const HOUR_MS: i64 = 3_600_000;
+const DAY_MS: i64 = 86_400_000;
+
+/// Local dates checked for a slot: the instant's own date plus 7, since a
+/// weekly slot can be a week away.
+const SLOT_SCAN_DAYS: i64 = 8;
+
+/// How many wall minutes past a skipped (DST gap) wall time are searched.
+const GAP_SCAN_MINUTES: i64 = 24 * 60;
+
+/// The results that count as a success (D2); any other is a failure.
+const SUCCESS_RESULTS: [&str; 2] = ["created", "unchanged"];
+
+/// When a failed attempt at `attempt` is tried again (R31, D24). `off` never
+/// calls this.
+fn retry_at(schedule: &Schedule, attempt: i64, now: i64, clock: &dyn Clock) -> i64 {
+    if attempt > now {
+        return now;
+    }
+    let after_an_hour = attempt + RETRY_AFTER_MS;
+    match schedule {
+        Schedule::Daily { .. } | Schedule::Weekly { .. } => {
+            first_slot_after(schedule, attempt, clock)
+                .map_or(after_an_hour, |slot| slot.min(after_an_hour))
+        }
+        Schedule::Off | Schedule::EveryHours { .. } => after_an_hour,
+    }
+}
+
+/// The greatest `daily` / `weekly` slot at or before `at_ms`; `None` for
+/// `off` and `every_hours`.
+pub fn last_slot_at_or_before(schedule: &Schedule, at_ms: i64, clock: &dyn Clock) -> Option<i64> {
+    let today = local_date(at_ms, clock)?;
+    (0..SLOT_SCAN_DAYS)
+        .filter_map(|back| today.checked_sub_signed(Duration::days(back)))
+        .filter_map(|date| slot_on(schedule, date, clock))
+        .find(|&slot| slot <= at_ms)
+}
+
+/// The least `daily` / `weekly` slot strictly after `at_ms`; `None` for
+/// `off` and `every_hours`.
+pub fn first_slot_after(schedule: &Schedule, at_ms: i64, clock: &dyn Clock) -> Option<i64> {
+    let today = local_date(at_ms, clock)?;
+    (0..SLOT_SCAN_DAYS)
+        .filter_map(|ahead| today.checked_add_signed(Duration::days(ahead)))
+        .filter_map(|date| slot_on(schedule, date, clock))
+        .find(|&slot| slot > at_ms)
+}
+
+/// The slot `schedule` has on local date `date`, or `None` when it has none
+/// that day.
+fn slot_on(schedule: &Schedule, date: NaiveDate, clock: &dyn Clock) -> Option<i64> {
+    let at = match *schedule {
+        Schedule::Daily { at } => at,
+        Schedule::Weekly { day, at } if date.weekday() == day.to_chrono() => at,
+        _ => return None,
+    };
+    let wall = date.and_hms_opt(u32::from(at.hour()), u32::from(at.minute()), 0)?;
+    wall_to_instant(wall.and_utc().timestamp_millis(), clock)
+}
+
+/// The instant of wall time `n` (a local date and time read as if it were
+/// UTC), per the table's `wall_time_to_instant` steps: the earliest instant
+/// that shows it (DST overlap), or for a skipped wall time (DST gap) the
+/// first valid minute after it.
+fn wall_to_instant(n: i64, clock: &dyn Clock) -> Option<i64> {
+    (0..=GAP_SCAN_MINUTES).find_map(|step| {
+        let n = n + step * MINUTE_MS;
+        [offset_ms(n - DAY_MS, clock), offset_ms(n + DAY_MS, clock)]
+            .into_iter()
+            .map(|o| n - o)
+            .filter(|&t| offset_ms(t, clock) == n - t)
+            .min()
+    })
+}
+
+/// The local calendar date of instant `t` in the clock's zone, or `None`
+/// when `t` (a persisted timestamp) is out of range.
+fn local_date(t: i64, clock: &dyn Clock) -> Option<NaiveDate> {
+    let local = t.checked_add(offset_ms(t, clock))?;
+    DateTime::from_timestamp_millis(local).map(|d| d.date_naive())
+}
+
+/// The clock's UTC offset at instant `t`, in milliseconds.
+fn offset_ms(t: i64, clock: &dyn Clock) -> i64 {
+    i64::from(clock.utc_offset_at(t).local_minus_utc()) * 1000
+}
+
+impl Weekday {
+    fn to_chrono(self) -> chrono::Weekday {
+        match self {
+            Weekday::Mon => chrono::Weekday::Mon,
+            Weekday::Tue => chrono::Weekday::Tue,
+            Weekday::Wed => chrono::Weekday::Wed,
+            Weekday::Thu => chrono::Weekday::Thu,
+            Weekday::Fri => chrono::Weekday::Fri,
+            Weekday::Sat => chrono::Weekday::Sat,
+            Weekday::Sun => chrono::Weekday::Sun,
+        }
+    }
 }

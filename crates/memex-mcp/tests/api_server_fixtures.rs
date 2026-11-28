@@ -47,8 +47,18 @@ async fn exec(srv: &TestServer, req: &FixtureRequest) -> FixtureResponse {
     }
 }
 
+/// The agent token the fixtures use: the R63 `agent_token/` body (WI #205).
+/// Every fixture server accepts it, so the `errors/` row that sends it gets
+/// the 403 `agent_token_not_allowed`.
+fn fixture_agent_token() -> String {
+    response_json(&api_v1_dir().join("agent_token"), "agent_token.json")["agent_token"]
+        .as_str()
+        .expect("agent_token.json holds a string agent_token")
+        .to_string()
+}
+
 /// Runs every Rust row of `api_v1/<domain>/` against a fresh in-process
-/// server over the seed vault.
+/// server over the seed vault, with the fixture agent token.
 fn run_domain(domain: &str) {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -57,7 +67,10 @@ fn run_domain(domain: &str) {
         .expect("runtime");
     let root = tempfile::tempdir().unwrap();
     materialize_seed(root.path());
-    let srv = rt.block_on(TestServer::start_in(root));
+    let agent_token = fixture_agent_token();
+    let srv = rt.block_on(TestServer::start_with(root, |c| {
+        c.with_agent_token(agent_token)
+    }));
     let result = run_rows(&api_v1_dir().join(domain), bless_requested(), |req| {
         rt.block_on(exec(&srv, req))
     });
@@ -157,6 +170,8 @@ fn errors_fixture_rows_cover_every_vault_server_error_body_and_match_the_server(
         (404, "not_found"),
         (409, "vault_exists"),
         (413, "payload_too_large"),
+        // WI #205: the R61 refusal, served with the fixture agent token.
+        (403, "agent_token_not_allowed"),
     ] {
         assert!(
             seen.contains(&(status, code.to_string())),
@@ -165,4 +180,24 @@ fn errors_fixture_rows_cover_every_vault_server_error_body_and_match_the_server(
     }
 
     run_domain("errors");
+}
+
+/// WI #205 (Spec #197 R63): the `agent_token/` row is served, and its body
+/// is what `GET /api/v1/agent-token` answers with the access token.
+#[test]
+fn agent_token_fixture_row_is_served_and_matches_the_server() {
+    let dir = api_v1_dir().join("agent_token");
+    let rows = load_rows(&dir).expect("agent_token/index.json parses");
+    let served: Vec<_> = rows
+        .iter()
+        .filter(|r| !r.dart_only)
+        .map(|r| (r.method.as_str(), r.path.as_str(), r.status))
+        .collect();
+    assert_eq!(
+        served,
+        vec![("GET", "/api/v1/agent-token", 200)],
+        "the R63 row is a Rust row: {rows:?}"
+    );
+
+    run_domain("agent_token");
 }
