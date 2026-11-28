@@ -23,6 +23,7 @@
 // controller reaches servers and vaults that aren't open through #212's two
 // seams in backup_controller.dart (`backupServerProbeProvider`,
 // `backupsHostedApiProvider`), overridden here with recording fakes.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -38,7 +39,9 @@ import 'package:open_memex_app/src/state/backup_schedule.dart';
 import 'package:open_memex_app/src/state/backup_settings_state.dart';
 import 'package:open_memex_app/src/state/backup_state_reader.dart';
 import 'package:open_memex_app/src/state/hosted_connection_state.dart';
+import 'package:open_memex_app/src/state/settings.dart';
 import 'package:open_memex_app/src/state/token_store.dart';
+import 'package:open_memex_app/src/state/vault_open_controller.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
 import 'package:open_memex_app/src/vault_access/hosted/backup.dart';
 import 'package:open_memex_app/src/vault_access/hosted/hosted_client.dart';
@@ -82,6 +85,9 @@ final _wi212Prefs = <String, Object>{
 
 const _wi212Work = HostedVaultRef(_wi212NasId, 'work');
 const _wi212Notes = HostedVaultRef(_wi212MiniId, 'notes');
+
+/// A second hosted vault on nas.
+const _wi212Projects = HostedVaultRef(_wi212NasId, 'projects');
 
 const _wi212ArchiveId = 'loc_2c9d5e81a0f4b736';
 const _wi212Backups = HostedBackupLocation(
@@ -212,6 +218,56 @@ class _Wi212StickyApi extends FakeHostedBackupApi {
     if (answer == null) return super.destinations();
     calls.add('destinations');
     return answer;
+  }
+}
+
+/// A [FakeBackupStateReader] whose next read of a destination can be held: it
+/// answers what the state file held when the read started and delivers it
+/// when the test releases it, as a slow disk does.
+class _Wi212HoldingReader extends FakeBackupStateReader {
+  final Map<String, Completer<void>> _holds = {};
+
+  /// The next read of [destination] (either path) waits for the completer.
+  Completer<void> holdNextRead(String destination) =>
+      _holds[destination] = Completer<void>();
+
+  Future<BackupStatus?> _late(String destination, Future<BackupStatus?> read) {
+    final hold = _holds.remove(destination);
+    if (hold == null) return read;
+    return read.then((status) async {
+      await hold.future;
+      return status;
+    });
+  }
+
+  @override
+  Future<BackupStatus?> read({
+    required String vaultPath,
+    required String destination,
+  }) => _late(
+    destination,
+    super.read(vaultPath: vaultPath, destination: destination),
+  );
+
+  @override
+  Future<BackupStatus?> readFile({
+    required String stateFile,
+    required String destination,
+  }) => _late(
+    destination,
+    super.readFile(stateFile: stateFile, destination: destination),
+  );
+}
+
+/// A [VaultOpenController] that records the vaults reported gone.
+class _Wi212GoneRecorder extends VaultOpenController {
+  _Wi212GoneRecorder(super.ref);
+
+  final List<HostedVaultRef> gone = [];
+
+  @override
+  Future<void> hostedVaultGoneWhileOpen(HostedVaultRef vault) async {
+    gone.add(vault);
   }
 }
 
@@ -405,6 +461,7 @@ Future<_Wi212Rig> _wi212rig({
   Map<HostedVaultRef, FakeHostedBackupApi> apis = const {},
   Set<String> down = const {},
   DateTime? start,
+  FakeBackupStateReader? reader,
   void Function(_Wi212Rig r)? before,
 }) async {
   final clock = FakeClock(start ?? _wi212T0);
@@ -426,6 +483,7 @@ Future<_Wi212Rig> _wi212rig({
   final h = await createBackupContainer(
     clock: clock,
     vault: open,
+    reader: reader,
     hostedApi: open is HostedVaultRef ? allApis[open] : null,
     noHostedApi: open is! HostedVaultRef,
     prefs: _wi212Prefs,
@@ -703,8 +761,96 @@ void main() {
         DestinationWaiting.serverUnreachable,
       );
       r.up(_wi212NasId);
-      await r.tick(3);
+      // No tick: the check runs when the server answers (R20), not at the
+      // next minute.
+      await r.settle();
       expect(r.jobs, [(_wi212Work, 'w-icloud', false)]);
+      await r.tick(3);
+      expect(r.jobs, hasLength(1), reason: 'checked once');
+    });
+
+    test('the open vault\'s destinations answering again checks the desktop destinations at once', () async {
+      final d1 = _wi212Cloud('w-icloud');
+      final r = await _wi212rig(
+        open: _wi212Work,
+        desktop: {
+          _wi212Work: [d1],
+        },
+        down: {_wi212NasId},
+        before: (r) => r.setHosted(
+          _wi212Work,
+          d1,
+          _wi212Ok(_wi212T0.subtract(const Duration(hours: 30))),
+        ),
+      );
+      expect(r.queue.enqueueCalls, 0);
+      expect(r.view(_wi212Work).backUpNowDisabledReason, isNotNull);
+
+      // The server answers again, but its connection status is not touched:
+      // only a destinations GET of the open vault shows it.
+      r.servers.kinds[_wi212NasId] = ServerProbeKind.connected;
+      r.api(_wi212Work).comeBack();
+      r.controller.openSheet(_wi212Work);
+      await r.settle();
+
+      expect(r.view(_wi212Work).backUpNowDisabledReason, isNull);
+      expect(r.jobs, [(_wi212Work, 'w-icloud', false)], reason: 'no tick');
+      await r.tick(3);
+      expect(r.jobs, hasLength(1), reason: 'checked once');
+    });
+
+    test('two hosted vaults on one server get one probe per tick while it is down, and another server answering in that tick adds none', () async {
+      final d1 = _wi212Cloud('w-icloud');
+      final d2 = _wi212Cloud(
+        'p-icloud',
+        schedule: const BackupScheduleEveryHours(12),
+      );
+      final d3 = _wi212Cloud('n-icloud');
+      final longAgo = _wi212Ok(_wi212T0.subtract(const Duration(hours: 30)));
+      final r = await _wi212rig(
+        desktop: {
+          _wi212Work: [d1],
+          _wi212Projects: [d2],
+          _wi212Notes: [d3],
+        },
+        apis: {_wi212Projects: FakeHostedBackupApi()..vaultFolder = 'projects'},
+        down: {_wi212NasId, _wi212MiniId},
+        before: (r) {
+          r.setHosted(_wi212Work, d1, longAgo);
+          r.setHosted(_wi212Projects, d2, longAgo);
+          r.setHosted(_wi212Notes, d3, longAgo);
+        },
+      );
+      expect(r.servers.probesOf(_wi212NasId), 1, reason: 'launch: per server');
+
+      for (var i = 1; i <= 5; i++) {
+        final nas = r.servers.probesOf(_wi212NasId);
+        final mini = r.servers.probesOf(_wi212MiniId);
+        await r.tick();
+        expect(r.servers.probesOf(_wi212NasId) - nas, 1, reason: 'tick $i');
+        expect(r.servers.probesOf(_wi212MiniId) - mini, 1, reason: 'tick $i');
+      }
+      expect(r.queue.enqueueCalls, 0);
+
+      // Still inside the last tick, mini answers: a second check runs, and it
+      // reuses this tick's probe of nas.
+      final nas = r.servers.probesOf(_wi212NasId);
+      r.up(_wi212MiniId);
+      await r.settle();
+      expect(r.jobs, [(_wi212Notes, 'n-icloud', false)]);
+      expect(r.servers.probesOf(_wi212NasId), nas, reason: 'no second probe');
+
+      r.up(_wi212NasId);
+      await r.tick();
+      expect(
+        r.jobs,
+        unorderedEquals([
+          (_wi212Notes, 'n-icloud', false),
+          (_wi212Work, 'w-icloud', false),
+          (_wi212Projects, 'p-icloud', false),
+        ]),
+        reason: 'exactly 1 run per due destination',
+      );
     });
 
     test('a hosted server is not probed while none of its vaults has a due desktop destination', () async {
@@ -936,17 +1082,61 @@ void main() {
       await r.settle();
 
       expect(api.runs.where((id) => id == 'dest-2'), hasLength(1));
-      expect(
-        api.runs.where((id) => id == 'default').length,
-        lessThanOrEqualTo(1),
-        reason: 'the running one is skipped (or its 409 ignored)',
-      );
+      expect(api.runs, ['dest-2'], reason: 'the running one is skipped');
       expect(r.jobs, [(_wi212Work, 'w-icloud', true)]);
       final view = r.view(_wi212Work);
       for (final d in [...?view.server?.destinations, ...view.desktop]) {
         expect(d.failure, isNull, reason: '${d.id}: a 409 is not an error');
       }
       expect(view.warningLine, isNull);
+    });
+
+    test('vault-wide back up now whose 409 answers a destination that began running meanwhile skips it and runs the rest with no error', () async {
+      final r = await hostedRig(FakeHostedBackupApi());
+      final api = r.api(_wi212Work);
+      // The list the controller holds shows both idle; the server already
+      // runs `default` (another computer started it a moment ago).
+      api.server = _wi212Saved([
+        _wi212ServerDest('default', _wi212Backups),
+        _wi212ServerDest(
+          'dest-2',
+          _wi212Archive,
+          status: _wi212Ok(_wi212T0.subtract(const Duration(hours: 3))),
+        ),
+      ]);
+      r.controller.openSheet(_wi212Work);
+      await r.settle();
+      expect(
+        _wi212Row(r.view(_wi212Work), 'default').inProgress,
+        isFalse,
+        reason: 'listed idle',
+      );
+      api.runScript.add(const DestinationRunAlreadyRunning());
+
+      await r.controller.backUpNow(_wi212Work);
+      await r.settle();
+
+      expect(api.runs, ['default', 'dest-2'], reason: 'the 409 stops nothing');
+      expect(r.jobs, [(_wi212Work, 'w-icloud', true)]);
+      final view = r.view(_wi212Work);
+      for (final d in [...?view.server?.destinations, ...view.desktop]) {
+        expect(d.failure, isNull, reason: '${d.id}: a 409 is not an error');
+      }
+      expect(view.warningLine, isNull);
+    });
+
+    test('vault-wide back up now whose server stops answering mid-way enqueues no desktop destination', () async {
+      final r = await hostedRig(FakeHostedBackupApi());
+      final api = r.api(_wi212Work);
+      expect(r.view(_wi212Work).backUpNowDisabledReason, isNull);
+
+      // Dies after the last read: only the run request finds out.
+      api.goUnreachable();
+      await r.controller.backUpNow(_wi212Work);
+      await r.settle();
+
+      expect(r.queue.enqueueCalls, 0, reason: 'nobody answers: nothing runs');
+      expect(r.view(_wi212Work).backUpNowDisabledReason, isNotNull);
     });
 
     test('vault-wide back up now on a too-old server sends one legacy POST and enqueues the desktop destination', () async {
@@ -1098,6 +1288,78 @@ void main() {
         expect(server?.legacyStatus?.lastSuccessAt, success);
       },
     );
+
+    test('a vault gone from its server retries each desktop destination an hour after it was found gone, and not before', () async {
+      final d = _wi212Cloud('w-icloud');
+      final api = _Wi212StickyApi()..sticky = const DestinationsVaultGone();
+      final r = await _wi212rig(
+        open: _wi212Work,
+        apis: {_wi212Work: api},
+        desktop: {
+          _wi212Work: [d],
+        },
+        // Last backed up 10 h ago on a 24 h schedule: not due by itself.
+        before: (r) => r.setHosted(
+          _wi212Work,
+          d,
+          _wi212Ok(_wi212T0.subtract(const Duration(hours: 10))),
+        ),
+      );
+      final goneAt = r.clock.now();
+      final row = _wi212Row(r.view(_wi212Work), 'w-icloud');
+      expect(row.failure?.code, 'vault_not_found');
+      expect(row.failure?.at, goneAt);
+      expect(row.retryAt, goneAt.add(const Duration(hours: 1)));
+      expect(r.queue.enqueueCalls, 0, reason: 'not due by itself');
+
+      await r.tick(59);
+      expect(r.queue.enqueueCalls, 0, reason: 'before goneAt + 1 h');
+      await r.tick();
+      expect(r.jobs, [(_wi212Work, 'w-icloud', false)], reason: 'at +1 h');
+      await r.tick(3);
+      expect(r.jobs, hasLength(1), reason: 'once');
+    });
+
+    test('a server with no backup directory that still lists saved destinations keeps their rows and warns that the location is missing', () async {
+      final d = _wi212Cloud('w-icloud');
+      final api = FakeHostedBackupApi()
+        ..server = HostedDestinations(
+          locations: const [],
+          defaultKeep: 30,
+          timeZone: const HostedTimeZone(name: 'UTC', utcOffsetMinutes: 0),
+          saved: true,
+          revision: 3,
+          destinations: [
+            _wi212ServerDest(
+              'default',
+              _wi212Archive,
+              status: BackupStatus(
+                lastAttemptAt: _wi212T0.subtract(const Duration(hours: 2)),
+                lastResult: 'backup_location_missing',
+                lastError: 'the backup location is missing',
+              ),
+            ),
+          ],
+        );
+      final r = await _wi212rig(
+        open: _wi212Work,
+        apis: {_wi212Work: api},
+        desktop: {
+          _wi212Work: [d],
+        },
+        before: (r) => r.setHosted(_wi212Work, d, _wi212Ok(_wi212T0)),
+      );
+      final view = r.view(_wi212Work);
+      final server = _wi212Server(view);
+      expect(server.state, ServerGroupState.listed);
+      expect(server.revision, 3);
+      final row = _wi212Row(view, 'default');
+      expect(row.failure?.code, 'backup_location_missing');
+      expect(row.failure?.at, isNull, reason: 'D25: no "failed at"');
+      expect(view.warningLine, 'nas · /mnt/archive backup location missing');
+      expect(view.card.state, BackupCardState.failed);
+      expect(view.desktop.map((d) => d.id), ['w-icloud']);
+    });
 
     test('a server without backup locations shows the not-configured state and keeps the desktop rows', () async {
       final d = _wi212Cloud('w-icloud');
@@ -1407,6 +1669,44 @@ void main() {
       expect(r.shown(_wi212Work)?.warningLine, 'nas · /backups backup failed');
     });
 
+    test('opening the picker re-reads the state of a local vault that is not open and of a hosted vault', () async {
+      final a = _wi212LocalVault('My Vault');
+      final b = _wi212LocalVault('Work Vault');
+      final db = _wi212Folder('b-folder', '/media/usb/Memex Backups');
+      final dw = _wi212Cloud('w-icloud');
+      final r = await _wi212rig(
+        open: a,
+        desktop: {
+          b: [db],
+          _wi212Work: [dw],
+        },
+        before: (r) {
+          r.setLocal(b, db, _wi212Ok(_wi212T0));
+          r.setHosted(_wi212Work, dw, _wi212Ok(_wi212T0));
+        },
+      );
+      expect(r.view(b).warningLine, isNull);
+      expect(r.view(_wi212Work).warningLine, isNull);
+      expect(r.queue.enqueueCalls, 0, reason: 'nothing due');
+
+      // Something else wrote the state files (a scheduled `memex backup`,
+      // another run of the app): no run of ours ended.
+      final failedAt = r.clock.now().subtract(const Duration(minutes: 5));
+      final lastOk = _wi212T0.subtract(const Duration(hours: 1));
+      r.setLocal(b, db, _wi212Failed(failedAt, lastSuccess: lastOk));
+      r.setHosted(_wi212Work, dw, _wi212Failed(failedAt, lastSuccess: lastOk));
+      await r.settle();
+      expect(r.view(b).warningLine, isNull, reason: 'not read yet');
+
+      r.controller.pickerOpened([a, b, _wi212Work]);
+      await r.settle();
+
+      expect(r.view(b).warningLine, 'Memex Backups backup failed');
+      expect(r.view(_wi212Work).warningLine, 'icloud drive backup failed');
+      expect(r.shown(b)?.warningLine, 'Memex Backups backup failed');
+      expect(r.shown(_wi212Work)?.warningLine, 'icloud drive backup failed');
+    });
+
     test(
       'a waiting destination never warns, whatever its last recorded attempt',
       () async {
@@ -1592,6 +1892,93 @@ void main() {
 
       await r.tick();
       expect(r.jobs, hasLength(2), reason: 'the next check runs it again');
+    });
+
+    test('a run that ends while a check is reading histories is not enqueued again from the older read', () async {
+      final a = _wi212LocalVault('My Vault');
+      final x = _wi212Cloud('a-icloud');
+      final reader = _Wi212HoldingReader();
+      final r = await _wi212rig(
+        open: a,
+        reader: reader,
+        desktop: {
+          a: [x],
+        },
+        before: (r) => r.setLocal(
+          a,
+          x,
+          _wi212Ok(_wi212T0.subtract(const Duration(hours: 30))),
+        ),
+      );
+      expect(r.jobs, [(a, 'a-icloud', false)], reason: 'due at launch');
+
+      // The next check starts reading the destination's state file: the file
+      // still says "30 h ago", and the read is slow.
+      final slow = reader.holdNextRead(x.path);
+      r.clock.advance(_wi212Minute);
+      await r.settle();
+
+      // Meanwhile the run ends and its fresh state is read in.
+      final now = r.clock.now();
+      r.setLocal(a, x, _wi212Ok(now));
+      r.queue.finish('a-icloud', now);
+      await r.settle();
+      expect(_wi212Row(r.view(a), 'a-icloud').status?.lastSuccessAt, now);
+
+      // The older read lands last. It must not make the destination due.
+      slow.complete();
+      await r.settle();
+      expect(r.queue.enqueueCalls, 1, reason: 'no second backup at once');
+      expect(
+        _wi212Row(r.view(a), 'a-icloud').status?.lastSuccessAt,
+        now,
+        reason: 'the newer state stands',
+      );
+      await r.tick(3);
+      expect(r.queue.enqueueCalls, 1);
+    });
+
+    test('a run that ends while a check reads other vaults is judged from its fresh state, not enqueued again', () async {
+      final a = _wi212LocalVault('My Vault');
+      final b = _wi212LocalVault('Work Vault');
+      final x = _wi212Cloud('a-icloud');
+      final y = _wi212Folder('b-folder', '/media/usb/Memex Backups');
+      final reader = _Wi212HoldingReader();
+      final longAgo = _wi212Ok(_wi212T0.subtract(const Duration(hours: 30)));
+      final r = await _wi212rig(
+        reader: reader,
+        desktop: {
+          a: [x],
+          b: [y],
+        },
+        before: (r) {
+          r.setLocal(a, x, longAgo);
+          r.setLocal(b, y, longAgo);
+        },
+      );
+      expect(r.queue.enqueueCalls, 2, reason: 'both due at launch');
+
+      // The next check reads a's state, then waits on b's.
+      final slowB = reader.holdNextRead(y.path);
+      r.clock.advance(_wi212Minute);
+      await r.settle();
+
+      // a's run ends; the read of its new state is slow too.
+      final now = r.clock.now();
+      r.setLocal(a, x, _wi212Ok(now));
+      final slowA = reader.holdNextRead(x.path);
+      r.queue.finish('a-icloud', now);
+      await r.settle();
+
+      slowB.complete();
+      await r.settle();
+      expect(r.queue.enqueueCalls, 2, reason: 'a is not judged from old news');
+      expect(_wi212Row(r.view(a), 'a-icloud').status?.lastSuccessAt, now);
+
+      slowA.complete();
+      await r.settle();
+      await r.tick(2);
+      expect(r.queue.enqueueCalls, 2);
     });
 
     test('a missing backup location reads as a failure with no time', () async {
@@ -1822,6 +2209,193 @@ void main() {
         final empty = await h.read(backupServerProbeProvider)(_wi212MiniId);
         expect(empty.kind == ServerProbeKind.unauthorized, isTrue);
         expect(requests, isEmpty);
+      },
+    );
+
+    group('the access token follows the saved server', () {
+      /// A server that answers 401 unless the bearer token is in [accepted].
+      MockClient serverTaking(List<http.Request> seen, Set<String> accepted) =>
+          MockClient((request) async {
+            seen.add(request);
+            final bearer = request.headers['authorization'];
+            if (bearer == null || !accepted.contains(bearer)) {
+              return http.Response(
+                jsonEncode({
+                  'error': {'code': 'unauthorized', 'message': 'no'},
+                }),
+                401,
+                headers: {'content-type': 'application/json'},
+              );
+            }
+            if (request.url.path == '/api/v1/info') {
+              return http.Response(
+                jsonEncode({
+                  'api_version': kApiVersion,
+                  'server_version': '0.8.0',
+                }),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+            }
+            return http.Response(
+              jsonEncode({
+                'error': {'code': 'not_found', 'message': 'no such route'},
+              }),
+              404,
+              headers: {'content-type': 'application/json'},
+            );
+          });
+
+      Future<BackupHarness> pump(FakeTokenStore tokens, MockClient client) =>
+          createBackupContainer(
+            clock: FakeClock(_wi212T0),
+            noHostedApi: true,
+            prefs: _wi212Prefs,
+            overrides: [
+              tokenStoreProvider.overrideWithValue(tokens),
+              hostedHttpClientProvider.overrideWithValue(client),
+            ],
+          );
+
+      int readsOf(FakeTokenStore tokens) =>
+          tokens.calls.where((c) => c == 'read $_wi212NasId').length;
+
+      test('an edited saved server makes the probe read its access token again, once', () async {
+        final tokens = FakeTokenStore({_wi212NasId: 'token-1'});
+        final seen = <http.Request>[];
+        final h = await pump(tokens, serverTaking(seen, {'Bearer token-2'}));
+        final probe = h.read(backupServerProbeProvider);
+
+        expect((await probe(_wi212NasId)).kind, ServerProbeKind.unauthorized);
+        expect(seen.single.headers['authorization'], 'Bearer token-1');
+        await pumpEventQueue();
+
+        // The user pastes a new token in the edit-server dialog.
+        tokens.tokens[_wi212NasId] = 'token-2';
+        await h
+            .read(settingsProvider.notifier)
+            .updateServer(_wi212NasId, token: 'token-2');
+        final before = readsOf(tokens);
+
+        expect((await probe(_wi212NasId)).kind, ServerProbeKind.connected);
+        expect((await probe(_wi212NasId)).kind, ServerProbeKind.connected);
+        expect(seen.last.headers['authorization'], 'Bearer token-2');
+        expect(readsOf(tokens) - before, 1, reason: 'one read per change');
+      });
+
+      test(
+        'a token the server refused is read again on the next probe',
+        () async {
+          final tokens = FakeTokenStore({_wi212NasId: 'token-1'});
+          final seen = <http.Request>[];
+          final h = await pump(tokens, serverTaking(seen, {'Bearer token-2'}));
+          final probe = h.read(backupServerProbeProvider);
+
+          expect((await probe(_wi212NasId)).kind, ServerProbeKind.unauthorized);
+          await pumpEventQueue();
+          // The token was rotated outside this app's settings.
+          tokens.tokens[_wi212NasId] = 'token-2';
+
+          expect((await probe(_wi212NasId)).kind, ServerProbeKind.connected);
+          expect(seen.last.headers['authorization'], 'Bearer token-2');
+          expect(readsOf(tokens), 2);
+        },
+      );
+
+      test('a token that is not saved yet is read again, not remembered as missing', () async {
+        final tokens = FakeTokenStore();
+        final seen = <http.Request>[];
+        final h = await pump(tokens, serverTaking(seen, {'Bearer token-1'}));
+        final probe = h.read(backupServerProbeProvider);
+
+        expect((await probe(_wi212NasId)).kind, ServerProbeKind.unauthorized);
+        expect(seen, isEmpty, reason: 'no token, nothing sent');
+
+        tokens.tokens[_wi212NasId] = 'token-1';
+        expect((await probe(_wi212NasId)).kind, ServerProbeKind.connected);
+        expect(seen.single.headers['authorization'], 'Bearer token-1');
+      });
+
+      test('the api of a vault that is not open follows a refused token and an edited server', () async {
+        final tokens = FakeTokenStore({_wi212NasId: 'token-1'});
+        final seen = <http.Request>[];
+        final accepted = <String>{'Bearer token-2'};
+        final h = await pump(tokens, serverTaking(seen, accepted));
+        final api = h.read(backupsHostedApiProvider(_wi212Work))!;
+
+        await expectLater(
+          api.status(),
+          throwsA(
+            isA<MemexException>().having((e) => e.code, 'code', 'unauthorized'),
+          ),
+        );
+        expect(seen.single.url.host, 'nas.test');
+        expect(seen.single.headers['authorization'], 'Bearer token-1');
+        await pumpEventQueue();
+
+        // The refused token is read again, with no edit.
+        tokens.tokens[_wi212NasId] = 'token-2';
+        expect(await api.status(), isA<HostedBackupServerTooOld>());
+        expect(seen.last.headers['authorization'], 'Bearer token-2');
+        expect(seen.last.url.host, 'nas.test');
+
+        // An edit of the address and token makes a new client.
+        tokens.tokens[_wi212NasId] = 'token-3';
+        accepted.add('Bearer token-3');
+        await h
+            .read(settingsProvider.notifier)
+            .updateServer(
+              _wi212NasId,
+              url: 'http://nas2.test:7878',
+              token: 'token-3',
+            );
+        expect(await api.status(), isA<HostedBackupServerTooOld>());
+        expect(seen.last.url.host, 'nas2.test');
+        expect(seen.last.headers['authorization'], 'Bearer token-3');
+      });
+    });
+
+    test(
+      'the api of a vault that is not open never turns the vault-gone flow on',
+      () async {
+        final client = MockClient(
+          (request) async => http.Response(
+            jsonEncode({
+              'error': {'code': 'vault_not_found', 'message': 'no vault'},
+            }),
+            404,
+            headers: {'content-type': 'application/json'},
+          ),
+        );
+        late _Wi212GoneRecorder recorder;
+        final h = await createBackupContainer(
+          clock: FakeClock(_wi212T0),
+          noHostedApi: true,
+          prefs: _wi212Prefs,
+          overrides: [
+            tokenStoreProvider.overrideWithValue(
+              FakeTokenStore({_wi212MiniId: 'token-1'}),
+            ),
+            hostedHttpClientProvider.overrideWithValue(client),
+            vaultOpenControllerProvider.overrideWith(
+              (ref) => recorder = _Wi212GoneRecorder(ref),
+            ),
+          ],
+        );
+        h.read(vaultOpenControllerProvider);
+        final api = h.read(backupsHostedApiProvider(_wi212Notes))!;
+
+        await expectLater(
+          api.status(),
+          throwsA(
+            isA<MemexException>().having(
+              (e) => e.code,
+              'code',
+              'vault_not_found',
+            ),
+          ),
+        );
+        expect(recorder.gone, isEmpty, reason: 'notes is not the open vault');
       },
     );
 
