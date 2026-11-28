@@ -508,7 +508,8 @@ fn schedule_rejects_every_hours_outside_every_hours() {
 #[test]
 fn schedule_rejects_an_at_that_is_not_hh_mm() {
     for at in [
-        "24:00", "7:5", "12:60", "7:05", "07:5", "+1:00", "03:00:00", "0300", "",
+        "24:00", "7:5", "12:60", "7:05", "07:5", "+1:00", "03:00:00", "0300", "", "12.30", "12-30",
+        "12 30", "03:00\n",
     ] {
         let daily = serde_json::from_value::<Schedule>(json!({"kind": "daily", "at": at}));
         assert!(daily.is_err(), "daily at {at:?} is rejected, got {daily:?}");

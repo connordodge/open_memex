@@ -188,6 +188,10 @@ void main() {
         '03:00:00',
         '0300',
         '',
+        '12.30',
+        '12-30',
+        '12 30',
+        '03:00\n',
       ]) {
         final daily = {'kind': 'daily', 'at': at};
         expect(() => BackupSchedule.fromJson(daily), _throwsFormat());
