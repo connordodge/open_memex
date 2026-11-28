@@ -448,6 +448,42 @@ fn flips_to_served(response: &str) -> bool {
     .contains(&response)
 }
 
+/// The exemption in `flips_to_served` is the only thing that lets a row leave
+/// `dart_only`, so it is held to its reason: each exempt row exists once, and
+/// its body holds no location path and no id other than the one the request
+/// itself named. A body that gains either must stay `dart_only` for good, and
+/// this test fails until the helper stops exempting it.
+#[test]
+fn backup_destinations_flip_exemption_covers_only_bodies_without_a_location_path_or_id() {
+    let rows = rows_of("backup_destinations");
+    let exempt: Vec<&FixtureRow> = rows
+        .iter()
+        .filter(|r| flips_to_served(&r.response))
+        .collect();
+    assert_eq!(
+        exempt.len(),
+        4,
+        "run_not_found, run_in_progress, put_conflict, put_not_configured: {exempt:?}"
+    );
+    let ulid = Regex::new(r"[0-9A-HJKMNP-TV-Z]{26}").unwrap();
+    for r in exempt {
+        let body = read_json(&domain("backup_destinations"), &r.response);
+        let message = body["error"]["message"].as_str().unwrap_or("");
+        assert!(
+            !message.contains('/') && !message.contains('\\'),
+            "{}: no location path in an exempt body: {message}",
+            r.response
+        );
+        for id in ulid.find_iter(message) {
+            assert!(
+                r.path.contains(id.as_str()),
+                "{}: an id in an exempt body must be the one the request named: {message}",
+                r.response
+            );
+        }
+    }
+}
+
 #[test]
 fn backup_destinations_index_names_every_r51_to_r54_row_as_dart_only() {
     let rows = rows_of("backup_destinations");
