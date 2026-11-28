@@ -15,21 +15,51 @@ pub const RETRY_AFTER_MS: i64 = 3_600_000;
 /// `{"kind":"off"}`, `{"kind":"every_hours","hours":N}`,
 /// `{"kind":"daily","at":"HH:MM"}` or
 /// `{"kind":"weekly","day":"mon".."sun","at":"HH:MM"}`.
+/// A key the shape does not list (`{"kind":"daily","at":"03:00","day":"mon"}`,
+/// `{"kind":"off","hours":6}`) is rejected when read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", from = "ScheduleJson")]
 pub enum Schedule {
     /// Only "back up now".
     Off,
     /// Every `hours` hours after the last success; `hours` is one of
     /// [`EVERY_HOURS`]; any other count is rejected when read.
-    EveryHours {
-        #[serde(deserialize_with = "every_hours")]
-        hours: u8,
-    },
+    EveryHours { hours: u8 },
     /// Every day at `at` in the runner's time zone.
     Daily { at: WallTime },
     /// Every `day` at `at` in the runner's time zone.
     Weekly { day: Weekday, at: WallTime },
+}
+
+/// What [`Schedule`] is read through. `Off {}` is a struct variant so that
+/// `deny_unknown_fields` also rejects `{"kind":"off","hours":6}`; serde lets a
+/// unit variant of an internally tagged enum carry any other key.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum ScheduleJson {
+    Off {},
+    EveryHours {
+        #[serde(deserialize_with = "every_hours")]
+        hours: u8,
+    },
+    Daily {
+        at: WallTime,
+    },
+    Weekly {
+        day: Weekday,
+        at: WallTime,
+    },
+}
+
+impl From<ScheduleJson> for Schedule {
+    fn from(json: ScheduleJson) -> Self {
+        match json {
+            ScheduleJson::Off {} => Schedule::Off,
+            ScheduleJson::EveryHours { hours } => Schedule::EveryHours { hours },
+            ScheduleJson::Daily { at } => Schedule::Daily { at },
+            ScheduleJson::Weekly { day, at } => Schedule::Weekly { day, at },
+        }
+    }
 }
 
 /// A wall-clock time of day, `HH:MM` on the wire (00:00 to 23:59).

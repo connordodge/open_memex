@@ -12,7 +12,9 @@ enum BackupWeekday { mon, tue, wed, thu, fri, sat, sun }
 
 /// A wall-clock time of day, `HH:MM` on the wire (00:00 to 23:59).
 class BackupWallTime {
-  const BackupWallTime(this.hour, this.minute);
+  const BackupWallTime(this.hour, this.minute)
+    : assert(hour >= 0 && hour < 24),
+      assert(minute >= 0 && minute < 60);
 
   /// Reads `HH:MM`; throws [FormatException] for anything else.
   factory BackupWallTime.parse(String text) {
@@ -34,6 +36,17 @@ class BackupWallTime {
   /// `HH:MM`.
   String format() =>
       '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BackupWallTime && other.hour == hour && other.minute == minute;
+
+  @override
+  int get hashCode => Object.hash(hour, minute);
+
+  @override
+  String toString() => 'BackupWallTime(${format()})';
 }
 
 /// When a destination backs up automatically (R28, R52).
@@ -41,10 +54,21 @@ sealed class BackupSchedule {
   const BackupSchedule();
 
   /// Reads one of R52's four shapes; throws [FormatException] for an unknown
-  /// kind or day, an hour count outside [backupScheduleEveryHours], or an
-  /// `at` that is not `HH:MM`.
+  /// kind or day, an hour count outside [backupScheduleEveryHours], an `at`
+  /// that is not `HH:MM`, or a key the shape does not list (e.g. a `day` on a
+  /// daily schedule).
   factory BackupSchedule.fromJson(Map<String, Object?> json) {
-    switch (json['kind']) {
+    final kind = json['kind'];
+    final keys = _keys[kind];
+    if (keys == null) {
+      throw FormatException('unknown schedule kind', kind);
+    }
+    for (final key in json.keys) {
+      if (!keys.contains(key)) {
+        throw FormatException('$kind schedule has no key "$key"', json);
+      }
+    }
+    switch (kind) {
       case 'off':
         return const BackupScheduleOff();
       case 'every_hours':
@@ -61,9 +85,17 @@ sealed class BackupSchedule {
       case 'weekly':
         return BackupScheduleWeekly(_day(json), _at(json));
       default:
-        throw FormatException('unknown schedule kind', json['kind']);
+        throw FormatException('unknown schedule kind', kind);
     }
   }
+
+  /// The keys each kind's shape has (R52).
+  static const Map<String, Set<String>> _keys = {
+    'off': {'kind'},
+    'every_hours': {'kind', 'hours'},
+    'daily': {'kind', 'at'},
+    'weekly': {'kind', 'day', 'at'},
+  };
 
   static BackupWallTime _at(Map<String, Object?> json) {
     final at = json['at'];
@@ -88,6 +120,15 @@ final class BackupScheduleOff extends BackupSchedule {
 
   @override
   Map<String, Object?> toJson() => {'kind': 'off'};
+
+  @override
+  bool operator ==(Object other) => other is BackupScheduleOff;
+
+  @override
+  int get hashCode => (BackupScheduleOff).hashCode;
+
+  @override
+  String toString() => 'BackupScheduleOff()';
 }
 
 /// `{"kind":"every_hours","hours":N}`: every [hours] hours after the last
@@ -99,6 +140,17 @@ final class BackupScheduleEveryHours extends BackupSchedule {
 
   @override
   Map<String, Object?> toJson() => {'kind': 'every_hours', 'hours': hours};
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BackupScheduleEveryHours && other.hours == hours;
+
+  @override
+  int get hashCode => Object.hash(BackupScheduleEveryHours, hours);
+
+  @override
+  String toString() => 'BackupScheduleEveryHours($hours)';
 }
 
 /// `{"kind":"daily","at":"HH:MM"}`: every day at [at].
@@ -109,6 +161,16 @@ final class BackupScheduleDaily extends BackupSchedule {
 
   @override
   Map<String, Object?> toJson() => {'kind': 'daily', 'at': at.format()};
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) || other is BackupScheduleDaily && other.at == at;
+
+  @override
+  int get hashCode => Object.hash(BackupScheduleDaily, at);
+
+  @override
+  String toString() => 'BackupScheduleDaily(${at.format()})';
 }
 
 /// `{"kind":"weekly","day":"mon".."sun","at":"HH:MM"}`: every [day] at [at].
@@ -124,6 +186,17 @@ final class BackupScheduleWeekly extends BackupSchedule {
     'day': day.name,
     'at': at.format(),
   };
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BackupScheduleWeekly && other.day == day && other.at == at;
+
+  @override
+  int get hashCode => Object.hash(BackupScheduleWeekly, day, at);
+
+  @override
+  String toString() => 'BackupScheduleWeekly(${day.name}, ${at.format()})';
 }
 
 /// The UTC offset in force at an instant, in the zone schedules run in (D2).
