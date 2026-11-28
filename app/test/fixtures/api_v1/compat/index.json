@@ -8,5 +8,8 @@
   {"method": "DELETE", "path": "/vaults/seed/api/v1/words/serendipity", "response": "words_not_found.json", "status": 404, "dart_only": true},
   {"method": "GET", "path": "/vaults/seed/api/v1/tools", "response": "tools_not_found.json", "status": 404, "dart_only": true},
   {"method": "GET", "path": "/vaults/seed/api/v1/embeddings", "response": "embeddings_not_found.json", "status": 404, "dart_only": true},
-  {"method": "GET", "path": "/vaults/seed/api/v1/search?q=prices&limit=8", "response": "search_not_found.json", "status": 404, "dart_only": true}
+  {"method": "GET", "path": "/vaults/seed/api/v1/search?q=prices&limit=8", "response": "search_not_found.json", "status": 404, "dart_only": true},
+  {"method": "GET", "path": "/vaults/seed/api/v1/backup/destinations", "response": "backup_destinations_not_found.json", "status": 404, "dart_only": true},
+  {"method": "GET", "path": "/vaults/seed/api/v1/backup/download", "response": "backup_download_not_found.json", "status": 404, "dart_only": true},
+  {"method": "GET", "path": "/api/v1/agent-token", "response": "agent_token_not_found.json", "status": 404, "dart_only": true}
 ]

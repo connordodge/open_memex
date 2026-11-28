@@ -1,0 +1,23 @@
+{
+  "revision": 0,
+  "destinations": [
+    {
+      "id": "default",
+      "location": "loc_5d0c8e3f1a7b2946",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "only_when_changed": true,
+      "keep": 30
+    },
+    {
+      "location": "loc_b7e41f09c2d8a613",
+      "schedule": {
+        "kind": "off"
+      },
+      "only_when_changed": true,
+      "keep": 12
+    }
+  ]
+}

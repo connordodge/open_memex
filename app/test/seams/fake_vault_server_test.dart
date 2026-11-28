@@ -116,6 +116,43 @@ void main() {
     );
 
     test(
+      'the fake vault server lets an agent token reach only a vault info route',
+      () async {
+        final server = FakeVaultServer()..serveDomain('server');
+        final agent = server.agentToken;
+        expect(agent, fakeAgentToken);
+        final forbidden = loadFixtureRows(
+          '$apiV1FixturesDir/errors',
+        ).firstWhere((r) => r.status == 403).readResponseJson();
+        final info = await _send(
+          server,
+          'GET',
+          '/vaults/seed/api/v1/info',
+          token: agent,
+        );
+        expect(info.statusCode, 200);
+        for (final (method, path) in [
+          ('GET', '/vaults/seed/api/v1/backup/download'),
+          ('GET', '/vaults/seed/api/v1/notes'),
+          ('GET', '/api/v1/info'),
+          ('GET', '/api/v1/vaults'),
+          ('POST', '/vaults/seed/api/v1/info'),
+        ]) {
+          final r = await _send(server, method, path, token: agent);
+          expect(r.statusCode, 403, reason: '$method $path');
+          expect(_json(r), forbidden, reason: '$method $path');
+        }
+        final wrong = await _send(
+          server,
+          'GET',
+          '/vaults/seed/api/v1/backup/download',
+          token: '${agent}0',
+        );
+        expect(wrong.statusCode, 401, reason: 'only the exact agent token');
+      },
+    );
+
+    test(
       'the fake vault server answers a removed or unknown vault with vault_not_found',
       () async {
         final server = FakeVaultServer()..serveDomain('server');

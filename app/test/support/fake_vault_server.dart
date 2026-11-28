@@ -11,6 +11,9 @@
 //
 // Like the real server, every request needs `Authorization: Bearer <token>`;
 // a missing or wrong token gets 401 with the `errors/unauthorized.json` body.
+// WI #200 (Spec #197 R61): the fake's [FakeVaultServer.agentToken] is the MCP
+// client's secret. It is accepted on a vault's `GET .../api/v1/info` only;
+// every other route answers it 403 `agent_token_not_allowed`.
 //
 // WI #140 (Spec #123 R40, R42, D19) adds the attachment routes
 // ([FakeVaultServer.serveAttachments]): `POST /attachments?name=`, `GET|HEAD
@@ -37,6 +40,11 @@ const fakeServerUrl = 'http://nas.local:7878';
 
 /// The fake's default access token.
 const fakeServerToken = 'fake-access-token-77';
+
+/// The fake's default agent token (64 hex digits, as R60 says). It is the value
+/// the `errors/` fixture row for `agent_token_not_allowed` sends.
+const fakeAgentToken =
+    '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
 /// The saved-server id and name [FakeVaultServer.connect] uses by default.
 const fakeServerId = 'srv-nas';
@@ -143,6 +151,9 @@ class FakeVaultServer {
 
   /// The server's access token. Change it to make the client's token wrong.
   String token;
+
+  /// The server's agent token (R61): accepted on a vault's info route only.
+  String agentToken = fakeAgentToken;
 
   /// The saved server URL the fake answers under.
   final Uri url;
@@ -285,7 +296,15 @@ class FakeVaultServer {
     if (servesHtml) {
       return _response(request, 200, fakeHtmlBody, 'text/html');
     }
-    if (request.headers['authorization'] != 'Bearer $token') {
+    final isAgent = request.headers['authorization'] == 'Bearer $agentToken';
+    if (isAgent && !_isVaultInfo(request)) {
+      return _response(
+        request,
+        403,
+        _errorsFile('agent_token_not_allowed.json'),
+      );
+    }
+    if (!isAgent && request.headers['authorization'] != 'Bearer $token') {
       return _response(request, 401, _errorsFile('unauthorized.json'));
     }
 
@@ -317,6 +336,17 @@ class FakeVaultServer {
       return _vaultNotFound(request, vault);
     }
     return _response(request, 404, _errorsFile('not_found.json'));
+  }
+
+  /// R61: `GET /vaults/{name}/api/v1/info`, the one route an agent token opens.
+  bool _isVaultInfo(http.Request request) {
+    final segments = Uri(path: _relativePath(request.url)).pathSegments;
+    return request.method == 'GET' &&
+        segments.length == 5 &&
+        segments[0] == 'vaults' &&
+        segments[2] == 'api' &&
+        segments[3] == 'v1' &&
+        segments[4] == 'info';
   }
 
   String _relativePath(Uri requestUrl) {
