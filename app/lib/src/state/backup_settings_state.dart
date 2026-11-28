@@ -41,15 +41,26 @@ final saveVaultBackupSettingsProvider =
 /// none are stored.
 final desktopDestinationsProvider =
     Provider.family<List<DesktopDestination>, VaultRef>(
-      (ref, vault) => const <DesktopDestination>[],
+      (ref, vault) =>
+          ref.watch(
+            settingsProvider.select((s) => s.desktopDestinations[vault]),
+          ) ??
+          const <DesktopDestination>[],
     );
 
 /// Every vault with desktop destinations stored under either key, open or
-/// not (R19): what A4b's checks cover.
+/// not (R19): what A4b's checks cover. A vault whose stored list is `[]` is
+/// left out.
 final allDesktopDestinationsProvider =
-    Provider<Map<VaultRef, List<DesktopDestination>>>(
-      (ref) => const <VaultRef, List<DesktopDestination>>{},
-    );
+    Provider<Map<VaultRef, List<DesktopDestination>>>((ref) {
+      final all = ref.watch(
+        settingsProvider.select((s) => s.desktopDestinations),
+      );
+      return Map.unmodifiable({
+        for (final e in all.entries)
+          if (e.value.isNotEmpty) e.key: e.value,
+      });
+    });
 
 /// Stores [destinations] as `vault`'s whole list. Completes false, storing
 /// nothing, when the list breaks the limit (`canAddDesktopDestination`) or
@@ -60,5 +71,7 @@ final saveDesktopDestinationsProvider =
       Future<bool> Function(VaultRef vault, List<DesktopDestination> list)
     >(
       (ref) =>
-          (vault, list) async => false,
+          (vault, list) => ref
+              .read(settingsProvider.notifier)
+              .setDesktopDestinations(vault, list),
     );
