@@ -58,7 +58,16 @@ impl TestServer {
 
     /// Serves `root` with [`TEST_TOKEN`].
     pub async fn start_in(root: TempDir) -> Self {
-        let config = ServerConfig::new(root.path().to_path_buf(), TEST_TOKEN);
+        Self::start_with(root, |config| config).await
+    }
+
+    /// Serves `root` with [`TEST_TOKEN`] and the config `edit` returns
+    /// (WI #205: `|c| c.with_agent_token(..)`).
+    pub async fn start_with(
+        root: TempDir,
+        edit: impl FnOnce(ServerConfig) -> ServerConfig,
+    ) -> Self {
+        let config = edit(ServerConfig::new(root.path().to_path_buf(), TEST_TOKEN));
         let app = router(config);
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -415,12 +424,13 @@ impl Finished {
 }
 
 impl ServeCommand {
-    /// `memex serve <args…>` with `MEMEX_ACCESS_TOKEN` and `RUST_LOG`
-    /// removed from the child's environment, stdin closed.
+    /// `memex serve <args…>` with `MEMEX_ACCESS_TOKEN`, `MEMEX_AGENT_TOKEN` and
+    /// `RUST_LOG` removed from the child's environment, stdin closed.
     pub fn new(args: &[&str]) -> Self {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_memex"));
         cmd.arg("serve").args(args);
         cmd.env_remove(TOKEN_ENV);
+        cmd.env_remove("MEMEX_AGENT_TOKEN");
         cmd.env_remove("RUST_LOG");
         cmd.stdin(Stdio::null());
         Self {
@@ -438,6 +448,7 @@ impl ServeCommand {
             .arg(env!("CARGO_BIN_EXE_memex"))
             .args(args);
         cmd.env_remove(TOKEN_ENV);
+        cmd.env_remove("MEMEX_AGENT_TOKEN");
         cmd.env_remove("RUST_LOG");
         cmd.stdin(Stdio::null());
         Self {

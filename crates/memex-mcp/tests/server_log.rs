@@ -21,6 +21,8 @@ use tracing_subscriber::layer::SubscriberExt;
 use server::{client, get, wait_for_logs, ServeChild, ServeCommand, ANY_PORT, TOKEN_ENV};
 
 const TOKEN: &str = "log-test-token-6d5c4b3a2918f7e6d5c4b3a2";
+/// The agent token every `start` supplies (WI #205), so no file is generated.
+const AGENT_TOKEN: &str = "log-test-agent-token-1f2e3d4c5b6a7988";
 
 async fn start(root: &Path, log_level: &str, tz: Option<&str>) -> (ServeChild, SocketAddr) {
     let mut cmd = ServeCommand::new(&[
@@ -31,7 +33,11 @@ async fn start(root: &Path, log_level: &str, tz: Option<&str>) -> (ServeChild, S
         "--log-level",
         log_level,
     ])
-    .env(TOKEN_ENV, TOKEN);
+    .env(TOKEN_ENV, TOKEN)
+    // WI #205: with the agent token supplied, the server generates no agent
+    // token file and prints no "generated" line, so stderr stays the
+    // listening line these tests count.
+    .env("MEMEX_AGENT_TOKEN", AGENT_TOKEN);
     if let Some(tz) = tz {
         cmd = cmd.env("TZ", tz);
     }
