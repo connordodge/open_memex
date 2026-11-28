@@ -54,8 +54,19 @@ pub const API_VERSION: u32 = 1;
 /// attachment upload takes more (Spec #123 R40): see [`body_limit`].
 pub const BODY_LIMIT: usize = 8 * 1024 * 1024;
 
-/// How often the vault server checks which vaults are due a backup (req 28).
-const BACKUP_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+/// How often the vault server checks which server destinations are due a
+/// backup (Spec #197 R17).
+const BACKUP_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The environment variable naming the server's time zone (TD7).
+const TZ_ENV: &str = "TZ";
+
+/// The server's time zone name from the value of `TZ` (TD7): `None` when it
+/// is unset, empty or not UTF-8.
+fn time_zone_name(tz: Option<std::ffi::OsString>) -> Option<String> {
+    tz.and_then(|value| value.into_string().ok())
+        .filter(|name| !name.is_empty())
+}
 
 /// What the vault server needs to build its router. The token is already
 /// resolved and trimmed; `router()` never reads the environment.
@@ -316,15 +327,12 @@ pub async fn run_with_probe(
     let root = vault_root(&opts.root, probe)?;
     let backups = match opts.backup {
         Some(b) => Some(BackupConfig {
-            dirs: b
-                .dirs
-                .iter()
-                .map(|dir| backup::check_dir(dir, &root))
-                .collect::<Result<Vec<_>>>()?,
+            dirs: backup::check_dirs(&b.dirs, &root)?,
             keep: b.keep,
         }),
         None => None,
     };
+    let time_zone = time_zone_name(std::env::var_os(TZ_ENV));
     let embedder = if opts.with_embeddings {
         Some(warm_embedder(&root).await?)
     } else {
@@ -369,7 +377,9 @@ pub async fn run_with_probe(
     );
     eprintln!("memex serve: vault server listening on http://{addr}");
 
-    let mut config = ServerConfig::new(root, resolved.token).with_embeddings(opts.with_embeddings);
+    let mut config = ServerConfig::new(root, resolved.token)
+        .with_embeddings(opts.with_embeddings)
+        .with_time_zone_name(time_zone);
     if let Some(embedder) = embedder {
         config = config.with_embedder(embedder);
     }
@@ -387,7 +397,7 @@ pub async fn run_with_probe(
     // The hourly presence sweep of every served vault (#390 req 6).
     presence::spawn_presence_sweeps(registry, clock, presence::SWEEP_EVERY);
     if scheduled {
-        // The hourly due check (D16). The task is dropped at shutdown, and a
+        // The minute due check (R17). The task is dropped at shutdown, and a
         // running backup's thread is never waited for (req 29).
         spawn_backup_checks(service);
     }
@@ -404,17 +414,17 @@ pub async fn run_with_probe(
     Ok(())
 }
 
-/// Starts the due check of every served vault: now, and then one
+/// Starts the due check of every served vault's server destinations: now, and then one
 /// [`BACKUP_CHECK_EVERY`] after each check starts, never sooner and never in
 /// a burst after a check that overran (D16, req 29). The task ends when the
 /// returned handle is aborted or the runtime is dropped.
 #[doc(hidden)]
 pub fn spawn_backup_checks(service: Arc<BackupService>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut every_hour = tokio::time::interval(BACKUP_CHECK_EVERY);
-        every_hour.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut every_minute = tokio::time::interval(BACKUP_CHECK_EVERY);
+        every_minute.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            every_hour.tick().await;
+            every_minute.tick().await;
             service.run_due_checks().await;
         }
     })
