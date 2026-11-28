@@ -1,9 +1,11 @@
-//! The vault server's access token (req 4, 5; D7).
+//! The vault server's access token (req 4, 5; D7) and agent token (Spec
+//! #197 R60).
 //!
-//! `MEMEX_ACCESS_TOKEN` wins over `<root>/.memex/access-token`; both are
-//! trimmed, and an empty token is a startup error. With neither, 256 random
-//! bits are written, hex-encoded, to a new `0600` token file. The token is
-//! never read from argv and never printed.
+//! `MEMEX_ACCESS_TOKEN` wins over `<root>/.memex/access-token`, and
+//! `MEMEX_AGENT_TOKEN` over `<root>/.memex/agent-token`. Both are trimmed,
+//! and an empty token is a startup error. With neither, 256 random bits are
+//! written, hex-encoded, to a new `0600` token file. A token is never read
+//! from argv and never printed.
 
 use std::ffi::OsString;
 use std::fs::OpenOptions;
@@ -23,26 +25,45 @@ const TOKEN_BYTES: usize = 32;
 
 /// `<root>/.memex/access-token`.
 pub fn token_path(root: &Path) -> PathBuf {
-    root.join(".memex").join("access-token")
+    root.join(".memex").join(ACCESS.file)
 }
 
 /// The env var that supplies the agent token (Spec #197 R60).
 pub const AGENT_TOKEN_ENV: &str = "MEMEX_AGENT_TOKEN";
 
 /// `<root>/.memex/agent-token`.
-pub fn agent_token_path(_root: &Path) -> PathBuf {
-    PathBuf::new()
+pub fn agent_token_path(root: &Path) -> PathBuf {
+    root.join(".memex").join(AGENT.file)
 }
 
 /// Resolves the agent token for vault root `root` from `env` (the value of
 /// [`AGENT_TOKEN_ENV`], if set) or `<root>/.memex/agent-token`, generating
 /// the file when neither exists, with the same rules as [`resolve`].
-pub fn resolve_agent(_root: &Path, _env: Option<OsString>) -> Result<ResolvedToken> {
-    Ok(ResolvedToken {
-        token: String::new(),
-        generated: None,
-    })
+pub fn resolve_agent(root: &Path, env: Option<OsString>) -> Result<ResolvedToken> {
+    resolve_kind(&AGENT, &agent_token_path(root), env)
 }
+
+/// Which token is resolved: the names its errors and files use.
+struct Kind {
+    /// The env var that supplies it.
+    env: &'static str,
+    /// Its file name under `<root>/.memex/`.
+    file: &'static str,
+    /// What errors call it.
+    name: &'static str,
+}
+
+const ACCESS: Kind = Kind {
+    env: TOKEN_ENV,
+    file: "access-token",
+    name: "access token",
+};
+
+const AGENT: Kind = Kind {
+    env: AGENT_TOKEN_ENV,
+    file: "agent-token",
+    name: "agent token",
+};
 
 /// The token the server accepts. No `Debug`, so it can't be printed by
 /// accident.
@@ -58,13 +79,19 @@ pub struct ResolvedToken {
 /// exists. An empty or whitespace-only token from either source is an error
 /// and never leads to a generated file; an existing file is never rewritten.
 pub fn resolve(root: &Path, env: Option<OsString>) -> Result<ResolvedToken> {
+    resolve_kind(&ACCESS, &token_path(root), env)
+}
+
+/// [`resolve`] for the token `kind`, kept in the file `path`.
+fn resolve_kind(kind: &Kind, path: &Path, env: Option<OsString>) -> Result<ResolvedToken> {
+    let env_name = kind.env;
     if let Some(value) = env {
         let value = value
             .into_string()
-            .map_err(|_| InvalidArgument(format!("{TOKEN_ENV} is not valid UTF-8")))?;
+            .map_err(|_| InvalidArgument(format!("{env_name} is not valid UTF-8")))?;
         let token = value.trim();
         if token.is_empty() {
-            return Err(InvalidArgument(format!("{TOKEN_ENV} is set but empty")).into());
+            return Err(InvalidArgument(format!("{env_name} is set but empty")).into());
         }
         return Ok(ResolvedToken {
             token: token.to_string(),
@@ -72,19 +99,19 @@ pub fn resolve(root: &Path, env: Option<OsString>) -> Result<ResolvedToken> {
         });
     }
 
-    let path = token_path(root);
-    match std::fs::read_to_string(&path) {
-        Ok(contents) => from_file(&path, &contents),
-        Err(e) if e.kind() == ErrorKind::NotFound => generate(&path),
-        Err(e) => Err(e).with_context(|| format!("read access token file {}", path.display())),
+    match std::fs::read_to_string(path) {
+        Ok(contents) => from_file(kind, path, &contents),
+        Err(e) if e.kind() == ErrorKind::NotFound => generate(kind, path),
+        Err(e) => Err(e).with_context(|| format!("read {} file {}", kind.name, path.display())),
     }
 }
 
-fn from_file(path: &Path, contents: &str) -> Result<ResolvedToken> {
+fn from_file(kind: &Kind, path: &Path, contents: &str) -> Result<ResolvedToken> {
     let token = contents.trim();
     if token.is_empty() {
         return Err(InvalidArgument(format!(
-            "access token file {} is empty; put a token in it or delete it to generate one",
+            "{} file {} is empty; put a token in it or delete it to generate one",
+            kind.name,
             path.display()
         ))
         .into());
@@ -109,19 +136,20 @@ pub fn readable_by_others(path: &Path) -> Option<u32> {
 /// half-written. If another process created `path` first (or anything, even
 /// a dangling symlink, is already there), that file's token is used instead.
 /// A temp file this call created is always removed.
-fn generate(path: &Path) -> Result<ResolvedToken> {
+fn generate(kind: &Kind, path: &Path) -> Result<ResolvedToken> {
+    let name = kind.name;
     let dir = path
         .parent()
-        .context("the access token path has no parent directory")?;
+        .with_context(|| format!("the {name} path has no parent directory"))?;
     std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     let token = random_hex(TOKEN_BYTES)?;
-    let tmp = dir.join(format!(".access-token.{}.tmp", random_hex(8)?));
+    let tmp = dir.join(format!(".{}.{}.tmp", kind.file, random_hex(8)?));
     if let Err(e) = write_new(&tmp, &token) {
         // `AlreadyExists` here means `tmp` is someone else's: leave it.
         if e.kind() != ErrorKind::AlreadyExists {
             let _ = std::fs::remove_file(&tmp);
         }
-        return Err(e).with_context(|| format!("write access token file {}", tmp.display()));
+        return Err(e).with_context(|| format!("write {name} file {}", tmp.display()));
     }
     let linked = std::fs::hard_link(&tmp, path);
     let _ = std::fs::remove_file(&tmp);
@@ -132,10 +160,10 @@ fn generate(path: &Path) -> Result<ResolvedToken> {
         }),
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {
             let contents = std::fs::read_to_string(path)
-                .with_context(|| format!("read access token file {}", path.display()))?;
-            from_file(path, &contents)
+                .with_context(|| format!("read {name} file {}", path.display()))?;
+            from_file(kind, path, &contents)
         }
-        Err(e) => Err(e).with_context(|| format!("create access token file {}", path.display())),
+        Err(e) => Err(e).with_context(|| format!("create {name} file {}", path.display())),
     }
 }
 
