@@ -199,6 +199,7 @@ class VaultDeleter {
     await settings.forgetRef(ref);
     _ref.read(recentRowOutcomeProvider(ref).notifier).state = null;
     await settings.removeVaultBackup(ref.path);
+    await settings.removeDesktopDestinations(ref);
   }
 
   /// Whether a backup of [path]'s folder, in any spelling, is running.
