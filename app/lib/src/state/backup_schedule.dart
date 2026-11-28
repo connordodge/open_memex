@@ -231,7 +231,8 @@ class ScheduleEvaluation {
   /// went back).
   final bool failurePending;
 
-  /// The schedule's next run (UTC), or null for `off`.
+  /// The schedule's next run (UTC), or null for `off` or when it falls
+  /// outside the DateTime range.
   final DateTime? nextRunAt;
 
   /// When a pending failure is tried again (UTC), or null.
@@ -278,7 +279,8 @@ ScheduleEvaluation evaluateSchedule(
           ? lastSuccess + hours * _hourMs
           : nowMs;
     case BackupScheduleDaily() || BackupScheduleWeekly():
-      // Null only for an out-of-range persisted timestamp.
+      // Null only when the slot falls outside the DateTime range (a corrupt
+      // persisted timestamp).
       final slot = _lastSlotAtOrBefore(schedule, nowMs, offsetAt);
       nextRunAt = slot != null && (lastSuccess == null || lastSuccess < slot)
           ? slot
@@ -331,6 +333,11 @@ const int _dayMs = 86400000;
 
 /// The largest unix ms magnitude a [DateTime] can hold.
 const int _maxInstantMs = 8640000000000000;
+
+/// Whether unix ms [t] fits in a [DateTime]. Every probe instant is checked
+/// first, so a timestamp near either end of the range gives null, never a
+/// throw.
+bool _inRange(int t) => t.abs() <= _maxInstantMs;
 
 /// Local dates checked for a slot: the instant's own date plus 7, since a
 /// weekly slot can be a week away.
@@ -400,7 +407,9 @@ int? _slotOn(
   int days,
   UtcOffsetAt offsetAt,
 ) {
-  final day = DateTime.utc(date.year, date.month, date.day + days);
+  final dayMs = date.millisecondsSinceEpoch + days * _dayMs;
+  if (!_inRange(dayMs)) return null;
+  final day = DateTime.fromMillisecondsSinceEpoch(dayMs, isUtc: true);
   final BackupWallTime at;
   switch (schedule) {
     case BackupScheduleDaily(at: final a):
@@ -411,14 +420,17 @@ int? _slotOn(
     default:
       return null;
   }
-  final wall = DateTime.utc(day.year, day.month, day.day, at.hour, at.minute);
-  return _wallToInstant(wall.millisecondsSinceEpoch, offsetAt);
+  return _wallToInstant(
+    dayMs + at.hour * _hourMs + at.minute * _minuteMs,
+    offsetAt,
+  );
 }
 
 /// The instant of wall time [n] (a local date and time read as if it were
 /// UTC), per the table's `wall_time_to_instant` steps: the earliest instant
 /// that shows it (DST overlap), or for a skipped wall time (DST gap) the
-/// first valid minute after it.
+/// first valid minute after it. A probe outside the DateTime range is no
+/// candidate.
 int? _wallToInstant(int n, UtcOffsetAt offsetAt) {
   for (var step = 0; step <= _gapScanMinutes; step++) {
     final wall = n + step * _minuteMs;
@@ -427,6 +439,7 @@ int? _wallToInstant(int n, UtcOffsetAt offsetAt) {
       _offsetMs(wall - _dayMs, offsetAt),
       _offsetMs(wall + _dayMs, offsetAt),
     ]) {
+      if (o == null) continue;
       final t = wall - o;
       if (_offsetMs(t, offsetAt) == o) {
         earliest = earliest == null ? t : min(earliest, t);
@@ -440,17 +453,24 @@ int? _wallToInstant(int n, UtcOffsetAt offsetAt) {
 /// The local calendar date of instant [t] as a UTC midnight, or null when
 /// [t] (a persisted timestamp) is out of range.
 DateTime? _localDate(int t, UtcOffsetAt offsetAt) {
-  if (t.abs() > _maxInstantMs) return null;
-  final local = t + _offsetMs(t, offsetAt);
-  if (local.abs() > _maxInstantMs) return null;
+  final offset = _offsetMs(t, offsetAt);
+  if (offset == null) return null;
+  final local = t + offset;
+  if (!_inRange(local)) return null;
   final d = DateTime.fromMillisecondsSinceEpoch(local, isUtc: true);
   return DateTime.utc(d.year, d.month, d.day);
 }
 
-/// The zone's UTC offset at instant [t], in milliseconds.
-int _offsetMs(int t, UtcOffsetAt offsetAt) =>
-    offsetAt(DateTime.fromMillisecondsSinceEpoch(t, isUtc: true))
-        .inMilliseconds;
+/// The zone's UTC offset at instant [t], in milliseconds, or null when [t]
+/// is outside the DateTime range.
+int? _offsetMs(int t, UtcOffsetAt offsetAt) => _inRange(t)
+    ? offsetAt(DateTime.fromMillisecondsSinceEpoch(t, isUtc: true))
+          .inMilliseconds
+    : null;
 
-DateTime? _instant(int? ms) =>
-    ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+/// [ms] as a UTC [DateTime], or null when it is null or outside the
+/// DateTime range (an every_hours run or retry an hour past a timestamp at
+/// the range's end).
+DateTime? _instant(int? ms) => ms == null || !_inRange(ms)
+    ? null
+    : DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
