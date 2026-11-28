@@ -43,9 +43,11 @@ pub struct ReceiveRequest<'a> {
 /// The clock is read once; that value is every time recorded, and the
 /// file's own time (`last_file_created_at`) is `r.created_at`. A missing
 /// destination is `backup_destination_unavailable` and nothing is created;
-/// a `file_name` that isn't a backup file name of `r.vault_id`, a stream
+/// a `file_name` that isn't a backup file name of `r.vault_id`, a
+/// `.partial` of that name that already exists (left untouched), a stream
 /// that fails or ends early, and a zip that fails the check (restore.rs's
-/// validation, then its vault id against `r.vault_id`) are `backup_failed`.
+/// validation without its schema gate, then its vault id against
+/// `r.vault_id`) are `backup_failed`.
 /// Every failure deletes the partial, is recorded in `r.state_file` with the
 /// returned error's code and message, and is returned.
 pub fn receive_with(
@@ -75,7 +77,7 @@ fn receive(r: &ReceiveRequest, body: &mut dyn Read, now: i64) -> Result<BackupOu
         )));
     }
     let partial_name = names::partial_name(r.file_name);
-    let mut partial = Partial::create(dest.join(&partial_name))?;
+    let mut partial = Partial::create_exclusive(dest.join(&partial_name))?;
     run::delete_leftover_partials(&dest, r.vault_id, &partial_name, now)?;
 
     let bytes = download(&mut partial, body)?;
@@ -117,13 +119,15 @@ fn download(partial: &mut Partial, body: &mut dyn Read) -> Result<u64> {
     Ok(bytes)
 }
 
-/// The downloaded file is a readable backup zip of `vault_id`.
+/// The downloaded file is a readable backup zip of `vault_id` (R22). A
+/// backup of a newer schema than this binary's passes: it is a valid
+/// backup that a newer `memex` restores.
 fn check(path: &Path, vault_id: &str) -> Result<()> {
     let not_a_backup =
         |e: &dyn std::fmt::Display| failed("the downloaded file is not a valid backup", e);
     let file = File::open(path).map_err(|e| failed(&format!("open {}", path.display()), e))?;
     let mut archive = ZipArchive::new(BufReader::new(file)).map_err(|e| not_a_backup(&e))?;
-    let plan = restore::validate(&mut archive).map_err(|e| not_a_backup(&e))?;
+    let plan = restore::validate_archive(&mut archive).map_err(|e| not_a_backup(&e))?;
     if plan.vault_id != vault_id {
         return Err(MemexError::BackupFailed(format!(
             "the downloaded backup is of vault {}, not {vault_id}",

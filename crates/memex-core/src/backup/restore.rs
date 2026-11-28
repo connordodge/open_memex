@@ -128,12 +128,29 @@ pub(crate) struct Plan {
     pub(crate) vault_id: String,
     created_at: i64,
     schema_version: i64,
+    manifest_schema_version: i64,
 }
 
 /// Step 3: the central directory, `manifest.json` and `backup.json`,
-/// all read into memory. Nothing is written. Also the check of a received
-/// backup (receive.rs).
+/// all read into memory. Nothing is written. A backup of a newer schema
+/// than this binary's is `backup_too_new`.
 pub(crate) fn validate<R: Read + io::Seek>(archive: &mut ZipArchive<R>) -> Result<Plan> {
+    let plan = validate_archive(archive)?;
+    for version in [plan.schema_version, plan.manifest_schema_version] {
+        if version > APP_SCHEMA_VERSION {
+            return Err(MemexError::BackupTooNew {
+                backup: version,
+                supported: APP_SCHEMA_VERSION,
+            });
+        }
+    }
+    Ok(plan)
+}
+
+/// [`validate`] without the schema gate: the check of a received backup
+/// (receive.rs, R22), which a newer `memex` can restore even when this one
+/// can't.
+pub(crate) fn validate_archive<R: Read + io::Seek>(archive: &mut ZipArchive<R>) -> Result<Plan> {
     // Duplicate names (which `ZipArchive` would otherwise drop silently),
     // local headers that disagree with the central directory, overlapping
     // or hidden entries.
@@ -223,20 +240,12 @@ pub(crate) fn validate<R: Read + io::Seek>(archive: &mut ZipArchive<R>) -> Resul
             "backup.json schema_version {schema_version} is not a memex schema"
         )));
     }
-    for version in [schema_version, manifest.schema_version] {
-        if version > APP_SCHEMA_VERSION {
-            return Err(MemexError::BackupTooNew {
-                backup: version,
-                supported: APP_SCHEMA_VERSION,
-            });
-        }
-    }
-
     Ok(Plan {
         members,
         vault_id,
         created_at,
         schema_version,
+        manifest_schema_version: manifest.schema_version,
     })
 }
 

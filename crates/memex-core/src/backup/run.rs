@@ -286,14 +286,31 @@ impl Partial {
             // Never truncate whatever a symlink with this name points at.
             .custom_flags(libc::O_NOFOLLOW)
             .open(&path)
-            .map_err(|e| match e.raw_os_error() {
-                Some(libc::EACCES | libc::EPERM | libc::EROFS | libc::ENOENT) => {
-                    MemexError::BackupDestinationUnavailable(format!(
-                        "cannot write {}: {e}",
-                        path.display()
-                    ))
-                }
-                _ => failed(&format!("create {}", path.display()), e),
+            .map_err(|e| partial_error(&path, e))?;
+        Ok(Partial {
+            path,
+            file: Some(file),
+            armed: true,
+        })
+    }
+
+    /// A received backup's partial, which must not exist yet. Its name comes
+    /// from the server at one-second resolution, so in a shared folder (P1) a
+    /// same-named `.partial` may be another writer's file in progress (R11):
+    /// it is never truncated or deleted, and this receive is `backup_failed`.
+    pub(crate) fn create_exclusive(path: PathBuf) -> Result<Self> {
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            // A symlink with this name is "already exists" too.
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&path)
+            .map_err(|e| match e.kind() {
+                io::ErrorKind::AlreadyExists => MemexError::BackupFailed(format!(
+                    "{} already exists: another backup may be writing it",
+                    path.display()
+                )),
+                _ => partial_error(&path, e),
             })?;
         Ok(Partial {
             path,
@@ -329,6 +346,20 @@ impl Partial {
         })?;
         self.armed = false;
         Ok(())
+    }
+}
+
+/// A partial that can't be created: a folder that refuses writes is
+/// `backup_destination_unavailable`, anything else `backup_failed`.
+fn partial_error(path: &Path, e: io::Error) -> MemexError {
+    match e.raw_os_error() {
+        Some(libc::EACCES | libc::EPERM | libc::EROFS | libc::ENOENT) => {
+            MemexError::BackupDestinationUnavailable(format!(
+                "cannot write {}: {e}",
+                path.display()
+            ))
+        }
+        _ => failed(&format!("create {}", path.display()), e),
     }
 }
 
