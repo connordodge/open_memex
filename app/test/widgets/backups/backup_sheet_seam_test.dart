@@ -129,6 +129,37 @@ void main() {
         expect(find.byKey(backupsRemoveDialogKey), findsNothing);
       },
     );
+
+    testWidgets(
+      'showRemoveDestinationDialog placeholder answers false when dismissed',
+      (tester) async {
+        late BuildContext context;
+        await pumpBackupWidget(
+          tester,
+          Builder(
+            builder: (c) {
+              context = c;
+              return const SizedBox.expand();
+            },
+          ),
+        );
+        final answer = showRemoveDestinationDialog(
+          context,
+          vault: _hosted,
+          destination: _googleRow(),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byKey(backupsRemoveDialogKey), findsOneWidget);
+
+        // Tap the barrier, away from the dialog's buttons.
+        await tester.tapAt(const Offset(2, 2));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(await answer, isFalse);
+        expect(find.byKey(backupsRemoveDialogKey), findsNothing);
+      },
+    );
   });
 
   // ------------------------------------------------------------------
