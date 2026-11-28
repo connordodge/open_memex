@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 // rule is pinned by `test/fixtures/backup/schedule_cases.json`.
 
 /// The hour counts an every-N-hours schedule may use (R28).
-const List<int> backupScheduleEveryHours = <int>[];
+const List<int> backupScheduleEveryHours = <int>[1, 2, 3, 4, 6, 8, 12, 24];
 
 /// A day of the week, `mon`..`sun` on the wire.
 enum BackupWeekday { mon, tue, wed, thu, fri, sat, sun }
@@ -15,13 +15,25 @@ class BackupWallTime {
   const BackupWallTime(this.hour, this.minute);
 
   /// Reads `HH:MM`; throws [FormatException] for anything else.
-  factory BackupWallTime.parse(String text) => const BackupWallTime(0, 0);
+  factory BackupWallTime.parse(String text) {
+    final match = _hhmm.firstMatch(text);
+    if (match != null) {
+      final hour = int.parse(match[1]!);
+      final minute = int.parse(match[2]!);
+      if (hour < 24 && minute < 60) return BackupWallTime(hour, minute);
+    }
+    throw FormatException('not a wall time HH:MM (00:00 to 23:59)', text);
+  }
+
+  /// Exactly two ASCII digits, a colon and two ASCII digits.
+  static final _hhmm = RegExp(r'^([0-9]{2}):([0-9]{2})$');
 
   final int hour;
   final int minute;
 
   /// `HH:MM`.
-  String format() => '';
+  String format() =>
+      '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
 }
 
 /// When a destination backs up automatically (R28, R52).
@@ -31,8 +43,41 @@ sealed class BackupSchedule {
   /// Reads one of R52's four shapes; throws [FormatException] for an unknown
   /// kind or day, an hour count outside [backupScheduleEveryHours], or an
   /// `at` that is not `HH:MM`.
-  factory BackupSchedule.fromJson(Map<String, Object?> json) =>
-      const BackupScheduleOff();
+  factory BackupSchedule.fromJson(Map<String, Object?> json) {
+    switch (json['kind']) {
+      case 'off':
+        return const BackupScheduleOff();
+      case 'every_hours':
+        final hours = json['hours'];
+        if (hours is int && backupScheduleEveryHours.contains(hours)) {
+          return BackupScheduleEveryHours(hours);
+        }
+        throw FormatException(
+          'every_hours hours is not one of $backupScheduleEveryHours',
+          hours,
+        );
+      case 'daily':
+        return BackupScheduleDaily(_at(json));
+      case 'weekly':
+        return BackupScheduleWeekly(_day(json), _at(json));
+      default:
+        throw FormatException('unknown schedule kind', json['kind']);
+    }
+  }
+
+  static BackupWallTime _at(Map<String, Object?> json) {
+    final at = json['at'];
+    if (at is String) return BackupWallTime.parse(at);
+    throw FormatException('schedule at is not HH:MM', at);
+  }
+
+  static BackupWeekday _day(Map<String, Object?> json) {
+    final day = json['day'];
+    for (final d in BackupWeekday.values) {
+      if (d.name == day) return d;
+    }
+    throw FormatException('schedule day is not mon..sun', day);
+  }
 
   Map<String, Object?> toJson();
 }
@@ -42,7 +87,7 @@ final class BackupScheduleOff extends BackupSchedule {
   const BackupScheduleOff();
 
   @override
-  Map<String, Object?> toJson() => const {};
+  Map<String, Object?> toJson() => {'kind': 'off'};
 }
 
 /// `{"kind":"every_hours","hours":N}`: every [hours] hours after the last
@@ -53,7 +98,7 @@ final class BackupScheduleEveryHours extends BackupSchedule {
   final int hours;
 
   @override
-  Map<String, Object?> toJson() => const {};
+  Map<String, Object?> toJson() => {'kind': 'every_hours', 'hours': hours};
 }
 
 /// `{"kind":"daily","at":"HH:MM"}`: every day at [at].
@@ -63,7 +108,7 @@ final class BackupScheduleDaily extends BackupSchedule {
   final BackupWallTime at;
 
   @override
-  Map<String, Object?> toJson() => const {};
+  Map<String, Object?> toJson() => {'kind': 'daily', 'at': at.format()};
 }
 
 /// `{"kind":"weekly","day":"mon".."sun","at":"HH:MM"}`: every [day] at [at].
@@ -74,7 +119,11 @@ final class BackupScheduleWeekly extends BackupSchedule {
   final BackupWallTime at;
 
   @override
-  Map<String, Object?> toJson() => const {};
+  Map<String, Object?> toJson() => {
+    'kind': 'weekly',
+    'day': day.name,
+    'at': at.format(),
+  };
 }
 
 /// The UTC offset in force at an instant, in the zone schedules run in (D2).
@@ -85,5 +134,5 @@ typedef UtcOffsetAt = Duration Function(DateTime);
 /// offset transitions.
 final utcOffsetAtProvider = Provider<UtcOffsetAt>(
   (ref) =>
-      (t) => Duration.zero,
+      (t) => t.toLocal().timeZoneOffset,
 );
