@@ -999,11 +999,19 @@ void main() {
       expect(r.queue.failureOf('un-1'), isNull);
     });
 
-    for (final (name, vault) in <(String, VaultRef)>[
-      ('backup_in_progress', vaultA),
-      ('server_unreachable', hosted),
+    for (final (testName, name, vault) in <(String, String, VaultRef)>[
+      (
+        'backup_in_progress keeps the failure an earlier run left in memory',
+        'backup_in_progress',
+        vaultA,
+      ),
+      (
+        'server_unreachable keeps the failure an earlier run left in memory',
+        'server_unreachable',
+        hosted,
+      ),
     ]) {
-      test('$name keeps the failure an earlier run left in memory', () async {
+      test(testName, () async {
         var n = 0;
         final cli = backupFakeCli(
           onBackup: (call) {
