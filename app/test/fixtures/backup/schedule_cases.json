@@ -23,7 +23,7 @@
     "unchanged"
   ],
   "rule": [
-    "failure_pending: state is not null, last_result is not 'created' or 'unchanged', and last_success_at is null or last_attempt_at > last_success_at.",
+    "failure_pending: state is not null, last_result is not 'created' or 'unchanged', and last_success_at is null or last_attempt_at != last_success_at (D30: an attempt before the last success, made after the clock went back, is still a pending failure).",
     "off: due false, next_run_at null, retry_at null (failure_pending as above; off never retries).",
     "every_hours N: next_run_at = now when last_success_at is null or after now (the clock went back), else last_success_at + N hours.",
     "daily / weekly: slot = the latest slot at or before now (see wall_time_to_instant). next_run_at = slot when last_success_at is null or before slot, else the first slot strictly after max(now, last_success_at). A clock that went back puts last_success_at after now: the next run is then the first slot after that success, so the next_run_at shown is a slot that runs. A slot at the same instant as the later of the two does not count (strictly after).",
@@ -1175,6 +1175,66 @@
         "failure_pending": false,
         "next_run_at": 1799766000000,
         "retry_at": null
+      }
+    },
+    {
+      "name": "every 6 hours: the clock went back before the last success and the attempt now failed, it is pending and waits an hour",
+      "covers": [
+        "every_hours:6",
+        "failure_pending:every_hours",
+        "clock_back"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "every_hours",
+        "hours": 6
+      },
+      "state": {
+        "last_attempt_at": 1799672400000,
+        "last_success_at": 1799744400000,
+        "last_result": "backup_failed",
+        "last_error": "backup failed: quick_check failed on the snapshot",
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799744400000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799672400000,
+      "expected": {
+        "due": false,
+        "failure_pending": true,
+        "next_run_at": 1799672400000,
+        "retry_at": 1799676000000
+      }
+    },
+    {
+      "name": "daily 03:00: the clock went back before the last success and the attempt now failed, it is pending and waits an hour",
+      "covers": [
+        "kind:daily",
+        "failure_pending:daily",
+        "clock_back"
+      ],
+      "zone": "utc",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "state": {
+        "last_attempt_at": 1799575200000,
+        "last_success_at": 1799722860000,
+        "last_result": "backup_failed",
+        "last_error": "backup failed: quick_check failed on the snapshot",
+        "last_file": "notes-20260101T000000Z-01JCB7Q4M8V2X5N9R3T6W0YZAE.memex.zip",
+        "last_file_created_at": 1799722860000,
+        "last_bytes": 48213,
+        "last_fingerprint": "406effb1e9c59672c66a598c2b21e331b23b16c54024e96d6df3e7c173549791"
+      },
+      "now": 1799575200000,
+      "expected": {
+        "due": false,
+        "failure_pending": true,
+        "next_run_at": 1799809200000,
+        "retry_at": 1799578800000
       }
     },
     {

@@ -118,7 +118,9 @@ fn is_failure_pending(row: &Value) -> bool {
     let r = result(row).expect("state.last_result is a string");
     let failed = r != "created" && r != "unchanged";
     let att = attempt(row).expect("state.last_attempt_at is unix ms");
-    failed && success(row).is_none_or(|s| att > s)
+    // D30: a failed attempt before the last success (the clock went back) is
+    // still pending; only one at the success instant is not.
+    failed && success(row).is_none_or(|s| att != s)
 }
 
 // ---------------------------------------------------------------------------
@@ -256,6 +258,21 @@ fn schedule_cases_json_covers_every_ac1_case() {
             && expected_ms(r, "retry_at") == Some(now(r) + HOUR_MS)
             && !expected_bool(r, "due")
     });
+    // D30: a failed attempt now, after the clock went back past the last
+    // success, is pending and waits the hour (no retry on every tick)
+    for k in ["every_hours", "daily"] {
+        any(
+            &format!("{k} failed attempt now before the last success (D30)"),
+            &|r| {
+                kind(r) == k
+                    && expected_bool(r, "failure_pending")
+                    && attempt(r) == Some(now(r))
+                    && success(r).is_some_and(|s| s > now(r))
+                    && expected_ms(r, "retry_at") == Some(now(r) + HOUR_MS)
+                    && !expected_bool(r, "due")
+            },
+        );
+    }
     // clock went back past a slot: the next run is a slot after the success
     for k in ["daily", "weekly"] {
         any(
