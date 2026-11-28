@@ -153,7 +153,8 @@ pub enum Weekday {
 pub struct Evaluation {
     /// A run should start now.
     pub due: bool,
-    /// The last attempt failed and no success came after it.
+    /// The last attempt failed and was not the last success's attempt (D30:
+    /// it counts even when made before that success, after a clock-back).
     pub failure_pending: bool,
     /// The schedule's next run, or `None` for `off`.
     pub next_run_at: Option<i64>,
@@ -170,10 +171,12 @@ pub fn evaluate(
     clock: &dyn Clock,
 ) -> Evaluation {
     let now = clock.now_ms();
+    // D30: an attempt before the last success (made after the clock went
+    // back) is still pending; only an attempt at the success instant is not.
     let failure_pending = state.is_some_and(|s| {
         !SUCCESS_RESULTS.contains(&s.last_result.as_str())
             && s.last_success_at
-                .is_none_or(|success| s.last_attempt_at > success)
+                .is_none_or(|success| s.last_attempt_at != success)
     });
     let last_success = state.and_then(|s| s.last_success_at);
 
@@ -250,7 +253,8 @@ fn retry_at(schedule: &Schedule, attempt: i64, now: i64, clock: &dyn Clock) -> i
 pub fn last_slot_at_or_before(schedule: &Schedule, at_ms: i64, clock: &dyn Clock) -> Option<i64> {
     let today = local_date(at_ms, clock)?;
     (0..SLOT_SCAN_DAYS)
-        .filter_map(|back| slot_on(schedule, today - Duration::days(back), clock))
+        .filter_map(|back| today.checked_sub_signed(Duration::days(back)))
+        .filter_map(|date| slot_on(schedule, date, clock))
         .find(|&slot| slot <= at_ms)
 }
 
@@ -259,7 +263,8 @@ pub fn last_slot_at_or_before(schedule: &Schedule, at_ms: i64, clock: &dyn Clock
 pub fn first_slot_after(schedule: &Schedule, at_ms: i64, clock: &dyn Clock) -> Option<i64> {
     let today = local_date(at_ms, clock)?;
     (0..SLOT_SCAN_DAYS)
-        .filter_map(|ahead| slot_on(schedule, today + Duration::days(ahead), clock))
+        .filter_map(|ahead| today.checked_add_signed(Duration::days(ahead)))
+        .filter_map(|date| slot_on(schedule, date, clock))
         .find(|&slot| slot > at_ms)
 }
 
@@ -290,9 +295,11 @@ fn wall_to_instant(n: i64, clock: &dyn Clock) -> Option<i64> {
     })
 }
 
-/// The local calendar date of instant `t` in the clock's zone.
+/// The local calendar date of instant `t` in the clock's zone, or `None`
+/// when `t` (a persisted timestamp) is out of range.
 fn local_date(t: i64, clock: &dyn Clock) -> Option<NaiveDate> {
-    DateTime::from_timestamp_millis(t + offset_ms(t, clock)).map(|d| d.date_naive())
+    let local = t.checked_add(offset_ms(t, clock))?;
+    DateTime::from_timestamp_millis(local).map(|d| d.date_naive())
 }
 
 /// The clock's UTC offset at instant `t`, in milliseconds.
