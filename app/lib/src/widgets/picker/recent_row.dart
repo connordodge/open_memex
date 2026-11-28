@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path/path.dart' as p;
 
 import '../../db.dart';
+import '../../state/backup_controller.dart';
 import '../../state/hosted_connection_state.dart';
 import '../../state/picker_actions.dart';
 import '../../state/server_probes.dart';
@@ -14,6 +15,7 @@ import '../../state/vault_ref.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../atoms.dart';
+import '../backups/backup_keys.dart';
 import '../vault_color.dart';
 import '../vault_menu.dart';
 import 'delete_vault_dialog.dart';
@@ -38,6 +40,13 @@ import 'server_row.dart';
 ///
 /// A row that is not opening is wrapped in a [VaultMenuRegion] (no
 /// `manage…`), so a secondary click opens its vault menu.
+///
+/// WI #216 (R50, board A6 · 1): when [entry]'s backups have a failed
+/// destination (its `backupsControllerProvider` view's `warningLine`), open
+/// or not, the row gets a third line under its path or server line (key
+/// `vault-picker-backup-warning`): a 12 px warn triangle and the line in mono
+/// 10.5 warn, and the warn border. The line takes no presses of its own, and
+/// the row's semantics announce it.
 class RecentRow extends ConsumerStatefulWidget {
   const RecentRow({
     super.key,
@@ -156,10 +165,15 @@ class _RecentRowState extends ConsumerState<RecentRow> {
       icon = LucideIcons.folder;
       iconColor = binaryMissing ? OmColors.fg3 : vaultColorFor(name);
     }
+    final warning = _backupWarning(ref);
     return PickerRowShell(
       key: key,
       onTap: widget.open || (exists && !binaryMissing) ? onOpen : null,
-      border: widget.open ? OmColors.accentLine30 : null,
+      border: warning != null
+          ? _HostedView._warnBorder
+          : widget.open
+          ? OmColors.accentLine30
+          : null,
       child: _RowBody(
         icon: Icon(icon, size: 14, color: iconColor),
         name: name,
@@ -171,6 +185,7 @@ class _RecentRowState extends ConsumerState<RecentRow> {
           overflow: TextOverflow.ellipsis,
           maxLines: 1,
         ),
+        warning: warning == null ? null : _BackupWarningLine(warning),
         trailing: [
           if (binaryMissing)
             Text(
@@ -277,10 +292,20 @@ class _RecentRowState extends ConsumerState<RecentRow> {
       ),
     };
 
+    final warning = _backupWarning(ref);
+    // The warn border wins over the open row's accent border (lead ruling);
+    // a danger border stays.
+    final border = view.border == _HostedView._dangerBorder
+        ? view.border
+        : warning != null
+        ? _HostedView._warnBorder
+        : widget.open
+        ? OmColors.accentLine30
+        : view.border;
     return PickerRowShell(
       key: key,
       onTap: widget.open || view.opens ? onOpen : null,
-      border: widget.open ? OmColors.accentLine30 : view.border,
+      border: border,
       child: _RowBody(
         icon: Icon(
           view.icon,
@@ -306,11 +331,18 @@ class _RecentRowState extends ConsumerState<RecentRow> {
             ),
           ],
         ),
+        warning: warning == null ? null : _BackupWarningLine(warning),
         // The open hosted vault has no buttons (pack 361 A4).
         trailing: widget.open ? const [] : [?action, _removeButton(ref)],
       ),
     );
   }
+
+  /// [entry]'s backup warning line (A0 `backupWarningLine`, as the
+  /// controller's view carries it), or null with no failed destination.
+  String? _backupWarning(WidgetRef ref) => ref.watch(
+    backupsControllerProvider.select((views) => views[entry]?.warningLine),
+  );
 
   Widget _removeButton(WidgetRef ref) => PickerRowIconButton(
     key: Key('recent-row-remove-$index'),
@@ -445,13 +477,15 @@ class _HostedView {
   };
 }
 
-/// Icon, name over subline, then [trailing] (gap 10 between children).
+/// Icon, name over subline (and [warning] under it), then [trailing] (gap 10
+/// between children).
 class _RowBody extends StatelessWidget {
   const _RowBody({
     required this.icon,
     required this.name,
     required this.nameColor,
     required this.subline,
+    this.warning,
     this.tag,
     this.trailing = const [],
   });
@@ -460,6 +494,9 @@ class _RowBody extends StatelessWidget {
   final String name;
   final Color nameColor;
   final Widget subline;
+
+  /// The backup warning line, 2 under [subline].
+  final Widget? warning;
 
   /// Shown 8 after the name, centred on it (the `OPEN` tag).
   final Widget? tag;
@@ -494,6 +531,10 @@ class _RowBody extends StatelessWidget {
                   ],
                 ),
               subline,
+              if (warning case final warning?) ...[
+                const SizedBox(height: 2),
+                warning,
+              ],
             ],
           ),
         ),
@@ -501,6 +542,30 @@ class _RowBody extends StatelessWidget {
       ],
     );
   }
+}
+
+/// The backup warning line (board A6 · 1): a 12 px warn triangle, gap 5,
+/// then [text] in mono 10.5 warn. Nothing in it handles a press, so a tap on
+/// it is a tap on the row.
+class _BackupWarningLine extends StatelessWidget {
+  const _BackupWarningLine(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => KeyedSubtree(
+    key: vaultPickerBackupWarningKey,
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(LucideIcons.triangleAlert, size: 12, color: OmColors.warn),
+        const SizedBox(width: 5),
+        Flexible(
+          child: Text(text, style: pickerRowSublineStyle(OmColors.warn)),
+        ),
+      ],
+    ),
+  );
 }
 
 /// A row while its vault opens (A3 state 3, A12 "opening · fg2, spinner"):
