@@ -3,11 +3,11 @@
   {"method": "GET", "path": "/vaults/seed/api/v1/backup/destinations", "response": "get_saved.json", "status": 200, "dart_only": true},
   {"method": "GET", "path": "/vaults/seed/api/v1/backup/destinations", "response": "get_no_locations.json", "status": 200, "dart_only": true},
   {"method": "PUT", "path": "/vaults/seed/api/v1/backup/destinations", "request": "put.request.json", "response": "put_saved.json", "status": 200, "headers": {"Content-Type": "application/json"}, "dart_only": true},
-  {"method": "PUT", "path": "/vaults/seed/api/v1/backup/destinations", "request": "put_conflict.request.json", "response": "put_conflict.json", "status": 409, "headers": {"Content-Type": "application/json"}, "dart_only": true},
+  {"method": "PUT", "path": "/vaults/seed/api/v1/backup/destinations", "request": "put_conflict.request.json", "response": "put_conflict.json", "status": 409, "headers": {"Content-Type": "application/json"}},
   {"method": "PUT", "path": "/vaults/seed/api/v1/backup/destinations", "request": "put_invalid.request.json", "response": "put_invalid.json", "status": 400, "headers": {"Content-Type": "application/json"}, "dart_only": true},
-  {"method": "PUT", "path": "/vaults/seed/api/v1/backup/destinations", "request": "put_not_configured.request.json", "response": "put_not_configured.json", "status": 409, "headers": {"Content-Type": "application/json"}, "dart_only": true},
+  {"method": "PUT", "path": "/vaults/seed/api/v1/backup/destinations", "request": "put_not_configured.request.json", "response": "put_not_configured.json", "status": 409, "headers": {"Content-Type": "application/json"}},
   {"method": "POST", "path": "/vaults/seed/api/v1/backup/destinations/default/run", "response": "run_accepted.json", "status": 202, "dart_only": true},
-  {"method": "POST", "path": "/vaults/seed/api/v1/backup/destinations/01M5F3P2R4T6V8X0Z2B4D6F8H0/run", "response": "run_not_found.json", "status": 404, "dart_only": true},
-  {"method": "POST", "path": "/vaults/seed/api/v1/backup/destinations/default/run", "response": "run_in_progress.json", "status": 409, "dart_only": true},
+  {"method": "POST", "path": "/vaults/seed/api/v1/backup/destinations/01M5F3P2R4T6V8X0Z2B4D6F8H0/run", "response": "run_not_found.json", "status": 404},
+  {"method": "POST", "path": "/vaults/seed/api/v1/backup/destinations/default/run", "response": "run_in_progress.json", "status": 409},
   {"method": "POST", "path": "/vaults/seed/api/v1/backup/destinations/01M5F3KXA4C6E8G0J2P4N6R8T0/run", "response": "run_location_missing.json", "status": 409, "dart_only": true}
 ]
