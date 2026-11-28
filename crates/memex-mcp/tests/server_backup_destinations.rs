@@ -1868,6 +1868,156 @@ async fn run_answers_202_with_the_get_body_and_that_destination_in_progress() {
     assert!(zips_in(&env.dest(1, "notes")).is_empty(), "only that one");
 }
 
+/// The 202 body names the destination in progress even when its backup
+/// ended before the body was read (an empty vault backs up in no time).
+///
+/// The runtime has one blocking thread, so the test orders the handler's
+/// two reads of the settings (the one before it queues the backup, the one
+/// that builds the body) with blocking tasks of its own: the backup runs to
+/// its end between them. Only the handler's own answer can still say
+/// `in_progress`, with no next run and no retry. A backup that wrote its
+/// file leaves a next run to hold back, a failed one leaves a retry.
+#[test]
+fn run_answers_in_progress_even_when_the_backup_ended_before_the_body_was_read() {
+    run_whose_backup_ends_before_the_body_is_read(false);
+}
+
+#[test]
+fn run_answers_in_progress_even_when_the_backup_failed_before_the_body_was_read() {
+    run_whose_backup_ends_before_the_body_is_read(true);
+}
+
+/// The body of both tests above; the backup fails when `fail`.
+fn run_whose_backup_ends_before_the_body_is_read(fail: bool) {
+    use memex_mcp::server::backup_settings::run;
+    use memex_mcp::server::request_clock::SharedClock;
+    use std::future::Future;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::mpsc;
+    use std::task::{Context, Waker};
+    use tokio::sync::oneshot;
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(async {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let root = tmp.path().join("vault root");
+        let loc = tmp.path().join("loc a");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&loc).unwrap();
+        make_vault(&root, "notes");
+        let vault = root.join("notes");
+        let clock = Arc::new(SetClock {
+            ms: AtomicI64::new(NOW),
+            zone: Mutex::new(Vec::new()),
+        });
+        let written = Arc::new(AtomicUsize::new(0));
+        let hook_count = written.clone();
+        let (_router, service) = app(ServerConfig::new(root.clone(), TEST_TOKEN)
+            .with_clock(clock.clone())
+            .with_backup_archive_hook(move |_: &Path, file: File| {
+                hook_count.fetch_add(1, Ordering::SeqCst);
+                if fail {
+                    return Err(io::Error::other("disk full"));
+                }
+                Ok(Box::new(file) as Box<dyn ArchiveSink>)
+            })
+            .with_backups(BackupConfig {
+                dirs: vec![loc],
+                keep: 30,
+            }));
+        let location = (
+            service.locations()[0].id.clone(),
+            service.locations()[0].path.clone(),
+        );
+        save(
+            &vault,
+            1,
+            vec![stored("first", &location, every(6), true, 30)],
+        );
+        let shared_clock: SharedClock = clock.clone();
+
+        // A blocking task that holds the one blocking thread until its
+        // sender is sent to or dropped (a failing test drops it).
+        let hold = || {
+            let (release, released) = mpsc::channel::<()>();
+            let (started_tx, started) = oneshot::channel::<()>();
+            tokio::task::spawn_blocking(move || {
+                let _ = started_tx.send(());
+                let _ = released.recv();
+            });
+            (release, started)
+        };
+
+        // B1 holds the thread. The handler is polled once, here: it reads
+        // the settings (queued behind B1) and waits.
+        let (release_first, first_started) = hold();
+        first_started.await.expect("the first holder starts");
+        let mut handler = {
+            let (service, clock, vault) = (service.clone(), shared_clock.clone(), vault.clone());
+            Box::pin(async move { run(&service, &clock, &vault, "first").await })
+        };
+        assert!(
+            handler
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending(),
+            "the run waits for its first read"
+        );
+        // B2 queues right behind that read, so the handler's second read
+        // (which builds the body) queues behind B2.
+        let (release_second, second_started) = hold();
+        let handler = tokio::spawn(handler);
+        release_first.send(()).unwrap();
+        second_started.await.expect("the second holder starts");
+
+        // The handler queues the backup; let it end, claim and all (the
+        // runner is first in first out), while the body is not yet built.
+        wait_until("the backup reaches the write step", || {
+            written.load(Ordering::SeqCst) == 1
+        })
+        .await;
+        service
+            .run_exclusive(&vault, || ())
+            .await
+            .expect("the runner ran the marker after the backup");
+        release_second.send(()).unwrap();
+
+        let body = tokio::time::timeout(WAIT, handler)
+            .await
+            .expect("the run answers")
+            .expect("no panic")
+            .unwrap_or_else(|e| panic!("run refused: {e:?}"));
+        let first = dest_of(&body, "first");
+        assert_eq!(
+            first["last_result"],
+            json!(if fail { "backup_failed" } else { "created" }),
+            "the backup had ended: {first}"
+        );
+        assert_eq!(first["in_progress"], json!(true), "{first}");
+        assert_eq!(next_retry(first), (Value::Null, Value::Null), "{first}");
+
+        // And the same destination, read now, is idle with the next run or
+        // the retry that the answer above held back.
+        let now = service.destination_views(&vault).await.expect("views");
+        let idle = &now.destinations[0];
+        assert!(!idle.in_progress);
+        if fail {
+            assert!(idle.retry_at.is_some(), "a failed backup retries");
+        } else {
+            assert!(
+                idle.next_run_at.is_some(),
+                "a created backup has a next run"
+            );
+        }
+    });
+    rt.shutdown_timeout(Duration::from_secs(5));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_run_of_a_queued_or_running_destination_is_409_and_another_destination_queues_after_it(
 ) {
