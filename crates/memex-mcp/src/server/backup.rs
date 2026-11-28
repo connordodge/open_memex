@@ -513,6 +513,23 @@ fn d17_body(keep: u16, in_progress: bool, status: &DestinationStatus) -> Value {
     })
 }
 
+/// The legacy `GET …/backup` body of a vault whose settings file is invalid
+/// with `message` (D31a): an `internal` failure a v0.7.x app shows as one.
+fn invalid_settings_body(message: String) -> Value {
+    json!({
+        "enabled": true,
+        "keep": null,
+        "in_progress": false,
+        "last_attempt_at": null,
+        "last_success_at": null,
+        "last_result": "internal",
+        "last_error": message,
+        "last_file": null,
+        "last_file_created_at": null,
+        "last_bytes": null,
+    })
+}
+
 /// The legacy `GET …/backup` body of a vault with no server destination.
 fn disabled_body() -> Value {
     json!({
@@ -788,24 +805,29 @@ impl BackupService {
     /// `GET …/backup` of the vault folder `vault` (D17, R56): the D17 keys
     /// of its first server destination, `in_progress` while any job of the
     /// vault is queued or running; `enabled` false with nulls when it has
-    /// none. 500 `internal` naming the file when its settings file is
-    /// invalid (D6, D31).
-    pub(crate) async fn status(&self, vault: PathBuf) -> Result<Value, ApiError> {
+    /// none. When its settings file is invalid, 200 with `enabled` true,
+    /// `in_progress` false, `last_result` `internal`, `last_error` the
+    /// message naming the file and every other key null, so a v0.7.x app
+    /// shows the error (D6, D31a).
+    pub(crate) async fn status(&self, vault: PathBuf) -> Value {
         if self.config.is_none() {
-            return Ok(disabled_body());
+            return disabled_body();
         }
         let in_progress = lock(&self.jobs).busy(&key_of(&folder_name(&vault)));
-        let (listed, recorded) = self.read(&vault).await.map_err(|message| {
-            tracing::warn!(vault = %folder_name(&vault), error = %message, "backup: the vault's backup settings are invalid");
-            ApiError::new("internal", message)
-        })?;
-        Ok(match listed.destinations.first() {
+        let (listed, recorded) = match self.read(&vault).await {
+            Ok(read) => read,
+            Err(message) => {
+                tracing::warn!(vault = %folder_name(&vault), error = %message, "backup: the vault's backup settings are invalid");
+                return invalid_settings_body(message);
+            }
+        };
+        match listed.destinations.first() {
             Some(first) => {
                 let status = status_of(first, history(&recorded, &first.path).as_ref());
                 d17_body(first.destination.keep, in_progress, &status)
             }
             None => disabled_body(),
-        })
+        }
     }
 
     /// `POST …/backup` of the vault folder `vault` (D17, R56): queues every
