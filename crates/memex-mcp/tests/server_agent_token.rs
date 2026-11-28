@@ -667,6 +667,11 @@ async fn a_group_or_world_readable_agent_token_file_logs_one_warn_with_its_path_
             warns[0]
         );
         assert!(
+            warns[0].contains("the agent token file"),
+            "{shown}: says it is the agent token file: {}",
+            warns[0]
+        );
+        assert!(
             !server_logs(dir.path()).contains(&token),
             "{shown}: the token is never logged"
         );
@@ -1293,6 +1298,60 @@ async fn a_server_without_an_agent_token_accepts_only_the_access_token() {
     assert_eq!(r.c1_code(), "unauthorized");
     let r = send(&srv, Method::GET, &info, Some(&srv.bearer()), None).await;
     assert_eq!(r.status, 200, "{}", r.body);
+}
+
+/// Not AC-mapped (contract in the handoff): a server built without an
+/// agent token has nothing to serve on `GET /api/v1/agent-token`, so the
+/// access token gets the 404 `not_found` an older server gives.
+#[tokio::test]
+async fn a_server_without_an_agent_token_answers_the_agent_token_route_404_not_found() {
+    let root = tempfile::tempdir().unwrap();
+    make_vault(root.path(), VAULT);
+    let srv = TestServer::start_in(root).await;
+    let r = send(
+        &srv,
+        Method::GET,
+        "/api/v1/agent-token",
+        Some(&srv.bearer()),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, 404, "{}", r.body);
+    assert_eq!(r.c1_code(), "not_found");
+    assert!(
+        !r.body.contains("agent_token\""),
+        "no agent_token field: {}",
+        r.body
+    );
+}
+
+/// Not AC-mapped (R60, security): the types that hold a token have no
+/// `Debug`, so a `{:?}` can't print one. Autoref probe: the inherent
+/// `is_debug` wins only when `T: Debug`.
+#[test]
+fn the_types_holding_a_token_implement_no_debug() {
+    use std::fmt::Debug;
+    use std::marker::PhantomData;
+
+    struct Probe<T>(PhantomData<T>);
+    trait NotDebug {
+        fn is_debug(&self) -> bool {
+            false
+        }
+    }
+    impl<T> NotDebug for Probe<T> {}
+    impl<T: Debug> Probe<T> {
+        fn is_debug(&self) -> bool {
+            true
+        }
+    }
+
+    // The probe itself sees a Debug type as Debug.
+    assert!(Probe::<u8>(PhantomData).is_debug(), "the probe works");
+    assert!(!Probe::<memex_mcp::server::auth::Tokens>(PhantomData).is_debug());
+    assert!(!Probe::<memex_mcp::server::auth::AccessToken>(PhantomData).is_debug());
+    assert!(!Probe::<memex_mcp::server::ServerConfig>(PhantomData).is_debug());
+    assert!(!Probe::<memex_mcp::server::token::ResolvedToken>(PhantomData).is_debug());
 }
 
 // ---------- AC 7: GET /api/v1/agent-token ----------
