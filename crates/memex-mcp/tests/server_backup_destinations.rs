@@ -1348,6 +1348,72 @@ async fn put_errors_are_400_invalid_argument_and_write_nothing() {
     assert_eq!(env.body("fresh").await["saved"], json!(false));
 }
 
+/// AC 6 (the messages): a duplicated location is named by the 1-based
+/// numbers of its two entries up to the 8-entry cap; past the cap the core's
+/// "at most 8" wording wins; a stale revision names the stored revision, 0
+/// for a never-saved vault.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn put_refusals_name_the_duplicate_location_the_cap_and_the_stored_revision() {
+    let env = Env::start(&["notes", "fresh"]).await;
+    let (a, b) = (env.loc_id(0), env.loc_id(1));
+    let six = || json!({"kind": "every_hours", "hours": 6});
+    let alternating = |n: usize| -> Vec<Value> {
+        (0..n)
+            .map(|i| entry(None, if i % 2 == 0 { &a } else { &b }, six(), true, 30))
+            .collect()
+    };
+
+    let r = env
+        .put(
+            "notes",
+            &put_body(
+                0,
+                vec![
+                    entry(None, &a, six(), true, 30),
+                    entry(None, &a, six(), true, 30),
+                ],
+            ),
+        )
+        .await;
+    assert_c1(&r, 400, "invalid_argument", "two entries, one location");
+    assert_eq!(
+        message(&r),
+        format!("backup destinations 1 and 2 use the same location {a}")
+    );
+
+    // Eight entries is the cap itself: the duplicate is still named, by the
+    // first earlier entry on the same location.
+    let r = env.put("notes", &put_body(0, alternating(8))).await;
+    assert_c1(&r, 400, "invalid_argument", "8 entries, duplicates");
+    assert_eq!(
+        message(&r),
+        format!("backup destinations 1 and 3 use the same location {a}")
+    );
+
+    // Nine is over the cap: the core's count message, not a duplicate.
+    let r = env.put("notes", &put_body(0, alternating(9))).await;
+    assert_c1(&r, 400, "invalid_argument", "9 entries");
+    let m = message(&r);
+    assert!(m.contains("at most 8"), "the cap is named: {m}");
+    assert!(
+        !m.contains("same location"),
+        "not the duplicate wording: {m}"
+    );
+
+    // A never-saved vault is at revision 0.
+    let r = env.put("fresh", &put_body(4, vec![])).await;
+    assert_c1(
+        &r,
+        409,
+        "backup_settings_conflict",
+        "never saved, revision 4",
+    );
+    assert_eq!(
+        message(&r),
+        "the backup destinations changed since revision 4 (now 0); read them again"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // AC 7: no locations
 // ---------------------------------------------------------------------------
