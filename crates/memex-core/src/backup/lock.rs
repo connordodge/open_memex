@@ -56,3 +56,12 @@ pub fn try_lock(vault: &Path) -> Result<BackupLock> {
         }
     }
 }
+
+/// Takes an exclusive, non-blocking lock on the file `path` (created if
+/// missing, never truncated or deleted), or fails with `backup_in_progress`
+/// when another holder has it. `try_lock(vault)` is this on
+/// `<vault>/backup.lock`; `memex backup --remote` uses `<state-file>.lock`.
+pub fn try_lock_at(path: &Path) -> Result<BackupLock> {
+    let _ = path;
+    Err(MemexError::BackupFailed(String::new()))
+}

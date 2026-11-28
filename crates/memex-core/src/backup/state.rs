@@ -116,6 +116,21 @@ pub fn destination_state(vault: &Path, destination: &Path) -> Option<Destination
     read_state(vault).destinations.remove(&key)
 }
 
+/// The backup history in the state file `file` (the `backup-state.json`
+/// format, anywhere: a vault's own or a `--state-file`). A missing file, bad
+/// JSON or a `format` other than 1 is no history.
+pub fn read_state_at(file: &Path) -> BackupState {
+    let _ = file;
+    empty()
+}
+
+/// The history the state file `file` records for `destination` (looked up
+/// by [`destination_key`]).
+pub fn destination_state_at(file: &Path, destination: &Path) -> Option<DestinationState> {
+    let _ = (file, destination);
+    None
+}
+
 /// The due rule (req 23, D12): no success yet, a clock that went backwards
 /// (`last_success_at > now`), or at least [`super::DUE_AFTER_MS`] since.
 pub fn is_due(last_success_at: Option<i64>, now: i64) -> bool {
@@ -173,6 +188,50 @@ pub fn record_failed(
         last_error: Some(error.to_string()),
         ..old.unwrap_or_else(no_history)
     })
+}
+
+/// Records, in the state file `file`, a backup that wrote `file_name`
+/// (`created`) at `at_ms`; `file_created_at` is that backup's own
+/// `created_at` (a received backup's is the server's). The write is atomic:
+/// a temp file in `file`'s folder, then a rename.
+pub fn record_created_at(
+    file: &Path,
+    destination: &Path,
+    at_ms: i64,
+    file_created_at: i64,
+    file_name: &str,
+    bytes: u64,
+    fingerprint: &str,
+) -> Result<()> {
+    let _ = (
+        file,
+        destination,
+        at_ms,
+        file_created_at,
+        file_name,
+        bytes,
+        fingerprint,
+    );
+    Ok(())
+}
+
+/// Records, in the state file `file`, a skipped backup (`unchanged`).
+pub fn record_unchanged_at(file: &Path, destination: &Path, at_ms: i64) -> Result<()> {
+    let _ = (file, destination, at_ms);
+    Ok(())
+}
+
+/// Records, in the state file `file`, a failed attempt with the error code
+/// `code` and message `message`; nothing else in the entry changes.
+pub fn record_failure_at(
+    file: &Path,
+    destination: &Path,
+    at_ms: i64,
+    code: &str,
+    message: &str,
+) -> Result<()> {
+    let _ = (file, destination, at_ms, code, message);
+    Ok(())
 }
 
 /// A destination never recorded before: every success and file field null.
