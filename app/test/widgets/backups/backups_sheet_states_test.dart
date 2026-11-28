@@ -669,6 +669,417 @@ void main() {
   });
 
   // ------------------------------------------------------------------
+  // Variants no board draws, pinned so a flipped branch fails
+  // ------------------------------------------------------------------
+  group('state variants', () {
+    testWidgets(
+      'too old with nothing recorded reads no backup yet and the default keep without a check glyph',
+      (tester) async {
+        final withStatus = _tooOldView();
+        await _open(tester, withStatus);
+        expect(
+          find.descendant(
+            of: _serverState,
+            matching: find.byIcon(LucideIcons.check),
+          ),
+          findsOneWidget,
+          reason: 'a last success shows its check',
+        );
+
+        await _open(
+          tester,
+          VaultBackupsView(
+            vault: _work,
+            card: _okCard(1),
+            server: const ServerGroupView(
+              serverName: 'nas',
+              state: ServerGroupState.tooOld,
+            ),
+            desktop: [_google()],
+          ),
+        );
+        final state = _flat(tester, _serverState);
+        expect(state, contains('no backup yet'));
+        expect(state, contains('once a day when work changed · keep 30'));
+        expect(
+          find.descendant(
+            of: _serverState,
+            matching: find.byIcon(LucideIcons.check),
+          ),
+          findsNothing,
+        );
+        expect(
+          state,
+          contains(
+            'update memex on nas to choose its backup folders and schedules here.',
+          ),
+        );
+      },
+    );
+
+    testWidgets(
+      'a short card title keeps the disabled button and its reason on the title line',
+      (tester) async {
+        // The test font is one em per glyph, so only a short title and a
+        // short reason fit on one line of the 570 px card.
+        await _open(
+          tester,
+          VaultBackupsView(
+            vault: _journal,
+            card: const BackupCardView(
+              state: BackupCardState.neverBackedUp,
+              total: 1,
+            ),
+            desktop: [_dest('d-google', _googlePlace())],
+            backUpNowDisabledReason: 'wait',
+          ),
+        );
+        final title = tester.getRect(_exact(_card, 'no backup yet'));
+        final reason = tester.getRect(find.byKey(backupsNowReasonKey));
+        final button = tester.getRect(_now0);
+        expect(button.left, greaterThan(title.right), reason: 'one row');
+        expect(button.top, lessThan(title.bottom), reason: 'one row');
+        expect(reason.right, lessThanOrEqualTo(button.left));
+        expect(reason.left, greaterThan(title.right));
+        expect(
+          tester.getRect(_card).right - button.right,
+          closeTo(17, 1),
+          reason: 'the button sits at the card right edge, inside its padding',
+        );
+        expect(_flat(tester, find.byKey(backupsNowReasonKey)), 'wait');
+      },
+    );
+
+    testWidgets('too old keeps the keep count the server reports', (
+      tester,
+    ) async {
+      await _open(
+        tester,
+        VaultBackupsView(
+          vault: _work,
+          card: _okCard(1),
+          server: ServerGroupView(
+            serverName: 'nas',
+            state: ServerGroupState.tooOld,
+            legacyStatus: BackupStatus(
+              lastAttemptAt: _at(4),
+              lastSuccessAt: _at(4),
+              lastResult: 'created',
+              lastFileCreatedAt: _at(4),
+              enabled: true,
+              keep: 7,
+            ),
+          ),
+          desktop: [_google()],
+        ),
+      );
+      expect(
+        _flat(tester, _serverState),
+        contains('once a day when work changed · keep 7'),
+      );
+    });
+
+    testWidgets(
+      'the waiting card falls back to nas isnt answering and counts the desktop destinations in its text',
+      (tester) async {
+        ServerGroupView offline(ServerGroupState state, {DateTime? asOf}) =>
+            ServerGroupView(serverName: 'nas', state: state, asOf: asOf);
+
+        // No reason from the view: the card words it itself, and a card
+        // that waits never lets "back up now" run.
+        final h = await _open(
+          tester,
+          VaultBackupsView(
+            vault: _work,
+            card: _okCard(1),
+            server: offline(ServerGroupState.offline, asOf: _at(8, 55)),
+            desktop: [_google()],
+          ),
+        );
+        expect(
+          _flat(tester, find.byKey(backupsNowReasonKey)),
+          _nasIsntAnswering,
+        );
+        await tester.tap(_now0, warnIfMissed: false);
+        await _frames(tester);
+        expect(_backUpNowCalls(h), 0);
+        expect(
+          _exact(
+            _card,
+            'nas keeps its own backups going; the one for this computer runs once as soon as nas answers. last heard from nas at 08:55.',
+          ),
+          findsOneWidget,
+        );
+
+        // No desktop destination: nothing runs here once nas answers.
+        await _open(
+          tester,
+          VaultBackupsView(
+            vault: _work,
+            card: _okCard(0),
+            server: offline(ServerGroupState.offline, asOf: _at(8, 55)),
+          ),
+        );
+        expect(
+          _exact(
+            _card,
+            'nas keeps its own backups going. last heard from nas at 08:55.',
+          ),
+          findsOneWidget,
+        );
+
+        // Several desktop destinations, nothing heard yet.
+        await _open(
+          tester,
+          VaultBackupsView(
+            vault: _work,
+            card: _okCard(2),
+            server: offline(ServerGroupState.nothingKnownYet),
+            desktop: _folders(2),
+          ),
+        );
+        expect(
+          _exact(
+            _card,
+            'nas keeps its own backups going; the ones for this computer run once as soon as nas answers.',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          _flat(tester, find.byKey(backupsNowReasonKey)),
+          _nasIsntAnswering,
+        );
+      },
+    );
+  });
+
+  // ------------------------------------------------------------------
+  // The card's six looks (board A5 · 1) and the group header's parts
+  // ------------------------------------------------------------------
+  group('card looks', () {
+    testWidgets(
+      'each card state draws its badge, border and button in the board colours',
+      (tester) async {
+        final failedGoogle = _dest(
+          'd-google',
+          _googlePlace(),
+          failure: DestinationFailure(code: 'backup_failed', at: _at(9)),
+        );
+        final fresh = _dest('d-google', _googlePlace());
+        final cases =
+            <
+              (
+                String,
+                VaultBackupsView,
+                Color border,
+                Color badge,
+                IconData icon,
+                Color iconColor,
+                Color fill,
+                Color text,
+              )
+            >[
+              (
+                'success',
+                VaultBackupsView(
+                  vault: _journal,
+                  card: _okCard(1),
+                  desktop: [_google()],
+                ),
+                OmColors.line2,
+                OmColors.successBg,
+                LucideIcons.check,
+                OmColors.accent,
+                OmColors.accent,
+                OmColors.accentFg,
+              ),
+              (
+                'never',
+                VaultBackupsView(
+                  vault: _journal,
+                  card: const BackupCardView(
+                    state: BackupCardState.neverBackedUp,
+                    total: 1,
+                  ),
+                  desktop: [fresh],
+                ),
+                OmColors.line2,
+                OmColors.surface4,
+                LucideIcons.archive,
+                OmColors.fg1,
+                OmColors.accent,
+                OmColors.accentFg,
+              ),
+              (
+                'backing up',
+                VaultBackupsView(
+                  vault: _journal,
+                  card: const BackupCardView(
+                    state: BackupCardState.backingUp,
+                    total: 3,
+                  ),
+                  desktop: _folders(3),
+                ),
+                OmColors.line2,
+                OmColors.infoBg,
+                LucideIcons.loaderCircle,
+                OmColors.info,
+                OmColors.accentDeep,
+                OmColors.fg0,
+              ),
+              (
+                'failed',
+                VaultBackupsView(
+                  vault: _journal,
+                  card: BackupCardView(
+                    state: BackupCardState.failed,
+                    total: 1,
+                    failed: [failedGoogle],
+                  ),
+                  desktop: [failedGoogle],
+                ),
+                OmColors.dangerLine,
+                OmColors.dangerBg,
+                LucideIcons.triangleAlert,
+                OmColors.danger,
+                OmColors.accent,
+                OmColors.accentFg,
+              ),
+              (
+                'waiting',
+                _offlineView(),
+                OmColors.warn.withAlpha(69),
+                OmColors.warnBg,
+                LucideIcons.hourglass,
+                OmColors.warn,
+                OmColors.surface4,
+                OmColors.fg2,
+              ),
+              (
+                'empty',
+                VaultBackupsView(vault: _journal),
+                OmColors.line2,
+                OmColors.surface4,
+                LucideIcons.archive,
+                OmColors.fg1,
+                OmColors.accent,
+                OmColors.accentFg,
+              ),
+            ];
+        for (final c in cases) {
+          final (name, view, border, badge, icon, iconColor, fill, text) = c;
+          await _open(tester, view);
+          expect(_borderColor(_cardDecoration(tester)), border, reason: name);
+
+          final badgeBox = find.descendant(
+            of: _card,
+            matching: find.byWidgetPredicate(
+              (w) =>
+                  w is Container &&
+                  w.decoration is BoxDecoration &&
+                  (w.decoration! as BoxDecoration).shape == BoxShape.circle,
+            ),
+          );
+          expect(badgeBox, findsOneWidget, reason: name);
+          expect(
+            (tester.widget<Container>(badgeBox).decoration! as BoxDecoration)
+                .color,
+            badge,
+            reason: name,
+          );
+          expect(tester.getSize(badgeBox), const Size(36, 36), reason: name);
+          final glyph = tester.widget<Icon>(
+            find.descendant(of: badgeBox, matching: find.byType(Icon)),
+          );
+          expect(glyph.icon, icon, reason: name);
+          expect(glyph.color, iconColor, reason: name);
+
+          final button = find.descendant(
+            of: _card,
+            matching: find.byWidgetPredicate(
+              (w) =>
+                  w is Container &&
+                  w.decoration is BoxDecoration &&
+                  (w.decoration! as BoxDecoration).borderRadius ==
+                      BorderRadius.circular(5),
+            ),
+          );
+          expect(button, findsOneWidget, reason: name);
+          expect(
+            (tester.widget<Container>(button).decoration! as BoxDecoration)
+                .color,
+            fill,
+            reason: name,
+          );
+          final label = tester.widget<Text>(
+            find.descendant(of: button, matching: find.byType(Text)),
+          );
+          expect(label.style?.color, text, reason: name);
+        }
+      },
+    );
+  });
+
+  group('group layout', () {
+    testWidgets(
+      'rows sit one hairline apart and a header without a trailing control is 17 high',
+      (tester) async {
+        await _open(
+          tester,
+          VaultBackupsView(
+            vault: _journal,
+            card: _okCard(3),
+            desktop: _folders(3),
+          ),
+        );
+        for (final ids in [
+          ['d-0', 'd-1'],
+          ['d-1', 'd-2'],
+        ]) {
+          expect(
+            tester.getRect(_row(ids[1])).top -
+                tester.getRect(_row(ids[0])).bottom,
+            1,
+            reason: '$ids',
+          );
+        }
+        // The box is inside its 1 px border: the first row starts 1 px in.
+        final box = tester.getRect(find.byKey(backupsDesktopGroupKey));
+        expect(
+          tester.getRect(_row('d-2')).bottom,
+          box.bottom - 1,
+          reason: 'the last row ends 1 px inside the group box',
+        );
+
+        // Not configured: no add button, so the header is the 17 px eyebrow
+        // line, then 8 px, then the box.
+        await _open(tester, _notConfiguredView());
+        expect(
+          tester.getRect(_serverState).top - tester.getRect(_serverGroup).top,
+          17 + 8,
+        );
+
+        // With its add button the header is 26 high, then the 6 px note gap.
+        await _open(
+          tester,
+          VaultBackupsView(
+            vault: _work,
+            card: _okCard(2),
+            server: ServerGroupView(
+              serverName: 'nas',
+              state: ServerGroupState.listed,
+              destinations: _servers(1),
+            ),
+            desktop: [_google()],
+          ),
+        );
+        final add = tester.getRect(_addServer);
+        expect(add.top, tester.getRect(_serverGroup).top);
+      },
+    );
+  });
+
+  // ------------------------------------------------------------------
   // The hosted vault is gone from its server (lead design ruling)
   // ------------------------------------------------------------------
   group('vault gone', () {

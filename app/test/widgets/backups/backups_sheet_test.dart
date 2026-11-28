@@ -1100,4 +1100,370 @@ void main() {
       expect(_route(h), const BackupSheetAdd(DestinationKind.desktop));
     });
   });
+
+  // ------------------------------------------------------------------
+  // Contracts the card, the header and the footnote promise beyond the
+  // boards' happy paths (verify round: pinned so a flipped branch fails)
+  // ------------------------------------------------------------------
+  group('card and group contracts', () {
+    testWidgets(
+      'several failed destinations read the count and the newest failure time',
+      (tester) async {
+        final folder = _dest(
+          'd-archive',
+          const FolderPlace('/Volumes/archive/backups'),
+          success: _at(12),
+          bytes: 1000,
+        );
+        // Both orders: the newest time wins whichever is listed first.
+        for (final order in [
+          [_at(9), _at(11)],
+          [_at(11), _at(9)],
+        ]) {
+          final a = _dest(
+            'd-google',
+            _googlePlace(),
+            failure: _failedAt(order[0]),
+          );
+          final b = _dest(
+            'd-icloud',
+            _icloudPlace(),
+            failure: _failedAt(order[1]),
+          );
+          await _open(
+            tester,
+            VaultBackupsView(
+              vault: _journal,
+              card: BackupCardView(
+                state: BackupCardState.failed,
+                newestSuccessAt: _at(12),
+                newestSuccessPlace: _nasPlace('/backups'),
+                backedUp: 1,
+                total: 3,
+                failed: [a, b],
+              ),
+              desktop: [a, b, folder],
+            ),
+          );
+          expect(
+            _exact(_card, '1 of 3 destinations backed up'),
+            findsOneWidget,
+            reason: '$order',
+          );
+          expect(
+            _exact(
+              _card,
+              '2 destinations failed at 11:00 · newest backup today at 12:00 on nas',
+            ),
+            findsOneWidget,
+            reason: '$order',
+          );
+        }
+      },
+    );
+
+    testWidgets('several failures with no time read the count alone', (
+      tester,
+    ) async {
+      final a = _dest(
+        'd-google',
+        _googlePlace(),
+        failure: const DestinationFailure(code: 'backup_failed'),
+      );
+      final b = _dest(
+        'd-icloud',
+        _icloudPlace(),
+        failure: const DestinationFailure(code: 'backup_failed'),
+      );
+      await _open(
+        tester,
+        VaultBackupsView(
+          vault: _journal,
+          card: BackupCardView(
+            state: BackupCardState.failed,
+            total: 2,
+            failed: [a, b],
+          ),
+          desktop: [a, b],
+        ),
+      );
+      expect(_exact(_card, '0 of 2 destinations backed up'), findsOneWidget);
+      expect(_exact(_card, '2 destinations failed'), findsOneWidget);
+    });
+
+    testWidgets(
+      'a failed card names the one destination even when the view lists no failure time',
+      (tester) async {
+        final google = _dest(
+          'd-google',
+          _googlePlace(),
+          failure: const DestinationFailure(code: 'backup_failed'),
+        );
+        // The failure has no time: "<label> failed", never "failed at".
+        await _open(
+          tester,
+          VaultBackupsView(
+            vault: _journal,
+            card: BackupCardView(
+              state: BackupCardState.failed,
+              total: 1,
+              failed: [google],
+            ),
+            desktop: [google],
+          ),
+        );
+        expect(_exact(_card, 'Google Drive failed'), findsOneWidget);
+        expect(_flat(tester, _card), isNot(contains('failed at')));
+
+        // The view lists no failure: the first destination is named.
+        await _open(
+          tester,
+          VaultBackupsView(
+            vault: _journal,
+            card: const BackupCardView(state: BackupCardState.failed, total: 1),
+            desktop: [google],
+          ),
+        );
+        expect(_exact(_card, 'Google Drive failed'), findsOneWidget);
+
+        // No failure and no destination at all: the card still says so.
+        await _open(
+          tester,
+          const VaultBackupsView(
+            vault: _journal,
+            card: BackupCardView(state: BackupCardState.failed),
+          ),
+        );
+        expect(_exact(_card, 'backup failed'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'a partial success names the destination that has not run yet',
+      (tester) async {
+        final google = _dest(
+          'd-google',
+          _googlePlace(),
+          success: _at(12),
+          bytes: 1000,
+        );
+        final other = _dest('d-b', _icloudPlace(), success: _at(3));
+        final folder = _dest(
+          'd-archive',
+          const FolderPlace('/Volumes/archive'),
+        );
+        await _open(
+          tester,
+          VaultBackupsView(
+            vault: _journal,
+            card: BackupCardView(
+              state: BackupCardState.success,
+              newestSuccessAt: _at(12),
+              newestSuccessPlace: google.place,
+              newestBytes: 1000,
+              backedUp: 2,
+              total: 3,
+            ),
+            desktop: [google, other, folder],
+          ),
+        );
+        expect(_exact(_card, '2 of 3 destinations backed up'), findsOneWidget);
+        expect(_exact(_card, "archive hasn't run yet"), findsOneWidget);
+        expect(_flat(tester, _card), isNot(contains('all 3 destinations')));
+
+        // Several have not run: their count.
+        await _open(
+          tester,
+          VaultBackupsView(
+            vault: _journal,
+            card: BackupCardView(
+              state: BackupCardState.success,
+              newestSuccessAt: _at(12),
+              newestSuccessPlace: google.place,
+              backedUp: 2,
+              total: 4,
+            ),
+            desktop: [
+              google,
+              other,
+              folder,
+              _dest('d-new', const FolderPlace('/Volumes/second')),
+            ],
+          ),
+        );
+        expect(_exact(_card, '2 of 4 destinations backed up'), findsOneWidget);
+        expect(_exact(_card, "2 destinations haven't run yet"), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'the empty card adds from the card alone and the waiting card leaves the add button in the header',
+      (tester) async {
+        // Hosted, nothing anywhere, nas answers: the card has the add button.
+        await _open(
+          tester,
+          const VaultBackupsView(
+            vault: _work,
+            server: ServerGroupView(
+              serverName: 'nas',
+              state: ServerGroupState.listed,
+            ),
+          ),
+        );
+        expect(_exact(_card, 'add destination…'), findsOneWidget);
+        expect(find.byKey(backupsAddDesktopKey), findsNothing);
+        expect(find.byKey(backupsAddServerKey), findsOneWidget);
+        final group = _flat(tester, _desktopGroup);
+        expect(group, contains('ON THIS COMPUTER · 0'));
+        expect(group, contains('no destinations yet.'));
+        expect(group, isNot(contains('open memex writes these')));
+
+        // Hosted, nothing listed, nas away: the card waits, and the desktop
+        // group keeps its own add button.
+        await _open(
+          tester,
+          VaultBackupsView(
+            vault: _work,
+            server: ServerGroupView(
+              serverName: 'nas',
+              state: ServerGroupState.offline,
+              asOf: _at(8, 55),
+            ),
+          ),
+        );
+        expect(_exact(_card, 'add destination…'), findsNothing);
+        expect(_exact(_card, 'waiting for nas to answer'), findsOneWidget);
+        expect(find.byKey(backupsAddDesktopKey), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'a hosted vault with no desktop destination shows the empty field and no note',
+      (tester) async {
+        final view = _a2View();
+        await _open(
+          tester,
+          VaultBackupsView(vault: _work, card: view.card, server: view.server),
+        );
+        final group = _flat(tester, _desktopGroup);
+        expect(group, contains('ON THIS COMPUTER · 0'));
+        expect(group, contains('no destinations yet.'));
+        expect(group, isNot(contains('open memex writes these')));
+        expect(find.byKey(backupsAddDesktopKey), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'the footnote is the local one for a local vault and the restore guide only for a listed hosted group',
+      (tester) async {
+        const restore = 'to restore a hosted vault, see docs/backups.md.';
+        const local =
+            "a backup is one .memex.zip file of this vault, made safely while it's open.";
+        await _open(tester, _a1View());
+        expect(_flat(tester, _sheet), contains(local));
+        expect(_flat(tester, _sheet), isNot(contains('restore a hosted')));
+
+        await _open(tester, _a2View());
+        expect(_flat(tester, _sheet), contains(restore));
+        expect(_flat(tester, _sheet), isNot(contains('.memex.zip')));
+
+        // Every other server state: no footnote at all.
+        for (final state in [
+          ServerGroupState.offline,
+          ServerGroupState.notConfigured,
+          ServerGroupState.tooOld,
+          ServerGroupState.nothingKnownYet,
+        ]) {
+          await _open(
+            tester,
+            VaultBackupsView(
+              vault: _work,
+              card: _a2View().card,
+              server: ServerGroupView(serverName: 'nas', state: state),
+              desktop: _a2View().desktop,
+            ),
+          );
+          expect(
+            _flat(tester, _sheet),
+            isNot(contains('restore a hosted')),
+            reason: '$state',
+          );
+          expect(
+            _flat(tester, _sheet),
+            isNot(contains('.memex.zip')),
+            reason: '$state',
+          );
+        }
+
+        // A hosted vault with no server group (gone from its server).
+        await _open(
+          tester,
+          VaultBackupsView(
+            vault: _work,
+            card: _a2View().card,
+            desktop: _a2View().desktop,
+          ),
+        );
+        expect(_flat(tester, _sheet), isNot(contains('restore a hosted')));
+        expect(_flat(tester, _sheet), isNot(contains('.memex.zip')));
+      },
+    );
+
+    testWidgets(
+      'a vault the controller has no view of yet shows the empty card',
+      (tester) async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await pumpBackupsSheet(
+          tester,
+          vault: _journal,
+          clock: FakeClock(_now),
+          utcOffsetAt: _machineOffset,
+          prefs: _prefs,
+          surfaceSize: _tall,
+        );
+        await _frames(tester);
+        expect(_exact(_card, 'backups are off'), findsOneWidget);
+        expect(_desktopGroup, findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'the sheet floats 16 px under the top and is at most the window less 32 tall',
+      (tester) async {
+        await _open(tester, _a2View(), size: const Size(1200, 400));
+        expect(tester.takeException(), isNull);
+        final rect = tester.getRect(_sheet);
+        expect(rect.top, 16);
+        expect(rect.height, 400 - 32, reason: 'content taller than the window');
+        expect(rect.width, 620);
+
+        final box = tester.widget<DecoratedBox>(_sheet);
+        final d = box.decoration as BoxDecoration;
+        expect(d.color, OmColors.surface2);
+        expect(d.borderRadius, BorderRadius.circular(10));
+        expect(_borderColor(d), OmColors.line2);
+
+        // Narrow window: 16 px each side.
+        await _open(tester, _a1View(), size: const Size(500, 2400));
+        expect(tester.getSize(_sheet).width, 500 - 32);
+      },
+    );
+
+    testWidgets('a held numpad Enter key on back up now starts one action', (
+      tester,
+    ) async {
+      final h = await _open(tester, _a1View());
+      await _tabTo(tester, find.byKey(backupsNowKey));
+      const key = LogicalKeyboardKey.numpadEnter;
+      await tester.sendKeyDownEvent(key);
+      await tester.pump();
+      for (var i = 0; i < 3; i++) {
+        await tester.sendKeyRepeatEvent(key);
+        await tester.pump();
+      }
+      await tester.sendKeyUpEvent(key);
+      await _frames(tester);
+      expect(_backUpNowCalls(h), 1);
+    });
+  });
 }
