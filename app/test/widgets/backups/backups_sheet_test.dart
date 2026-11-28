@@ -104,6 +104,7 @@ DestinationView _dest(
   DateTime? asOf,
   bool inProgress = false,
   DateTime? startedAt,
+  BackupStatus? status,
   BackupSchedule schedule = const BackupScheduleDaily(BackupWallTime(3, 0)),
   int keep = 30,
 }) => DestinationView(
@@ -112,16 +113,18 @@ DestinationView _dest(
   schedule: schedule,
   onlyWhenChanged: true,
   keep: keep,
-  status: success == null && failure == null
-      ? null
-      : BackupStatus(
-          lastAttemptAt: failure?.at ?? success,
-          lastSuccessAt: success,
-          lastResult: failure?.code ?? 'created',
-          lastError: failure?.message,
-          lastFileCreatedAt: success,
-          lastBytes: bytes,
-        ),
+  status:
+      status ??
+      (success == null && failure == null
+          ? null
+          : BackupStatus(
+              lastAttemptAt: failure?.at ?? success,
+              lastSuccessAt: success,
+              lastResult: failure?.code ?? 'created',
+              lastError: failure?.message,
+              lastFileCreatedAt: success,
+              lastBytes: bytes,
+            )),
   failure: failure,
   waiting: waiting,
   nextRunAt: next,
@@ -739,7 +742,8 @@ void main() {
       tester,
     ) async {
       final view = _a1View();
-      final next = [_at(15), _at(16), DateTime(2026, 11, 29, 3)];
+      // The earliest is not the first listed (a pick-the-first mutant fails).
+      final next = [_at(16), _at(15), DateTime(2026, 11, 29, 3)];
       await _open(
         tester,
         VaultBackupsView(
@@ -1307,6 +1311,14 @@ void main() {
             server: ServerGroupView(
               serverName: 'nas',
               state: ServerGroupState.listed,
+              // A server that answered lists a location (a group with
+              // neither a destination nor a location is the checking state).
+              locations: [
+                HostedBackupLocation(
+                  id: 'loc_b7e41f09c2d8a613',
+                  path: '/backups',
+                ),
+              ],
             ),
           ),
         );
@@ -1465,5 +1477,412 @@ void main() {
       await _frames(tester);
       expect(_backUpNowCalls(h), 1);
     });
+  });
+
+  // ------------------------------------------------------------------
+  // Review round 1: the card's counts, its run progress and its failure
+  // lines, pinned per branch
+  // ------------------------------------------------------------------
+  group('card counts and lines', () {
+    /// A destination view with an explicit [status], for rows that finished
+    /// in a way [_dest]'s shortcuts cannot draw.
+    DestinationView run(
+      String id, {
+      BackupStatus? status,
+      DestinationFailure? failure,
+      bool inProgress = false,
+    }) => DestinationView(
+      id: id,
+      place: FolderPlace('/Volumes/$id/backups'),
+      schedule: const BackupScheduleDaily(BackupWallTime(3, 0)),
+      onlyWhenChanged: true,
+      keep: 30,
+      status: status,
+      failure: failure,
+      inProgress: inProgress,
+    );
+
+    VaultBackupsView backingUp(
+      List<DestinationView> rows, {
+      DateTime? startedAt,
+      VaultRef vault = _journal,
+    }) => VaultBackupsView(
+      vault: vault,
+      card: BackupCardView(
+        state: BackupCardState.backingUp,
+        // The controller counts every row with a past success: all but one
+        // here, which is not the number done in this run.
+        backedUp: rows.length - 1,
+        total: rows.length,
+        startedAt: startedAt,
+      ),
+      desktop: rows,
+    );
+
+    testWidgets(
+      'the backing up card counts the destinations that finished since the start',
+      (tester) async {
+        // 14:20 is the start. Each of the three finished rows shows only one
+        // of the three times the count may read; a row still running never
+        // counts, and a row finished before the start does not either.
+        await _open(
+          tester,
+          backingUp([
+            run('d-attempt', status: BackupStatus(lastAttemptAt: _at(14, 21))),
+            run('d-success', status: BackupStatus(lastSuccessAt: _at(14, 20))),
+            run(
+              'd-failure',
+              failure: DestinationFailure(
+                code: 'backup_failed',
+                at: _at(14, 22),
+              ),
+            ),
+            run(
+              'd-before',
+              status: BackupStatus(
+                lastAttemptAt: DateTime(2026, 11, 28, 14, 19, 59),
+                lastSuccessAt: DateTime(2026, 11, 28, 14, 19, 59),
+              ),
+            ),
+            run(
+              'd-running',
+              inProgress: true,
+              status: BackupStatus(lastSuccessAt: _at(14, 25)),
+            ),
+          ], startedAt: _at(14, 20)),
+        );
+        expect(_exact(_card, 'backing up to 5 destinations…'), findsOneWidget);
+        expect(
+          _exact(_card, 'started 14:20 · 3 of 5 done'),
+          findsOneWidget,
+          reason: 'not backedUp (4), not the rows listed (5)',
+        );
+      },
+    );
+
+    testWidgets('a run that has just started reads none of the rows done', (
+      tester,
+    ) async {
+      await _open(
+        tester,
+        backingUp([
+          for (final id in ['d-a', 'd-b', 'd-c'])
+            run(
+              id,
+              inProgress: true,
+              status: BackupStatus(lastSuccessAt: _at(3)),
+            ),
+        ], startedAt: _at(14, 20)),
+      );
+      expect(_exact(_card, 'started 14:20 · 0 of 3 done'), findsOneWidget);
+    });
+
+    testWidgets(
+      'the start of a run the card is not told of is the sheet press and clears when the run ends',
+      (tester) async {
+        final h = await _open(tester, _a1View());
+        final hold = h.backups!.holdBackUpNow();
+        await _tap(tester, find.byKey(backupsNowKey));
+        expect(_backUpNowCalls(h), 1);
+
+        // The view reports the run without a start: the press's time is it.
+        final rows = [
+          run('d-a', status: BackupStatus(lastSuccessAt: _at(14, 20))),
+          run('d-b', inProgress: true),
+          run('d-c', inProgress: true),
+        ];
+        h.backups!.setView(backingUp(rows));
+        await _frames(tester);
+        expect(_exact(_card, 'started 14:20 · 1 of 3 done'), findsOneWidget);
+
+        // The run ends; the press's start is forgotten.
+        hold.complete();
+        await _frames(tester);
+        h.backups!.setView(_a1View());
+        await _frames(tester);
+        expect(_exact(_card, 'backed up today at 12:00'), findsOneWidget);
+
+        // Another run (scheduled, elsewhere) with no start: no stale time.
+        h.backups!.setView(backingUp(rows));
+        await _frames(tester);
+        expect(_exact(_card, 'backing up to 3 destinations…'), findsOneWidget);
+        expect(_flat(tester, _card), isNot(contains('started')));
+        expect(_flat(tester, _card), isNot(contains('done')));
+      },
+    );
+
+    testWidgets('the start the view gives wins over the sheet press', (
+      tester,
+    ) async {
+      final h = await _open(tester, _a1View());
+      final hold = h.backups!.holdBackUpNow();
+      await _tap(tester, find.byKey(backupsNowKey));
+      h.backups!.setView(
+        backingUp([
+          run('d-a', status: BackupStatus(lastSuccessAt: _at(14, 10))),
+          run('d-b', inProgress: true),
+          run('d-c', inProgress: true),
+        ], startedAt: _at(14, 5)),
+      );
+      await _frames(tester);
+      expect(_exact(_card, 'started 14:05 · 1 of 3 done'), findsOneWidget);
+      hold.complete();
+      await _frames(tester);
+    });
+
+    testWidgets(
+      'a never backed up card names the earliest first run of every destination in any order',
+      (tester) async {
+        DestinationView desktop(String id, DateTime? next) =>
+            _dest(id, FolderPlace('/Volumes/$id/backups'), next: next);
+        DestinationView server(String id, DateTime? next) =>
+            _dest(id, _nasPlace('/mnt/$id', id: 'loc_$id'), next: next);
+
+        VaultBackupsView hosted(
+          List<DestinationView> onServer,
+          List<DestinationView> onComputer,
+        ) => VaultBackupsView(
+          vault: _work,
+          card: BackupCardView(
+            state: BackupCardState.neverBackedUp,
+            total: onServer.length + onComputer.length,
+          ),
+          server: ServerGroupView(
+            serverName: 'nas',
+            state: ServerGroupState.listed,
+            destinations: onServer,
+            locations: const [
+              HostedBackupLocation(id: 'loc_a', path: '/mnt/a'),
+            ],
+          ),
+          desktop: onComputer,
+        );
+
+        final tomorrow = DateTime(2026, 11, 29, 3);
+        // The earliest run is on the server, then on this computer.
+        for (final view in [
+          hosted(
+            [server('a', _at(15))],
+            [desktop('b', _at(16)), desktop('c', tomorrow)],
+          ),
+          hosted(
+            [server('a', tomorrow)],
+            [desktop('b', _at(16)), desktop('c', _at(15))],
+          ),
+          hosted(
+            [server('a', _at(16))],
+            [desktop('b', tomorrow), desktop('c', _at(15))],
+          ),
+        ]) {
+          await _open(tester, view);
+          expect(
+            _exact(
+              _card,
+              '3 destinations added; the first run is today at 15:00',
+            ),
+            findsOneWidget,
+          );
+        }
+
+        // No destination knows its next run: the count alone.
+        await _open(
+          tester,
+          hosted([server('a', null)], [desktop('b', null), desktop('c', null)]),
+        );
+        expect(_exact(_card, '3 destinations added'), findsOneWidget);
+      },
+    );
+
+    testWidgets('a server destination that never ran is named as not run yet', (
+      tester,
+    ) async {
+      final ok = _dest('default', _nasPlace('/backups'), success: _at(4));
+      final google = _dest('d-google', _googlePlace(), success: _at(12));
+      // A server row always has a status: a never-run one has none of its
+      // fields set.
+      final never = _dest(
+        'srv-archive',
+        _nasPlace('/mnt/archive', id: 'loc_0a1b2c3d4e5f6a7b'),
+        status: const BackupStatus(),
+      );
+      VaultBackupsView view(
+        List<DestinationView> onServer, {
+        required int backedUp,
+      }) => VaultBackupsView(
+        vault: _work,
+        card: BackupCardView(
+          state: BackupCardState.success,
+          newestSuccessAt: _at(12),
+          newestSuccessPlace: google.place,
+          backedUp: backedUp,
+          total: onServer.length + 1,
+        ),
+        server: ServerGroupView(
+          serverName: 'nas',
+          state: ServerGroupState.listed,
+          destinations: onServer,
+          locations: const [
+            HostedBackupLocation(id: 'loc_a', path: '/backups'),
+          ],
+        ),
+        desktop: [google],
+      );
+
+      await _open(tester, view([ok, never], backedUp: 2));
+      expect(_exact(_card, '2 of 3 destinations backed up'), findsOneWidget);
+      expect(
+        _exact(_card, "nas · /mnt/archive hasn't run yet"),
+        findsOneWidget,
+      );
+
+      // Two server rows never ran: the count, plural.
+      final never2 = _dest(
+        'srv-b',
+        _nasPlace('/mnt/b', id: 'loc_b'),
+        status: const BackupStatus(),
+      );
+      await _open(tester, view([never, never2], backedUp: 1));
+      expect(_exact(_card, '1 of 3 destinations backed up'), findsOneWidget);
+      expect(_exact(_card, "2 destinations haven't run yet"), findsOneWidget);
+    });
+
+    testWidgets(
+      'rows that are waiting or failed are not counted as not run yet',
+      (tester) async {
+        final google = _dest('d-google', _googlePlace(), success: _at(12));
+        final waiting = _dest(
+          'd-waiting',
+          const FolderPlace('/Volumes/waiting'),
+          waiting: DestinationWaiting.serverUnreachable,
+        );
+        final failed = _dest(
+          'd-failed',
+          const FolderPlace('/Volumes/failed'),
+          failure: _failedAt(_at(9)),
+        );
+        await _open(
+          tester,
+          VaultBackupsView(
+            vault: _journal,
+            card: BackupCardView(
+              state: BackupCardState.success,
+              newestSuccessAt: _at(12),
+              newestSuccessPlace: google.place,
+              backedUp: 1,
+              total: 3,
+            ),
+            desktop: [google, waiting, failed],
+          ),
+        );
+        expect(_exact(_card, '1 of 3 destinations backed up'), findsOneWidget);
+        final card = _flat(tester, _card);
+        expect(card, isNot(contains('run yet')));
+        expect(card, isNot(contains('hasn')));
+      },
+    );
+
+    testWidgets(
+      'one location missing destination among several reads its summary and never failed',
+      (tester) async {
+        final missing = _dest(
+          'default',
+          _nasPlace('/mnt/old-disk'),
+          success: DateTime(2026, 11, 27, 3),
+          // The controller builds this failure without a time (D25).
+          failure: const DestinationFailure(
+            code: 'backup_location_missing',
+            message: "nas can't find its backup location /mnt/old-disk",
+          ),
+        );
+        final google = _dest('d-google', _googlePlace(), success: _at(12));
+        final icloud = _dest('d-icloud', _icloudPlace(), success: _at(3));
+        await _open(
+          tester,
+          VaultBackupsView(
+            vault: _work,
+            card: BackupCardView(
+              state: BackupCardState.failed,
+              newestSuccessAt: _at(12),
+              newestSuccessPlace: google.place,
+              backedUp: 2,
+              total: 3,
+              failed: [missing],
+            ),
+            server: ServerGroupView(
+              serverName: 'nas',
+              state: ServerGroupState.listed,
+              destinations: [missing],
+              locations: const [
+                HostedBackupLocation(
+                  id: 'loc_b7e41f09c2d8a613',
+                  path: '/mnt/old-disk',
+                ),
+              ],
+            ),
+            desktop: [google, icloud],
+          ),
+        );
+        expect(_exact(_card, '2 of 3 destinations backed up'), findsOneWidget);
+        expect(
+          _exact(
+            _card,
+            'nas · /mnt/old-disk backup location missing · newest backup today at 12:00 in Google Drive',
+          ),
+          findsOneWidget,
+        );
+        expect(_flat(tester, _card), isNot(contains('failed')));
+      },
+    );
+
+    testWidgets(
+      'one failure without a time among several reads its label failed',
+      (tester) async {
+        final google = _dest(
+          'd-google',
+          _googlePlace(),
+          failure: const DestinationFailure(code: 'backup_failed'),
+        );
+        final icloud = _dest('d-icloud', _icloudPlace(), success: _at(12));
+        final folder = _dest(
+          'd-archive',
+          const FolderPlace('/Volumes/archive/backups'),
+          success: _at(3),
+        );
+        await _open(
+          tester,
+          VaultBackupsView(
+            vault: _journal,
+            card: BackupCardView(
+              state: BackupCardState.failed,
+              newestSuccessAt: _at(12),
+              newestSuccessPlace: icloud.place,
+              backedUp: 2,
+              total: 3,
+              failed: [google],
+            ),
+            desktop: [google, icloud, folder],
+          ),
+        );
+        expect(_exact(_card, '2 of 3 destinations backed up'), findsOneWidget);
+        expect(
+          _exact(
+            _card,
+            'Google Drive failed · newest backup today at 12:00 in iCloud Drive',
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'the eyebrow of a hosted vault gone from its server names the saved server',
+      (tester) async {
+        await _open(
+          tester,
+          VaultBackupsView(vault: _work, card: _a2View().card),
+        );
+        expect(_exact(_sheet, 'BACKUPS · WORK · NAS'), findsOneWidget);
+      },
+    );
   });
 }

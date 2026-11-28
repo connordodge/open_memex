@@ -1252,4 +1252,424 @@ void main() {
       },
     );
   });
+
+  // ------------------------------------------------------------------
+  // Review round 1: a too-old server's legacy status is one destination of
+  // the card (board A2 · 4, P7), never the empty card. These views are
+  // shaped like the controller's: it lists no server row for a too-old
+  // server, so its card counts the desktop rows alone.
+  // ------------------------------------------------------------------
+  group('too old legacy server on the card', () {
+    BackupStatus legacy({
+      DateTime? success,
+      DateTime? created,
+      DateTime? attempt,
+      String? result,
+      int? bytes,
+      bool inProgress = false,
+      bool? enabled = true,
+    }) => BackupStatus(
+      lastAttemptAt: attempt ?? success,
+      lastSuccessAt: success,
+      lastResult: result ?? (success == null ? null : 'created'),
+      lastFileCreatedAt: created ?? success,
+      lastBytes: bytes,
+      enabled: enabled,
+      keep: 30,
+      inProgress: inProgress,
+    );
+
+    VaultBackupsView tooOld(
+      BackupStatus? status, {
+      BackupCardView card = const BackupCardView(),
+      List<DestinationView> desktop = const [],
+    }) => VaultBackupsView(
+      vault: _work,
+      card: card,
+      server: ServerGroupView(
+        serverName: 'nas',
+        state: ServerGroupState.tooOld,
+        legacyStatus: status,
+      ),
+      desktop: desktop,
+    );
+
+    final noCheck = find.descendant(
+      of: _serverState,
+      matching: find.byIcon(LucideIcons.check),
+    );
+    final noAlert = find.descendant(
+      of: _serverState,
+      matching: find.byIcon(LucideIcons.triangleAlert),
+    );
+
+    testWidgets(
+      'a too old server with no desktop destination shows its backup on the card and a working back up now',
+      (tester) async {
+        final h = await _open(
+          tester,
+          tooOld(legacy(success: _at(4), bytes: 18500000)),
+        );
+        expect(_exact(_card, 'backed up today at 04:00'), findsOneWidget);
+        expect(_exact(_card, '1 destination · nas · 18.5 MB'), findsOneWidget);
+        final card = _flat(tester, _card);
+        expect(card, isNot(contains('backups are off')));
+        expect(_exact(_card, 'add destination…'), findsNothing);
+        expect(_exact(_card, 'back up now'), findsOneWidget);
+        expect(_flat(tester, _serverState), contains('today at 04:00'));
+        expect(noCheck, findsOneWidget);
+
+        // P7: the vault-wide action reaches the server through the controller.
+        await _tap(tester, _now0);
+        expect(h.backups!.callsTo('backUpNow').map((c) => c.vault), [_work]);
+      },
+    );
+
+    testWidgets(
+      'a too old server with no status reads no backup yet and one destination added',
+      (tester) async {
+        await _open(tester, tooOld(null));
+        expect(_exact(_card, 'no backup yet'), findsOneWidget);
+        expect(_exact(_card, '1 destination added'), findsOneWidget);
+        expect(_exact(_card, 'back up now'), findsOneWidget);
+        expect(_flat(tester, _card), isNot(contains('backups are off')));
+        expect(_exact(_card, 'add destination…'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'a too old server counts as a destination next to a failing desktop one',
+      (tester) async {
+        final google = _dest(
+          'd-google',
+          _googlePlace(),
+          failure: DestinationFailure(code: 'backup_failed', at: _at(14)),
+        );
+        await _open(
+          tester,
+          tooOld(
+            legacy(success: _at(4), bytes: 18500000),
+            // What the controller builds for the desktop rows alone.
+            card: BackupCardView(
+              state: BackupCardState.failed,
+              total: 1,
+              failed: [google],
+            ),
+            desktop: [google],
+          ),
+        );
+        expect(_exact(_card, '1 of 2 destinations backed up'), findsOneWidget);
+        expect(
+          _exact(
+            _card,
+            'Google Drive failed at 14:00 · newest backup today at 04:00 on nas',
+          ),
+          findsOneWidget,
+        );
+        expect(_borderColor(_cardDecoration(tester)), OmColors.dangerLine);
+      },
+    );
+
+    testWidgets(
+      'a too old server counts as a destination next to a backed up desktop one whichever is newer',
+      (tester) async {
+        // The desktop one is newer: its place and size are the card's.
+        final google = _dest(
+          'd-google',
+          _googlePlace(),
+          success: _at(12),
+          bytes: 18600000,
+        );
+        DestinationView desktop(DateTime at, int bytes) =>
+            _dest('d-google', _googlePlace(), success: at, bytes: bytes);
+        BackupCardView desktopCard(DateTime at, int bytes) => BackupCardView(
+          state: BackupCardState.success,
+          newestSuccessAt: at,
+          newestSuccessPlace: _googlePlace(),
+          newestBytes: bytes,
+          backedUp: 1,
+          total: 1,
+        );
+        await _open(
+          tester,
+          tooOld(
+            legacy(success: _at(4), bytes: 18500000),
+            card: desktopCard(_at(12), 18600000),
+            desktop: [google],
+          ),
+        );
+        expect(_exact(_card, 'backed up today at 12:00'), findsOneWidget);
+        expect(
+          _exact(
+            _card,
+            'all 2 destinations backed up · newest: Google Drive · 18.6 MB',
+          ),
+          findsOneWidget,
+        );
+
+        // The server one is newer: its place and size are.
+        await _open(
+          tester,
+          tooOld(
+            legacy(success: _at(4), bytes: 18500000),
+            card: desktopCard(_at(3), 18600000),
+            desktop: [desktop(_at(3), 18600000)],
+          ),
+        );
+        expect(_exact(_card, 'backed up today at 04:00'), findsOneWidget);
+        expect(
+          _exact(_card, 'all 2 destinations backed up · newest: nas · 18.5 MB'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'a too old server whose last backup failed reads nas failed at and shows the failure in its row',
+      (tester) async {
+        await _open(
+          tester,
+          tooOld(
+            legacy(
+              success: _at(4),
+              attempt: _at(14),
+              result: 'backup_failed',
+              bytes: 18500000,
+            ),
+          ),
+        );
+        expect(_exact(_card, 'nas failed at 14:00'), findsOneWidget);
+        expect(
+          _exact(_card, 'newest backup today at 04:00 on nas'),
+          findsOneWidget,
+        );
+        expect(_borderColor(_cardDecoration(tester)), OmColors.dangerLine);
+        expect(_exact(_card, 'back up now'), findsOneWidget);
+
+        // The row: the failure in place of the last good backup, with the
+        // danger triangle in place of the check.
+        final state = _flat(tester, _serverState);
+        expect(state, contains('failed at 14:00'));
+        expect(state, isNot(contains('today at 04:00')));
+        expect(noAlert, findsOneWidget);
+        expect(noCheck, findsNothing);
+        expect(
+          tester.widget<Icon>(noAlert).color,
+          OmColors.danger,
+          reason: 'the failure is in the danger colour',
+        );
+      },
+    );
+
+    testWidgets(
+      'a too old server mid run makes the card back up and a run by another memex is not a failure',
+      (tester) async {
+        await _open(tester, tooOld(legacy(success: _at(4), inProgress: true)));
+        expect(_exact(_card, 'backing up to 1 destination…'), findsOneWidget);
+        expect(_exact(_card, 'backing up…'), findsOneWidget);
+
+        // Together with a desktop destination: two.
+        await _open(
+          tester,
+          tooOld(
+            legacy(success: _at(4), inProgress: true),
+            card: _okCard(1),
+            desktop: [_google()],
+          ),
+        );
+        expect(_exact(_card, 'backing up to 2 destinations…'), findsOneWidget);
+
+        // `backup_in_progress`: another `memex backup` holds the vault.
+        // That is not a failure (R23): the success stands.
+        await _open(
+          tester,
+          tooOld(
+            legacy(
+              success: _at(4),
+              attempt: _at(14),
+              result: 'backup_in_progress',
+            ),
+          ),
+        );
+        expect(_exact(_card, 'backed up today at 04:00'), findsOneWidget);
+        expect(_flat(tester, _card), isNot(contains('failed')));
+        expect(_borderColor(_cardDecoration(tester)), OmColors.line2);
+        expect(noCheck, findsOneWidget);
+        expect(noAlert, findsNothing);
+        expect(_flat(tester, _serverState), contains('today at 04:00'));
+      },
+    );
+
+    testWidgets(
+      'a too old server shows the time of its file when it differs from the last success',
+      (tester) async {
+        await _open(
+          tester,
+          tooOld(legacy(success: _at(4), created: _at(5), bytes: 1000)),
+        );
+        expect(_exact(_card, 'backed up today at 05:00'), findsOneWidget);
+        final state = _flat(tester, _serverState);
+        expect(state, contains('today at 05:00'));
+        expect(state, isNot(contains('today at 04:00')));
+      },
+    );
+
+    testWidgets(
+      'a too old server that keeps no backups shows the not configured state',
+      (tester) async {
+        await _open(
+          tester,
+          tooOld(
+            legacy(enabled: false),
+            card: _okCard(1),
+            desktop: [_google()],
+          ),
+        );
+        final group = _flat(tester, _serverGroup);
+        expect(group, contains('ON NAS · 0'));
+        expect(group, isNot(contains('READ-ONLY')));
+        expect(group, isNot(contains('set on nas with --backup-dir')));
+        expect(group, isNot(contains('update memex')));
+        final state = _flat(tester, _serverState);
+        expect(state, contains("nas wasn't started with a backup folder"));
+        expect(state, contains('--backup-dir'));
+        expect(_addServer, findsNothing);
+        // The legacy server is not a destination of the card.
+        expect(
+          _exact(_card, '1 destination · Google Drive · 18.6 MB'),
+          findsOneWidget,
+        );
+      },
+    );
+  });
+
+  // ------------------------------------------------------------------
+  // Review round 1: before the server's first answer the group is the
+  // controller's "listed" with no destination and no location: nothing is
+  // known, so nothing is claimed and nothing can be added.
+  // ------------------------------------------------------------------
+  group('checking', () {
+    const checking = ServerGroupView(
+      serverName: 'nas',
+      state: ServerGroupState.listed,
+    );
+
+    testWidgets(
+      'a server that has not answered reads checking backups and offers no add',
+      (tester) async {
+        final h = await _open(
+          tester,
+          const VaultBackupsView(vault: _work, server: checking),
+        );
+        expect(
+          find.descendant(of: _serverGroup, matching: _serverState),
+          findsOneWidget,
+        );
+        final state = _flat(tester, _serverState);
+        expect(state, contains('checking backups on nas…'));
+        expect(state, contains('its backups show as soon as nas answers.'));
+        final group = _flat(tester, _serverGroup);
+        expect(group, isNot(contains('no destinations yet')));
+        expect(group, isNot(contains('writes these on its own disks')));
+        expect(group, isNot(contains('ON NAS · 0')));
+        expect(_addServer, findsNothing);
+
+        // The card claims nothing and sends nothing.
+        expect(_exact(_card, 'checking backups on nas…'), findsOneWidget);
+        expect(
+          _exact(_card, 'its backups show as soon as nas answers.'),
+          findsOneWidget,
+        );
+        expect(_flat(tester, _card), isNot(contains('backups are off')));
+        expect(_exact(_card, 'add destination…'), findsNothing);
+        final handle = tester.ensureSemantics();
+        await tester.pump();
+        expect(
+          _labelled(tester, _card, 'back up now'),
+          isSemantics(isButton: true, hasEnabledState: true, isEnabled: false),
+        );
+        handle.dispose();
+        await tester.tap(_now0, warnIfMissed: false);
+        await _frames(tester);
+        expect(_backUpNowCalls(h), 0);
+
+        // The restore footnote waits for an answer too.
+        expect(_flat(tester, _sheet), isNot(contains('restore a hosted')));
+
+        // This computer's group is its own: the add button stays.
+        expect(_addDesktop, findsOneWidget);
+        await _tap(tester, _addDesktop);
+        expect(_route(h), const BackupSheetAdd(DestinationKind.desktop));
+      },
+    );
+
+    testWidgets(
+      'a checking server leaves a card with desktop destinations as it is',
+      (tester) async {
+        final h = await _open(
+          tester,
+          VaultBackupsView(
+            vault: _work,
+            card: _okCard(1),
+            server: checking,
+            desktop: [_google()],
+          ),
+        );
+        expect(_exact(_card, 'backed up today at 12:00'), findsOneWidget);
+        expect(_exact(_card, 'back up now'), findsOneWidget);
+        expect(
+          _flat(tester, _serverState),
+          contains('checking backups on nas…'),
+        );
+        expect(_addServer, findsNothing);
+        await _tap(tester, _now0);
+        expect(_backUpNowCalls(h), 1);
+      },
+    );
+
+    testWidgets(
+      'a group that lists a location or a destination is listed and not checking',
+      (tester) async {
+        // A location and no destination: the server answered, add works.
+        await _open(
+          tester,
+          const VaultBackupsView(
+            vault: _work,
+            server: ServerGroupView(
+              serverName: 'nas',
+              state: ServerGroupState.listed,
+              locations: [HostedBackupLocation(id: 'loc_a', path: '/backups')],
+            ),
+          ),
+        );
+        expect(_serverState, findsNothing);
+        expect(_flat(tester, _serverGroup), contains('ON NAS · 0'));
+        expect(_flat(tester, _serverGroup), contains('no destinations yet'));
+        expect(_addServer, findsOneWidget);
+
+        // A destination and no location: listed too.
+        await _open(
+          tester,
+          VaultBackupsView(
+            vault: _work,
+            card: _okCard(1),
+            server: ServerGroupView(
+              serverName: 'nas',
+              state: ServerGroupState.listed,
+              destinations: [
+                _dest(
+                  'default',
+                  _nasPlace('/backups', 'loc_a'),
+                  success: _at(4),
+                ),
+              ],
+            ),
+          ),
+        );
+        expect(_serverState, findsNothing);
+        expect(_flat(tester, _serverGroup), contains('ON NAS · 1'));
+        expect(_addServer, findsOneWidget);
+      },
+    );
+  });
 }
