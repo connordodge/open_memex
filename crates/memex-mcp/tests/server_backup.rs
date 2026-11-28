@@ -3111,6 +3111,115 @@ async fn legacy_get_is_in_progress_while_any_job_of_the_vault_is_queued_or_runni
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_destination_view_is_in_progress_only_for_its_own_vault_and_destination() {
+    let env = Env::start_with(
+        Opts {
+            dirs: vec!["disk a", "disk b"],
+            ..Opts::default()
+        },
+        |root| {
+            make_vault(root, "notes");
+            make_vault(root, "bravo");
+            make_vault(root, "charlie");
+        },
+    )
+    .await;
+    let vault = env.vault("notes");
+    let (a, b) = (env.dirs[0].clone(), env.dirs[1].clone());
+    save(
+        &vault,
+        1,
+        vec![
+            on("first", &a, every(6), false, 30),
+            on("second", &b, every(6), false, 30),
+        ],
+    );
+    // Both backed up an hour ago: each is waiting for its next slot.
+    let before = [
+        backup_outside(&vault, &a.join("notes"), T0 - HOUR, 30),
+        backup_outside(&vault, &b.join("notes"), T0 - HOUR, 30),
+    ];
+    let expected = schedule::evaluate(&every(6), Some(&before[0]), &*env.clock);
+    assert_eq!(expected.next_run_at, Some(T0 + 5 * HOUR));
+
+    // bravo's default destination runs, and notes' second is queued behind
+    // it. charlie, never saved, has a default destination of the same id.
+    let bravo = env.hold_runner_with("bravo").await;
+    assert_eq!(env.enqueue("notes", "second").await, Ok(()));
+
+    let first = env.view("notes", "first").await;
+    assert!(
+        !first.in_progress,
+        "a sibling's job is not this destination's: {first:?}"
+    );
+    assert_eq!(
+        (first.next_run_at, first.retry_at),
+        (expected.next_run_at, expected.retry_at),
+        "so its next run is still the core's"
+    );
+    let second = env.view("notes", "second").await;
+    assert!(second.in_progress, "{second:?}");
+    assert_eq!((second.next_run_at, second.retry_at), (None, None));
+    let running = env.view("bravo", settings::DEFAULT_ID).await;
+    assert!(running.in_progress, "{running:?}");
+    let other = env.view("charlie", settings::DEFAULT_ID).await;
+    assert!(
+        !other.in_progress,
+        "bravo's default is not charlie's, whatever their ids: {other:?}"
+    );
+
+    bravo.open();
+    env.wait_idle("bravo").await;
+    env.wait_idle("notes").await;
+    for (folder, id) in [("notes", "first"), ("notes", "second")] {
+        assert!(!env.view(folder, id).await.in_progress, "{folder}/{id}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn enqueue_server_destinations_queues_only_the_destinations_not_already_queued_or_running() {
+    let env = Env::start_with(
+        Opts {
+            dirs: vec!["disk a", "disk b"],
+            ..Opts::default()
+        },
+        |root| {
+            make_vault(root, "notes");
+            make_vault(root, "bravo");
+        },
+    )
+    .await;
+    let vault = env.vault("notes");
+    save(
+        &vault,
+        1,
+        vec![
+            on("first", &env.dirs[0], Schedule::Off, false, 30),
+            on("second", &env.dirs[1], Schedule::Off, false, 30),
+        ],
+    );
+    let bravo = env.hold_runner_with("bravo").await;
+    assert_eq!(env.enqueue("notes", "first").await, Ok(()));
+
+    assert_eq!(
+        env.service.enqueue_server_destinations(&vault).await,
+        Ok(vec!["second".to_string()]),
+        "first is queued already: only second is queued now"
+    );
+    assert_eq!(
+        env.service.enqueue_server_destinations(&vault).await,
+        Ok(vec![]),
+        "both are queued: nothing more, and it is not an error"
+    );
+
+    bravo.open();
+    env.wait_idle("notes").await;
+    assert_eq!(env.hooks.count("notes"), 2, "one backup of each");
+    assert_eq!(zips_in(&env.dest_in(0, "notes")).len(), 1);
+    assert_eq!(zips_in(&env.dest_in(1, "notes")).len(), 1);
+}
+
 // ---------------------------------------------------------------------------
 // #207 AC 10: legacy POST …/backup (R56)
 // ---------------------------------------------------------------------------
@@ -3122,6 +3231,11 @@ async fn legacy_post_is_409_backups_not_configured_when_the_vault_has_no_server_
     let r = env.post("notes").await;
     assert_eq!(r.status, 409, "{}", r.body);
     assert_eq!(r.c1_code(), "backups_not_configured");
+    assert_eq!(
+        r.json()["error"]["message"],
+        "this vault has no server backup destinations",
+        "a server that has --backup-dir must not be told to start it with one"
+    );
     env.run_due_checks().await;
     assert!(env.hooks.entries().is_empty(), "nothing ran");
 }
@@ -3190,7 +3304,8 @@ async fn legacy_post_is_409_backup_in_progress_while_any_job_of_the_vault_is_que
 // ---------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn legacy_get_and_post_are_500_internal_naming_the_file_when_the_settings_file_is_invalid() {
+async fn legacy_get_answers_an_internal_failure_body_and_post_is_500_internal_naming_the_file_when_the_settings_file_is_invalid(
+) {
     let env = Env::start(&["notes", "bravo"]).await;
     let vault = env.vault("notes");
     let file = vault.join(settings::SETTINGS_FILE);
@@ -3202,41 +3317,57 @@ async fn legacy_get_and_post_are_500_internal_naming_the_file_when_the_settings_
     ));
     let shown = file.display().to_string();
 
+    // D31a: a v0.7.x app reads a 200 it renders as a failure (a 500 would
+    // leave its sheet on "checking backups"), never "backups off" and never
+    // the default destination's history. in_progress stays false while
+    // another vault's backup runs.
+    let bravo = env.hold_runner_with("bravo").await;
     let got = env.get("notes").await;
-    assert_eq!(got.status, 500, "GET: {}", got.body);
-    assert_eq!(got.c1_code(), "internal");
-    assert!(
-        got.json()["error"]["message"]
-            .as_str()
-            .is_some_and(|m| m.contains(&shown)),
-        "GET names {shown}: {}",
-        got.body
-    );
-    assert!(
-        got.json().get("enabled").is_none(),
-        "no disabled body, no fallback to the default: {}",
-        got.body
+    assert_eq!(got.status, 200, "GET: {}", got.body);
+    let body = got.json();
+    assert_d17_keys(&body);
+    let message = body["last_error"]
+        .as_str()
+        .unwrap_or_else(|| panic!("last_error names the file: {}", got.body))
+        .to_string();
+    assert!(message.contains(&shown), "GET names {shown}: {}", got.body);
+    assert_eq!(
+        body,
+        json!({
+            "enabled": true,
+            "keep": null,
+            "in_progress": false,
+            "last_attempt_at": null,
+            "last_success_at": null,
+            "last_result": "internal",
+            "last_error": message,
+            "last_file": null,
+            "last_file_created_at": null,
+            "last_bytes": null,
+        }),
+        "the D17 keys of an internal failure"
     );
 
     let posted = env.post("notes").await;
     assert_eq!(posted.status, 500, "POST: {}", posted.body);
     assert_eq!(posted.c1_code(), "internal");
-    assert!(
-        posted.json()["error"]["message"]
-            .as_str()
-            .is_some_and(|m| m.contains(&shown)),
-        "POST names {shown}: {}",
-        posted.body
+    assert_eq!(
+        posted.json()["error"]["message"],
+        json!(message),
+        "POST names the file with the message the GET shows"
     );
 
-    assert!(env.hooks.entries().is_empty(), "the POST queued nothing");
+    assert_eq!(env.hooks.count("notes"), 0, "the POST queued nothing");
     assert!(env.state("notes").is_none(), "and recorded nothing");
     assert!(zips_in(&env.dest("notes")).is_empty());
     assert_eq!(fs::read(&file).unwrap(), bytes, "the file is left as it is");
+    bravo.open();
+    env.wait_idle("bravo").await;
+    let bravo_body = env.get("bravo").await.json();
+    assert_eq!(bravo_body["enabled"], json!(true));
     assert_eq!(
-        env.get("bravo").await.json(),
-        never(30, false),
-        "another vault is unaffected"
+        bravo_body["last_result"], "created",
+        "another vault is unaffected: {bravo_body}"
     );
 }
 
