@@ -788,33 +788,34 @@ impl BackupService {
     /// `GET …/backup` of the vault folder `vault` (D17, R56): the D17 keys
     /// of its first server destination, `in_progress` while any job of the
     /// vault is queued or running; `enabled` false with nulls when it has
-    /// none (or its settings file is invalid).
-    pub(crate) async fn status(&self, vault: PathBuf) -> Value {
+    /// none. 500 `internal` naming the file when its settings file is
+    /// invalid (D6, D31).
+    pub(crate) async fn status(&self, vault: PathBuf) -> Result<Value, ApiError> {
         if self.config.is_none() {
-            return disabled_body();
+            return Ok(disabled_body());
         }
         let in_progress = lock(&self.jobs).busy(&key_of(&folder_name(&vault)));
-        match self.read(&vault).await {
-            Ok((listed, recorded)) => match listed.destinations.first() {
-                Some(first) => {
-                    let status = status_of(first, history(&recorded, &first.path).as_ref());
-                    d17_body(first.destination.keep, in_progress, &status)
-                }
-                None => disabled_body(),
-            },
-            Err(message) => {
-                tracing::warn!(vault = %folder_name(&vault), error = %message, "backup: the vault's backup settings are invalid");
-                disabled_body()
+        let (listed, recorded) = self.read(&vault).await.map_err(|message| {
+            tracing::warn!(vault = %folder_name(&vault), error = %message, "backup: the vault's backup settings are invalid");
+            ApiError::new("internal", message)
+        })?;
+        Ok(match listed.destinations.first() {
+            Some(first) => {
+                let status = status_of(first, history(&recorded, &first.path).as_ref());
+                d17_body(first.destination.keep, in_progress, &status)
             }
-        }
+            None => disabled_body(),
+        })
     }
 
     /// `POST …/backup` of the vault folder `vault` (D17, R56): queues every
     /// server destination of the vault without awaiting them and returns
     /// the GET body with `in_progress` true. 409 `backups_not_configured`
     /// when the vault has none; 409 `backup_in_progress` while any job of
-    /// the vault is queued or running; 500 `internal` naming the file when
-    /// its settings file is invalid (D6).
+    /// the vault is queued or running; 409 `backup_location_missing` naming
+    /// the stored path, queueing nothing, when every one of them has a
+    /// missing location (D31); 500 `internal` naming the file when its
+    /// settings file is invalid (D6, D31).
     pub(crate) async fn start(self: &Arc<Self>, vault: PathBuf) -> Result<Value, ApiError> {
         if self.config.is_none() {
             return Err(ApiError::new("backups_not_configured", NOT_CONFIGURED));
@@ -832,6 +833,12 @@ impl BackupService {
         };
         let status = status_of(first, history(&recorded, &first.path).as_ref());
         let ids = runnable_ids(&listed);
+        if ids.is_empty() {
+            return Err(ApiError::new(
+                LOCATION_MISSING,
+                location_missing_message(&first.destination.location_path),
+            ));
+        }
         let Some(queued) = self.queue_backups(&vault, &ids, Trigger::Requested, true) else {
             return Err(MemexError::BackupInProgress(folder).into());
         };
