@@ -306,7 +306,8 @@ class ClientHostedBackupApi implements HostedBackupApi {
   /// [onVaultGone] once), `unauthorized` is unauthorized, an unreachable
   /// server (refused, no network, 10 s without an answer) is unreachable,
   /// and any other refusal or a body that is not R51's is a
-  /// [DestinationsError].
+  /// [DestinationsError]. A refusal's message is the server's own text,
+  /// without the client's `'<operation> failed: '` label.
   ///
   /// [R] is one of the three sealed result types; the shared results
   /// implement all three, so the casts to [R] hold.
@@ -331,16 +332,22 @@ class ClientHostedBackupApi implements HostedBackupApi {
       return const DestinationsUnreachable() as R;
     } on MemexException catch (e) {
       final code = e.code;
+      // The server's own text, as the fake and the desktop rows carry it:
+      // without the client's `'<operation> failed: '` label.
+      final prefix = '$operation failed: ';
+      final message = e.message.startsWith(prefix)
+          ? e.message.substring(prefix.length)
+          : e.message;
       // No C1 code: an answer that is not JSON (or not an object).
-      if (code == null) return DestinationsError('internal', e.message) as R;
-      final own = refusal?.call(code, e.message);
+      if (code == null) return DestinationsError('internal', message) as R;
+      final own = refusal?.call(code, message);
       if (own != null) return own;
       if (code == vaultNotFoundCode) onVaultGone?.call();
       final Object shared = switch (code) {
         'not_found' => const DestinationsServerTooOld(),
         vaultNotFoundCode => const DestinationsVaultGone(),
         'unauthorized' => const DestinationsUnauthorized(),
-        _ => DestinationsError(code, e.message),
+        _ => DestinationsError(code, message),
       };
       return shared as R;
     }
