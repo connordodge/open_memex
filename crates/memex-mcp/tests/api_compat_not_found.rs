@@ -107,6 +107,10 @@ fn compat_index_rows_for_the_new_routes_name_the_five_fixture_files_with_status_
             ("GET", "embeddings_not_found.json", 404, true),
             // WI #73: its body is proven in api_search.rs.
             ("GET", "search_not_found.json", 404, true),
+            // WI #200 (D3): their bodies are proven in backup_wire_contract.rs.
+            ("GET", "backup_destinations_not_found.json", 404, true),
+            ("GET", "backup_download_not_found.json", 404, true),
+            ("GET", "agent_token_not_found.json", 404, true),
         ]
     );
     for name in FILES {

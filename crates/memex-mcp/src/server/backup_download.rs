@@ -1,0 +1,16 @@
+//! `GET /vaults/{name}/api/v1/backup/download` (Spec #197 R55; ruling D10).
+//!
+//! The wire names of the download live here once (ruling D4); the CLI's
+//! `backup --remote` imports them.
+
+/// Response header carrying the backed-up vault's id.
+pub const VAULT_ID_HEADER: &str = "";
+
+/// Response header (200 and 204) carrying the vault's backup fingerprint.
+pub const FINGERPRINT_HEADER: &str = "";
+
+/// Response header carrying the backup's creation time, in unix ms.
+pub const CREATED_AT_HEADER: &str = "";
+
+/// Query parameter holding the fingerprint of the client's last backup.
+pub const IF_CHANGED_FROM_QUERY: &str = "";

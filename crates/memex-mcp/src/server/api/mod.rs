@@ -7,6 +7,7 @@ use axum::Router;
 pub mod agents;
 pub mod attachments;
 pub mod backup;
+pub mod backup_download;
 pub mod canvas;
 pub mod daily;
 pub mod embeddings;

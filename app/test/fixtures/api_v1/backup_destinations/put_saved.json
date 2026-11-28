@@ -1,0 +1,62 @@
+{
+  "locations": [
+    {
+      "id": "loc_5d0c8e3f1a7b2946",
+      "path": "/vaults/.backups"
+    },
+    {
+      "id": "loc_b7e41f09c2d8a613",
+      "path": "/backups"
+    }
+  ],
+  "default_keep": 30,
+  "time_zone": {
+    "name": "America/Denver",
+    "utc_offset_minutes": -420
+  },
+  "saved": true,
+  "revision": 1,
+  "destinations": [
+    {
+      "id": "default",
+      "location": "loc_5d0c8e3f1a7b2946",
+      "path": "/vaults/.backups/seed",
+      "schedule": {
+        "kind": "daily",
+        "at": "03:00"
+      },
+      "only_when_changed": true,
+      "keep": 30,
+      "in_progress": false,
+      "last_attempt_at": null,
+      "last_success_at": null,
+      "last_result": null,
+      "last_error": null,
+      "last_file": null,
+      "last_file_created_at": null,
+      "last_bytes": null,
+      "next_run_at": 1794225600000,
+      "retry_at": null
+    },
+    {
+      "id": "01M5F3J8T6W2YB4D7G9K1N3Q5S",
+      "location": "loc_b7e41f09c2d8a613",
+      "path": "/backups/seed",
+      "schedule": {
+        "kind": "off"
+      },
+      "only_when_changed": true,
+      "keep": 12,
+      "in_progress": false,
+      "last_attempt_at": null,
+      "last_success_at": null,
+      "last_result": null,
+      "last_error": null,
+      "last_file": null,
+      "last_file_created_at": null,
+      "last_bytes": null,
+      "next_run_at": null,
+      "retry_at": null
+    }
+  ]
+}

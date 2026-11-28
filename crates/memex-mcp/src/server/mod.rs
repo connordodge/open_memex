@@ -30,6 +30,8 @@ use crate::cli::InvalidArgument;
 pub mod api;
 pub mod auth;
 pub mod backup;
+pub mod backup_download;
+pub mod backup_settings;
 pub mod bridge;
 pub mod error;
 pub mod log;
