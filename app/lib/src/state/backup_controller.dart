@@ -1,23 +1,35 @@
 // WI #321 (A0, D19, D23): the backup controller's public API. The abstract
 // class, the providers' types and the in-flight set are frozen.
+// WI #212 (A4b, Spec #197, D16): `LiveBackupsController`, the destinations
+// controller behind `backupsControllerProvider`, below the #315 one.
 // WI #324 (A3, D12, D23): the live controller. The local schedule (a check
 // on open and on every hourly tick), "Back up now", the app-wide in-flight
 // set, the warning, the state re-read write-through and the hosted status
 // with its 2 s sheet poll.
 import 'dart:async';
+import 'dart:io' show Directory;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../cli/backup_cli.dart';
+import '../memex_cli.dart' show MemexException;
 import '../vault_access/errors.dart';
 import '../vault_access/hosted/backup.dart';
 import '../vault_access/hosted/hosted_client.dart';
+import '../vault_access/hosted/hosted_vault_access.dart'
+    show hostedHttpClientProvider, vaultNotFoundCode;
+import 'app_support_dir.dart';
 import 'backup_messages.dart';
 import 'backup_models.dart';
+import 'backup_schedule.dart';
 import 'backup_settings_state.dart';
 import 'backup_state_reader.dart';
 import 'clock.dart';
+import 'desktop_backup_queue.dart';
+import 'hosted_connection_state.dart';
 import 'hosted_identity.dart';
+import 'settings.dart';
+import 'token_store.dart';
 import 'vault_state.dart';
 
 /// 24 hours, the D12 due interval.
@@ -844,67 +856,16 @@ abstract class BackupsController
   void pickerOpened(List<VaultRef> vaults);
 }
 
-/// The destinations controller. A0's default knows nothing and does nothing;
-/// A4b replaces it with `LiveBackupsController`.
+/// The destinations controller (D16: A4b owns it; U1a-U3 only read it). The
+/// app root keeps it alive (`_OpenMemexAppState.initState`).
 final backupsControllerProvider =
     StateNotifierProvider<BackupsController, Map<VaultRef, VaultBackupsView>>(
-      (ref) => _PendingBackupsController(),
+      (ref) => LiveBackupsController(ref),
     );
-
-class _PendingBackupsController extends BackupsController {
-  _PendingBackupsController() : super(const <VaultRef, VaultBackupsView>{});
-
-  @override
-  VaultBackupsView viewOf(VaultRef vault) =>
-      state[vault] ?? VaultBackupsView(vault: vault);
-
-  @override
-  Future<void> backUpNow(VaultRef vault) async {}
-
-  @override
-  Future<void> backUpDestinationNow(
-    VaultRef vault,
-    String destinationId,
-  ) async {}
-
-  @override
-  Future<SaveDestinationsResult> saveServerDestinations(
-    HostedVaultRef vault, {
-    required int revision,
-    required List<HostedDestinationEntry> entries,
-  }) async => const DestinationsServerTooOld();
-
-  @override
-  Future<bool> addDesktopDestination(
-    VaultRef vault,
-    DesktopDestination destination,
-  ) async => false;
-
-  @override
-  Future<bool> updateDesktopDestination(
-    VaultRef vault,
-    DesktopDestination destination,
-  ) async => false;
-
-  @override
-  Future<void> removeDesktopDestination(
-    VaultRef vault,
-    String destinationId,
-  ) async {}
-
-  @override
-  void openSheet(VaultRef vault) {}
-
-  @override
-  void closeSheet(VaultRef vault) {}
-
-  @override
-  void pickerOpened(List<VaultRef> vaults) {}
-}
 
 // ---------------------------------------------------------------------------
 // WI #212 (A4b, D16): the seams `LiveBackupsController` reaches vaults that
-// aren't open through. Tests override both; nothing else reads them.
+// aren't open through.
 // ---------------------------------------------------------------------------
 
 /// One `GET /api/v1/info` (`HostedClient.probeServer`) of the saved vault
@@ -915,19 +876,1224 @@ typedef BackupServerProbe = Future<ServerProbe> Function(String serverId);
 /// Probes a saved vault server for the destinations controller (R20, R23).
 /// The access token of a server is read from the token store at most once
 /// per app run, never per tick (residual risk of #212). A server id with no
-/// saved server or no token answers [ServerProbeKind.unauthorized].
-final backupServerProbeProvider = Provider<BackupServerProbe>(
-  (ref) =>
-      (serverId) async => const ServerProbe(ServerProbeKind.unreachable),
-);
+/// saved server or no token answers [ServerProbeKind.unauthorized] and sends
+/// nothing.
+final backupServerProbeProvider = Provider<BackupServerProbe>((ref) {
+  final tokens = ref.watch(_backupServerTokensProvider);
+  return (serverId) async {
+    final server = _savedServer(ref, serverId);
+    if (server == null) return const ServerProbe(ServerProbeKind.unauthorized);
+    final token = await tokens.of(serverId);
+    if (token == null) return const ServerProbe(ServerProbeKind.unauthorized);
+    return HostedClient(
+      ref,
+      serverId: server.id,
+      serverName: server.name,
+      serverUrl: server.url,
+      accessToken: token,
+      httpClient: ref.read(hostedHttpClientProvider),
+    ).probeServer();
+  };
+});
 
 /// The backup routes of hosted vault [vault], open or not (R50 picker
 /// fetches, R51-R54). For the open hosted vault it answers
-/// `hostedBackupApiProvider`'s api; for another vault on a saved server, an
+/// `hostedBackupApiProvider`'s api (the only one whose `vault_not_found`
+/// turns the vault-gone flow on); for another vault on a saved server, an
 /// api over that server's saved access token; null when [vault]'s server is
 /// not saved.
 final backupsHostedApiProvider =
-    Provider.family<HostedBackupApi?, HostedVaultRef>((ref, vault) => null);
+    Provider.family<HostedBackupApi?, HostedVaultRef>((ref, vault) {
+      if (ref.watch(currentVaultProvider) == vault) {
+        final open = ref.watch(hostedBackupApiProvider);
+        if (open != null) return open;
+      }
+      final saved = ref.watch(
+        settingsProvider.select(
+          (s) => s.savedServers.any((server) => server.id == vault.serverId),
+        ),
+      );
+      if (!saved) return null;
+      return _SavedServerBackupApi(
+        ref,
+        vault,
+        ref.watch(_backupServerTokensProvider),
+      );
+    });
+
+/// The saved server [serverId], or null.
+SavedServer? _savedServer(Ref ref, String serverId) {
+  for (final server in ref.read(settingsProvider).savedServers) {
+    if (server.id == serverId) return server;
+  }
+  return null;
+}
+
+/// Each saved server's access token, read from the token store once per app
+/// run (a missing or unreadable token reads as null, and stays so).
+class _ServerTokens {
+  _ServerTokens(this._store);
+
+  final TokenStore _store;
+  final Map<String, Future<String?>> _tokens = {};
+
+  Future<String?> of(String serverId) => _tokens[serverId] ??= _load(serverId);
+
+  Future<String?> _load(String serverId) async {
+    try {
+      final token = await _store.read(serverId);
+      return token == null || token.isEmpty ? null : token;
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+final _backupServerTokensProvider = Provider<_ServerTokens>(
+  (ref) => _ServerTokens(ref.watch(tokenStoreProvider)),
+);
+
+/// [HostedBackupApi] of a hosted vault that isn't open: a
+/// [ClientHostedBackupApi] over its saved server, made on the first call
+/// once the access token is read. Without a token the destinations routes
+/// answer [DestinationsUnauthorized] and the legacy ones throw.
+class _SavedServerBackupApi implements HostedBackupApi {
+  _SavedServerBackupApi(this._ref, this._vault, this._tokens);
+
+  final Ref _ref;
+  final HostedVaultRef _vault;
+  final _ServerTokens _tokens;
+  ClientHostedBackupApi? _api;
+
+  Future<ClientHostedBackupApi?> _client() async {
+    final made = _api;
+    if (made != null) return made;
+    final server = _savedServer(_ref, _vault.serverId);
+    if (server == null) return null;
+    final token = await _tokens.of(server.id);
+    if (token == null) return null;
+    return _api ??= ClientHostedBackupApi(
+      client: HostedClient(
+        _ref,
+        serverId: server.id,
+        serverName: server.name,
+        serverUrl: server.url,
+        accessToken: token,
+        httpClient: _ref.read(hostedHttpClientProvider),
+      ),
+      vaultName: _vault.vaultName,
+    );
+  }
+
+  Future<ClientHostedBackupApi> _legacy(String operation) async =>
+      await _client() ??
+      (throw MemexException(
+        '$operation failed: no access token is saved',
+        code: 'unauthorized',
+      ));
+
+  @override
+  Future<HostedBackupResult> status() async =>
+      (await _legacy('backup status')).status();
+
+  @override
+  Future<HostedBackupResult> start() async =>
+      (await _legacy('backup start')).start();
+
+  @override
+  Future<DestinationsResult> destinations() async {
+    final api = await _client();
+    return api == null ? const DestinationsUnauthorized() : api.destinations();
+  }
+
+  @override
+  Future<SaveDestinationsResult> saveDestinations(
+    int revision,
+    List<HostedDestinationEntry> entries,
+  ) async {
+    final api = await _client();
+    return api == null
+        ? const DestinationsUnauthorized()
+        : api.saveDestinations(revision, entries);
+  }
+
+  @override
+  Future<RunDestinationResult> runDestination(String id) async {
+    final api = await _client();
+    return api == null
+        ? const DestinationsUnauthorized()
+        : api.runDestination(id);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// WI #212 (A4b): the live destinations controller.
+// ---------------------------------------------------------------------------
+
+/// The desktop check interval (R20): it also covers waking from sleep.
+const _checkEvery = Duration(minutes: 1);
+
+const _locationMissingCode = 'backup_location_missing';
+
+/// `backup_in_progress` (the vault is locked by another `memex backup`) is
+/// not a failure (R23): the destination runs at the next check.
+const _vaultLockedCode = 'backup_in_progress';
+
+/// What the last answer of a hosted vault's destinations routes said.
+enum _ListKind { unknown, listed, notConfigured, tooOld }
+
+/// What the controller knows of one hosted vault's server destinations.
+class _ServerList {
+  /// The last list the server sent (GET, PUT or run body).
+  HostedDestinations? listing;
+  _ListKind kind = _ListKind.unknown;
+
+  /// For [_ListKind.tooOld]: the legacy `GET …/backup` status.
+  BackupStatus? legacy;
+
+  /// When the last list or legacy status was read ("as of", R42).
+  DateTime? readAt;
+
+  /// A save met 409 `backup_settings_conflict` (P6); cleared by a save that
+  /// succeeds and by closing the sheet.
+  bool conflict = false;
+
+  /// When a call first answered `vault_not_found` (R25, P4); cleared by any
+  /// other answer from the server.
+  DateTime? goneAt;
+
+  /// The number of `GET`s sent; each takes the next one.
+  int sent = 0;
+
+  /// A `GET` numbered at or below this was sent before a PUT or run body
+  /// was applied: its answer is older news and is dropped.
+  int staleUpTo = 0;
+
+  bool get running => switch (kind) {
+    _ListKind.listed => listing?.destinations.any((d) => d.inProgress) ?? false,
+    _ListKind.tooOld => legacy?.inProgress ?? false,
+    _ => false,
+  };
+}
+
+/// One desktop destination's state file entry, with the folder it was read
+/// for (an edit keeps the id; a different folder has no history yet).
+class _History {
+  const _History(this.path, this.status);
+
+  final String path;
+  final BackupStatus? status;
+}
+
+/// The live [BackupsController] over A1's `evaluateSchedule`, A2's desktop
+/// settings, A3's hosted api, A4a's queue and the state reader.
+///
+/// - Desktop checks run at launch, on a one-minute tick and when a hosted
+///   server answers again, over every vault with desktop destinations, open
+///   or not. A due destination is enqueued once: never while the queue has
+///   it, never while its hosted server doesn't answer.
+/// - Each check probes a hosted server at most once, and only when one of
+///   its vaults has a due desktop destination.
+/// - The open hosted vault's destinations are read on open and on every
+///   tick, and every 2 s while its sheet is open and a run is in progress.
+class LiveBackupsController extends BackupsController {
+  LiveBackupsController(this._ref)
+    : super(const <VaultRef, VaultBackupsView>{}) {
+    _clock = _ref.read(clockProvider);
+    _queue = _ref.read(desktopBackupQueueProvider);
+    _runEnds = _queue.runEnds.listen(_onRunEnd);
+    _ref.listen<Map<VaultRef, List<DesktopDestination>>>(
+      allDesktopDestinationsProvider,
+      (_, next) => _onDesktopChanged(next),
+    );
+    _ref.listen<VaultRef?>(
+      currentVaultProvider,
+      (_, next) => _onOpen(next),
+      fireImmediately: true,
+    );
+    _tick = _clock.periodic(_checkEvery, (_) => _onTick());
+    unawaited(_check());
+  }
+
+  final Ref _ref;
+  late final AppClock _clock;
+  late final DesktopBackupQueue _queue;
+  late final StreamSubscription<DesktopRunEnd> _runEnds;
+  late final Timer _tick;
+
+  /// Every vault the controller publishes a view of.
+  final Set<VaultRef> _known = {};
+  final Set<String> _watchedServers = {};
+
+  final Map<(VaultRef, String), _History> _history = {};
+
+  /// When the queue last reported a run of a destination id ended.
+  final Map<String, DateTime> _endedAt = {};
+
+  /// When a check first found a hosted desktop destination due and not run.
+  final Map<(VaultRef, String), DateTime> _firstDue = {};
+
+  /// Local vault paths whose folder the last check did not find (R23).
+  final Map<String, bool> _folderMissing = {};
+
+  /// Whether each server answered last (null: not known yet).
+  final Map<String, bool> _reach = {};
+
+  /// This tick's probe of each server (cleared on every tick).
+  final Map<String, Future<bool>> _probeMemo = {};
+  final Set<String> _probing = {};
+
+  final Map<HostedVaultRef, _ServerList> _lists = {};
+  final Set<VaultRef> _sheets = {};
+  final Map<HostedVaultRef, Timer> _polls = {};
+
+  /// The vaults the picker listed last (until a vault opens).
+  final List<VaultRef> _pickerVaults = [];
+
+  bool _checking = false;
+  bool _checkAgain = false;
+
+  @override
+  void dispose() {
+    _tick.cancel();
+    for (final poll in _polls.values) {
+      poll.cancel();
+    }
+    _polls.clear();
+    unawaited(_runEnds.cancel());
+    super.dispose();
+  }
+
+  // -------------------------------------------------------------------
+  // Public API
+  // -------------------------------------------------------------------
+
+  @override
+  VaultBackupsView viewOf(VaultRef vault) {
+    if (!mounted) return state[vault] ?? VaultBackupsView(vault: vault);
+    return _compute(vault);
+  }
+
+  @override
+  Future<void> backUpNow(VaultRef vault) async {
+    if (!mounted) return;
+    _see(vault);
+    if (vault is HostedVaultRef) {
+      // Disabled while the server doesn't answer (R42).
+      if (_reach[vault.serverId] == false) return;
+      await _serverBackUpNow(vault);
+      if (!mounted) return;
+    }
+    for (final d in _desktopOf(vault)) {
+      _enqueue(vault, d, manual: true);
+    }
+    _publishAll();
+  }
+
+  @override
+  Future<void> backUpDestinationNow(
+    VaultRef vault,
+    String destinationId,
+  ) async {
+    if (!mounted) return;
+    _see(vault);
+    final desktop = _desktopOf(vault)
+        .where((d) => d.id == destinationId)
+        .firstOrNull;
+    if (desktop != null) {
+      if (vault is HostedVaultRef && _reach[vault.serverId] == false) return;
+      _enqueue(vault, desktop, manual: true);
+      _publishAll();
+      return;
+    }
+    if (vault is! HostedVaultRef) return;
+    final list = _lists[vault];
+    final api = _ref.read(backupsHostedApiProvider(vault));
+    final listed =
+        list?.listing?.destinations.any((d) => d.id == destinationId) ?? false;
+    if (list == null || api == null || !listed) return;
+    await _runServer(vault, list, api, destinationId);
+    if (!mounted) return;
+    _publishAll();
+    _schedulePoll(vault);
+  }
+
+  @override
+  Future<SaveDestinationsResult> saveServerDestinations(
+    HostedVaultRef vault, {
+    required int revision,
+    required List<HostedDestinationEntry> entries,
+  }) async {
+    final api = _ref.read(backupsHostedApiProvider(vault));
+    if (api == null) return const DestinationsUnreachable();
+    _see(vault);
+    final list = _lists.putIfAbsent(vault, _ServerList.new);
+    SaveDestinationsResult result;
+    try {
+      result = await api.saveDestinations(revision, entries);
+    } catch (e) {
+      result = DestinationsError('internal', '$e');
+    }
+    if (!mounted) return result;
+    switch (result) {
+      case DestinationsSaved(:final destinations):
+        // The PUT body is the list (R53): no GET.
+        list.staleUpTo = list.sent;
+        _setListing(list, destinations);
+        list.conflict = false;
+        _setReach(vault.serverId, true);
+      case DestinationsConflict():
+        // P6: re-read once and say so.
+        list.conflict = true;
+        await _fetch(vault);
+        if (!mounted) return result;
+      case DestinationsUnreachable():
+        _setReach(vault.serverId, false);
+      case DestinationsVaultGone():
+        list.goneAt ??= _clock.now();
+      case DestinationsServerTooOld():
+        list.kind = _ListKind.tooOld;
+      case _:
+        break;
+    }
+    _publishAll();
+    _schedulePoll(vault);
+    return result;
+  }
+
+  @override
+  Future<bool> addDesktopDestination(
+    VaultRef vault,
+    DesktopDestination destination,
+  ) async {
+    final current = _desktopOf(vault);
+    if (!canAddDesktopDestination(current)) return false;
+    if (current.any((d) => d.id == destination.id)) return false;
+    if (isDuplicateDestination(
+      destination.place,
+      current.map((d) => d.place),
+    )) {
+      return false;
+    }
+    return _saveDesktop(vault, [...current, destination]);
+  }
+
+  @override
+  Future<bool> updateDesktopDestination(
+    VaultRef vault,
+    DesktopDestination destination,
+  ) async {
+    final current = _desktopOf(vault);
+    final index = current.indexWhere((d) => d.id == destination.id);
+    if (index < 0) return false;
+    final others = [...current]..removeAt(index);
+    if (isDuplicateDestination(destination.place, others.map((d) => d.place))) {
+      return false;
+    }
+    final next = [...current];
+    next[index] = destination;
+    return _saveDesktop(vault, next);
+  }
+
+  @override
+  Future<void> removeDesktopDestination(
+    VaultRef vault,
+    String destinationId,
+  ) async {
+    final current = _desktopOf(vault);
+    if (!current.any((d) => d.id == destinationId)) return;
+    final saved = await _saveDesktop(vault, [
+      for (final d in current)
+        if (d.id != destinationId) d,
+    ]);
+    if (!saved || !mounted) return;
+    _history.remove((vault, destinationId));
+    _firstDue.remove((vault, destinationId));
+    _endedAt.remove(destinationId);
+    _publishAll();
+  }
+
+  @override
+  void openSheet(VaultRef vault) {
+    if (!mounted) return;
+    _sheets.add(vault);
+    _see(vault);
+    unawaited(_refresh(vault));
+    if (vault is HostedVaultRef) unawaited(_fetch(vault));
+  }
+
+  @override
+  void closeSheet(VaultRef vault) {
+    _sheets.remove(vault);
+    if (vault is HostedVaultRef) {
+      _polls.remove(vault)?.cancel();
+      // The next publish drops it; none here, as a sheet closes while the
+      // tree is torn down.
+      _lists[vault]?.conflict = false;
+    }
+  }
+
+  @override
+  void pickerOpened(List<VaultRef> vaults) {
+    if (!mounted) return;
+    _pickerVaults
+      ..clear()
+      ..addAll(vaults);
+    for (final vault in vaults) {
+      _see(vault);
+      unawaited(_refresh(vault));
+      if (vault is HostedVaultRef && _answering(vault.serverId)) {
+        unawaited(_fetch(vault));
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------
+  // Desktop checks
+  // -------------------------------------------------------------------
+
+  void _onOpen(VaultRef? vault) {
+    if (!mounted) return;
+    for (final polled in _polls.keys.toList()) {
+      if (polled != vault) _polls.remove(polled)?.cancel();
+    }
+    _sheets.removeWhere((v) => v != vault);
+    if (vault == null) return;
+    _pickerVaults.clear();
+    _see(vault);
+    unawaited(_refresh(vault));
+    if (vault is HostedVaultRef) unawaited(_fetch(vault));
+  }
+
+  void _onTick() {
+    if (!mounted) return;
+    _probeMemo.clear();
+    unawaited(_check());
+    final open = _ref.read(currentVaultProvider);
+    if (open is HostedVaultRef) unawaited(_fetch(open));
+  }
+
+  void _onDesktopChanged(Map<VaultRef, List<DesktopDestination>> all) {
+    if (!mounted) return;
+    all.keys.forEach(_see);
+    _publishAll();
+  }
+
+  /// One check at a time; a check asked for while one runs runs after it.
+  Future<void> _check() async {
+    if (_checking) {
+      _checkAgain = true;
+      return;
+    }
+    _checking = true;
+    try {
+      do {
+        _checkAgain = false;
+        await _checkOnce();
+      } while (_checkAgain && mounted);
+    } finally {
+      _checking = false;
+    }
+  }
+
+  Future<void> _checkOnce() async {
+    // Never publishes from inside the listener or build that asked.
+    await Future<void>.value();
+    if (!mounted) return;
+    final all = _ref.read(allDesktopDestinationsProvider);
+    all.keys.forEach(_see);
+    for (final MapEntry(key: vault, value: list) in all.entries) {
+      await _readHistory(vault, list);
+      if (!mounted) return;
+    }
+    final now = _clock.now();
+    final offsetAt = _ref.read(utcOffsetAtProvider);
+    final hostedDue = <String, List<(HostedVaultRef, DesktopDestination)>>{};
+    for (final MapEntry(key: vault, value: list) in all.entries) {
+      if (vault case LocalVaultRef(:final path)) {
+        _folderMissing[path] = !_folderExists(path);
+      }
+      for (final d in list) {
+        final key = (vault, d.id);
+        final due =
+            !_queue.isQueuedOrRunning(d.id) &&
+            _evaluate(vault, d, now, offsetAt).due;
+        if (!due) {
+          _firstDue.remove(key);
+          continue;
+        }
+        switch (vault) {
+          case LocalVaultRef(:final path):
+            if (!(_folderMissing[path] ?? false)) {
+              _enqueue(vault, d, manual: false);
+            }
+          case HostedVaultRef(:final serverId):
+            _firstDue.putIfAbsent(key, () => now);
+            (hostedDue[serverId] ??= []).add((vault, d));
+        }
+      }
+    }
+    _publishAll();
+    for (final MapEntry(key: serverId, value: due) in hostedDue.entries) {
+      final answers = await _probe(serverId);
+      if (!mounted) return;
+      if (!answers) continue;
+      for (final (vault, d) in due) {
+        if (_enqueue(vault, d, manual: false)) _firstDue.remove((vault, d.id));
+      }
+    }
+    _publishAll();
+  }
+
+  /// This tick's probe of [serverId]: at most one per server per tick.
+  Future<bool> _probe(String serverId) =>
+      _probeMemo[serverId] ??= _sendProbe(serverId);
+
+  Future<bool> _sendProbe(String serverId) async {
+    _probing.add(serverId);
+    ServerProbe probe;
+    try {
+      probe = await _ref.read(backupServerProbeProvider)(serverId);
+    } catch (_) {
+      probe = const ServerProbe(ServerProbeKind.unreachable);
+    } finally {
+      _probing.remove(serverId);
+    }
+    final answers = probe.kind == ServerProbeKind.connected;
+    if (mounted) _reach[serverId] = answers;
+    return answers;
+  }
+
+  /// Queues [d] unless the queue already has it. True when queued.
+  bool _enqueue(VaultRef vault, DesktopDestination d, {required bool manual}) {
+    if (_queue.isQueuedOrRunning(d.id)) return false;
+    return _queue.enqueue(
+      DesktopBackupJob(vault: vault, destination: d, manual: manual),
+    );
+  }
+
+  /// A run ended: its state file is re-read into the view (the write-through
+  /// for the sheet, the sidebar and the picker).
+  void _onRunEnd(DesktopRunEnd end) {
+    if (!mounted) return;
+    final vault = end.job.vault;
+    final id = end.job.destination.id;
+    _endedAt[id] = end.at;
+    _firstDue.remove((vault, id));
+    final current =
+        _desktopOf(vault).where((d) => d.id == id).firstOrNull ??
+        end.job.destination;
+    unawaited(_readHistory(vault, [current]).then((_) => _publishAll()));
+  }
+
+  /// Re-reads [vault]'s desktop histories and publishes.
+  Future<void> _refresh(VaultRef vault) async {
+    // Never publishes from inside the listener or build that asked.
+    await Future<void>.value();
+    await _readHistory(vault, _desktopOf(vault));
+    _publishAll();
+  }
+
+  Future<void> _readHistory(
+    VaultRef vault,
+    List<DesktopDestination> list,
+  ) async {
+    if (list.isEmpty || !mounted) return;
+    final reader = _ref.read(backupStateReaderProvider);
+    String? stateFile;
+    if (vault is HostedVaultRef) {
+      final support = _supportDir();
+      if (support == null) return;
+      stateFile = hostedBackupStateFile(support, vault);
+    }
+    for (final d in list) {
+      BackupStatus? status;
+      try {
+        status = switch (vault) {
+          LocalVaultRef(:final path) => await reader.read(
+            vaultPath: path,
+            destination: d.path,
+          ),
+          HostedVaultRef() => await reader.readFile(
+            stateFile: stateFile!,
+            destination: d.path,
+          ),
+        };
+      } catch (_) {
+        status = null;
+      }
+      if (!mounted) return;
+      _history[(vault, d.id)] = _History(d.path, status);
+    }
+  }
+
+  /// The app-support folder, read only when a hosted vault's history is
+  /// needed; null where it is not set up.
+  String? _supportDir() {
+    try {
+      return _ref.read(appSupportDirProvider);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static bool _folderExists(String path) {
+    try {
+      return Directory(path).existsSync();
+    } catch (_) {
+      return true;
+    }
+  }
+
+  // -------------------------------------------------------------------
+  // History and schedule
+  // -------------------------------------------------------------------
+
+  List<DesktopDestination> _desktopOf(VaultRef vault) =>
+      _ref.read(desktopDestinationsProvider(vault));
+
+  BackupStatus? _fileStatus(VaultRef vault, DesktopDestination d) {
+    final history = _history[(vault, d.id)];
+    return history != null && history.path == d.path ? history.status : null;
+  }
+
+  /// The newest failure kept in memory for [d] (R26: A4a's queue; R25: the
+  /// vault gone from its server) that is not older than [file]'s last
+  /// attempt, or null.
+  DestinationFailure? _memoryFailure(
+    VaultRef vault,
+    DesktopDestination d,
+    BackupStatus? file,
+  ) {
+    final candidates = <DestinationFailure>[];
+    final kept = _queue.failureOf(d.id);
+    if (kept != null && kept.code != _vaultLockedCode) {
+      final ended = _endedAt[d.id];
+      candidates.add(
+        kept.at != null || ended == null
+            ? kept
+            : DestinationFailure(
+                code: kept.code,
+                message: kept.message,
+                at: ended,
+                recorded: kept.recorded,
+              ),
+      );
+    }
+    if (vault is HostedVaultRef) {
+      final gone = _lists[vault]?.goneAt;
+      if (gone != null) {
+        candidates.add(DestinationFailure(code: vaultNotFoundCode, at: gone));
+      }
+    }
+    final attempted = file?.lastAttemptAt;
+    DestinationFailure? newest;
+    for (final failure in candidates) {
+      final at = failure.at;
+      if (attempted != null && (at == null || at.isBefore(attempted))) {
+        continue;
+      }
+      final best = newest?.at;
+      if (newest == null ||
+          (at != null && (best == null || at.isAfter(best)))) {
+        newest = failure;
+      }
+    }
+    return newest;
+  }
+
+  /// [file] with [memory] as its last attempt, for the schedule.
+  static BackupStatus? _withFailure(
+    BackupStatus? file,
+    DestinationFailure? memory,
+  ) {
+    final at = memory?.at;
+    if (memory == null || at == null) return file;
+    return BackupStatus(
+      lastAttemptAt: at,
+      lastSuccessAt: file?.lastSuccessAt,
+      lastResult: memory.code,
+      lastError: memory.message,
+      lastFile: file?.lastFile,
+      lastFileCreatedAt: file?.lastFileCreatedAt,
+      lastBytes: file?.lastBytes,
+      lastFingerprint: file?.lastFingerprint,
+    );
+  }
+
+  ScheduleEvaluation _evaluate(
+    VaultRef vault,
+    DesktopDestination d,
+    DateTime now,
+    UtcOffsetAt offsetAt,
+  ) {
+    final file = _fileStatus(vault, d);
+    return evaluateSchedule(
+      d.schedule,
+      _withFailure(file, _memoryFailure(vault, d, file)),
+      now,
+      offsetAt,
+    );
+  }
+
+  /// The failure a state entry or a server status records, or null.
+  static DestinationFailure? _recordedFailure(BackupStatus? status) {
+    if (status == null || !status.lastAttemptFailed) return null;
+    final code = status.lastResult!;
+    if (code == _vaultLockedCode) return null;
+    return DestinationFailure(
+      code: code,
+      message: status.lastError,
+      // D25: a missing location never reads "failed at <time>".
+      at: code == _locationMissingCode ? null : status.lastAttemptAt,
+    );
+  }
+
+  // -------------------------------------------------------------------
+  // Server destinations
+  // -------------------------------------------------------------------
+
+  /// One `GET …/backup/destinations` of [vault], and the legacy status when
+  /// the server is too old for it.
+  Future<void> _fetch(HostedVaultRef vault) async {
+    if (!mounted) return;
+    final api = _ref.read(backupsHostedApiProvider(vault));
+    if (api == null) return;
+    _see(vault);
+    final list = _lists.putIfAbsent(vault, _ServerList.new);
+    final id = ++list.sent;
+    DestinationsResult result;
+    try {
+      result = await api.destinations();
+    } catch (e) {
+      result = DestinationsError('internal', '$e');
+    }
+    if (!mounted || id <= list.staleUpTo) return;
+    switch (result) {
+      case DestinationsOk(:final destinations):
+        _setListing(list, destinations);
+        list.goneAt = null;
+        _setReach(vault.serverId, true);
+      case DestinationsServerTooOld():
+        list
+          ..kind = _ListKind.tooOld
+          ..listing = null
+          ..goneAt = null;
+        _setReach(vault.serverId, true);
+        await _readLegacy(vault, list, api);
+        if (!mounted) return;
+      case DestinationsVaultGone():
+        list.goneAt ??= _clock.now();
+        _setReach(vault.serverId, true);
+      case DestinationsUnreachable():
+        _setReach(vault.serverId, false);
+      case _:
+        // Unauthorized or an error: the last answer stands.
+        break;
+    }
+    _publishAll();
+    _schedulePoll(vault);
+  }
+
+  Future<void> _readLegacy(
+    HostedVaultRef vault,
+    _ServerList list,
+    HostedBackupApi api,
+  ) async {
+    try {
+      final result = await api.status();
+      if (!mounted) return;
+      if (result is HostedBackupOk) {
+        list
+          ..legacy = result.status
+          ..readAt = _clock.now();
+      }
+    } on VaultUnreachableException {
+      if (mounted) _setReach(vault.serverId, false);
+    } catch (_) {
+      // The last legacy status stands.
+    }
+  }
+
+  void _setListing(_ServerList list, HostedDestinations destinations) {
+    list
+      ..listing = destinations
+      ..kind = destinations.locations.isEmpty
+          ? _ListKind.notConfigured
+          : _ListKind.listed
+      ..legacy = null
+      ..readAt = _clock.now();
+  }
+
+  /// Records whether [serverId] answered. A server that answers again gets
+  /// a desktop check (R20).
+  void _setReach(String serverId, bool answers) {
+    final before = _reach[serverId];
+    _reach[serverId] = answers;
+    if (answers && before == false) {
+      _probeMemo.remove(serverId);
+      unawaited(_check());
+    }
+  }
+
+  bool _answering(String serverId) =>
+      _reach[serverId] ??
+      _ref.read(hostedConnectionStatusProvider(serverId)) ==
+          HostedConnectionStatus.connected;
+
+  /// The card's "back up now" on the server side (R37, P7).
+  Future<void> _serverBackUpNow(HostedVaultRef vault) async {
+    if (_lists[vault]?.kind case null || _ListKind.unknown) {
+      await _fetch(vault);
+      if (!mounted) return;
+    }
+    final list = _lists[vault];
+    final api = _ref.read(backupsHostedApiProvider(vault));
+    if (list == null || api == null) return;
+    switch (list.kind) {
+      case _ListKind.tooOld:
+        // P7: the legacy POST for the server side.
+        try {
+          final result = await api.start();
+          if (mounted && result is HostedBackupOk) {
+            list
+              ..legacy = result.status
+              ..readAt = _clock.now();
+          }
+        } on VaultUnreachableException {
+          if (mounted) _setReach(vault.serverId, false);
+        } catch (_) {
+          // The next read shows the server's state.
+        }
+      case _ListKind.listed:
+        final idle = [
+          for (final d in list.listing?.destinations ?? const [])
+            if (!d.inProgress) d.id,
+        ];
+        for (final id in idle) {
+          await _runServer(vault, list, api, id);
+          if (!mounted) return;
+        }
+      case _ListKind.notConfigured || _ListKind.unknown:
+        break;
+    }
+    _schedulePoll(vault);
+  }
+
+  /// One `POST …/run` (R54). 409 `backup_in_progress` is not an error (R37).
+  Future<void> _runServer(
+    HostedVaultRef vault,
+    _ServerList list,
+    HostedBackupApi api,
+    String id,
+  ) async {
+    RunDestinationResult result;
+    try {
+      result = await api.runDestination(id);
+    } catch (e) {
+      result = DestinationsError('internal', '$e');
+    }
+    if (!mounted) return;
+    switch (result) {
+      case DestinationRunStarted(:final destinations):
+        list.staleUpTo = list.sent;
+        _setListing(list, destinations);
+        _setReach(vault.serverId, true);
+      case DestinationsUnreachable():
+        _setReach(vault.serverId, false);
+      case DestinationsVaultGone():
+        list.goneAt ??= _clock.now();
+      case DestinationsServerTooOld():
+        list.kind = _ListKind.tooOld;
+      case _:
+        // Already running, not found, location missing (the next read shows
+        // its overlay), unauthorized or an error.
+        break;
+    }
+  }
+
+  /// The 2 s poll: one `GET` 2 s after the last answer while a sheet is open
+  /// on [vault], its server answers and a run is in progress.
+  void _schedulePoll(HostedVaultRef vault) {
+    if (!mounted) return;
+    final list = _lists[vault];
+    final wanted =
+        list != null &&
+        list.running &&
+        _sheets.contains(vault) &&
+        _reach[vault.serverId] != false;
+    if (!wanted) {
+      _polls.remove(vault)?.cancel();
+      return;
+    }
+    _polls[vault] ??= _clock.after(_pollEvery, () {
+      _polls.remove(vault);
+      unawaited(_fetch(vault));
+    });
+  }
+
+  // -------------------------------------------------------------------
+  // View
+  // -------------------------------------------------------------------
+
+  /// Starts publishing [vault]'s view, and for a hosted vault follows its
+  /// server's connection status.
+  void _see(VaultRef vault) {
+    _known.add(vault);
+    if (vault is HostedVaultRef) _watchServer(vault.serverId);
+  }
+
+  void _watchServer(String serverId) {
+    if (!_watchedServers.add(serverId)) return;
+    _ref.listen<HostedConnectionStatus?>(
+      hostedConnectionStatusProvider(serverId),
+      (previous, next) {
+        if (!mounted ||
+            next != HostedConnectionStatus.connected ||
+            previous == HostedConnectionStatus.connected ||
+            _probing.contains(serverId)) {
+          return;
+        }
+        // The server answers again (R20): check, and read the picker's
+        // vaults on it.
+        _probeMemo.remove(serverId);
+        unawaited(_check());
+        for (final vault in _pickerVaults) {
+          if (vault is HostedVaultRef && vault.serverId == serverId) {
+            unawaited(_fetch(vault));
+          }
+        }
+      },
+    );
+  }
+
+  Future<bool> _saveDesktop(
+    VaultRef vault,
+    List<DesktopDestination> list,
+  ) async {
+    _see(vault);
+    bool saved;
+    try {
+      saved = await _ref.read(saveDesktopDestinationsProvider)(vault, list);
+    } catch (_) {
+      saved = false;
+    }
+    _publishAll();
+    return saved;
+  }
+
+  void _publishAll() {
+    if (!mounted) return;
+    final open = _ref.read(currentVaultProvider);
+    if (open != null) _see(open);
+    state = {for (final vault in _known) vault: _compute(vault)};
+  }
+
+  VaultBackupsView _compute(VaultRef vault) {
+    final now = _clock.now();
+    final offsetAt = _ref.read(utcOffsetAtProvider);
+    final desktop = [
+      for (final d in _desktopOf(vault)) _desktopRow(vault, d, now, offsetAt),
+    ];
+    ServerGroupView? server;
+    String? disabled;
+    if (vault is HostedVaultRef) {
+      final name = _ref.read(hostedServerNameProvider(vault.serverId));
+      server = _serverGroup(vault, name, now, offsetAt);
+      if (_reach[vault.serverId] == false) disabled = '$name isn’t answering';
+    }
+    final rows = [...?server?.destinations, ...desktop];
+    return VaultBackupsView(
+      vault: vault,
+      card: _card(rows),
+      server: server,
+      desktop: desktop,
+      backUpNowDisabledReason: disabled,
+      warningLine: backupWarningLine(rows),
+    );
+  }
+
+  DestinationView _desktopRow(
+    VaultRef vault,
+    DesktopDestination d,
+    DateTime now,
+    UtcOffsetAt offsetAt,
+  ) {
+    final file = _fileStatus(vault, d);
+    final memory = _memoryFailure(vault, d, file);
+    final eval = evaluateSchedule(
+      d.schedule,
+      _withFailure(file, memory),
+      now,
+      offsetAt,
+    );
+    final running = _queue.isQueuedOrRunning(d.id);
+    DestinationWaiting? waiting;
+    DateTime? dueSince;
+    switch (vault) {
+      case LocalVaultRef(:final path) when _folderMissing[path] ?? false:
+        waiting = DestinationWaiting.vaultFolderMissing;
+      case HostedVaultRef(:final serverId)
+          when !running && eval.due && _reach[serverId] == false:
+        waiting = DestinationWaiting.serverUnreachable;
+        dueSince = _earliest(
+          eval.retryAt ?? eval.nextRunAt,
+          _firstDue[(vault, d.id)],
+        );
+      case _:
+        break;
+    }
+    return DestinationView(
+      id: d.id,
+      place: d.place,
+      schedule: d.schedule,
+      onlyWhenChanged: d.onlyWhenChanged,
+      keep: d.keep,
+      status: file,
+      failure: memory ?? _recordedFailure(file),
+      waiting: waiting,
+      dueSince: dueSince,
+      nextRunAt: running ? null : eval.nextRunAt,
+      retryAt: eval.retryAt,
+      overdue: eval.due && !running && waiting == null,
+      inProgress: running,
+    );
+  }
+
+  static DateTime? _earliest(DateTime? a, DateTime? b) {
+    if (a == null) return b;
+    if (b == null) return a;
+    return b.isBefore(a) ? b : a;
+  }
+
+  ServerGroupView _serverGroup(
+    HostedVaultRef vault,
+    String serverName,
+    DateTime now,
+    UtcOffsetAt offsetAt,
+  ) {
+    final list = _lists[vault];
+    final listing = list?.listing;
+    final down = _reach[vault.serverId] == false;
+    final asOf = down ? list?.readAt : null;
+    final ServerGroupState state;
+    if (down) {
+      state = asOf != null
+          ? ServerGroupState.offline
+          : ServerGroupState.nothingKnownYet;
+    } else {
+      state = switch (list?.kind) {
+        _ListKind.notConfigured => ServerGroupState.notConfigured,
+        _ListKind.tooOld => ServerGroupState.tooOld,
+        _ => ServerGroupState.listed,
+      };
+    }
+    final showRows =
+        listing != null &&
+        list?.kind == _ListKind.listed &&
+        (state == ServerGroupState.listed || state == ServerGroupState.offline);
+    final zone = listing?.timeZone;
+    final serverZone =
+        zone != null && zone.utcOffsetMinutes != offsetAt(now).inMinutes
+        ? zone
+        : null;
+    return ServerGroupView(
+      serverName: serverName,
+      state: state,
+      destinations: [
+        if (showRows)
+          for (final d in listing.destinations)
+            _serverRow(serverName, listing, d, asOf, serverZone),
+      ],
+      locations: listing?.locations ?? const <HostedBackupLocation>[],
+      defaultKeep: listing?.defaultKeep ?? backupKeepDefault,
+      revision: listing?.revision ?? 0,
+      timeZone: zone,
+      asOf: state == ServerGroupState.offline ? asOf : null,
+      legacyStatus: list?.legacy,
+      conflict: list?.conflict ?? false,
+    );
+  }
+
+  static DestinationView _serverRow(
+    String serverName,
+    HostedDestinations listing,
+    HostedServerDestination d,
+    DateTime? asOf,
+    HostedTimeZone? serverZone,
+  ) {
+    final location = listing.locations
+        .where((l) => l.id == d.locationId)
+        .firstOrNull;
+    return DestinationView(
+      id: d.id,
+      place: ServerPlace(
+        serverName: serverName,
+        locationId: d.locationId,
+        locationPath: location?.path ?? _parentOf(d.path),
+      ),
+      schedule: d.schedule,
+      onlyWhenChanged: d.onlyWhenChanged,
+      keep: d.keep,
+      serverTimeZone: serverZone,
+      status: d.status,
+      failure: _recordedFailure(d.status),
+      nextRunAt: d.inProgress ? null : d.nextRunAt,
+      retryAt: d.retryAt,
+      inProgress: d.inProgress,
+      asOf: asOf,
+    );
+  }
+
+  /// [path] without its last component (`/backups/work` → `/backups`).
+  static String _parentOf(String path) {
+    final cut = path.lastIndexOf('/');
+    return cut <= 0 ? '/' : path.substring(0, cut);
+  }
+
+  /// The card (R36) over every row of the vault.
+  static BackupCardView _card(List<DestinationView> rows) {
+    if (rows.isEmpty) return const BackupCardView();
+    final failed = [
+      for (final r in rows)
+        if (r.failure != null && r.waiting == null) r,
+    ];
+    DestinationView? newest;
+    for (final r in rows) {
+      final at = r.status?.lastSuccessAt;
+      final best = newest?.status?.lastSuccessAt;
+      if (at != null && (best == null || at.isAfter(best))) newest = r;
+    }
+    final backedUp = rows
+        .where((r) => r.failure == null && r.status?.lastSuccessAt != null)
+        .length;
+    final running = rows.where((r) => r.inProgress).toList();
+    DateTime? startedAt;
+    for (final r in running) {
+      startedAt = _earliest(startedAt, r.startedAt);
+    }
+    final BackupCardState state;
+    if (running.isNotEmpty) {
+      state = BackupCardState.backingUp;
+    } else if (failed.isNotEmpty) {
+      state = BackupCardState.failed;
+    } else if (newest != null) {
+      state = BackupCardState.success;
+    } else {
+      state = BackupCardState.neverBackedUp;
+    }
+    return BackupCardView(
+      state: state,
+      newestSuccessAt: newest?.status?.lastSuccessAt,
+      newestSuccessPlace: newest?.place,
+      newestBytes: newest?.status?.lastBytes,
+      backedUp: backedUp,
+      total: rows.length,
+      failed: failed,
+      startedAt: startedAt,
+    );
+  }
+}
 
 /// The page the open Backups sheet shows. It starts on the list, and resets
 /// when no sheet watches it.
