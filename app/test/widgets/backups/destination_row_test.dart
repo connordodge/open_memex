@@ -1685,4 +1685,899 @@ void main() {
       },
     );
   });
+
+  // -------------------------------------------------------------------------
+  // Verify round: contracts the first pass left unpinned (WI #214 handoff)
+  // -------------------------------------------------------------------------
+  group('verify: times and lines', () {
+    testWidgets('times on other days read the weekday and date or tomorrow', (
+      tester,
+    ) async {
+      await _pump(tester, [
+        (
+          _local,
+          _view(
+            id: 'week',
+            status: BackupStatus(
+              lastAttemptAt: _utc(22, 20),
+              lastSuccessAt: _utc(22, 20),
+              lastResult: 'created',
+            ),
+            nextRunAt: _utc(30, 2),
+          ),
+        ),
+        (
+          _local,
+          _view(
+            id: 'two-back',
+            status: BackupStatus(
+              lastAttemptAt: _utc(26, 2),
+              lastSuccessAt: _utc(26, 2),
+              lastResult: 'created',
+            ),
+            nextRunAt: _utc(29, 2),
+          ),
+        ),
+      ]);
+
+      expect(
+        _joined(tester, find.byKey(backupDestinationStatusKey('week'))),
+        'sun 22 nov at 21:00',
+      );
+      expect(
+        _joined(tester, find.byKey(backupDestinationNextKey('week'))),
+        'next: mon 30 nov at 03:00',
+      );
+      expect(
+        _joined(tester, find.byKey(backupDestinationStatusKey('two-back'))),
+        'thu 26 nov at 03:00',
+        reason: 'two days back is not yesterday',
+      );
+      expect(
+        _joined(tester, find.byKey(backupDestinationNextKey('two-back'))),
+        'next: tomorrow at 03:00',
+      );
+    });
+
+    for (final (name, now, success, next)
+        in <(String, DateTime, DateTime, DateTime)>[
+          (
+            'yesterday and tomorrow roll over a month end',
+            DateTime.utc(2026, 12, 1, 13, 30),
+            DateTime.utc(2026, 11, 30, 2),
+            DateTime.utc(2026, 12, 2, 2),
+          ),
+          (
+            'tomorrow rolls over a month end',
+            DateTime.utc(2026, 11, 30, 13, 30),
+            DateTime.utc(2026, 11, 29, 2),
+            DateTime.utc(2026, 12, 1, 2),
+          ),
+          (
+            'yesterday and tomorrow roll over a year end',
+            DateTime.utc(2027, 1, 1, 13, 30),
+            DateTime.utc(2026, 12, 31, 2),
+            DateTime.utc(2027, 1, 2, 2),
+          ),
+        ]) {
+      testWidgets(name, (tester) async {
+        await _pump(tester, [
+          (
+            _local,
+            _view(
+              status: BackupStatus(
+                lastAttemptAt: success,
+                lastSuccessAt: success,
+                lastResult: 'created',
+              ),
+              nextRunAt: next,
+            ),
+          ),
+        ], now: now);
+
+        expect(
+          _joined(tester, find.byKey(backupDestinationStatusKey('dest-1'))),
+          'yesterday at 03:00',
+        );
+        expect(
+          _joined(tester, find.byKey(backupDestinationNextKey('dest-1'))),
+          'next: tomorrow at 03:00',
+        );
+      });
+    }
+
+    testWidgets(
+      'hourly and off lines pin their words and the when changed rule',
+      (tester) async {
+        await _pump(tester, [
+          (
+            _local,
+            _view(
+              id: 'hourly',
+              schedule: const BackupScheduleEveryHours(1),
+              onlyWhenChanged: false,
+              keep: 3,
+            ),
+          ),
+          (
+            _local,
+            _view(
+              id: 'two',
+              schedule: const BackupScheduleEveryHours(2),
+              onlyWhenChanged: false,
+              keep: 5,
+            ),
+          ),
+          (
+            _local,
+            _view(
+              id: 'hourly-changed',
+              schedule: const BackupScheduleEveryHours(1),
+              onlyWhenChanged: true,
+              keep: 3,
+            ),
+          ),
+          (
+            _local,
+            _view(
+              id: 'off',
+              schedule: const BackupScheduleOff(),
+              onlyWhenChanged: true,
+              keep: 10,
+            ),
+          ),
+        ]);
+
+        List<String> lines(String id) => _texts(tester, _whole(id));
+        expect(lines('hourly'), contains('every hour · keep 3'));
+        expect(lines('two'), contains('every 2 hours · keep 5'));
+        expect(
+          lines('hourly-changed'),
+          contains('every hour · when changed · keep 3'),
+        );
+        expect(
+          lines('off'),
+          contains('off · only when I press back up now · keep 10'),
+          reason: 'back up now always writes: no when changed with it off',
+        );
+      },
+    );
+
+    testWidgets('a server time zone reads its name, else its offset', (
+      tester,
+    ) async {
+      const daily = BackupScheduleDaily(BackupWallTime(3, 0));
+      DestinationView server(String id, HostedTimeZone? zone) => _view(
+        id: id,
+        place: _server('/backups'),
+        schedule: daily,
+        onlyWhenChanged: false,
+        keep: 7,
+        serverTimeZone: zone,
+      );
+      await _pump(tester, [
+        (
+          _hosted,
+          server(
+            'named',
+            const HostedTimeZone(
+              name: 'America/Denver',
+              utcOffsetMinutes: -420,
+            ),
+          ),
+        ),
+        (_hosted, server('utc', const HostedTimeZone(utcOffsetMinutes: 0))),
+        (_hosted, server('india', const HostedTimeZone(utcOffsetMinutes: 330))),
+        (_hosted, server('west', const HostedTimeZone(utcOffsetMinutes: -90))),
+        (_hosted, server('none', null)),
+        (
+          _hosted,
+          _view(
+            id: 'cloud',
+            schedule: daily,
+            onlyWhenChanged: false,
+            keep: 7,
+            serverTimeZone: _utcZone,
+          ),
+        ),
+        (
+          _hosted,
+          _view(
+            id: 'weekly',
+            place: _server('/backups'),
+            schedule: const BackupScheduleWeekly(
+              BackupWeekday.mon,
+              BackupWallTime(9, 0),
+            ),
+            onlyWhenChanged: false,
+            keep: 7,
+            serverTimeZone: _utcZone,
+          ),
+        ),
+      ]);
+
+      List<String> lines(String id) => _texts(tester, _whole(id));
+      expect(
+        lines('named'),
+        contains('daily at 03:00 nas time (America/Denver) · keep 7'),
+      );
+      expect(lines('utc'), contains('daily at 03:00 nas time (UTC) · keep 7'));
+      expect(
+        lines('india'),
+        contains('daily at 03:00 nas time (UTC+05:30) · keep 7'),
+      );
+      expect(
+        lines('west'),
+        contains('daily at 03:00 nas time (UTC-01:30) · keep 7'),
+      );
+      expect(lines('none'), contains('daily at 03:00 · keep 7'));
+      expect(lines('cloud'), contains('daily at 03:00 · keep 7'));
+      expect(
+        lines('weekly'),
+        contains('weekly on monday at 09:00 nas time (UTC) · keep 7'),
+      );
+    });
+  });
+
+  group('verify: strips', () {
+    String? strip(WidgetTester tester, [String id = 'dest-1']) {
+      final f = find.byKey(backupDestinationStripKey(id));
+      return f.evaluate().isEmpty ? null : _joined(tester, f);
+    }
+
+    testWidgets('failure leads for other codes come from the shared messages', (
+      tester,
+    ) async {
+      DestinationFailure fail(String code, [String? message]) =>
+          DestinationFailure(code: code, message: message, at: _utc(28, 13));
+      await _pump(tester, [
+        (
+          _local,
+          _view(
+            id: 'cloud',
+            status: _okToday,
+            failure: fail('backup_failed', 'disk full'),
+            retryAt: _utc(28, 14),
+          ),
+        ),
+        (
+          _local,
+          _view(
+            id: 'folder',
+            place: const FolderPlace('/Volumes/usb-disk/backups'),
+            status: BackupStatus(lastAttemptAt: _utc(28, 13)),
+            failure: fail('backup_destination_inside_vault'),
+          ),
+        ),
+        (
+          _hosted,
+          _view(
+            id: 'server',
+            place: _server('/mnt/archive'),
+            status: BackupStatus(
+              lastAttemptAt: _utc(28, 2),
+              lastSuccessAt: _utc(28, 2),
+              lastResult: 'created',
+            ),
+            failure: fail('backup_failed', 'out of space'),
+          ),
+        ),
+        (_local, _view(id: 'bare', failure: fail('internal'))),
+      ]);
+
+      expect(
+        strip(tester, 'cloud'),
+        "the backup couldn't be made: disk full. last good backup: today at "
+        '03:00 · 41.0 MB. tries again at 15:00.',
+      );
+      expect(
+        strip(tester, 'folder'),
+        'the backup folder is inside the vault. choose a folder outside it. '
+        'no good backup here yet.',
+      );
+      expect(
+        strip(tester, 'server'),
+        "nas couldn't make the backup: out of space. last good backup: today "
+        'at 03:00.',
+        reason: 'no size when the last backup has none',
+      );
+      expect(
+        strip(tester, 'bare'),
+        "the backup couldn't be made. no good backup here yet.",
+      );
+    });
+
+    testWidgets('the retry reads only for a schedule that retries', (
+      tester,
+    ) async {
+      DestinationFailure fail(String code) =>
+          DestinationFailure(code: code, at: _utc(28, 13));
+      await _pump(tester, [
+        (
+          _hosted,
+          _view(
+            id: 'no-retry',
+            status: _okToday,
+            failure: fail('backup_destination_unavailable'),
+          ),
+        ),
+        (
+          _hosted,
+          _view(
+            id: 'gone-off',
+            schedule: const BackupScheduleOff(),
+            failure: fail('vault_not_found'),
+            retryAt: _utc(28, 14),
+          ),
+        ),
+        (
+          _hosted,
+          _view(
+            id: 'gone-offline',
+            place: _server('/mnt/archive'),
+            failure: fail('vault_not_found'),
+            retryAt: _utc(28, 14),
+            asOf: _utc(28, 7, 55),
+          ),
+        ),
+        (
+          _hosted,
+          _view(
+            id: 'tomorrow',
+            status: _okToday,
+            failure: fail('vault_not_found'),
+            retryAt: _utc(29, 2),
+          ),
+        ),
+      ]);
+
+      expect(
+        strip(tester, 'no-retry'),
+        "can't write to Open Memex Backups in google drive. check that it's "
+        'still there and connected. last good backup: today at 03:00 · 41.0 '
+        'MB.',
+      );
+      expect(strip(tester, 'gone-off'), 'nas has no vault named work any more');
+      expect(
+        strip(tester, 'gone-offline'),
+        'nas has no vault named work any more',
+        reason: 'an offline row does not promise a retry',
+      );
+      expect(
+        strip(tester, 'tomorrow'),
+        'nas has no vault named work any more · tries again tomorrow at 03:00',
+      );
+    });
+
+    testWidgets(
+      'an offline server row keeps its failure strip without a promise',
+      (tester) async {
+        await _pump(tester, [
+          (
+            _hosted,
+            _view(
+              place: _server('/mnt/archive'),
+              status: _okToday,
+              failure: DestinationFailure(
+                code: 'backup_destination_unavailable',
+                at: _utc(28, 7),
+              ),
+              retryAt: _utc(28, 14),
+              asOf: _utc(28, 7, 55),
+            ),
+          ),
+        ]);
+
+        expect(
+          strip(tester),
+          "nas can't write to /mnt/archive/work. check that the disk is "
+          'mounted on nas and writable.',
+        );
+        expect(find.byKey(backupDestinationMenuKey('dest-1')), findsNothing);
+        expect(
+          _joined(tester, find.byKey(backupDestinationStatusKey('dest-1'))),
+          'failed at 08:00',
+        );
+      },
+    );
+
+    testWidgets(
+      'the failed time falls back to the last attempt, then to nothing',
+      (tester) async {
+        await _pump(tester, [
+          (
+            _local,
+            _view(
+              id: 'earlier',
+              failure: DestinationFailure(
+                code: 'backup_failed',
+                at: _utc(27, 16, 40),
+              ),
+            ),
+          ),
+          (
+            _local,
+            _view(
+              id: 'attempt',
+              status: BackupStatus(lastAttemptAt: _utc(28, 13)),
+              failure: const DestinationFailure(code: 'backup_failed'),
+            ),
+          ),
+          (
+            _local,
+            _view(
+              id: 'unknown',
+              failure: const DestinationFailure(code: 'backup_failed'),
+            ),
+          ),
+        ]);
+
+        String status(String id) =>
+            _joined(tester, find.byKey(backupDestinationStatusKey(id)));
+        expect(status('earlier'), 'failed yesterday at 17:40');
+        expect(status('attempt'), 'failed at 14:00');
+        expect(status('unknown'), 'failed');
+      },
+    );
+
+    testWidgets('waiting strips name their server and their due time', (
+      tester,
+    ) async {
+      await _pump(tester, [
+        (
+          _hosted,
+          _view(id: 'plain', waiting: DestinationWaiting.serverUnreachable),
+        ),
+        (
+          _hosted,
+          _view(
+            id: 'older',
+            waiting: DestinationWaiting.serverUnreachable,
+            dueSince: _utc(27, 2),
+          ),
+        ),
+        (
+          _hosted,
+          _view(
+            id: 'attic',
+            place: const ServerPlace(
+              serverName: 'attic',
+              locationId: 'loc_0123456789abcdef',
+              locationPath: '/backups',
+            ),
+            waiting: DestinationWaiting.serverUnreachable,
+            dueSince: _utc(28, 8),
+          ),
+        ),
+        (
+          _local,
+          _view(id: 'local', waiting: DestinationWaiting.serverUnreachable),
+        ),
+      ]);
+
+      expect(strip(tester, 'plain'), 'waiting for nas to answer');
+      expect(
+        strip(tester, 'older'),
+        'waiting for nas to answer · due since yesterday at 03:00',
+      );
+      expect(
+        strip(tester, 'attic'),
+        'waiting for attic to answer · due since 09:00',
+        reason: 'a server destination names its own server',
+      );
+      expect(strip(tester, 'local'), 'waiting for the server to answer');
+    });
+
+    testWidgets('a running row shows no strip and when it started', (
+      tester,
+    ) async {
+      await _pump(tester, [
+        (
+          _hosted,
+          _view(
+            id: 'busy',
+            status: _okToday,
+            failure: DestinationFailure(
+              code: 'backup_failed',
+              at: _utc(28, 13),
+            ),
+            waiting: DestinationWaiting.serverUnreachable,
+            inProgress: true,
+            startedAt: _utc(27, 22, 20),
+            nextRunAt: _utc(28, 14),
+          ),
+        ),
+        (
+          _hosted,
+          _view(
+            id: 'no-start',
+            status: _okToday,
+            inProgress: true,
+            nextRunAt: _utc(28, 14),
+          ),
+        ),
+      ]);
+
+      expect(find.byKey(backupDestinationStripKey('busy')), findsNothing);
+      expect(
+        _joined(tester, find.byKey(backupDestinationStatusKey('busy'))),
+        'backing up…',
+      );
+      expect(
+        _joined(tester, find.byKey(backupDestinationNextKey('busy'))),
+        'started yesterday at 23:20',
+      );
+      expect(
+        _joined(tester, find.byKey(backupDestinationNextKey('no-start'))),
+        '',
+        reason: 'no start time, no next run either',
+      );
+    });
+
+    testWidgets('a missing location reads the same for any place', (
+      tester,
+    ) async {
+      await _pump(tester, [
+        (
+          _hosted,
+          _view(
+            id: 'cloud',
+            status: BackupStatus(
+              lastAttemptAt: _utc(27, 2),
+              lastResult: 'backup_location_missing',
+            ),
+          ),
+        ),
+        (
+          _hosted,
+          _view(
+            id: 'with-last',
+            place: _server('/mnt/old-disk'),
+            status: BackupStatus(
+              lastAttemptAt: _utc(27, 2),
+              lastSuccessAt: _utc(27, 2),
+              lastResult: 'backup_location_missing',
+            ),
+          ),
+        ),
+      ]);
+
+      expect(strip(tester, 'cloud'), "nas can't find its backup location");
+      expect(
+        _joined(tester, find.byKey(backupDestinationNextKey('cloud'))),
+        '',
+      );
+      expect(
+        _joined(tester, find.byKey(backupDestinationStatusKey('cloud'))),
+        'waiting',
+      );
+      expect(
+        _joined(tester, find.byKey(backupDestinationNextKey('with-last'))),
+        'last: yesterday at 03:00',
+      );
+    });
+  });
+
+  group('verify: layout and semantics', () {
+    testWidgets(
+      'the row, its strip and its menu sit where the design puts them',
+      (tester) async {
+        await _pump(tester, [
+          (
+            _hosted,
+            _view(
+              id: 'online',
+              status: _okToday,
+              failure: DestinationFailure(
+                code: 'backup_failed',
+                at: _utc(28, 13),
+              ),
+            ),
+          ),
+          (
+            _hosted,
+            _view(
+              id: 'offline',
+              place: _server('/mnt/archive'),
+              status: _okToday,
+              failure: DestinationFailure(
+                code: 'backup_failed',
+                at: _utc(28, 13),
+              ),
+              asOf: _utc(28, 7, 55),
+            ),
+          ),
+          (_hosted, _view(id: 'calm', status: _okToday)),
+        ]);
+
+        for (final id in ['online', 'offline']) {
+          final whole = tester.getRect(_whole(id));
+          final row = tester.getRect(find.byKey(backupDestinationRowKey(id)));
+          final strip = tester.getRect(
+            find.byKey(backupDestinationStripKey(id)),
+          );
+          expect(row.left, whole.left, reason: id);
+          expect(row.top, whole.top, reason: id);
+          expect(row.width, whole.width, reason: id);
+          expect(
+            strip.left,
+            closeTo(whole.left + 14 + 28 + 12, 0.01),
+            reason: id,
+          );
+          expect(strip.top, closeTo(row.bottom + 8, 0.01), reason: '$id: gap');
+          expect(strip.bottom, closeTo(whole.bottom - 12, 0.01), reason: id);
+          expect(strip.height, greaterThanOrEqualTo(34.75), reason: id);
+        }
+        final online = tester.getRect(_whole('online'));
+        expect(
+          tester.getRect(find.byKey(backupDestinationStripKey('online'))).right,
+          closeTo(online.right - (10 + 12 + 28), 0.01),
+          reason: 'the strip leaves the menu column free',
+        );
+        final offline = tester.getRect(_whole('offline'));
+        expect(
+          tester
+              .getRect(find.byKey(backupDestinationStripKey('offline')))
+              .right,
+          closeTo(offline.right - 10, 0.01),
+          reason: 'no menu, no menu column',
+        );
+
+        // The menu button: 28 square, top right, 10 from the edge, 12 from
+        // the top.
+        final menu = tester.getRect(
+          find.byKey(backupDestinationMenuKey('online')),
+        );
+        expect(menu.size, const Size(28, 28));
+        expect(menu.right, closeTo(online.right - 10, 0.01));
+        expect(menu.top, closeTo(online.top + 12, 0.01));
+
+        // The leading icon box: 28 square, 14 from the left, 12 from the top.
+        final calm = tester.getRect(
+          find.byKey(backupDestinationRowKey('calm')),
+        );
+        final box = find
+            .descendant(
+              of: find.byKey(backupDestinationRowKey('calm')),
+              matching: find.byWidgetPredicate(
+                (w) =>
+                    w is Container &&
+                    w.constraints?.maxWidth == 28 &&
+                    w.constraints?.maxHeight == 28 &&
+                    w.decoration is BoxDecoration &&
+                    (w.decoration! as BoxDecoration).color == OmColors.surface4,
+              ),
+            )
+            .first;
+        final boxRect = tester.getRect(box);
+        expect(boxRect.size, const Size(28, 28));
+        expect(boxRect.left, closeTo(calm.left + 14, 0.01));
+        expect(boxRect.top, closeTo(calm.top + 12, 0.01));
+        expect(
+          tester.getRect(find.byKey(backupDestinationStatusKey('calm'))).right,
+          closeTo(calm.right - 10 - 12 - 28, 0.01),
+          reason: 'the last attempt ends before the menu column',
+        );
+      },
+    );
+
+    testWidgets('the menu opens under its button, right aligned, 200 wide', (
+      tester,
+    ) async {
+      await _pump(tester, [(_local, _view(status: _okToday))]);
+      await _openMenu(tester, 'dest-1');
+
+      final button = tester.getRect(
+        find.byKey(backupDestinationMenuKey('dest-1')),
+      );
+      final now = tester.getRect(find.byKey(backupsMenuNowKey));
+      final remove = tester.getRect(find.byKey(backupsMenuRemoveKey));
+      // 200 wide with a 1 px border and 4 px padding: items are 190 wide.
+      expect(now.width, closeTo(190, 0.01));
+      expect(now.right, closeTo(button.right + 2 - 1 - 4, 0.01));
+      expect(now.top, closeTo(button.bottom + 2 + 1 + 4, 0.01));
+      expect(remove.width, closeTo(190, 0.01));
+    });
+
+    testWidgets(
+      'the menu button reads out its destination and acts as a button',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        await _pump(tester, [(_local, _view(status: _okToday))]);
+
+        final menu = find.byKey(backupDestinationMenuKey('dest-1'));
+        final buttons = _semanticsIn(
+          tester,
+          menu,
+        ).where((n) => n.getSemanticsData().flagsCollection.isButton).toList();
+        expect(
+          buttons.any(
+            (n) => n.label == 'actions for Google Drive · connor@example.com',
+          ),
+          isTrue,
+          reason: 'the button names the destination it acts on',
+        );
+        handle.dispose();
+      },
+    );
+
+    testWidgets('the row is one semantics container holding its title', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await _pump(tester, [(_local, _view(status: _okToday))]);
+
+      final rowRect = tester.getRect(
+        find.byKey(backupDestinationRowKey('dest-1')),
+      );
+      var root = tester.getSemantics(find.byType(Scaffold));
+      while (root.parent != null) {
+        root = root.parent!;
+      }
+      final containers = <SemanticsNode>[];
+      void walk(SemanticsNode n, Matrix4 parent) {
+        final m = n.transform == null
+            ? parent
+            : parent.multiplied(n.transform!);
+        final r = MatrixUtils.transformRect(m, n.rect);
+        if ((r.left - rowRect.left).abs() < 1 &&
+            (r.top - rowRect.top).abs() < 1 &&
+            (r.right - rowRect.right).abs() < 1 &&
+            (r.bottom - rowRect.bottom).abs() < 1 &&
+            n.childrenCount > 0) {
+          containers.add(n);
+        }
+        n.visitChildren((c) {
+          walk(c, m);
+          return true;
+        });
+      }
+
+      walk(root, Matrix4.identity());
+      expect(containers, isNotEmpty, reason: 'one node wraps the row');
+      handle.dispose();
+    });
+  });
+
+  group('verify: menu behaviour', () {
+    testWidgets('Escape closes the open menu and leaves the page alone', (
+      tester,
+    ) async {
+      final h = await _pump(tester, [(_local, _view(status: _okToday))]);
+      final sub = h.container.listen(backupSheetRouteProvider, (_, _) {});
+      addTearDown(sub.close);
+      await _openMenu(tester, 'dest-1');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byKey(backupsMenuNowKey), findsNothing);
+      expect(h.read(backupSheetRouteProvider), const BackupSheetList());
+      expect(h.backups!.calls, isEmpty);
+    });
+
+    testWidgets('a press outside closes the open menu and does nothing else', (
+      tester,
+    ) async {
+      final h = await _pump(tester, [(_local, _view(status: _okToday))]);
+      await _openMenu(tester, 'dest-1');
+
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byKey(backupsMenuNowKey), findsNothing);
+      expect(h.backups!.calls, isEmpty);
+    });
+
+    testWidgets('the menu button toggles the menu', (tester) async {
+      await _pump(tester, [(_local, _view(status: _okToday))]);
+      await _openMenu(tester, 'dest-1');
+
+      await tester.tap(find.byKey(backupDestinationMenuKey('dest-1')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(backupsMenuNowKey), findsNothing, reason: 'closed');
+
+      await tester.tap(find.byKey(backupDestinationMenuKey('dest-1')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(backupsMenuNowKey), findsOneWidget, reason: 'reopened');
+    });
+
+    for (final (name, key) in <(String, Key)>[
+      ('back up now closes the menu', backupsMenuNowKey),
+      ('edit closes the menu', backupsMenuEditKey),
+      ('remove closes the menu', backupsMenuRemoveKey),
+    ]) {
+      testWidgets(name, (tester) async {
+        await _pump(tester, [(_local, _view(status: _okToday))]);
+        await _openMenu(tester, 'dest-1');
+
+        await tester.tap(find.byKey(key));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(find.byKey(backupsMenuNowKey), findsNothing);
+        expect(find.byKey(backupsMenuEditKey), findsNothing);
+      });
+    }
+
+    testWidgets('menu items highlight on mouse in and clear on mouse out', (
+      tester,
+    ) async {
+      await _pump(tester, [(_local, _view(status: _okToday))]);
+      await _openMenu(tester, 'dest-1');
+
+      bool lit(Key key) =>
+          _fills(tester, find.byKey(key)).contains(OmColors.surface5);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(1, 1));
+      addTearDown(mouse.removePointer);
+      await tester.pump();
+      expect(lit(backupsMenuEditKey), isFalse, reason: 'first frame');
+
+      await mouse.moveTo(tester.getCenter(find.byKey(backupsMenuEditKey)));
+      await tester.pump();
+      expect(lit(backupsMenuEditKey), isTrue, reason: 'in');
+      expect(lit(backupsMenuNowKey), isFalse);
+      expect(lit(backupsMenuRemoveKey), isFalse);
+
+      await mouse.moveTo(tester.getCenter(find.byKey(backupsMenuRemoveKey)));
+      await tester.pump();
+      expect(lit(backupsMenuEditKey), isFalse, reason: 'out');
+      expect(lit(backupsMenuRemoveKey), isTrue);
+
+      await mouse.moveTo(const Offset(1, 1));
+      await tester.pump();
+      expect(lit(backupsMenuRemoveKey), isFalse, reason: 'left the menu');
+    });
+
+    testWidgets('a disabled menu item does not highlight', (tester) async {
+      await _pump(tester, [
+        (
+          _local,
+          _view(
+            status: _okToday,
+            inProgress: true,
+            startedAt: _utc(28, 13, 20),
+          ),
+        ),
+      ]);
+      await _openMenu(tester, 'dest-1');
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(1, 1));
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(find.byKey(backupsMenuNowKey)));
+      await tester.pump();
+
+      expect(
+        _fills(tester, find.byKey(backupsMenuNowKey)),
+        isNot(contains(OmColors.surface5)),
+      );
+    });
+
+    testWidgets('back up now runs again once the first run ends', (
+      tester,
+    ) async {
+      final h = await _pump(tester, [(_hosted, _view(status: _okToday))]);
+      final backups = h.backups!;
+      await _openMenu(tester, 'dest-1');
+      final hold = backups.holdBackUpNow();
+
+      await tester.tap(find.byKey(backupsMenuNowKey));
+      await tester.pump();
+      expect(backups.callsTo('backUpDestinationNow'), hasLength(1));
+      hold.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await _openMenu(tester, 'dest-1');
+      await tester.tap(find.byKey(backupsMenuNowKey));
+      await tester.pump();
+      expect(backups.callsTo('backUpDestinationNow'), hasLength(2));
+    });
+  });
 }
