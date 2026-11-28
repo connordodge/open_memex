@@ -1139,4 +1139,58 @@ void main() {
       );
     });
   });
+
+  // -------------------------------------------------------------------------
+  // Contracts at the edges of the input (verify round)
+  // -------------------------------------------------------------------------
+  group('edges of the input (AC 3, AC 5)', () {
+    test('a pending failure without an attempt instant has no retry', () {
+      final now = _utc(2026, 11, 25, 10, 0);
+      final slot = _utc(2026, 11, 25, 3, 0);
+      final noAttempt = BackupStatus(
+        lastSuccessAt: _t(slot - _day),
+        lastResult: 'backup_failed',
+      );
+      expect(
+        _evalAt(_daily(3, 0), noAttempt, now, _utcZone),
+        _ev(true, true, slot, null),
+        reason: 'daily, the slot is due and there is no retry to wait for',
+      );
+      expect(
+        _evalAt(_every(6), noAttempt, now, _utcZone),
+        _ev(true, true, slot - _day + 6 * _hour, null),
+        reason: 'every_hours, due by the success age alone',
+      );
+      final recent = BackupStatus(
+        lastSuccessAt: _t(now - 2 * _hour),
+        lastResult: 'backup_failed',
+      );
+      expect(
+        _evalAt(_every(24), recent, now, _utcZone),
+        _ev(false, true, now + 22 * _hour, null),
+        reason: 'every_hours, not due and no retry',
+      );
+    });
+
+    test(
+      'a local date past the DateTime range gives no slot and does not throw',
+      () {
+        const max = 8640000000000000;
+        final hour2 = _fixed(120);
+        // 01:00 before the largest instant is past the range once +02:00 is added.
+        final nearMax = _t(max - _hour);
+        expect(_last(_daily(3, 0), max - _hour, hour2), isNull);
+        expect(_first(_daily(3, 0), max - _hour, hour2), isNull);
+        final e = evaluateSchedule(_daily(3, 0), null, nearMax, hour2);
+        expect(e.due, isFalse);
+        expect(e.nextRunAt, isNull);
+        expect(e.retryAt, isNull);
+        // The same at the other end of the range with a negative offset.
+        const min = -8640000000000000;
+        final back2 = _fixed(-120);
+        expect(_last(_daily(3, 0), min + _hour, back2), isNull);
+        expect(_first(_daily(3, 0), min + _hour, back2), isNull);
+      },
+    );
+  });
 }
