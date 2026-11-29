@@ -381,7 +381,9 @@ The run route fails with:
 
 - 404 `backup_destination_not_found`: the vault has no destination with that `id`.
 - 409 `backup_in_progress`: that destination is already running or queued.
-- 409 `backup_location_missing`: the destination's backup location is no longer one of the server's `--backup-dir` values.
+- 409 `backups_not_configured`: the vault server was started without `--backup-dir`.
+- 409 `backup_location_missing`: the destination's backup location is no longer one of the server's `--backup-dir` values. The message names the stored path.
+- 500 `internal`: the vault's `backup-settings.json` cannot be read or is invalid. The message names the file, and the vault's server destinations do not run until you fix it or remove it.
 
 ### Download
 
@@ -394,7 +396,7 @@ The run route fails with:
 
 ### Legacy routes
 
-The legacy routes stay for v0.7.x apps. `GET /vaults/<name>/api/v1/backup` describes the vault's first server destination, and its answer has `enabled`, `keep`, `in_progress`, `last_attempt_at`, `last_success_at`, `last_result`, `last_error`, `last_file`, `last_file_created_at` and `last_bytes`; `enabled` is false when the vault has none. A failed automatic backup shows in `last_result` and `last_error`. A `POST` to the same path queues every server destination of the vault and answers 202; it answers 409 `backups_not_configured` when the vault has none, and 409 `backup_in_progress` while any backup of the vault is running or queued.
+The legacy routes stay for v0.7.x apps. `GET /vaults/<name>/api/v1/backup` describes the vault's first server destination, and its answer has `enabled`, `keep`, `in_progress`, `last_attempt_at`, `last_success_at`, `last_result`, `last_error`, `last_file`, `last_file_created_at` and `last_bytes`; `enabled` is false when the vault has none. A failed automatic backup shows in `last_result` and `last_error`. A `POST` to the same path queues every server destination of the vault whose backup location is present, and answers 202. It answers 409 `backups_not_configured` when the vault server has no `--backup-dir` or the vault has no server destination, 409 `backup_in_progress` while any backup of the vault is running or queued, 409 `backup_location_missing` (naming the stored path, and queueing nothing) when every destination's backup location is missing, and 500 `internal` (naming the file) when the vault's `backup-settings.json` cannot be read or is invalid.
 
 ## Restore a backup
 
