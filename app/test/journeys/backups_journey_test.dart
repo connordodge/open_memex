@@ -17,7 +17,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/cli/backup_cli.dart';
 import 'package:open_memex_app/src/state/backup_controller.dart';
 import 'package:open_memex_app/src/state/backup_destinations.dart';
-import 'package:open_memex_app/src/state/backup_messages.dart';
 import 'package:open_memex_app/src/state/backup_models.dart';
 import 'package:open_memex_app/src/state/backup_settings_state.dart';
 import 'package:open_memex_app/src/state/backup_state_reader.dart';
@@ -150,10 +149,12 @@ void main() {
         expect(call.ifChanged, isFalse);
         expect(r.statusText, contains(_file));
 
-        // Closed, the sidebar row shows the new backup's age.
+        // Closed, the sidebar row is still there with no warning. (WI #216:
+        // the row reads the destinations controller, not this #315 sheet's
+        // backup, so it no longer shows this backup's age; the journey over
+        // the new sheet is U5's, #220.)
         await r.closeSheet();
-        expect(r.entryText, contains('just now'));
-        expect(r.entryText, isNot(contains('off')));
+        expect(r.entry, findsOneWidget);
         expect(r.warning, findsNothing);
         expect(runner.backupCalls, hasLength(1), reason: 'nothing else ran');
       },
@@ -241,6 +242,8 @@ void main() {
         // warning shows in the sidebar row, never in the tab bar.
         var built = 0;
         final controller = FakeBackupController();
+        // WI #216: the row's warning is the destinations controller's view.
+        final backups = FakeBackupsController();
         final h = await pumpWorkspace(
           tester,
           overrides: [
@@ -248,31 +251,15 @@ void main() {
               built++;
               return controller;
             }),
+            backupsControllerProvider.overrideWith((_) => backups),
           ],
         );
         expect(built, 1, reason: 'the sidebar builds the controller');
         final vault = LocalVaultRef(h.vaultPath);
-        final failedAt = h.clock.now().toUtc();
-        controller.setViewState(
-          vault,
-          BackupViewState(
-            mode: BackupSheetMode.error,
-            settings: const VaultBackupSettings(
-              enabled: true,
-              destination: _googleDest,
-            ),
-            errorCode: 'backup_destination_unavailable',
-            automatic: true,
-            failedAt: failedAt,
-            message: backupFailureMessage(
-              code: 'backup_destination_unavailable',
-              automatic: true,
-              failedAt: failedAt,
-              now: h.clock.now(),
-              destination: _googleDest,
-              provider: BackupProvider.googleDrive,
-            ),
-            warning: true,
+        backups.setView(
+          VaultBackupsView(
+            vault: vault,
+            warningLine: 'google drive backup failed',
           ),
         );
         await pumpFrames(tester);

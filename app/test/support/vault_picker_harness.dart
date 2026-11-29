@@ -14,6 +14,7 @@ import 'package:http/testing.dart';
 import 'package:open_memex_app/main.dart';
 import 'package:open_memex_app/src/screens/vault_picker.dart';
 import 'package:open_memex_app/src/state/app_focus.dart';
+import 'package:open_memex_app/src/state/backup_controller.dart';
 import 'package:open_memex_app/src/state/clock.dart';
 import 'package:open_memex_app/src/state/hosted_connection_state.dart';
 import 'package:open_memex_app/src/state/picker_actions.dart';
@@ -28,6 +29,7 @@ import 'package:open_memex_app/src/widgets/atoms.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_harness.dart';
+import 'backup_fakes.dart';
 import 'fake_clock.dart';
 import 'fake_memex_cli.dart';
 import 'fake_vault_db.dart';
@@ -274,6 +276,11 @@ Future<Wi97Picker> pumpVaultPicker(
       appFocusProvider.overrideWith(() => FakeAppFocus()),
       pickerActionsProvider.overrideWithValue(actions),
       if (trash != null) vaultTrashProvider.overrideWithValue(trash),
+      // WI #216 (D16): the picker lists its RECENT vaults to the backups
+      // controller and its rows read it; a fake keeps the live controller's
+      // server reads out of the requests the picker tests count. A test that
+      // wants its own passes it in [extraOverrides].
+      backupsControllerProvider.overrideWith((_) => FakeBackupsController()),
       vaultOpenControllerProvider.overrideWith((ref) {
         final c = Wi97OpenController(ref);
         configureOpener?.call(c);

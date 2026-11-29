@@ -16,6 +16,7 @@ import 'package:http/testing.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:open_memex_app/src/memex_cli.dart';
 import 'package:open_memex_app/src/screens/workspace.dart';
+import 'package:open_memex_app/src/state/backup_controller.dart';
 import 'package:open_memex_app/src/state/hosted_connection_state.dart';
 import 'package:open_memex_app/src/state/settings.dart';
 import 'package:open_memex_app/src/state/vault_open_controller.dart';
@@ -28,6 +29,7 @@ import 'package:open_memex_app/src/widgets/sidebar.dart';
 import 'package:path/path.dart' as p;
 
 import '../support/app_harness.dart';
+import '../support/backup_fakes.dart';
 import '../support/fake_memex_cli.dart';
 import '../support/fake_vault_server.dart';
 import '../support/font_fetch_hold.dart';
@@ -105,6 +107,9 @@ Future<(HostedHarness, HostedServerFixture, List<int>)> _pumpOpen(
     servers: [HostedServerFixture(), studio],
     recents: [studio.ref('work'), ...extra],
     overrides: [
+      // WI #216: the sidebar's backups row reads the destinations controller;
+      // a fake keeps its own server reads out of the requests counted here.
+      backupsControllerProvider.overrideWith((_) => FakeBackupsController()),
       leaveVaultGuardProvider.overrideWithValue((_) async {
         guardCalls.add(1);
         return guardAllows;
