@@ -440,6 +440,41 @@ void main() {
       },
     );
 
+    // Lead ruling L-216-2: danger outranks warn, so a hosted row in a danger
+    // state keeps its danger border under a backup warning line, and the line
+    // still shows.
+    testWidgets(
+      'a hosted picker row with a rejected token keeps its danger border under the warning line',
+      (tester) async {
+        const message = 'token rejected by nas';
+        await wi361PumpRows(
+          tester,
+          entries: const [_work],
+          recorded: {
+            _work: const RecentRowFailed(
+              HostedTokenRejected(_work, fakeServerName, message),
+            ),
+          },
+          backups: _backups([_twoOfThree()]),
+        );
+        expect(_rowText(0, message), findsOneWidget);
+        expect(_warning(0), findsOneWidget);
+        expect(
+          find.descendant(
+            of: _warning(0),
+            matching: find.byWidgetPredicate(
+              (w) =>
+                  w is RichText &&
+                  w.text.toPlainText() == '2 of 3 backups failed',
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(_shell(tester, 0).border, OmColors.danger.withAlpha(89));
+        expect(_shell(tester, 0).border, isNot(_warnBorder));
+      },
+    );
+
     testWidgets(
       'a picker row gains and drops its warning line as the controller view changes',
       (tester) async {
