@@ -1,6 +1,8 @@
 // WI #404 (Spec #394 req 29): is Claude Desktop already set up for this
 // vault? Pure Dart over one [ClaudeConfigRead]; reads only `mcpServers`,
-// never an entry's `env`, and never surfaces a parse error's message.
+// and never surfaces a parse error's message. A hosted match's
+// `env.MEMEX_ACCESS_TOKEN` is only compared with the access token the
+// caller passes (WI #217); no result keeps it.
 import 'dart:convert';
 
 import 'package:path/path.dart' as p;
@@ -68,6 +70,20 @@ final class ClaudeDesktopHostedMatch extends ClaudeDesktopSetup {
       'Claude Desktop is set up for this vault as "$entryName"';
 }
 
+/// An entry runs `memex serve --remote <this vault's MCP address>` but its
+/// `env.MEMEX_ACCESS_TOKEN` is the access token while the server gives
+/// agents their own token (Spec #197 R66; ruling D17).
+final class ClaudeDesktopHostedAccessToken extends ClaudeDesktopSetup {
+  const ClaudeDesktopHostedAccessToken({required this.entryName});
+
+  final String entryName;
+
+  @override
+  String get statusText =>
+      'Claude Desktop is set up for this vault as "$entryName" · uses the '
+      'access token — copy again to give it the agent token';
+}
+
 /// An entry's `--vault` path starts with `~` or is relative and would match
 /// once expanded, which Claude Desktop doesn’t do.
 final class ClaudeDesktopTildePath extends ClaudeDesktopSetup {
@@ -118,11 +134,17 @@ final class ClaudeDesktopConfigUnreadable extends ClaudeDesktopSetup {
 ///
 /// Invalid JSON is [ClaudeDesktopConfigUnreadable], its message dropped;
 /// valid JSON without a map `mcpServers` is [ClaudeDesktopNotSetUp].
+///
+/// [accessToken], given only while the server gives agents their own token
+/// (Spec #197 R66), turns a hosted match whose `env.MEMEX_ACCESS_TOKEN`
+/// equals it into [ClaudeDesktopHostedAccessToken]. The caller (the Connect
+/// tab's State) passes it per call and never stores it in a provider.
 ClaudeDesktopSetup detectClaudeDesktopSetup(
   ClaudeConfigRead read, {
   required ClaudeVaultTarget vault,
   required String homeDirectory,
   required PathResolver resolvePath,
+  String? accessToken,
 }) {
   final String contents;
   switch (read) {
@@ -168,6 +190,9 @@ ClaudeDesktopSetup detectClaudeDesktopSetup(
         final remote = _flagValue(args, '--remote');
         if (remote == null) continue;
         if (_dropTrailingSlashes(remote) == _dropTrailingSlashes(mcpAddress)) {
+          if (accessToken != null && _envToken(entry) == accessToken) {
+            return ClaudeDesktopHostedAccessToken(entryName: name);
+          }
           return ClaudeDesktopHostedMatch(entryName: name);
         }
     }
@@ -185,6 +210,15 @@ List<Object?>? _memexServeArgs(Map<String, Object?> entry) {
   if (args is! List<Object?>) return null;
   if (!args.contains('serve')) return null;
   return args;
+}
+
+/// [entry]'s `env.MEMEX_ACCESS_TOKEN` when it is a string, else null. Only
+/// compared, never kept or shown.
+String? _envToken(Map<String, Object?> entry) {
+  final env = entry['env'];
+  if (env is! Map<String, Object?>) return null;
+  final token = env['MEMEX_ACCESS_TOKEN'];
+  return token is String ? token : null;
 }
 
 /// The value of [flag] in [args], written `<flag> <value>` or
