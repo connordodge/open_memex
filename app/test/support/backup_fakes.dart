@@ -815,56 +815,6 @@ class FakeCloudFolderProbe implements CloudFolderProbe {
 }
 
 // ---------------------------------------------------------------------------
-// FakeBackupController
-// ---------------------------------------------------------------------------
-
-/// A [BackupController] a test drives by hand: it records each call, and a
-/// test sets any vault's view state with [setViewState].
-class FakeBackupController extends BackupController {
-  FakeBackupController([super.initial = const {}]);
-
-  /// Each `backUpNow` call's vault, in order.
-  final List<VaultRef> backUpNowCalls = [];
-
-  /// Each `openSheet` call's vault, in order.
-  final List<VaultRef> openSheetCalls = [];
-
-  /// Each `closeSheet` call's vault, in order.
-  final List<VaultRef> closeSheetCalls = [];
-
-  Completer<void>? _holdBackUpNow;
-
-  /// From now on `backUpNow` waits for the returned completer.
-  Completer<void> holdBackUpNow() => _holdBackUpNow = Completer<void>();
-
-  /// Shows [view] for [vault]; widgets watching the provider rebuild.
-  void setViewState(VaultRef vault, BackupViewState view) {
-    state = {...state, vault: view};
-  }
-
-  @override
-  BackupViewState viewStateOf(VaultRef vault) =>
-      state[vault] ??
-      BackupViewState(
-        mode: BackupSheetMode.off,
-        hosted: vault is HostedVaultRef,
-      );
-
-  @override
-  Future<void> backUpNow(VaultRef vault) async {
-    backUpNowCalls.add(vault);
-    final hold = _holdBackUpNow;
-    if (hold != null) await hold.future;
-  }
-
-  @override
-  void openSheet(VaultRef vault) => openSheetCalls.add(vault);
-
-  @override
-  void closeSheet(VaultRef vault) => closeSheetCalls.add(vault);
-}
-
-// ---------------------------------------------------------------------------
 // FakeBackupsController (WI #206)
 // ---------------------------------------------------------------------------
 

@@ -120,14 +120,10 @@ final class _Fail extends _Outcome {
 
 /// The live [DesktopBackupQueue]: one run at a time across every vault, in
 /// enqueue order. A local vault's path is in [backupInFlightProvider] while
-/// any of that vault's jobs is queued or running. Until U5 the #315
-/// controller writes the same set with the same keys, so the queue never
-/// takes out a path that writer added, and puts back a path of its own that
-/// writer took out.
+/// any of that vault's jobs is queued or running; the queue is the only
+/// writer of that set.
 class LiveDesktopBackupQueue implements DesktopBackupQueue {
-  LiveDesktopBackupQueue(this._ref) {
-    _ref.listen<Set<String>>(backupInFlightProvider, _onInFlightChanged);
-  }
+  LiveDesktopBackupQueue(this._ref);
 
   final Ref _ref;
   final Queue<DesktopBackupJob> _waiting = Queue();
@@ -139,15 +135,8 @@ class LiveDesktopBackupQueue implements DesktopBackupQueue {
   /// Queued or running jobs per local vault path.
   final Map<String, int> _localJobs = {};
 
-  /// Paths of [_localJobs] that were already in [backupInFlightProvider]
-  /// when the queue took them (another writer's run of that vault). The
-  /// queue leaves them in the set when its own jobs end; that writer takes
-  /// them out when its run ends.
-  final Set<String> _sharedPaths = {};
-
   final Map<String, DestinationFailure> _failures = {};
   DesktopBackupJob? _running;
-  bool _restoreScheduled = false;
   bool _disposed = false;
 
   @override
@@ -315,11 +304,7 @@ class LiveDesktopBackupQueue implements DesktopBackupQueue {
     _localJobs[path] = n + 1;
     if (n > 0) return;
     final inFlight = _ref.read(backupInFlightProvider.notifier);
-    if (inFlight.state.contains(path)) {
-      _sharedPaths.add(path);
-    } else {
-      inFlight.state = {...inFlight.state, path};
-    }
+    inFlight.state = {...inFlight.state, path};
   }
 
   void _releaseVault(VaultRef vault) {
@@ -331,40 +316,9 @@ class LiveDesktopBackupQueue implements DesktopBackupQueue {
       return;
     }
     _localJobs.remove(path);
-    // Another writer's run of this vault is still going: it takes the path
-    // out when it ends.
-    if (_sharedPaths.remove(path)) return;
     final inFlight = _ref.read(backupInFlightProvider.notifier);
+    // A path already out stays out: no change, no notification.
+    if (!inFlight.state.contains(path)) return;
     inFlight.state = {...inFlight.state}..remove(path);
-  }
-
-  /// Another writer took out a path the queue still holds: its run ended,
-  /// the queue's has not. The queue's hold is now its own, and the path goes
-  /// back in after this change has reached every listener (putting it back
-  /// inside the notification would reach later listeners out of order).
-  void _onInFlightChanged(Set<String>? previous, Set<String> next) {
-    if (_disposed) return;
-    var lost = false;
-    for (final path in _localJobs.keys) {
-      if (!next.contains(path)) {
-        _sharedPaths.remove(path);
-        lost = true;
-      }
-    }
-    if (!lost || _restoreScheduled) return;
-    _restoreScheduled = true;
-    scheduleMicrotask(_restoreHeldPaths);
-  }
-
-  void _restoreHeldPaths() {
-    _restoreScheduled = false;
-    if (_disposed) return;
-    final inFlight = _ref.read(backupInFlightProvider.notifier);
-    final missing = [
-      for (final path in _localJobs.keys)
-        if (!inFlight.state.contains(path)) path,
-    ];
-    if (missing.isEmpty) return;
-    inFlight.state = {...inFlight.state, ...missing};
   }
 }

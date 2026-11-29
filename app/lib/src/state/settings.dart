@@ -816,8 +816,8 @@ class SettingsController extends StateNotifier<AppSettings> {
 }
 
 // The provider folders a migrated destination is matched against (D36): the
-// same `<provider folder>/Open Memex Backups` patterns as #315's
-// `_providerOf` (backup_controller.dart). The group is the account.
+// `<provider folder>/Open Memex Backups` patterns the old
+// single-destination backups used. The group is the account.
 final _iCloudFolder = RegExp(
   r'/Library/Mobile Documents/com~apple~CloudDocs/Open Memex Backups$',
 );
