@@ -131,13 +131,18 @@ void main() {
         expect(env.guardCalls, isEmpty, reason: 'no leave, no guard');
         expect(env.h.cli?.callsFor('vault check') ?? const [], isEmpty);
         if (hosted) {
-          // No reopen: nothing beyond the picker's own server probes.
+          // No reopen: nothing beyond the picker's own server probes and, WI
+          // #216 (D16), the backups controller's reads of each listed vault's
+          // backup status and destinations (`GET /vaults/<name>/api/v1/backup…`).
           for (var i = 0; i < env.h.servers.length; i++) {
             final opens = [
               for (final r in env.h.servers[i].server.requests.skip(
                 requests[i],
               ))
-                if (r.url.path.startsWith('/vaults/')) r,
+                if (r.url.path.startsWith('/vaults/') &&
+                    !(r.method == 'GET' &&
+                        r.url.path.contains('/api/v1/backup')))
+                  r,
             ];
             expect(opens, isEmpty, reason: 'no vault request');
           }
