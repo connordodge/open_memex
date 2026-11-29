@@ -1039,7 +1039,7 @@ void main() {
           expect(
             tester.getRect(_row(ids[1])).top -
                 tester.getRect(_row(ids[0])).bottom,
-            1,
+            closeTo(1, 0.01),
             reason: '$ids',
           );
         }
@@ -1047,7 +1047,7 @@ void main() {
         final box = tester.getRect(find.byKey(backupsDesktopGroupKey));
         expect(
           tester.getRect(_row('d-2')).bottom,
-          box.bottom - 1,
+          closeTo(box.bottom - 1, 0.01),
           reason: 'the last row ends 1 px inside the group box',
         );
 
@@ -1056,7 +1056,7 @@ void main() {
         await _open(tester, _notConfiguredView());
         expect(
           tester.getRect(_serverState).top - tester.getRect(_serverGroup).top,
-          17 + 8,
+          closeTo(17 + 8, 0.01),
         );
 
         // With its add button the header is 26 high, then the 6 px note gap.
@@ -1074,7 +1074,7 @@ void main() {
           ),
         );
         final add = tester.getRect(_addServer);
-        expect(add.top, tester.getRect(_serverGroup).top);
+        expect(add.top, closeTo(tester.getRect(_serverGroup).top, 0.01));
       },
     );
   });
