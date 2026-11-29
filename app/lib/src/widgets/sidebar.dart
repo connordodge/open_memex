@@ -8,7 +8,6 @@ import 'package:path/path.dart' as p;
 
 import '../db.dart' show CanvasRow;
 import '../state/app_version.dart';
-import '../state/backup_controller.dart';
 import '../state/canvas_state.dart';
 import '../state/hosted_connection_state.dart';
 import '../state/settings.dart';
@@ -53,9 +52,6 @@ class Sidebar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // D23: keeps the app-wide backup controller (schedule, hosted status)
-    // alive; Sidebar is always mounted.
-    ref.watch(backupControllerProvider);
     final settings = ref.watch(settingsProvider);
     final currentVault = ref.watch(currentVaultProvider).localPath;
     final activeTab = ref.watch(activeTabProvider);

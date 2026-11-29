@@ -39,15 +39,12 @@ const _closeKey = Key('backups-close');
 /// Opens the Backups sheet for [vault] (the setup-sheet pattern: a 620-wide
 /// panel). Completes when the sheet closes (the close button, Escape or a
 /// tap outside). Tells the destinations controller the sheet opened and
-/// closed, which scopes a hosted vault's poll; until U5 (#220) the #315
-/// controller is told too.
+/// closed, which scopes a hosted vault's poll.
 Future<void> showBackupsSheet(BuildContext context, VaultRef vault) async {
   // The dialog is built under the root navigator, outside the caller's
   // subtree: hand it the caller's container.
   final container = ProviderScope.containerOf(context, listen: false);
-  final legacy = container.read(backupControllerProvider.notifier);
   final backups = container.read(backupsControllerProvider.notifier);
-  legacy.openSheet(vault);
   backups.openSheet(vault);
   try {
     await showGeneralDialog<void>(
@@ -65,7 +62,6 @@ Future<void> showBackupsSheet(BuildContext context, VaultRef vault) async {
     );
   } finally {
     if (backups.mounted) backups.closeSheet(vault);
-    if (legacy.mounted) legacy.closeSheet(vault);
   }
 }
 

@@ -1,27 +1,30 @@
-// WI #326 (A5, D23, D24): the backups row in the real app (Spec #315
-// requirements 24, 31a, 37; ledger L9; design pack
-// design/315-vault-backups/packs/326.md, board B1).
+// WI #326 (A5, D23, D24) and WI #220 (U5, Spec #197 R35-R44, R49, ruling
+// D19): the backups row in the real app and the backups journey.
 //
-// - Robot journey 1 (Testing Strategy): turn backups on with a provider,
-//   press "back up now", and the new backup shows, by Keys alone. The real
-//   app runs over the journey harness with A3's live controller over the A0
-//   fakes (runner, state reader, folder probe) and A2's destination resolver
-//   seam answering the picked folder.
+// - Robot journey 1 (Testing Strategy of Spec #197): over A0's harness with
+//   the real destinations controller and the real desktop queue over A0's
+//   fakes (runner, state reader, cloud folder probe) on a FakeClock, a person
+//   adds an iCloud Drive destination through the add page, edits it to every
+//   6 hours, backs up from the card and from the row menu, sees a failure on
+//   the row and in the sidebar row, and removes the destination through the
+//   dialog. Widgets are found by A0's Keys; no real `memex`, vault or cloud
+//   folder is touched (the vault is an empty temp folder).
 // - The row's place in the sidebar (B1: under the vault pills, above the
-//   hairline before canvases), and D23/D24: `Sidebar.build` watches
-//   `backupControllerProvider`; workspace.dart and the tab bar stay out of it.
+//   hairline before canvases), and D24: workspace.dart and the tab bar stay
+//   out of backups. (D23's "Sidebar.build watches the #315 controller" guard
+//   went with that controller; the app root keeps the destinations
+//   controller alive, A4b's guard.)
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:open_memex_app/src/cli/backup_cli.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/state/backup_controller.dart';
-import 'package:open_memex_app/src/state/backup_destinations.dart';
 import 'package:open_memex_app/src/state/backup_models.dart';
-import 'package:open_memex_app/src/state/backup_settings_state.dart';
-import 'package:open_memex_app/src/state/backup_state_reader.dart';
-import 'package:open_memex_app/src/state/vault_state.dart';
+import 'package:open_memex_app/src/state/backup_schedule.dart';
+import 'package:open_memex_app/src/state/desktop_backup_queue.dart';
+import 'package:open_memex_app/src/state/vault_ref.dart';
 import 'package:open_memex_app/src/widgets/atoms.dart';
+import 'package:open_memex_app/src/widgets/backups/backup_entry.dart';
 import 'package:open_memex_app/src/widgets/backups/backup_keys.dart';
 import 'package:open_memex_app/src/widgets/sidebar.dart';
 import 'package:path/path.dart' as p;
@@ -29,31 +32,15 @@ import 'package:path/path.dart' as p;
 import '../robots/backups_robot.dart';
 import '../support/app_harness.dart';
 import '../support/backup_fakes.dart';
-import '../support/fake_vault_db.dart';
+import '../support/backup_harness.dart';
+import '../support/fake_clock.dart';
 import '../support/font_fetch_hold.dart';
-import '../support/journey_harness.dart';
 import '../support/vault_folders.dart';
 
-const _account = 'connor@example.com';
-const _googleDest =
-    '$fakeHome/Library/CloudStorage/GoogleDrive-$_account/My Drive/'
-    'Open Memex Backups';
-const _file = 'memex-20261019T070000Z-01HV0000000000000000000069.memex.zip';
+const _file = 'memex-20261128T133000Z-01HV0000000000000000000220.memex.zip';
 const _bytes = 41200000;
-
-/// A2's resolver seam for the journey: a picked row resolves to its own
-/// path (a provider row) or the picked folder, with no file-system work.
-class _Wi326Resolver extends BackupDestinationResolver {
-  _Wi326Resolver(super.probe);
-
-  @override
-  Future<BackupDestinationResolution> resolve(
-    BackupDestinationOption option, {
-    String? pickedFolder,
-  }) async {
-    return BackupDestinationResolved(option.path ?? pickedFolder!);
-  }
-}
+const _failureCode = 'backup_destination_unavailable';
+const _failureMessage = 'cannot write to the backup folder';
 
 /// The vault pill (its 26 px frame) whose label is [name], in the sidebar.
 Rect _pillRect(WidgetTester tester, String name) {
@@ -80,95 +67,165 @@ void main() {
 
   group('robot journey 1', () {
     testWidgets(
-      'turn backups on with a provider then back up now and the new backup shows by Keys alone',
+      'add an iCloud Drive destination then edit it back up from the card and the row menu fail and remove it by Keys alone',
       (tester) async {
-        final vault = createVaultFolder('om326_journey_');
-        final probe = FakeCloudFolderProbe()..seedGoogleDrive(_account);
+        final vaultDir = createPlainFolder('om220_journey_');
+        final vault = LocalVaultRef(vaultDir.path);
+        // 13:30 UTC is 14:30 on this computer (UTC+1, the harness's zone).
+        final clock = FakeClock(DateTime.utc(2026, 11, 28, 13, 30));
+        final probe = FakeCloudFolderProbe()..seedIcloud();
         final reader = FakeBackupStateReader();
         final runner = FakeBackupRunner()
           ..defaultBackupResult = const BackupCreated(
-            file: '$_googleDest/$_file',
+            file: '/backups/$_file',
             bytes: _bytes,
             fingerprint: 'f1',
           );
-        final resolver = _Wi326Resolver(probe);
-        JourneyApp? started;
         // A real run records its result in backup-state.json.
+        BackupStatus? recorded;
         runner.onCall = (call) {
           if (call is! FakeBackupCall) return;
-          final at = started!.clock.now().toUtc();
-          reader.setEntry(
-            call.vaultPath,
-            call.destination,
-            BackupStatus(
-              lastAttemptAt: at,
-              lastSuccessAt: at,
-              lastResult: 'created',
-              lastFile: _file,
-              lastFileCreatedAt: at,
-              lastBytes: _bytes,
-              lastFingerprint: 'f1',
-            ),
-          );
+          final at = clock.now().toUtc();
+          final failing =
+              runner.backupScript.isNotEmpty &&
+              runner.backupScript.first is BackupFailure;
+          recorded = failing
+              ? BackupStatus(
+                  lastAttemptAt: at,
+                  lastSuccessAt: recorded?.lastSuccessAt,
+                  lastResult: _failureCode,
+                  lastError: _failureMessage,
+                  lastFile: recorded?.lastFile,
+                  lastFileCreatedAt: recorded?.lastFileCreatedAt,
+                  lastBytes: recorded?.lastBytes,
+                  lastFingerprint: recorded?.lastFingerprint,
+                )
+              : BackupStatus(
+                  lastAttemptAt: at,
+                  lastSuccessAt: at,
+                  lastResult: 'created',
+                  lastFile: _file,
+                  lastFileCreatedAt: at,
+                  lastBytes: _bytes,
+                  lastFingerprint: 'f1',
+                );
+          reader.setEntry(call.vaultPath, call.destination, recorded!);
         };
-        final app = started = await pumpJourneyApp(
+        final h = await pumpBackupWidget(
           tester,
-          db: FakeVaultDb.v5(),
-          recents: [LocalVaultRef(vault.path)],
-          lastVault: LocalVaultRef(vault.path),
+          const Align(alignment: Alignment.topLeft, child: BackupEntry()),
+          clock: clock,
+          runner: runner,
+          reader: reader,
+          probe: probe,
+          realBackupsController: true,
+          vault: vault,
+          // The real queue over the fake runner: the runner's call count is
+          // the number of backups that ran.
           overrides: [
-            backupRunnerProvider.overrideWithValue(runner),
-            backupStateReaderProvider.overrideWithValue(reader),
-            cloudFolderProbeProvider.overrideWithValue(probe),
-            resolveBackupDestinationProvider.overrideWithValue(resolver),
+            desktopBackupQueueProvider.overrideWith((ref) {
+              final queue = LiveDesktopBackupQueue(ref);
+              ref.onDispose(queue.dispose);
+              return queue;
+            }),
           ],
         );
-        final r = BackupsRobot(app);
-        expect(app.read(currentVaultProvider), LocalVaultRef(vault.path));
+        final r = BackupsRobot(tester, h, vault);
+        await r.settle();
 
         // The sidebar row reads off; no warning.
         expect(r.entryText, contains('off'));
         expect(r.warning, findsNothing);
 
-        // The row opens the sheet; turn backups on with Google Drive.
+        // The row opens the sheet: "backups are off".
         await r.openSheet();
-        await r.turnOnWith(r.destination(BackupProvider.googleDrive, 0));
+        expect(r.textIn(r.card), contains('backups are off'));
+
+        // 1. Add iCloud Drive through the add page.
+        await r.addIcloud();
+        expect(r.addPage, findsNothing, reason: 'the page closed on save');
+        final id = r.onlyDestinationId;
+        final row = r.textIn(r.row(id));
+        expect(row, contains('iCloud Drive'));
+        expect(row, contains('daily at 03:00 · when changed'));
+        expect(runner.backupCalls, isEmpty, reason: 'adding runs nothing');
+
+        // 2. Edit the schedule to every 6 hours: the row updates.
+        await r.editToEveryHours(id, 6);
+        expect(r.editPage, findsNothing, reason: 'the page closed on save');
         expect(
-          app.read(vaultBackupSettingsProvider(vault.path)),
-          const VaultBackupSettings(enabled: true, destination: _googleDest),
+          r.view.desktop.single.schedule,
+          const BackupScheduleEveryHours(6),
         );
-        expect(runner.backupCalls, isEmpty, reason: 'turning on runs nothing');
+        expect(r.textIn(r.row(id)), contains('every 6 hours · when changed'));
+        expect(r.textIn(r.row(id)), isNot(contains('daily at 03:00')));
 
-        // Back up now: one run without --if-changed; the sheet shows it.
-        await r.backUpNow();
+        // 3. The card's "back up now": "backing up…", then the success.
+        final hold = runner.holdRuns();
+        await r.cardBackUpNow();
         expect(runner.backupCalls, hasLength(1));
-        final call = runner.backupCalls.single;
-        expect(call.vaultPath, vault.path);
-        expect(call.destination, _googleDest);
-        expect(call.keep, backupKeepDefault);
-        expect(call.ifChanged, isFalse);
-        expect(r.statusText, contains(_file));
+        expect(runner.backupCalls.single.ifChanged, isFalse);
+        expect(r.textIn(r.cardNow), contains('backing up…'));
+        expect(r.textIn(r.row(id)), contains('backing up…'));
+        hold.complete();
+        await r.settle();
+        expect(r.textIn(r.cardNow), contains('back up now'));
+        expect(r.textIn(r.card), contains('backed up'));
+        expect(r.textIn(r.status(id)), contains('today at 14:30'));
 
-        // Closed, the sidebar row is still there with no warning. (WI #216:
-        // the row reads the destinations controller, not this #315 sheet's
-        // backup, so it no longer shows this backup's age; the journey over
-        // the new sheet is U5's, #220.)
+        // 4. The row menu's "back up now": exactly one more run, of this
+        // destination.
+        await r.rowBackUpNow(id);
+        expect(runner.backupCalls, hasLength(2));
+        expect(
+          runner.backupCalls.last.destination,
+          '${probe.icloudFolder}/Open Memex Backups',
+        );
+        expect(runner.backupCalls.last.ifChanged, isFalse);
+
+        // 5. A failed run: the row's strip and the sidebar row warn.
+        clock.advance(const Duration(minutes: 30));
+        runner.scriptBackup(
+          const BackupFailure(code: _failureCode, message: _failureMessage),
+        );
+        await r.rowBackUpNow(id);
+        expect(runner.backupCalls, hasLength(3));
+        expect(r.textIn(r.status(id)), contains('failed at 15:00'));
+        expect(r.strip(id), findsOneWidget);
+        expect(r.textIn(r.strip(id)), contains('icloud drive'));
+        expect(r.textIn(r.strip(id)), contains("can't write to"));
+        expect(r.textIn(r.strip(id)), contains('still there and connected'));
+        expect(r.textIn(r.strip(id)), contains('last good backup'));
+        expect(r.textIn(r.strip(id)), contains('tries again at 16:00'));
+        expect(r.warning, findsOneWidget);
+        expect(r.entryText, contains('icloud drive backup failed'));
+        await r.closeSheet();
+        expect(r.entryText, contains('icloud drive backup failed'));
+        await r.openSheet();
+
+        // 6. Remove it through the dialog: "backups are off" again.
+        await r.remove(id);
+        expect(r.removeDialog, findsNothing);
+        expect(r.view.desktop, isEmpty);
+        expect(r.row(id), findsNothing);
+        expect(r.textIn(r.card), contains('backups are off'));
+        expect(r.warning, findsNothing);
+        expect(r.entryText, contains('off'));
+        expect(runner.backupCalls, hasLength(3), reason: 'removing runs none');
         await r.closeSheet();
         expect(r.entry, findsOneWidget);
-        expect(r.warning, findsNothing);
-        expect(runner.backupCalls, hasLength(1), reason: 'nothing else ran');
       },
     );
-  }, skip: 'rewritten by #220 U5 (legacy #315 flow)');
+  });
 
   group('the row in the sidebar', () {
     testWidgets(
       'the backups row sits under the vault pills and above the canvases hairline',
       (tester) async {
-        final controller = FakeBackupController();
+        final backups = FakeBackupsController();
         final h = await pumpWorkspace(
           tester,
-          overrides: [backupControllerProvider.overrideWith((_) => controller)],
+          overrides: [backupsControllerProvider.overrideWith((_) => backups)],
         );
         final sidebar = find.byType(Sidebar);
         final entry = find.descendant(
@@ -206,26 +263,8 @@ void main() {
     );
 
     testWidgets(
-      'Sidebar build watches the backup controller and workspace and the tab bar stay unchanged',
+      'workspace and the tab bar stay out of backups and the warning shows in the sidebar row only',
       (tester) async {
-        // D23: Sidebar.build keeps the app-wide controller alive.
-        final sidebarSource = File(
-          'lib/src/widgets/sidebar.dart',
-        ).readAsStringSync();
-        final start = sidebarSource.indexOf('class Sidebar extends');
-        expect(start, isNot(-1));
-        final build = sidebarSource.indexOf('Widget build(', start);
-        final firstReturn = sidebarSource.indexOf('return ', build);
-        expect(build, greaterThan(start));
-        expect(firstReturn, greaterThan(build));
-        expect(
-          RegExp(
-            r'ref\s*\.\s*watch\(\s*backupControllerProvider\s*\)',
-          ).hasMatch(sidebarSource.substring(build, firstReturn)),
-          isTrue,
-          reason: 'Sidebar.build watches backupControllerProvider',
-        );
-
         // D24: nothing of backups in workspace.dart or the tab state.
         for (final path in [
           'lib/src/screens/workspace.dart',
@@ -238,23 +277,21 @@ void main() {
           );
         }
 
-        // In the running app: one controller, built for the sidebar; the
-        // warning shows in the sidebar row, never in the tab bar.
+        // In the running app: one destinations controller, built for the
+        // sidebar row; the warning shows in the sidebar row, never in the tab
+        // bar. (WI #216: the row's warning is the controller's view.)
         var built = 0;
-        final controller = FakeBackupController();
-        // WI #216: the row's warning is the destinations controller's view.
         final backups = FakeBackupsController();
         final h = await pumpWorkspace(
           tester,
           overrides: [
-            backupControllerProvider.overrideWith((_) {
+            backupsControllerProvider.overrideWith((_) {
               built++;
-              return controller;
+              return backups;
             }),
-            backupsControllerProvider.overrideWith((_) => backups),
           ],
         );
-        expect(built, 1, reason: 'the sidebar builds the controller');
+        expect(built, 1, reason: 'the sidebar row builds the controller');
         final vault = LocalVaultRef(h.vaultPath);
         backups.setView(
           VaultBackupsView(

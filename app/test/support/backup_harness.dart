@@ -47,7 +47,6 @@ class BackupHarness {
     required this.reader,
     required this.hostedApi,
     required this.probe,
-    required this.controller,
     required this.backups,
     required this.queue,
   });
@@ -66,11 +65,6 @@ class BackupHarness {
   final FakeHostedBackupApi hostedApi;
   final FakeCloudFolderProbe probe;
 
-  /// The fake behind `backupControllerProvider` (#315); null when the harness
-  /// was built with `realController: true` (the live controller runs over the
-  /// other fakes).
-  final FakeBackupController? controller;
-
   /// WI #206: the fake behind `backupsControllerProvider`; null when the
   /// harness was built with `realBackupsController: true` (A4b's tests run
   /// the real one over the other fakes).
@@ -88,10 +82,9 @@ class BackupHarness {
 
 /// Builds the harness: a container with an override for every backup seam. [prefs] seeds mock
 /// SharedPreferences (the `memex.binary_path` of the fake binary is always
-/// present). [realController] leaves `backupControllerProvider` to the live
-/// controller (A3's tests); otherwise a [FakeBackupController] answers (an
-/// injected [controller] always wins). [realBackupsController] does the same
-/// for `backupsControllerProvider` and [backups]. [noHostedApi] makes
+/// present). [realBackupsController] leaves `backupsControllerProvider` to the
+/// live controller (A4b's tests); otherwise a [FakeBackupsController] answers
+/// (an injected [backups] always wins). [noHostedApi] makes
 /// `hostedBackupApiProvider` answer null, as it does when no hosted vault is
 /// open: [BackupHarness.hostedApi] is then a fake nothing is wired to, so its
 /// `calls` stay empty. [utcOffsetAt] replaces the fixed
@@ -105,8 +98,6 @@ Future<BackupHarness> _build({
   FakeHostedBackupApi? hostedApi,
   FakeCloudFolderProbe? probe,
   FakeMemexCli? cli,
-  FakeBackupController? controller,
-  bool realController = false,
   FakeBackupsController? backups,
   bool realBackupsController = false,
   FakeDesktopBackupQueue? queue,
@@ -130,10 +121,6 @@ Future<BackupHarness> _build({
   final fakeApi = hostedApi ?? FakeHostedBackupApi();
   final fakeProbe = probe ?? FakeCloudFolderProbe();
   final fakeQueue = queue ?? FakeDesktopBackupQueue();
-  // An injected controller always wins over `realController`.
-  final fakeController = realController && controller == null
-      ? null
-      : (controller ?? FakeBackupController());
   final fakeBackups = realBackupsController && backups == null
       ? null
       : (backups ?? FakeBackupsController());
@@ -148,8 +135,6 @@ Future<BackupHarness> _build({
     cloudFolderProbeProvider.overrideWithValue(fakeProbe),
     desktopBackupQueueProvider.overrideWithValue(fakeQueue),
     utcOffsetAtProvider.overrideWithValue(offsetAt),
-    if (fakeController != null)
-      backupControllerProvider.overrideWith((_) => fakeController),
     if (fakeBackups != null)
       backupsControllerProvider.overrideWith((_) => fakeBackups),
     if (vault != null) currentVaultProvider.overrideWith((_) => vault),
@@ -164,7 +149,6 @@ Future<BackupHarness> _build({
     reader: fakeReader,
     hostedApi: fakeApi,
     probe: fakeProbe,
-    controller: fakeController,
     backups: fakeBackups,
     queue: fakeQueue,
   );
@@ -176,8 +160,8 @@ Future<BackupHarness> _build({
 ///
 /// [vault] is the open vault (`currentVaultProvider`), if the test needs one.
 /// Pass a [clock] to start time somewhere else than the FakeClock default.
-/// Both controllers default to the real ones here (`realController`,
-/// `realBackupsController`).
+/// The destinations controller defaults to the real one here
+/// (`realBackupsController`).
 Future<BackupHarness> createBackupContainer({
   FakeClock? clock,
   FakeBackupRunner? runner,
@@ -185,8 +169,6 @@ Future<BackupHarness> createBackupContainer({
   FakeHostedBackupApi? hostedApi,
   FakeCloudFolderProbe? probe,
   FakeMemexCli? cli,
-  FakeBackupController? controller,
-  bool realController = true,
   FakeBackupsController? backups,
   bool realBackupsController = true,
   FakeDesktopBackupQueue? queue,
@@ -203,8 +185,6 @@ Future<BackupHarness> createBackupContainer({
     hostedApi: hostedApi,
     probe: probe,
     cli: cli,
-    controller: controller,
-    realController: realController,
     backups: backups,
     realBackupsController: realBackupsController,
     queue: queue,
@@ -223,8 +203,6 @@ Future<BackupHarness> createBackupContainer({
 /// `tester.pump(duration)` to step frames: never `pumpAndSettle` on a screen
 /// with a repeating animation.
 ///
-/// By default `backupControllerProvider` is a [FakeBackupController]
-/// (`harness.controller`); pass `realController: true` to run the live one.
 /// `backupsControllerProvider` is a [FakeBackupsController]
 /// (`harness.backups`) unless `realBackupsController: true`.
 Future<BackupHarness> pumpBackupWidget(
@@ -236,8 +214,6 @@ Future<BackupHarness> pumpBackupWidget(
   FakeHostedBackupApi? hostedApi,
   FakeCloudFolderProbe? probe,
   FakeMemexCli? cli,
-  FakeBackupController? controller,
-  bool realController = false,
   FakeBackupsController? backups,
   bool realBackupsController = false,
   FakeDesktopBackupQueue? queue,
@@ -255,8 +231,6 @@ Future<BackupHarness> pumpBackupWidget(
     hostedApi: hostedApi,
     probe: probe,
     cli: cli,
-    controller: controller,
-    realController: realController,
     backups: backups,
     realBackupsController: realBackupsController,
     queue: queue,
@@ -302,7 +276,6 @@ Future<BackupHarness> pumpBackupsSheet(
   FakeHostedBackupApi? hostedApi,
   FakeCloudFolderProbe? probe,
   FakeMemexCli? cli,
-  FakeBackupController? controller,
   FakeBackupsController? backups,
   bool realBackupsController = false,
   FakeDesktopBackupQueue? queue,
@@ -325,7 +298,6 @@ Future<BackupHarness> pumpBackupsSheet(
     hostedApi: hostedApi,
     probe: probe,
     cli: cli,
-    controller: controller,
     backups: backups,
     realBackupsController: realBackupsController,
     queue: queue,

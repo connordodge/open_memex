@@ -1396,68 +1396,15 @@ void main() {
   });
 
   // ------------------------------------------------------------------
-  // Fix round 1, finding 2: the queue and the #315 controller write the
-  // same set with the same keys; neither takes out a path the other holds.
+  // WI #220 (U5, D35): the #315 controller, the other writer of
+  // backupInFlightProvider, is gone: the queue is the only one. It holds a
+  // vault path while it has a job of that vault and takes out nothing else,
+  // and it puts nothing back that another change took out.
   // ------------------------------------------------------------------
-  group('verify: two writers of backupInFlightProvider', () {
-    // The legacy controller adds a vault path while its run goes and takes it
-    // out when the run ends; these helpers write the set the same way.
-    void legacyAdds(_Wi211Rig r, String path) {
-      final n = r.container.read(backupInFlightProvider.notifier);
-      n.state = {...n.state, path};
-    }
-
-    void legacyRemoves(_Wi211Rig r, String path) {
-      final n = r.container.read(backupInFlightProvider.notifier);
-      n.state = {...n.state}..remove(path);
-    }
-
-    test('a path the legacy controller holds stays when the queue run of that vault ends', () async {
+  group('the queue is the only writer of backupInFlightProvider', () {
+    test('a path taken out while the queue still runs the vault is not put back', () async {
       final gate = _Wi211Gate();
       final r = await _wi211Build(cli: backupFakeCli(onBackup: gate.handle));
-      legacyAdds(r, vaultA.path);
-
-      expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('sh-1'))), isTrue);
-      await _wi211Until('the run', () => r.backups.length == 1);
-      expect(r.inFlight, {vaultA.path});
-
-      gate.release(0);
-      await _wi211Until('the run end', () => r.ends.length == 1);
-      await _wi211Settle();
-      expect(r.inFlight, {
-        vaultA.path,
-      }, reason: 'the legacy run is still going');
-
-      legacyRemoves(r, vaultA.path);
-      await _wi211Settle();
-      expect(r.inFlight, isEmpty, reason: 'nothing puts it back');
-    });
-
-    test('a path the legacy controller holds stays until both queued jobs of the vault end', () async {
-      final gate = _Wi211Gate();
-      final r = await _wi211Build(cli: backupFakeCli(onBackup: gate.handle));
-      legacyAdds(r, vaultA.path);
-
-      expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('sh-2a'))), isTrue);
-      expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('sh-2b'))), isTrue);
-      await _wi211Until('the first run', () => r.backups.length == 1);
-      gate.release(0);
-      await _wi211Until('the second run', () => r.backups.length == 2);
-      expect(r.inFlight, {vaultA.path});
-      gate.release(1);
-      await _wi211Until('two run ends', () => r.ends.length == 2);
-      await _wi211Settle();
-
-      expect(r.inFlight, {vaultA.path});
-      legacyRemoves(r, vaultA.path);
-      await _wi211Settle();
-      expect(r.inFlight, isEmpty);
-    });
-
-    test('a path the legacy controller takes out while the queue still runs the vault comes back', () async {
-      final gate = _Wi211Gate();
-      final r = await _wi211Build(cli: backupFakeCli(onBackup: gate.handle));
-      legacyAdds(r, vaultA.path);
       final seen = <bool>[];
       final sub = r.container.listen<Set<String>>(
         backupInFlightProvider,
@@ -1465,63 +1412,55 @@ void main() {
       );
       addTearDown(sub.close);
 
-      expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('sh-3'))), isTrue);
+      expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('wr-1'))), isTrue);
       await _wi211Until('the run', () => r.backups.length == 1);
-      expect(seen, isEmpty, reason: 'the queue adds nothing to a held path');
+      expect(seen, [true], reason: 'the queue added its path');
 
-      legacyRemoves(r, vaultA.path);
-      expect(
-        r.inFlight.contains(vaultA.path),
-        isFalse,
-        reason: 'listeners see the legacy change first, in order',
-      );
+      final n = r.container.read(backupInFlightProvider.notifier);
+      n.state = {...n.state}..remove(vaultA.path);
       await _wi211Settle();
-      expect(r.inFlight, {vaultA.path}, reason: 'the queue run still goes');
-      expect(seen, [false, true], reason: 'one out, one back, in order');
+      expect(r.inFlight, isEmpty, reason: 'nothing puts the path back');
+      expect(seen, [true, false], reason: 'one change, no restore');
 
       gate.release(0);
       await _wi211Until('the run end', () => r.ends.length == 1);
       await _wi211Settle();
-      expect(r.inFlight, isEmpty, reason: 'the queue now owns its path');
-      expect(seen, [false, true, false]);
+      expect(r.inFlight, isEmpty);
+      expect(seen, [true, false], reason: 'the run end adds nothing');
+    });
+
+    test('every path taken out in one change stays out while the queue runs those vaults', () async {
+      final gate = _Wi211Gate();
+      final r = await _wi211Build(cli: backupFakeCli(onBackup: gate.handle));
+
+      expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('wr-2a'))), isTrue);
+      expect(r.queue.enqueue(_wi211Job(vaultB, _wi211Dest('wr-2b'))), isTrue);
+      await _wi211Until('the run', () => r.backups.length == 1);
+      expect(r.inFlight, {vaultA.path, vaultB.path});
+
+      r.container.read(backupInFlightProvider.notifier).state = {};
+      await _wi211Settle();
+      expect(r.inFlight, isEmpty, reason: 'no restore of any path');
+
+      gate.release(0);
+      await _wi211Until('the second run', () => r.backups.length == 2);
+      gate.release(1);
+      await _wi211Until('two run ends', () => r.ends.length == 2);
+      await _wi211Settle();
+      expect(r.inFlight, isEmpty);
     });
 
     test(
-      'every path the legacy controller takes out in one change comes back',
+      'a path of another vault taken out is not put back',
       () async {
         final gate = _Wi211Gate();
         final r = await _wi211Build(cli: backupFakeCli(onBackup: gate.handle));
-        legacyAdds(r, vaultA.path);
-        legacyAdds(r, vaultB.path);
-
-        expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('sh-4a'))), isTrue);
-        expect(r.queue.enqueue(_wi211Job(vaultB, _wi211Dest('sh-4b'))), isTrue);
-        await _wi211Until('the run', () => r.backups.length == 1);
-
         final n = r.container.read(backupInFlightProvider.notifier);
-        n.state = {};
-        await _wi211Settle();
-        expect(r.inFlight, {vaultA.path, vaultB.path});
+        n.state = {...n.state, vaultB.path};
 
-        gate.release(0);
-        await _wi211Until('the second run', () => r.backups.length == 2);
-        gate.release(1);
-        await _wi211Until('two run ends', () => r.ends.length == 2);
-        await _wi211Settle();
-        expect(r.inFlight, isEmpty);
-      },
-    );
-
-    test(
-      'a path of another vault the legacy controller takes out is not put back',
-      () async {
-        final gate = _Wi211Gate();
-        final r = await _wi211Build(cli: backupFakeCli(onBackup: gate.handle));
-        legacyAdds(r, vaultB.path);
-
-        expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('sh-5'))), isTrue);
+        expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('wr-3'))), isTrue);
         await _wi211Until('the run', () => r.backups.length == 1);
-        legacyRemoves(r, vaultB.path);
+        n.state = {...n.state}..remove(vaultB.path);
         await _wi211Settle();
 
         expect(r.inFlight, {vaultA.path}, reason: 'the queue holds only A');
@@ -1531,43 +1470,14 @@ void main() {
       },
     );
 
-    test('the delete guard still refuses the vault after the legacy controller takes its path out', () async {
-      final gate = _Wi211Gate();
-      final r = await _wi211Build(cli: backupFakeCli(onBackup: gate.handle));
-      final deleter = r.container.read(vaultDeleterProvider);
-      final refused = vaultBackupRunningMessage(vaultA.path);
-      legacyAdds(r, vaultA.path);
-
-      expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('sh-6'))), isTrue);
-      await _wi211Until('the run', () => r.backups.length == 1);
-      legacyRemoves(r, vaultA.path);
-      await _wi211Settle();
-
-      final during = await deleter.delete(vaultA.path);
-      expect(during, isA<VaultDeleteFailed>());
-      expect((during as VaultDeleteFailed).message, refused);
-      gate.release(0);
-      await _wi211Until('the run end', () => r.ends.length == 1);
+    test('the queue source holds no restore of a path another writer took out', () {
+      final source = File('lib/src/state/desktop_backup_queue.dart')
+          .readAsStringSync();
+      expect(source.contains('scheduleMicrotask'), isFalse);
+      expect(source.contains('_sharedPaths'), isFalse);
+      expect(source.contains('_restoreHeldPaths'), isFalse);
+      expect(source.contains('_onInFlightChanged'), isFalse);
     });
-
-    test(
-      'a path taken out just before the container is disposed is not put back',
-      () async {
-        final gate = _Wi211Gate();
-        final r = await _wi211Build(cli: backupFakeCli(onBackup: gate.handle));
-        legacyAdds(r, vaultA.path);
-
-        expect(r.queue.enqueue(_wi211Job(vaultA, _wi211Dest('sh-7'))), isTrue);
-        await _wi211Until('the run', () => r.backups.length == 1);
-        legacyRemoves(r, vaultA.path);
-        r.container.dispose();
-        gate.release(0);
-        // A restore that read the disposed container would throw here.
-        await _wi211Settle();
-
-        expect(r.ends, isEmpty);
-      },
-    );
   });
 
   group('verify: dispose and shared in-flight set', () {

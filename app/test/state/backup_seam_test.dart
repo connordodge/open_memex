@@ -102,10 +102,6 @@ void _expectValueSemantics(Object a, Object b, List<Object> others) {
   }
 }
 
-/// A message whose three parts all derive from [text].
-BackupMessage _msg(String text) =>
-    BackupMessage(title: 't-$text', detail: 'd-$text', short: 's-$text');
-
 void main() {
   // ------------------------------------------------------------------
   // 1. Models
@@ -654,111 +650,6 @@ void main() {
     });
   });
 
-  group('BackupViewState', () {
-    test('BackupViewState has a value for each Backups sheet state', () {
-      expect(
-        [for (final m in BackupSheetMode.values) m.name],
-        [
-          'off',
-          'pickingDestination',
-          'neverBackedUp',
-          'backingUp',
-          'success',
-          'error',
-          'memexTooOld',
-          'binaryNotFound',
-          'hostedNotConfigured',
-          'hostedUnreachable',
-          'hostedServerTooOld',
-        ],
-      );
-      // The Spec's list: off; picking a destination; on and never backed up;
-      // backing up; success; error with Retry; memex too old; binary not
-      // found; hosted backing up / not configured / unreachable / server too
-      // old; and the entry's warning on or off.
-      final states = <BackupViewState>[
-        BackupViewState(mode: BackupSheetMode.off, settings: _settings()),
-        BackupViewState(
-          mode: BackupSheetMode.pickingDestination,
-          options: [BackupDestinationOption(label: 'choose folder')],
-        ),
-        BackupViewState(mode: BackupSheetMode.neverBackedUp),
-        BackupViewState(mode: BackupSheetMode.backingUp),
-        BackupViewState(mode: BackupSheetMode.success, status: _created()),
-        BackupViewState(
-          mode: BackupSheetMode.error,
-          errorCode: 'backup_failed',
-          message: _msg('m'),
-          warning: true,
-        ),
-        BackupViewState(mode: BackupSheetMode.memexTooOld),
-        BackupViewState(mode: BackupSheetMode.binaryNotFound),
-        BackupViewState(mode: BackupSheetMode.backingUp, hosted: true),
-        BackupViewState(
-          mode: BackupSheetMode.hostedNotConfigured,
-          hosted: true,
-        ),
-        BackupViewState(mode: BackupSheetMode.hostedUnreachable, hosted: true),
-        BackupViewState(mode: BackupSheetMode.hostedServerTooOld, hosted: true),
-      ];
-      for (var i = 0; i < states.length; i++) {
-        for (var j = 0; j < states.length; j++) {
-          expect(states[i] == states[j], i == j, reason: '$i vs $j');
-        }
-      }
-      expect(
-        states.first,
-        BackupViewState(mode: BackupSheetMode.off, settings: _settings()),
-      );
-      expect(
-        BackupViewState(mode: BackupSheetMode.success, warning: true),
-        isNot(BackupViewState(mode: BackupSheetMode.success)),
-      );
-    });
-
-    test('BackupViewState equals and hashCode distinguish every field', () {
-      BackupViewState view({
-        BackupSheetMode mode = BackupSheetMode.error,
-        bool hosted = false,
-        VaultBackupSettings? settings,
-        BackupStatus? status,
-        String? errorCode = 'backup_failed',
-        String? message = 'm',
-        bool automatic = false,
-        DateTime? failedAt,
-        DateTime? startedAt,
-        List<BackupDestinationOption> options = const [],
-        bool warning = false,
-      }) => BackupViewState(
-        mode: mode,
-        hosted: hosted,
-        settings: settings ?? _settings(),
-        status: status ?? _created(),
-        errorCode: errorCode,
-        message: message == null ? null : _msg(message),
-        automatic: automatic,
-        failedAt: failedAt,
-        startedAt: startedAt,
-        options: [...options],
-        warning: warning,
-      );
-      final option = BackupDestinationOption(label: 'choose folder');
-      _expectValueSemantics(view(options: [option]), view(options: [option]), [
-        view(options: [option], mode: BackupSheetMode.success),
-        view(options: [option], hosted: true),
-        view(options: [option], settings: _settings(keep: 46)),
-        view(options: [option], status: _failedAfterSuccess()),
-        view(options: [option], errorCode: 'internal'),
-        view(options: [option], message: 'n'),
-        view(options: [option], automatic: true),
-        view(options: [option], failedAt: _t1),
-        view(options: [option], startedAt: _t1),
-        view(),
-        view(options: [option], warning: true),
-      ]);
-    });
-  });
-
   // ------------------------------------------------------------------
   // 2-3. Keys
   // ------------------------------------------------------------------
@@ -979,11 +870,11 @@ void main() {
           identical(captured.read(cloudFolderProbeProvider), h.probe),
           isTrue,
         );
-        expect(h.controller, isA<FakeBackupController>());
+        expect(h.backups, isA<FakeBackupsController>());
         expect(
           identical(
-            captured.read(backupControllerProvider.notifier),
-            h.controller,
+            captured.read(backupsControllerProvider.notifier),
+            h.backups,
           ),
           isTrue,
         );
@@ -1050,16 +941,16 @@ void main() {
 
     test('createBackupContainer runs the live controller by default', () async {
       final live = await createBackupContainer();
-      expect(live.controller, isNull);
+      expect(live.backups, isNull);
       expect(
-        live.read(backupControllerProvider.notifier),
-        isA<LiveBackupController>(),
+        live.read(backupsControllerProvider.notifier),
+        isA<LiveBackupsController>(),
       );
-      final fake = FakeBackupController();
-      final faked = await createBackupContainer(controller: fake);
-      expect(identical(faked.controller, fake), isTrue);
+      final fake = FakeBackupsController();
+      final faked = await createBackupContainer(backups: fake);
+      expect(identical(faked.backups, fake), isTrue);
       expect(
-        identical(faked.read(backupControllerProvider.notifier), fake),
+        identical(faked.read(backupsControllerProvider.notifier), fake),
         isTrue,
       );
     });
@@ -1108,28 +999,29 @@ void main() {
       expect(identical(captured.read(backupRunnerProvider), h.runner), isTrue);
     });
 
-    testWidgets('pumpBackupWidget injected controller beats realController', (
-      tester,
-    ) async {
-      final fake = FakeBackupController();
-      late WidgetRef captured;
-      final h = await pumpBackupWidget(
-        tester,
-        Consumer(
-          builder: (context, ref, _) {
-            captured = ref;
-            return const SizedBox();
-          },
-        ),
-        controller: fake,
-        realController: true,
-      );
-      expect(identical(h.controller, fake), isTrue);
-      expect(
-        identical(captured.read(backupControllerProvider.notifier), fake),
-        isTrue,
-      );
-    });
+    testWidgets(
+      'pumpBackupWidget injected controller beats realBackupsController',
+      (tester) async {
+        final fake = FakeBackupsController();
+        late WidgetRef captured;
+        final h = await pumpBackupWidget(
+          tester,
+          Consumer(
+            builder: (context, ref, _) {
+              captured = ref;
+              return const SizedBox();
+            },
+          ),
+          backups: fake,
+          realBackupsController: true,
+        );
+        expect(identical(h.backups, fake), isTrue);
+        expect(
+          identical(captured.read(backupsControllerProvider.notifier), fake),
+          isTrue,
+        );
+      },
+    );
 
     test(
       'createBackupContainer takes extra overrides and no hosted api',
@@ -1511,51 +1403,6 @@ void main() {
     );
   });
 
-  group('FakeBackupController', () {
-    testWidgets(
-      'FakeBackupController records calls and shows the view state a test sets',
-      (tester) async {
-        const vault = LocalVaultRef('/v');
-        final h = await pumpBackupWidget(
-          tester,
-          Consumer(
-            builder: (context, ref, _) {
-              final controller = ref.watch(backupControllerProvider.notifier);
-              ref.watch(backupControllerProvider);
-              return Text('mode ${controller.viewStateOf(vault).mode.name}');
-            },
-          ),
-        );
-        final fake = h.controller!;
-        expect(find.text('mode off'), findsOneWidget);
-        fake.setViewState(
-          vault,
-          const BackupViewState(mode: BackupSheetMode.backingUp),
-        );
-        await tester.pump();
-        expect(find.text('mode backingUp'), findsOneWidget);
-        expect(
-          fake.viewStateOf(const HostedVaultRef('s', 'seed')).hosted,
-          isTrue,
-          reason: 'an unseen hosted vault reads as off, hosted',
-        );
-
-        final hold = fake.holdBackUpNow();
-        var done = false;
-        final press = fake.backUpNow(vault).then((_) => done = true);
-        fake.openSheet(vault);
-        fake.closeSheet(vault);
-        await tester.pump();
-        expect(fake.backUpNowCalls, [vault]);
-        expect(fake.openSheetCalls, [vault]);
-        expect(fake.closeSheetCalls, [vault]);
-        expect(done, isFalse);
-        hold.complete();
-        await press;
-        expect(done, isTrue);
-      },
-    );
-  });
   group('backup seam test layout', () {
     test('seam test file holds no stub-neutral tests', () {
       final source = File('test/state/backup_seam_test.dart')

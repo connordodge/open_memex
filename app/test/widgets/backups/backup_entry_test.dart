@@ -11,8 +11,8 @@
 // sheet, as before.
 //
 // This file replaces the #315 (WI #326) entry tests, which drove the #315
-// `backupControllerProvider` that U3 stops reading (D13: U1a-U3 read only
-// `backupsControllerProvider`; D19: U5 deletes the #315 path). The #315
+// controller that U3 stopped reading (D13: U1a-U3 read only
+// `backupsControllerProvider`; D19: U5 deleted the #315 path). The #315
 // interaction contracts that still hold (one press, one sheet; Enter and
 // Space; the tab stop; the hover fill; the focus border; 1.3x text; the age
 // redraw) are pinned again here over the new controller.
@@ -271,7 +271,6 @@ Future<BackupHarness> _pump(
 }) async {
   final harness = await createBackupContainer(
     clock: clock ?? FakeClock(_now),
-    controller: FakeBackupController(),
     backups: FakeBackupsController(),
     vault: vault ?? view.vault,
     prefs: {
@@ -903,7 +902,6 @@ void main() {
     testWidgets('the row renders nothing with no vault open', (tester) async {
       final harness = await createBackupContainer(
         clock: FakeClock(_now),
-        controller: FakeBackupController(),
         backups: FakeBackupsController(),
       );
       harness.backups!.setView(_oneServerFailed());
