@@ -817,7 +817,7 @@ void main() {
           inSheet(
             textShowing(
               'Agents reach this vault through its vault server. Every '
-              'client needs the MCP address and the access token.',
+              'client needs the MCP address and a token.',
             ),
           ),
           findsOneWidget,

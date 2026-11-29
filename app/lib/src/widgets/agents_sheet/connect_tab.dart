@@ -110,7 +110,7 @@ const _bundledIntro =
     'path and the memex that ships inside Open Memex.';
 const _hostedIntro =
     'Agents reach this vault through its vault server. Every client needs '
-    'the MCP address and the access token.';
+    'the MCP address and a token.';
 const _accessTokenLabel = 'Access token · from this computer’s keychain';
 const _restartTitle = 'Quit and reopen Claude Desktop';
 const _terminalTitle = 'Run this in a terminal';

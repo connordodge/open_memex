@@ -24,7 +24,7 @@ import '../../support/token_store_fakes.dart';
 const _token = 'om411-hosted-token-Q7zP-Wx2Lm9Rv-7f3a';
 const _intro =
     'Agents reach this vault through its vault server. Every client needs '
-    'the MCP address and the access token.';
+    'the MCP address and a token.';
 // WI #217 (AC 6, 9; ruling D29): the default rig server is an older one
 // (404 on GET /api/v1/agent-token), so the tab keeps the access token.
 const _tokenLabel = 'Access token · from this computer’s keychain';

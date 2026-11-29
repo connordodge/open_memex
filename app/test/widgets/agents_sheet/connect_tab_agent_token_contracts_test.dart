@@ -36,7 +36,7 @@ const _noticeTitle = 'Update the vault server to give agents their own token.';
 const _noToken = 'No token in this computer’s keychain for this server';
 const _hostedIntro =
     'Agents reach this vault through its vault server. Every client needs '
-    'the MCP address and the access token.';
+    'the MCP address and a token.';
 const _setUp = 'Claude Desktop is set up for this vault as "memex-studio"';
 const _usesAccess =
     'Claude Desktop is set up for this vault as "memex-studio" · uses the '
