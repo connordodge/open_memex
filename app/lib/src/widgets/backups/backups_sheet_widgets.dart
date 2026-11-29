@@ -1,24 +1,31 @@
-// WI #325 (A4): the Backups sheet's building blocks (design pack 325): the
-// status card, the settings group and its rows, the destination rows and
-// button, and the hosted command row. The shared primitives (press target,
-// buttons, switch, keep stepper, radio, menu) live in
-// `backup_sheet_primitives.dart` (WI #206, D26).
+// WI #213 (U1a, design pack 213, boards A1, A2, A4, A5): the Backups sheet's
+// building blocks: the status card and its button, the group header with its
+// "add destination", the group box, and the server group's states (not
+// configured, too old, can't reach). The shared primitives (press target,
+// icon button, spinner, small text) live in `backup_sheet_primitives.dart`
+// (WI #206, D26). Destination rows are U1b's `DestinationRow`.
 part of 'backups_sheet.dart';
 
-TextStyle get _paragraphStyle =>
-    OmType.sans(size: 13, height: 1.55, color: OmColors.fg1);
-TextStyle get _titleStyle =>
+TextStyle get _cardTitleStyle =>
     OmType.sans(size: 17, weight: FontWeight.w600, height: 1.3);
-TextStyle get _labelStyle =>
-    OmType.sans(size: 13, height: 1.55, color: OmColors.fg0);
-TextStyle get _monoSubStyle =>
-    OmType.mono(size: 11, height: 1.5, color: OmColors.fg2);
-TextStyle get _buttonLabelStyle =>
-    OmType.sans(size: 13, weight: FontWeight.w500);
+TextStyle get _cardSubStyle =>
+    OmType.sans(size: 12.5, height: 1.55, color: OmColors.fg2);
+TextStyle get _cardButtonStyle =>
+    OmType.sans(size: 13, weight: FontWeight.w500, height: 1);
+TextStyle get _hintStyle => OmType.sans(size: 12.5, color: OmColors.fg2);
+TextStyle get _noteStyle =>
+    OmType.sans(size: 12, height: 1.5, color: OmColors.fg2);
+TextStyle get _footnoteStyle =>
+    OmType.sans(size: 12, height: 1.55, color: OmColors.fg2);
+TextStyle get _linkStyle => OmType.sans(
+  size: 12,
+  height: 1.55,
+  color: OmColors.info,
+).copyWith(decoration: TextDecoration.underline);
 
-Widget _paragraph(String text) => Text(text, style: _paragraphStyle);
-Widget _fileName(String text) =>
-    Text(text, style: OmType.mono(size: 12, height: 1.25, color: OmColors.fg1));
+/// The warn line of the new widgets (lead ruling: no new token; the Sketch's
+/// #FFD27A45).
+final _warnLine69 = OmColors.warn.withAlpha(69);
 
 /// [text]'s one-line width in [style] at the current text scale.
 double _textWidth(BuildContext context, String text, TextStyle style) {
@@ -33,138 +40,373 @@ double _textWidth(BuildContext context, String text, TextStyle style) {
   return width;
 }
 
-/// The status card's one action.
-class _CardAction {
-  const _CardAction({
-    required this.key,
-    required this.label,
-    required this.onPressed,
-    this.icon,
-  });
+/// Swallows held-key repeats of Enter and Space above a button, so a held
+/// key presses it once (a [KeyRepeatEvent] never activates it).
+class _NoKeyRepeat extends StatelessWidget {
+  const _NoKeyRepeat({required this.child});
 
-  final Key key;
-  final String label;
-  final VoidCallback? onPressed;
-  final IconData? icon;
+  final Widget child;
+
+  static KeyEventResult _onKey(FocusNode _, KeyEvent event) {
+    if (event is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    return key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter ||
+            key == LogicalKeyboardKey.space
+        ? KeyEventResult.handled
+        : KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    skipTraversal: true,
+    includeSemantics: false,
+    onKeyEvent: _onKey,
+    child: child,
+  );
 }
 
-/// The card at the top of the sheet ("hero"): the icon disc, the status text
-/// column (`backups-status`) and the one action that matters now. When the
-/// title and the button do not fit on one line the button drops under the
-/// text, inset past the disc (B4-2).
-class _StatusCard extends StatelessWidget {
-  const _StatusCard({
-    required this.tone,
-    required this.icon,
-    required this.title,
-    this.body = const [],
-    this.action,
-    this.alertBorder = false,
+/// How the card's button looks (board A5 · 1).
+enum _ButtonLook {
+  /// accent fill, accentFg text.
+  primary,
+
+  /// "backing up…": accentDeep fill, fg0 text, disabled.
+  busy,
+
+  /// nas away: surface4 fill, fg2 text, disabled.
+  disabled,
+}
+
+/// The card's one button: 29 high at 1x (radius 5, pad [8,12], sans 13).
+class _CardButton extends StatelessWidget {
+  const _CardButton({
+    super.key,
+    required this.label,
+    required this.look,
+    required this.onPressed,
   });
 
-  final Tone tone;
-  final IconData icon;
-  final String title;
-  final List<Widget> body;
-  final _CardAction? action;
+  final String label;
+  final _ButtonLook look;
+  final VoidCallback? onPressed;
 
-  /// A warning card draws its border in the warning colour (B3-5).
-  final bool alertBorder;
+  /// Its width at the current text scale.
+  static double widthFor(BuildContext context, String label) =>
+      _textWidth(context, label, _cardButtonStyle) + 24;
 
   @override
   Widget build(BuildContext context) {
-    final border = switch (tone) {
-      Tone.error => dangerLine,
-      Tone.warn when alertBorder => warnLine,
-      _ => OmColors.line2,
+    final (fill, fg) = switch (look) {
+      _ButtonLook.primary => (OmColors.accent, OmColors.accentFg),
+      _ButtonLook.busy => (OmColors.accentDeep, OmColors.fg0),
+      _ButtonLook.disabled => (OmColors.surface4, OmColors.fg2),
     };
-    final text = KeyedSubtree(
-      key: backupsStatusKey,
-      child: Semantics(
-        container: true,
-        liveRegion: true,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(title, style: _titleStyle),
-            if (body.isNotEmpty) const SizedBox(height: 4),
-            ...body,
-          ],
-        ),
-      ),
-    );
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: OmColors.surface3,
-        border: Border.all(color: border),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final head = Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Disc(tone: tone, icon: icon),
-                const SizedBox(width: 14),
-                Expanded(child: text),
-              ],
-            );
-            final action = this.action;
-            if (action == null) return head;
-            final button = SheetButton(
-              key: action.key,
-              label: action.label,
-              icon: action.icon,
-              onPressed: action.onPressed,
-            );
-            final buttonWidth =
-                _textWidth(context, action.label, _buttonLabelStyle) +
-                (action.icon == null ? 26 : 47);
-            final titleWidth = _textWidth(context, title, _titleStyle);
-            if (50 + titleWidth + 14 + buttonWidth <= constraints.maxWidth) {
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: head),
-                  const SizedBox(width: 14),
-                  button,
-                ],
-              );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                head,
-                const SizedBox(height: 12),
-                Padding(
-                  padding: const EdgeInsets.only(left: 50),
-                  child: button,
-                ),
-              ],
-            );
-          },
+    return _NoKeyRepeat(
+      child: Pressable(
+        label: label,
+        onPressed: onPressed,
+        radius: 5,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+          decoration: BoxDecoration(
+            color: fill,
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            softWrap: false,
+            style: _cardButtonStyle.copyWith(color: fg),
+          ),
         ),
       ),
     );
   }
 }
 
-/// The settings group: a bordered box with a hairline between rows.
-class _Group extends StatelessWidget {
-  const _Group({required this.children});
+/// What the card shows: its look, its text and its one action.
+class _CardSpec {
+  const _CardSpec({
+    required this.border,
+    required this.badgeFill,
+    required this.icon,
+    required this.iconColor,
+    required this.title,
+    this.sub,
+    this.spinning = false,
+    this.button,
+    this.reason,
+  });
+
+  final Color border;
+  final Color badgeFill;
+  final IconData icon;
+  final Color iconColor;
+  final bool spinning;
+  final String title;
+  final String? sub;
+  final _CardButton? button;
+
+  /// The text beside a disabled button ("nas isn't answering", R42).
+  final String? reason;
+}
+
+/// The status card on top of the sheet (`backups-card`, board A5 · 1): the
+/// badge, the title and sub (the sheet's one live region) and the button.
+/// The button drops under the text, inset past the badge, when the text is
+/// scaled up (board A4 · 1) or when the title and the button do not fit on
+/// one line.
+class _StatusCard extends StatelessWidget {
+  const _StatusCard({required this.spec});
+
+  final _CardSpec spec;
+
+  @override
+  Widget build(BuildContext context) {
+    final sub = spec.sub;
+    final text = Semantics(
+      container: true,
+      liveRegion: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(spec.title, style: _cardTitleStyle),
+          if (sub != null) ...[
+            const SizedBox(height: 3),
+            Text(sub, style: _cardSubStyle),
+          ],
+        ],
+      ),
+    );
+    final badge = Container(
+      width: 36,
+      height: 36,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(shape: BoxShape.circle, color: spec.badgeFill),
+      child: spec.spinning
+          ? Spinner(icon: spec.icon, color: spec.iconColor)
+          : Icon(spec.icon, size: 18, color: spec.iconColor),
+    );
+    final head = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        badge,
+        const SizedBox(width: 14),
+        Expanded(child: text),
+      ],
+    );
+    return KeyedSubtree(
+      key: backupsCardKey,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: OmColors.surface3,
+          border: Border.all(color: spec.border),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final button = spec.button;
+              if (button == null) return head;
+              final reason = spec.reason;
+              final reasonText = reason == null
+                  ? null
+                  : Text(reason, key: backupsNowReasonKey, style: _hintStyle);
+              var actionWidth = _CardButton.widthFor(context, button.label);
+              if (reason != null) {
+                actionWidth += _textWidth(context, reason, _hintStyle) + 10;
+              }
+              final titleWidth = _textWidth(
+                context,
+                spec.title,
+                _cardTitleStyle,
+              );
+              final scaled = MediaQuery.textScalerOf(context).scale(1) > 1;
+              if (!scaled &&
+                  50 + titleWidth + 14 + actionWidth <= constraints.maxWidth) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: head),
+                    const SizedBox(width: 14),
+                    if (reasonText != null) ...[
+                      Padding(
+                        // On the button's line, centred on it.
+                        padding: const EdgeInsets.only(top: 6),
+                        child: reasonText,
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    button,
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  head,
+                  const SizedBox(height: 12),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 50),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (reasonText != null) ...[
+                          Flexible(child: reasonText),
+                          const SizedBox(width: 10),
+                        ],
+                        button,
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A group's "add destination" (no ellipsis): 26 high, 1 px `line3`, radius
+/// 5, plus glyph and label in `fg1`, or `fg2` when disabled.
+class _AddButton extends StatelessWidget {
+  const _AddButton({super.key, required this.onPressed});
+
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = onPressed == null ? OmColors.fg2 : OmColors.fg1;
+    return Pressable(
+      label: _addDestination,
+      onPressed: onPressed,
+      radius: 5,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 9),
+        decoration: BoxDecoration(
+          border: Border.all(color: OmColors.line3),
+          borderRadius: BorderRadius.circular(5),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(LucideIcons.plus, size: 14, color: color),
+            const SizedBox(width: 5),
+            Text(
+              _addDestination,
+              maxLines: 1,
+              softWrap: false,
+              style: OmType.sans(size: 12.5, height: 1.28, color: color),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A group's header: "ON NAS · 2" (the count in `fg1`), an optional tag,
+/// and on the right the add button, the limit label or "as of 08:55".
+class _GroupHeader extends StatelessWidget {
+  const _GroupHeader({
+    required this.label,
+    this.count,
+    this.tag,
+    this.trailing = const [],
+  });
+
+  final String label;
+  final int? count;
+  final String? tag;
+  final List<Widget> trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = this.count;
+    final tag = this.tag;
+    final style = OmType.eyebrow();
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: trailing.isEmpty ? 17 : 26),
+      child: Row(
+        children: [
+          Expanded(
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text.rich(
+                  TextSpan(
+                    text: count == null ? label : '$label · ',
+                    style: style,
+                    children: [
+                      if (count != null)
+                        TextSpan(
+                          text: '$count',
+                          style: style.copyWith(color: OmColors.fg1),
+                        ),
+                    ],
+                  ),
+                ),
+                if (tag != null) _Tag(tag),
+              ],
+            ),
+          ),
+          ...trailing,
+        ],
+      ),
+    );
+  }
+}
+
+/// "READ-ONLY": mono 10.5, 1 px `line3`, radius 4.
+class _Tag extends StatelessWidget {
+  const _Tag(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 5),
+    decoration: BoxDecoration(
+      border: Border.all(color: OmColors.line3),
+      borderRadius: BorderRadius.circular(4),
+    ),
+    child: Text(
+      text,
+      style: OmType.mono(
+        size: 10.5,
+        height: 1,
+        letterSpacing: 0.6,
+        color: OmColors.fg2,
+      ),
+    ),
+  );
+}
+
+/// The group's box: `surface3`, 1 px `line2`, radius 8, a `line1` hairline
+/// between children.
+class _GroupBox extends StatelessWidget {
+  const _GroupBox({required this.children});
 
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border.all(color: OmColors.line2),
-        borderRadius: BorderRadius.circular(8),
-      ),
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: OmColors.surface3,
+      border: Border.all(color: OmColors.line2),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Padding(
+      // Inside the border, so a child never paints over it.
+      padding: const EdgeInsets.all(1),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -174,139 +416,127 @@ class _Group extends StatelessWidget {
           ],
         ],
       ),
-    );
-  }
+    ),
+  );
 }
 
-/// One settings row: label and sub on the left, the control on the right.
-/// When label plus control do not fit, the control drops under the label,
-/// end-aligned (B4-2). Rows are content height, never fixed.
-class _SettingRow extends StatelessWidget {
-  const _SettingRow({
-    required this.label,
-    required this.sub,
-    required this.control,
-    required this.controlWidth,
-    this.subMono = false,
+/// One section of the sheet: the header, the optional note, then the group.
+class _Section extends StatelessWidget {
+  const _Section({
+    required super.key,
+    required this.header,
+    required this.body,
+    this.note,
   });
 
-  final String label;
-  final String sub;
-  final Widget control;
-
-  /// [control]'s width at the current text scale.
-  final double controlWidth;
-  final bool subMono;
+  final Widget header;
+  final String? note;
+  final Widget body;
 
   @override
   Widget build(BuildContext context) {
-    final subStyle = subMono ? _monoSubStyle : smallStyle;
-    final labels = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
+    final note = this.note;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(label, style: _labelStyle),
-        Text(sub, style: subStyle),
+        header,
+        if (note != null) ...[
+          const SizedBox(height: 6),
+          Text(note, style: _noteStyle),
+        ],
+        const SizedBox(height: 8),
+        body,
       ],
     );
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final labelWidth = math.max(
-            _textWidth(context, label, _labelStyle),
-            _textWidth(context, sub, subStyle),
-          );
-          if (labelWidth + 12 + controlWidth <= constraints.maxWidth) {
-            return Row(
-              children: [
-                Expanded(child: labels),
-                const SizedBox(width: 12),
-                control,
-              ],
-            );
-          }
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              labels,
-              SizedBox(height: MediaQuery.textScalerOf(context).scale(8)),
-              Align(alignment: Alignment.centerRight, child: control),
-            ],
-          );
-        },
-      ),
-    );
   }
 }
 
-/// A hosted vault's read-only setting: the label left, the server's value
-/// right (B3). The value wraps under its own column.
-class _ReadOnlyRow extends StatelessWidget {
-  const _ReadOnlyRow({required this.label, required this.value});
-
-  final String label;
-  final String value;
+/// A group body with no rows: "no destinations yet." (board A1 · 3).
+class _EmptyField extends StatelessWidget {
+  const _EmptyField();
 
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
-      child: Row(
-        children: [
-          Text(label, style: _labelStyle),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(value, textAlign: TextAlign.end, style: smallStyle),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+    child: Text(_noDestinationsYet, style: _hintStyle),
+  );
 }
 
-/// One row of the picking list: the whole row is the tap target.
-class _OptionRow extends StatelessWidget {
-  const _OptionRow({
-    super.key,
-    required this.name,
-    required this.path,
-    required this.selected,
-    required this.onTap,
-  });
+/// The server group's state box in place of its rows
+/// (`backups-server-state`).
+class _ServerState extends StatelessWidget {
+  const _ServerState({required this.children});
 
-  final String name;
-  final String path;
-  final bool selected;
-  final VoidCallback onTap;
+  final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) {
-    return Pressable(
-      label: '$name, $path',
-      checked: selected,
-      onPressed: onTap,
-      radius: 0,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 48),
-        color: selected ? OmColors.surface4 : Colors.transparent,
-        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 12),
-        child: Row(
+  Widget build(BuildContext context) => KeyedSubtree(
+    key: backupsServerStateKey,
+    child: _GroupBox(children: children),
+  );
+}
+
+/// R45, board A2 · 3: the server runs without `--backup-dir`.
+class _NotConfigured extends StatelessWidget {
+  const _NotConfigured({required this.server, required this.vault});
+
+  final String server;
+  final String vault;
+
+  @override
+  Widget build(BuildContext context) => _ServerState(
+    children: [
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Radio(selected: selected),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
+            Text(
+              _notConfiguredBody(server, vault),
+              style: OmType.sans(size: 13, height: 1.55, color: OmColors.fg1),
+            ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+              constraints: const BoxConstraints(minHeight: 40),
+              decoration: BoxDecoration(
+                color: OmColors.surface1,
+                border: Border.all(color: OmColors.line2),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Row(
                 children: [
-                  Text(name, style: OmType.sans(size: 13, height: 1.3)),
-                  Text(
-                    path,
-                    style: OmType.mono(
-                      size: 11,
-                      height: 1.3,
-                      color: OmColors.fg2,
+                  Expanded(
+                    // Wraps rather than clips: `--backup-dir` is the point.
+                    child: Text(
+                      _serveCommand,
+                      softWrap: true,
+                      style: OmType.mono(size: 12, color: OmColors.fg0),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconBtn(
+                    icon: LucideIcons.copy,
+                    iconSize: 14,
+                    label: _copyCommand,
+                    onTap: () => Clipboard.setData(
+                      const ClipboardData(text: _serveCommand),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text.rich(
+              TextSpan(
+                text: '$_notConfiguredFoot$_fullGuide',
+                style: _hintStyle,
+                children: [
+                  TextSpan(
+                    text: _docsPath,
+                    style: _hintStyle.copyWith(
+                      color: OmColors.info,
+                      decoration: TextDecoration.underline,
                     ),
                   ),
                 ],
@@ -315,150 +545,226 @@ class _OptionRow extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
+    ],
+  );
 }
 
-/// The destination dropdown button (B2-9).
-class _DestinationButton extends StatelessWidget {
-  const _DestinationButton({
-    required this.label,
-    required this.provider,
-    required this.onPressed,
+/// R46, board A2 · 4: the server predates the destinations API: #315's
+/// read-only status and the update strip.
+class _TooOld extends StatelessWidget {
+  const _TooOld({
+    required this.server,
+    required this.vault,
+    required this.status,
+    required this.failure,
+    required this.now,
   });
 
-  /// Its width at the current text scale (paddings, icons and gaps around
-  /// the label).
-  static double widthFor(BuildContext context, String label) =>
-      _textWidth(context, label, _style) + 63;
+  final String server;
+  final String vault;
+  final BackupStatus? status;
 
-  static TextStyle get _style => OmType.sans(size: 12.5);
-
-  final String label;
-  final bool provider;
-  final VoidCallback onPressed;
+  /// The legacy status's last attempt failed: shown in place of the last
+  /// good backup.
+  final DestinationFailure? failure;
+  final DateTime now;
 
   @override
   Widget build(BuildContext context) {
-    return Pressable(
-      key: _menuKey,
-      label: '$_destinationLabel: $label',
-      onPressed: onPressed,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 30),
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(
-          color: OmColors.surface3,
-          border: Border.all(color: OmColors.line2),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              provider ? LucideIcons.cloud : LucideIcons.folder,
-              size: 12,
-              color: OmColors.fg0,
-            ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: _style,
-              ),
-            ),
-            const SizedBox(width: 8),
-            const Icon(LucideIcons.chevronDown, size: 12, color: OmColors.fg1),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Hosted "not configured": the copyable `memex serve` command.
-class _CommandRow extends StatelessWidget {
-  const _CommandRow();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      constraints: const BoxConstraints(minHeight: 38),
-      padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
-      decoration: BoxDecoration(
-        color: OmColors.surface0,
-        border: Border.all(color: OmColors.line2),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            // Wraps rather than clips: `--backup-dir <dir>` is the point.
-            child: Text(
-              _hostedCommand,
-              softWrap: true,
-              style: OmType.mono(size: 12, color: OmColors.fg1),
-            ),
-          ),
-          const SizedBox(width: 8),
-          IconBtn(
-            key: _copyCommandKey,
-            icon: LucideIcons.copy,
-            iconSize: 12,
-            label: 'copy the command',
-            onTap: () =>
-                Clipboard.setData(const ClipboardData(text: _hostedCommand)),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Hosted footer: "full guide: docs/backups.md" with its copy button, and
-/// "close".
-class _GuideFooter extends StatelessWidget {
-  const _GuideFooter();
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
+    final status = this.status;
+    final failure = this.failure;
+    final at = status?.lastFileCreatedAt ?? status?.lastSuccessAt;
+    final last = failure != null
+        ? _tooOldFailed(failure.at, now)
+        : at == null
+        ? null
+        : backupWhen(at, now);
+    return _ServerState(
       children: [
-        Expanded(
-          child: Row(
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(_fullGuide, style: smallStyle),
-              Flexible(
-                child: Text(
-                  _docsPath,
-                  key: _guideLinkKey,
-                  style: OmType.sans(
-                    size: 12,
-                    color: OmColors.info,
-                  ).copyWith(decoration: TextDecoration.underline),
-                ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 2),
+                    child: Icon(
+                      LucideIcons.server,
+                      size: 16,
+                      color: OmColors.fg1,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _tooOldTitle(server),
+                          style: OmType.sans(size: 14, height: 1.4),
+                        ),
+                        Text(
+                          _tooOldMeta(vault, status?.keep ?? backupKeepDefault),
+                          style: _hintStyle,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (failure != null) ...[
+                          const Icon(
+                            LucideIcons.triangleAlert,
+                            size: 14,
+                            color: OmColors.danger,
+                          ),
+                          const SizedBox(width: 6),
+                        ] else if (last != null) ...[
+                          const Icon(
+                            LucideIcons.check,
+                            size: 14,
+                            color: OmColors.accent,
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        Flexible(
+                          child: Text(
+                            last ?? _neverTitle,
+                            style: OmType.sans(
+                              size: 12.5,
+                              height: 1.4,
+                              color: OmColors.fg1,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 4),
-              IconBtn(
-                icon: LucideIcons.copy,
-                iconSize: 12,
-                label: 'copy $_docsPath',
-                onTap: () =>
-                    Clipboard.setData(const ClipboardData(text: _docsPath)),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  vertical: 8,
+                  horizontal: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: OmColors.warnBg,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(top: 2),
+                      child: Icon(
+                        LucideIcons.info,
+                        size: 14,
+                        color: OmColors.warn,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _tooOldStrip(server),
+                        style: OmType.sans(
+                          size: 12.5,
+                          height: 1.4,
+                          color: OmColors.fg1,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
         ),
-        const SizedBox(width: 8),
-        SheetButton(
-          key: _closeButtonKey,
-          kind: OmButtonKind.ghost,
-          label: 'close',
-          onPressed: () => Navigator.of(context).pop(),
-        ),
       ],
     );
   }
+}
+
+/// R42, no board (lead ruling: #315's can't-reach rendering): the server
+/// doesn't answer and nothing is known of its backups yet.
+class _CantReach extends StatelessWidget {
+  const _CantReach({required this.server});
+
+  final String server;
+
+  @override
+  Widget build(BuildContext context) => _ServerState(
+    children: [
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 2),
+              child: Icon(LucideIcons.wifiOff, size: 16, color: OmColors.warn),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    hostedUnreachableMessage(server),
+                    style: OmType.sans(size: 14, height: 1.4),
+                  ),
+                  Text(_unreachableBody(server), style: _hintStyle),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
+/// No board (#315's checking state): the server hasn't answered yet, so
+/// nothing is claimed about its backups and nothing can be added.
+class _Checking extends StatelessWidget {
+  const _Checking({required this.server});
+
+  final String server;
+
+  @override
+  Widget build(BuildContext context) => _ServerState(
+    children: [
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 2),
+              child: Icon(LucideIcons.server, size: 16, color: OmColors.fg1),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _checkingTitle(server),
+                    style: OmType.sans(size: 14, height: 1.4),
+                  ),
+                  Text(_unreachableBody(server), style: _hintStyle),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
 }
