@@ -151,7 +151,7 @@ abstract final class DestinationPagesCopy {
       "open memex couldn't save these settings. go back to the list and try "
       'again.';
 
-  /// A desktop removal that threw.
+  /// A desktop removal that failed (the destination is still listed).
   static const removeFailed =
       "open memex couldn't remove this destination. try again.";
 

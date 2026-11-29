@@ -26,6 +26,16 @@ const _defaultHours = 4;
 /// The day "weekly" starts on when none was set (board A4 · 2).
 const _defaultDay = BackupWeekday.sun;
 
+/// Lets a page take a time still being typed into a [ScheduleEditor]
+/// before it saves: a press of "save" does not move focus out of the field.
+class ScheduleEditorController {
+  _ScheduleEditorState? _state;
+
+  /// Reports a typed `HH:MM` that has not been submitted yet, as leaving
+  /// the field does; a time that is not valid shows the last one again.
+  void commit() => _state?._commitTime();
+}
+
 /// The "back up" field of the add and edit pages (board A4 · 2): a segmented
 /// control (off, every…, daily, weekly) and its second line (the hours
 /// select, the day select, the HH:MM field). It shows [schedule] and reports
@@ -36,9 +46,13 @@ class ScheduleEditor extends StatefulWidget {
     super.key,
     required this.schedule,
     required this.onChanged,
+    this.controller,
     this.everyNote,
     this.zoneNote,
   });
+
+  /// Commits a typed time on the page's demand (before a save).
+  final ScheduleEditorController? controller;
 
   /// The schedule shown.
   final BackupSchedule schedule;
@@ -77,11 +91,17 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
     _remember(widget.schedule);
     _time = TextEditingController(text: _at.format());
     _timeFocus.addListener(_onTimeFocus);
+    widget.controller?._state = this;
   }
 
   @override
   void didUpdateWidget(ScheduleEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.controller != oldWidget.controller) {
+      final old = oldWidget.controller;
+      if (old?._state == this) old!._state = null;
+      widget.controller?._state = this;
+    }
     if (widget.schedule != oldWidget.schedule) {
       _remember(widget.schedule);
       final text = _at.format();
@@ -91,6 +111,7 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
 
   @override
   void dispose() {
+    if (widget.controller?._state == this) widget.controller!._state = null;
     _timeFocus.removeListener(_onTimeFocus);
     _timeFocus.dispose();
     _time.dispose();
@@ -450,9 +471,13 @@ class DestinationSettingsFields extends StatelessWidget {
     required this.onlyWhenChanged,
     required this.onOnlyWhenChangedChanged,
     required this.keep,
+    this.scheduleController,
     this.everyNote,
     this.zoneNote,
   });
+
+  /// See [ScheduleEditor.controller].
+  final ScheduleEditorController? scheduleController;
 
   /// The vault's name, for the "only when changed" hint.
   final String vaultName;
@@ -509,6 +534,7 @@ class DestinationSettingsFields extends StatelessWidget {
                 ScheduleEditor(
                   schedule: schedule,
                   onChanged: onScheduleChanged,
+                  controller: scheduleController,
                   everyNote: everyNote,
                   zoneNote: zoneNote,
                 ),
