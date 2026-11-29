@@ -8,10 +8,13 @@
 // and the Sketch's copy, never through a sibling's widgets.
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show CheckedState, Tristate;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/state/backup_controller.dart';
 import 'package:open_memex_app/src/state/backup_models.dart';
@@ -102,6 +105,10 @@ VaultBackupsView _hostedView({
   int revision = 7,
   int defaultKeep = 14,
   bool conflict = false,
+  HostedTimeZone timeZone = const HostedTimeZone(
+    name: 'UTC',
+    utcOffsetMinutes: 0,
+  ),
 }) => VaultBackupsView(
   vault: _hosted,
   server: ServerGroupView(
@@ -111,7 +118,7 @@ VaultBackupsView _hostedView({
     locations: locations,
     defaultKeep: defaultKeep,
     revision: revision,
-    timeZone: const HostedTimeZone(name: 'UTC', utcOffsetMinutes: 0),
+    timeZone: timeZone,
     conflict: conflict,
   ),
   desktop: desktop,
@@ -150,6 +157,12 @@ class _U2Backups extends FakeBackupsController {
   /// Runs inside each `saveServerDestinations` before it answers.
   void Function(_U2Backups backups)? onServerSave;
 
+  /// Runs inside each `addDesktopDestination` before it answers.
+  void Function(_U2Backups backups)? onDesktopAdd;
+
+  /// Thrown by the next `removeDesktopDestination` (once).
+  Exception? removeError;
+
   Future<void> _wait() async {
     final h = hold;
     if (h != null) await h.future;
@@ -174,6 +187,7 @@ class _U2Backups extends FakeBackupsController {
   ) async {
     final answer = super.addDesktopDestination(vault, destination);
     await _wait();
+    onDesktopAdd?.call(this);
     return answer;
   }
 
@@ -194,6 +208,9 @@ class _U2Backups extends FakeBackupsController {
   ) async {
     await super.removeDesktopDestination(vault, destinationId);
     await _wait();
+    final error = removeError;
+    removeError = null;
+    if (error != null) throw error;
   }
 
   @override
@@ -423,6 +440,22 @@ Finder _inPage(Finder matching) => find.descendant(
 Finder _inKey(Key key, Finder matching) =>
     find.descendant(of: find.byKey(key), matching: matching);
 
+/// Whether [row] has the picked row's filled and bordered box (surface4 with
+/// a border; the icon box has no border).
+bool _pickedFill(Finder row) => find
+    .descendant(
+      of: row,
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is DecoratedBox &&
+            w.decoration is BoxDecoration &&
+            (w.decoration as BoxDecoration).color == OmColors.surface4 &&
+            (w.decoration as BoxDecoration).border != null,
+      ),
+    )
+    .evaluate()
+    .isNotEmpty;
+
 double _top(WidgetTester tester, Finder f) => tester.getTopLeft(f.first).dy;
 
 /// Tabs until focus is inside [target].
@@ -476,6 +509,22 @@ Color? _textColor(WidgetTester tester, String text) {
     return true;
   });
   return color;
+}
+
+/// A picker whose folder dialog stays open until [answer] completes.
+class _HeldPicker extends FakeFilePicker {
+  final answer = Completer<String?>();
+  int opened = 0;
+
+  @override
+  Future<String?> getDirectoryPath({
+    String? dialogTitle,
+    bool lockParentWindow = false,
+    String? initialDirectory,
+  }) {
+    opened++;
+    return answer.future;
+  }
 }
 
 void main() {
@@ -2218,6 +2267,1118 @@ void main() {
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Contracts the doc comments promise (verify-mode pins)
+  // -------------------------------------------------------------------------
+  group('AC10 held keys press a button once', () {
+    for (final (name, key) in [
+      ('a held Space on add saves once', LogicalKeyboardKey.space),
+      ('a held numpad Enter on add saves once', LogicalKeyboardKey.numpadEnter),
+    ]) {
+      testWidgets(name, (tester) async {
+        final page = await _pumpAdd(tester, view: _localView());
+        await _pick(tester, _icloudRow);
+        await _next(tester);
+        await _tabTo(tester, find.byKey(backupsPageSaveKey));
+
+        await tester.sendKeyDownEvent(key);
+        await _settle(tester);
+        await tester.sendKeyRepeatEvent(key);
+        await tester.pump();
+        await tester.sendKeyRepeatEvent(key);
+        await tester.pump();
+        await tester.sendKeyUpEvent(key);
+        await _settle(tester);
+
+        expect(page.backups.callsTo('addDesktopDestination'), hasLength(1));
+      });
+    }
+
+    // The page frame drops a held key's repeats before anything above it
+    // sees them; a text field keeps them. An ancestor Focus records which
+    // repeats get past the frame.
+    Future<List<KeyEvent>> repeatsPastFrame(
+      WidgetTester tester, {
+      required Finder focus,
+      required LogicalKeyboardKey key,
+      bool tap = false,
+    }) async {
+      final seen = <KeyEvent>[];
+      final probe = _probe();
+      await _pump(
+        tester,
+        Focus(
+          canRequestFocus: false,
+          onKeyEvent: (_, event) {
+            seen.add(event);
+            return KeyEventResult.ignored;
+          },
+          child: EditDestinationPage(
+            vault: _local,
+            destinationId: 'dst_icloud',
+          ),
+        ),
+        view: _localView(desktop: [icloudDest(probe)]),
+        route: const BackupSheetEdit('dst_icloud'),
+        probe: probe,
+      );
+      if (tap) {
+        await tester.tap(focus);
+        await tester.pump();
+      } else {
+        await _tabTo(tester, focus);
+      }
+      seen.clear();
+      await tester.sendKeyDownEvent(key);
+      await tester.sendKeyRepeatEvent(key);
+      await tester.sendKeyRepeatEvent(key);
+      await tester.sendKeyUpEvent(key);
+      await tester.pump();
+      return seen.whereType<KeyRepeatEvent>().toList();
+    }
+
+    for (final (name, key) in [
+      ('a held Enter is dropped by the page frame', LogicalKeyboardKey.enter),
+      (
+        'a held numpad Enter is dropped by the page frame',
+        LogicalKeyboardKey.numpadEnter,
+      ),
+      ('a held Space is dropped by the page frame', LogicalKeyboardKey.space),
+    ]) {
+      testWidgets(name, (tester) async {
+        final repeats = await repeatsPastFrame(
+          tester,
+          focus: find.byKey(backupsPageSaveKey),
+          key: key,
+        );
+        expect(repeats, isEmpty);
+      });
+    }
+
+    testWidgets('a held key in a text field keeps its repeats', (tester) async {
+      final repeats = await repeatsPastFrame(
+        tester,
+        focus: find.byKey(backupsKeepKey),
+        key: LogicalKeyboardKey.space,
+        tap: true,
+      );
+      expect(repeats, hasLength(2));
+    });
+
+    testWidgets('other held keys pass the page frame', (tester) async {
+      final repeats = await repeatsPastFrame(
+        tester,
+        focus: find.byKey(backupsPageSaveKey),
+        key: LogicalKeyboardKey.keyA,
+      );
+      expect(repeats, hasLength(2));
+    });
+
+    testWidgets('a held Space on save saves once', (tester) async {
+      final probe = _probe();
+      final page = await _pumpEdit(
+        tester,
+        probe: probe,
+        view: _localView(desktop: [icloudDest(probe)]),
+        destinationId: 'dst_icloud',
+      );
+      await _tabTo(tester, find.byKey(backupsPageSaveKey));
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+      await _settle(tester);
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+      await _settle(tester);
+
+      expect(page.backups.callsTo('updateDesktopDestination'), hasLength(1));
+    });
+  });
+
+  group('AC5 an add the controller refused', () {
+    testWidgets(
+      'an add refused by the controller under the limit shows the duplicate line',
+      (tester) async {
+        final backups = _U2Backups()..addResult = false;
+        final page = await _pumpAdd(
+          tester,
+          backups: backups,
+          view: _localView(
+            desktop: [_desktop('d1', const FolderPlace('/Volumes/disk1'))],
+          ),
+        );
+
+        await _pick(tester, _icloudRow);
+        await _next(tester);
+        await _save(tester);
+
+        expect(page.backups.callsTo('addDesktopDestination'), hasLength(1));
+        expect(
+          _inKey(backupsPageErrorKey, find.text(_dupLine)),
+          findsOneWidget,
+        );
+        expect(find.textContaining(_limitLine), findsNothing);
+        expect(page.route, const BackupSheetAdd(DestinationKind.desktop));
+      },
+    );
+
+    testWidgets(
+      'an add refused by the controller once the vault is full shows the limit line',
+      (tester) async {
+        final backups = _U2Backups()..addResult = false;
+        backups.onDesktopAdd = (b) {
+          b.setView(
+            _localView(
+              desktop: [
+                for (var i = 0; i < maxDestinationsPerKind; i++)
+                  _desktop('d$i', FolderPlace('/Volumes/disk$i')),
+              ],
+            ),
+          );
+          b.onDesktopAdd = null;
+        };
+        final page = await _pumpAdd(
+          tester,
+          backups: backups,
+          view: _localView(
+            desktop: [_desktop('d1', const FolderPlace('/Volumes/disk1'))],
+          ),
+        );
+
+        await _pick(tester, _icloudRow);
+        await _next(tester);
+        await _save(tester);
+
+        expect(
+          _inKey(backupsPageErrorKey, find.textContaining(_limitLine)),
+          findsOneWidget,
+        );
+        expect(find.text(_dupLine), findsNothing);
+        expect(page.route, const BackupSheetAdd(DestinationKind.desktop));
+      },
+    );
+
+    testWidgets('a retry after a refused add saves and clears the line', (
+      tester,
+    ) async {
+      final backups = _U2Backups()..addResult = false;
+      final page = await _pumpAdd(tester, backups: backups, view: _localView());
+
+      await _pick(tester, _icloudRow);
+      await _next(tester);
+      await _save(tester);
+      expect(find.byKey(backupsPageErrorKey), findsOneWidget);
+
+      backups.addResult = true;
+      await _save(tester);
+
+      expect(page.backups.callsTo('addDesktopDestination'), hasLength(2));
+      expect(find.byKey(backupsPageErrorKey), findsNothing);
+      expect(page.route, const BackupSheetList());
+    });
+  });
+
+  group('AC2 choose folder that cannot be used', () {
+    testWidgets(
+      'choose folder of a folder that is gone shows the reason and next stays disabled',
+      (tester) async {
+        installFakeFilePicker().directories.add('/Volumes/gone');
+        final page = await _pumpAdd(tester, view: _localView());
+
+        await _pick(tester, backupsDestinationChooseKey);
+
+        expect(
+          _inKey(backupsPageErrorKey, find.textContaining('/Volumes/gone')),
+          findsOneWidget,
+        );
+        expect(
+          _inKey(backupsDestinationChooseKey, find.byKey(backupsPageErrorKey)),
+          findsOneWidget,
+        );
+        await _next(tester);
+        expect(_onScheduleStep(), isFalse);
+        expect(page.backups.saves, isEmpty);
+      },
+    );
+
+    testWidgets('a cancelled folder picker picks nothing and shows no line', (
+      tester,
+    ) async {
+      final picker = installFakeFilePicker();
+      final page = await _pumpAdd(tester, view: _localView());
+
+      await _pick(tester, backupsDestinationChooseKey);
+
+      expect(picker.calls, hasLength(1));
+      expect(find.byKey(backupsPageErrorKey), findsNothing);
+      expect(
+        _inKey(
+          backupsDestinationChooseKey,
+          find.text('a nas share, an external disk or any folder'),
+        ),
+        findsOneWidget,
+      );
+      await _next(tester);
+      expect(_onScheduleStep(), isFalse);
+      expect(page.backups.saves, isEmpty);
+    });
+
+    testWidgets(
+      'a usable folder after a refused one clears the line and goes on',
+      (tester) async {
+        final picker = installFakeFilePicker()
+          ..directories.addAll(['/Volumes/gone', '/Volumes/nas/backups']);
+        final probe = _probe()..addDirectory('/Volumes/nas/backups');
+        await _pumpAdd(tester, probe: probe, view: _localView());
+
+        await _pick(tester, backupsDestinationChooseKey);
+        expect(find.byKey(backupsPageErrorKey), findsOneWidget);
+        await _pick(tester, backupsDestinationChooseKey);
+
+        expect(picker.calls, hasLength(2));
+        expect(find.byKey(backupsPageErrorKey), findsNothing);
+        expect(
+          _inKey(
+            backupsDestinationChooseKey,
+            find.text('/Volumes/nas/backups'),
+          ),
+          findsOneWidget,
+        );
+        await _next(tester);
+        expect(_onScheduleStep(), isTrue);
+      },
+    );
+  });
+
+  group('AC3 the server time note on the add page', () {
+    testWidgets(
+      'a server in the same zone as this computer shows no time note',
+      (tester) async {
+        await _pumpAdd(
+          tester,
+          kind: DestinationKind.server,
+          view: _hostedView(
+            timeZone: HostedTimeZone(
+              name: 'UTC',
+              utcOffsetMinutes: backupHarnessUtcOffset.inMinutes,
+            ),
+          ),
+        );
+
+        await _pick(tester, backupLocationOptionKey('loc_offsite'));
+        await _next(tester);
+
+        expect(_onScheduleStep(), isTrue);
+        expect(find.textContaining('nas time'), findsNothing);
+      },
+    );
+  });
+
+  group('AC7 the edit page notes and missing destination', () {
+    testWidgets('a destination removed meanwhile sends the edit page back', (
+      tester,
+    ) async {
+      final probe = _probe();
+      // The page opens once the route is the edit route, as the sheet does.
+      final show = ValueNotifier<bool>(false);
+      addTearDown(show.dispose);
+      final page = await _pump(
+        tester,
+        ValueListenableBuilder<bool>(
+          valueListenable: show,
+          builder: (_, shown, _) => shown
+              ? const EditDestinationPage(
+                  vault: _local,
+                  destinationId: 'dst_gone',
+                )
+              : const SizedBox.shrink(),
+        ),
+        view: _localView(desktop: [icloudDest(probe)]),
+        route: const BackupSheetEdit('dst_gone'),
+        probe: probe,
+      );
+      expect(page.route, const BackupSheetEdit('dst_gone'));
+
+      show.value = true;
+      await _settle(tester);
+
+      expect(page.route, const BackupSheetList());
+      expect(page.backups.saves, isEmpty);
+    });
+
+    DestinationView zoned(HostedTimeZone? zone) => DestinationView(
+      id: 'default',
+      place: const ServerPlace(
+        serverName: 'nas',
+        locationId: 'loc_backups',
+        locationPath: '/backups',
+      ),
+      schedule: const BackupScheduleDaily(BackupWallTime(3, 0)),
+      onlyWhenChanged: true,
+      keep: 30,
+      serverTimeZone: zone,
+    );
+
+    testWidgets('a server destination in another zone shows the zone name', (
+      tester,
+    ) async {
+      await _pumpEdit(
+        tester,
+        view: _hostedView(
+          server: [
+            zoned(
+              const HostedTimeZone(name: 'Europe/Berlin', utcOffsetMinutes: 60),
+            ),
+          ],
+        ),
+        destinationId: 'default',
+      );
+
+      expect(_inPage(find.text('nas time (Europe/Berlin)')), findsOneWidget);
+    });
+
+    testWidgets('a server zone without a name shows its UTC offset', (
+      tester,
+    ) async {
+      await _pumpEdit(
+        tester,
+        view: _hostedView(
+          server: [zoned(const HostedTimeZone(utcOffsetMinutes: 330))],
+        ),
+        destinationId: 'default',
+      );
+      expect(_inPage(find.text('nas time (UTC+05:30)')), findsOneWidget);
+    });
+
+    testWidgets('a negative server offset shows a minus and its minutes', (
+      tester,
+    ) async {
+      await _pumpEdit(
+        tester,
+        view: _hostedView(
+          server: [zoned(const HostedTimeZone(utcOffsetMinutes: -420))],
+        ),
+        destinationId: 'default',
+      );
+      expect(_inPage(find.text('nas time (UTC-07:00)')), findsOneWidget);
+    });
+
+    testWidgets('a zero server offset without a name shows UTC', (
+      tester,
+    ) async {
+      await _pumpEdit(
+        tester,
+        view: _hostedView(
+          server: [zoned(const HostedTimeZone(utcOffsetMinutes: 0))],
+        ),
+        destinationId: 'default',
+      );
+      expect(_inPage(find.text('nas time (UTC)')), findsOneWidget);
+    });
+
+    testWidgets('a server destination in this computers zone shows no note', (
+      tester,
+    ) async {
+      await _pumpEdit(
+        tester,
+        view: _hostedView(server: [zoned(null)]),
+        destinationId: 'default',
+      );
+
+      expect(_inPage(find.byKey(backupsScheduleTimeKey)), findsOneWidget);
+      expect(find.textContaining('nas time'), findsNothing);
+    });
+
+    testWidgets('a desktop destination never shows a server time note', (
+      tester,
+    ) async {
+      final desktop = DestinationView(
+        id: 'd1',
+        place: const FolderPlace('/Volumes/disk1'),
+        schedule: const BackupScheduleDaily(BackupWallTime(3, 0)),
+        onlyWhenChanged: true,
+        keep: 14,
+        serverTimeZone: const HostedTimeZone(
+          name: 'Europe/Berlin',
+          utcOffsetMinutes: 60,
+        ),
+      );
+      await _pumpEdit(
+        tester,
+        view: _localView(desktop: [desktop]),
+        destinationId: 'd1',
+      );
+
+      expect(_inPage(find.byKey(backupsScheduleTimeKey)), findsOneWidget);
+      expect(find.textContaining('nas time'), findsNothing);
+    });
+  });
+
+  group('AC7 the keep stepper on the pages', () {
+    testWidgets('the keep steps one at a time and stops at 1 and 365', (
+      tester,
+    ) async {
+      final probe = _probe();
+      final page = await _pumpEdit(
+        tester,
+        probe: probe,
+        view: _localView(desktop: [icloudDest(probe)]),
+        destinationId: 'dst_icloud',
+      );
+
+      await _tap(tester, find.byKey(_keepIncKey));
+      expect(_inKey(backupsKeepKey, find.text('15')), findsOneWidget);
+      await _tap(tester, find.byKey(_keepDecKey));
+      await _tap(tester, find.byKey(_keepDecKey));
+      expect(_inKey(backupsKeepKey, find.text('13')), findsOneWidget);
+
+      await tester.enterText(find.byKey(backupsKeepKey), '365');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _settle(tester);
+      await _tap(tester, find.byKey(_keepIncKey));
+      expect(_inKey(backupsKeepKey, find.text('365')), findsOneWidget);
+
+      await tester.enterText(find.byKey(backupsKeepKey), '1');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _settle(tester);
+      await _tap(tester, find.byKey(_keepDecKey));
+      expect(_inKey(backupsKeepKey, find.text('1')), findsOneWidget);
+
+      await _save(tester);
+      final saved =
+          page.backups.callsTo('updateDesktopDestination').single.argument!
+              as DesktopDestination;
+      expect(saved.keep, 1);
+    });
+
+    testWidgets('a typed keep is read when the field loses focus', (
+      tester,
+    ) async {
+      final probe = _probe();
+      final page = await _pumpEdit(
+        tester,
+        probe: probe,
+        view: _localView(desktop: [icloudDest(probe)]),
+        destinationId: 'dst_icloud',
+      );
+
+      await tester.enterText(find.byKey(backupsKeepKey), '900');
+      await tester.pump();
+      FocusManager.instance.primaryFocus?.unfocus();
+      await _settle(tester);
+      expect(_inKey(backupsKeepKey, find.text('365')), findsOneWidget);
+
+      await _save(tester);
+      final saved =
+          page.backups.callsTo('updateDesktopDestination').single.argument!
+              as DesktopDestination;
+      expect(saved.keep, 365);
+    });
+
+    testWidgets('a typed keep that is not a number shows the last keep again', (
+      tester,
+    ) async {
+      final probe = _probe();
+      final page = await _pumpEdit(
+        tester,
+        probe: probe,
+        view: _localView(desktop: [icloudDest(probe)]),
+        destinationId: 'dst_icloud',
+      );
+
+      await tester.enterText(find.byKey(backupsKeepKey), 'lots');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _settle(tester);
+      expect(_inKey(backupsKeepKey, find.text('14')), findsOneWidget);
+
+      await _save(tester);
+      final saved =
+          page.backups.callsTo('updateDesktopDestination').single.argument!
+              as DesktopDestination;
+      expect(saved.keep, 14);
+    });
+
+    testWidgets('a typed keep is saved without leaving the field first', (
+      tester,
+    ) async {
+      final probe = _probe();
+      final page = await _pumpEdit(
+        tester,
+        probe: probe,
+        view: _localView(desktop: [icloudDest(probe)]),
+        destinationId: 'dst_icloud',
+      );
+
+      await tester.enterText(find.byKey(backupsKeepKey), '45');
+      await tester.pump();
+      await _save(tester);
+
+      final saved =
+          page.backups.callsTo('updateDesktopDestination').single.argument!
+              as DesktopDestination;
+      expect(saved.keep, 45);
+    });
+  });
+
+  group('AC9 the remove dialog while and after saving', () {
+    DestinationView google(FakeCloudFolderProbe probe) => _desktop(
+      'dst_google',
+      CloudPlace(
+        provider: BackupProvider.googleDrive,
+        account: 'connor@example.com',
+        path: _googlePath(probe, 'connor@example.com'),
+      ),
+    );
+
+    testWidgets('a desktop removal that throws keeps the dialog and retries', (
+      tester,
+    ) async {
+      final dest = google(_probe());
+      final backups = _U2Backups()..removeError = Exception('disk');
+      final (page, result) = await _openRemove(
+        tester,
+        backups: backups,
+        view: _hostedView(desktop: [dest]),
+        destination: dest,
+      );
+
+      await _tap(tester, find.byKey(backupsRemoveConfirmKey));
+
+      expect(
+        _inKey(
+          backupsRemoveDialogKey,
+          find.text("open memex couldn't remove this destination. try again."),
+        ),
+        findsOneWidget,
+      );
+      expect(result.done, isFalse);
+
+      await _tap(tester, find.byKey(backupsRemoveConfirmKey));
+
+      expect(page.backups.callsTo('removeDesktopDestination'), hasLength(2));
+      expect(result.value, isTrue);
+      expect(find.byKey(backupsRemoveDialogKey), findsNothing);
+    });
+
+    testWidgets(
+      'escape the barrier and cancel cannot close the dialog while it saves',
+      (tester) async {
+        final dest = google(_probe());
+        final backups = _U2Backups()..hold = Completer<void>();
+        final (page, result) = await _openRemove(
+          tester,
+          backups: backups,
+          view: _hostedView(desktop: [dest]),
+          destination: dest,
+        );
+
+        await tester.tap(find.byKey(backupsRemoveConfirmKey));
+        await tester.pump();
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.tapAt(const Offset(4, 4));
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.tap(find.byKey(backupsRemoveCancelKey));
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.byKey(backupsRemoveDialogKey), findsOneWidget);
+        expect(result.done, isFalse);
+
+        backups.hold!.complete();
+        await _settle(tester);
+
+        expect(page.backups.callsTo('removeDesktopDestination'), hasLength(1));
+        expect(result.value, isTrue);
+        expect(find.byKey(backupsRemoveDialogKey), findsNothing);
+      },
+    );
+
+    testWidgets('escape closes the dialog when nothing is saving', (
+      tester,
+    ) async {
+      final dest = google(_probe());
+      final (page, result) = await _openRemove(
+        tester,
+        view: _hostedView(desktop: [dest]),
+        destination: dest,
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+
+      expect(find.byKey(backupsRemoveDialogKey), findsNothing);
+      expect(result.value, isFalse);
+      expect(page.backups.saves, isEmpty);
+    });
+
+    for (final (name, answer, line) in <(String, SaveDestinationsResult, String)>[
+      (
+        'a removal on a server that is too old says to update it',
+        const DestinationsServerTooOld(),
+        'update memex on nas to choose its backup folders and schedules here.',
+      ),
+      (
+        'a removal on a server without the vault says so',
+        const DestinationsVaultGone(),
+        'nas no longer has this vault.',
+      ),
+      (
+        'a removal on an unreachable server says it is not answering',
+        const DestinationsUnreachable(),
+        "nas isn't answering. try again when it is.",
+      ),
+      (
+        'a removal the server refused the token for says to check it',
+        const DestinationsUnauthorized(),
+        'nas refused the access token. check it in the server settings.',
+      ),
+      (
+        'a removal the server could not save names its reason',
+        const DestinationsError('internal', 'disk full'),
+        "nas didn't save it: disk full.",
+      ),
+      (
+        'a removal the server could not save without a reason says only that',
+        const DestinationsError('internal', ''),
+        "nas didn't save it.",
+      ),
+      (
+        'a removal the server found invalid names its reason',
+        const DestinationsInvalid('invalid_argument', 'no such location'),
+        "nas didn't save it: no such location.",
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        final dest = _server('s2', _locArchive);
+        final backups = _U2Backups()..saveResult = answer;
+        final (page, result) = await _openRemove(
+          tester,
+          backups: backups,
+          view: _hostedView(server: [_server('default', _locBackups), dest]),
+          destination: dest,
+        );
+
+        await _tap(tester, find.byKey(backupsRemoveConfirmKey));
+
+        expect(_inKey(backupsRemoveDialogKey, find.text(line)), findsOneWidget);
+        expect(find.byKey(backupsConflictKey), findsNothing);
+        expect(result.done, isFalse);
+
+        // Not busy any more: a second press saves again.
+        await _tap(tester, find.byKey(backupsRemoveConfirmKey));
+        expect(page.backups.callsTo('saveServerDestinations'), hasLength(2));
+      });
+    }
+
+    testWidgets(
+      'a removal that conflicts shows the notice and can be retried',
+      (tester) async {
+        final dest = _server('s2', _locArchive);
+        final backups = _U2Backups()..saveResult = const DestinationsConflict();
+        final (page, result) = await _openRemove(
+          tester,
+          backups: backups,
+          view: _hostedView(server: [_server('default', _locBackups), dest]),
+          destination: dest,
+        );
+
+        await _tap(tester, find.byKey(backupsRemoveConfirmKey));
+        expect(
+          _inKey(backupsRemoveDialogKey, find.text(_conflictLine)),
+          findsOneWidget,
+        );
+
+        backups.saveResult = const DestinationsSaved(HostedDestinations());
+        await _tap(tester, find.byKey(backupsRemoveConfirmKey));
+
+        expect(page.backups.callsTo('saveServerDestinations'), hasLength(2));
+        expect(result.value, isTrue);
+      },
+    );
+
+    testWidgets('a retried removal clears the earlier reason while it saves', (
+      tester,
+    ) async {
+      final dest = _server('s2', _locArchive);
+      final backups = _U2Backups()
+        ..saveResult = const DestinationsUnreachable();
+      await _openRemove(
+        tester,
+        backups: backups,
+        view: _hostedView(server: [_server('default', _locBackups), dest]),
+        destination: dest,
+      );
+      await _tap(tester, find.byKey(backupsRemoveConfirmKey));
+      expect(find.byKey(backupsPageErrorKey), findsOneWidget);
+
+      backups.hold = Completer<void>();
+      await tester.tap(find.byKey(backupsRemoveConfirmKey));
+      await tester.pump();
+
+      expect(find.byKey(backupsPageErrorKey), findsNothing);
+      backups.hold!.complete();
+      await _settle(tester);
+    });
+  });
+
+  group('AC5 the view changes under a page that is open', () {
+    testWidgets(
+      'a server location another computer just added is refused with the duplicate line',
+      (tester) async {
+        final backups = _U2Backups();
+        final page = await _pumpAdd(
+          tester,
+          backups: backups,
+          kind: DestinationKind.server,
+          view: _hostedView(server: [_server('default', _locBackups)]),
+        );
+        await _pick(tester, backupLocationOptionKey('loc_offsite'));
+        await _next(tester);
+        expect(_onScheduleStep(), isTrue);
+
+        backups.setView(
+          _hostedView(
+            revision: 8,
+            server: [
+              _server('default', _locBackups),
+              _server('s2', _locOffsite),
+            ],
+          ),
+        );
+        await _settle(tester);
+        await _save(tester);
+
+        expect(page.backups.saves, isEmpty);
+        expect(
+          _inKey(backupsPageErrorKey, find.text(_dupLine)),
+          findsOneWidget,
+        );
+        expect(page.route, const BackupSheetAdd(DestinationKind.server));
+      },
+    );
+
+    testWidgets(
+      'a cloud folder just added elsewhere is refused with the line',
+      (tester) async {
+        final probe = _probe();
+        final backups = _U2Backups();
+        final page = await _pumpAdd(
+          tester,
+          backups: backups,
+          probe: probe,
+          view: _localView(),
+        );
+        await _pick(tester, _icloudRow);
+        await _next(tester);
+
+        backups.setView(
+          _localView(
+            desktop: [
+              _desktop(
+                'dst_icloud',
+                CloudPlace(
+                  provider: BackupProvider.icloud,
+                  path: _icloudPath(probe),
+                ),
+              ),
+            ],
+          ),
+        );
+        await _settle(tester);
+        await _save(tester);
+
+        expect(page.backups.saves, isEmpty);
+        expect(
+          _inKey(backupsPageErrorKey, find.text(_dupLine)),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets('a server that stopped answering refuses the add and says so', (
+      tester,
+    ) async {
+      final backups = _U2Backups();
+      final page = await _pumpAdd(
+        tester,
+        backups: backups,
+        kind: DestinationKind.server,
+        view: _hostedView(),
+      );
+      await _pick(tester, backupLocationOptionKey('loc_offsite'));
+      await _next(tester);
+
+      backups.setView(
+        const VaultBackupsView(
+          vault: _hosted,
+          server: ServerGroupView(
+            serverName: 'nas',
+            state: ServerGroupState.offline,
+          ),
+        ),
+      );
+      await _settle(tester);
+      await _save(tester);
+
+      expect(page.backups.saves, isEmpty);
+      expect(
+        _inKey(
+          backupsPageErrorKey,
+          find.textContaining("isn't answering. try again when it is."),
+        ),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('AC2 picking again after a refused folder', () {
+    testWidgets('picking a cloud folder clears the choose folder line', (
+      tester,
+    ) async {
+      installFakeFilePicker().directories.add('/Volumes/gone');
+      await _pumpAdd(tester, view: _localView());
+
+      await _pick(tester, backupsDestinationChooseKey);
+      expect(find.byKey(backupsPageErrorKey), findsOneWidget);
+      await _next(tester);
+      expect(_onScheduleStep(), isFalse);
+
+      await _pick(tester, _icloudRow);
+      expect(find.byKey(backupsPageErrorKey), findsNothing);
+      await _next(tester);
+
+      expect(_onScheduleStep(), isTrue);
+    });
+
+    testWidgets('two presses of choose folder in one frame open one picker', (
+      tester,
+    ) async {
+      final held = _HeldPicker();
+      FilePicker.platform = held;
+      await _pumpAdd(tester, view: _localView());
+      final choose = find.byKey(backupsDestinationChooseKey);
+      await tester.ensureVisible(choose);
+      await tester.pump();
+
+      await tester.tap(choose);
+      await tester.tap(choose);
+      await tester.pump();
+
+      expect(held.opened, 1);
+      held.answer.complete(null);
+      await _settle(tester);
+
+      // Closed again: it opens once more.
+      await tester.tap(choose);
+      await tester.pump();
+      expect(held.opened, 2);
+    });
+  });
+
+  group('AC7 the edit page while it saves and when it is gone', () {
+    testWidgets('a destination removed after the page opened is not saved', (
+      tester,
+    ) async {
+      final probe = _probe();
+      final backups = _U2Backups();
+      final page = await _pumpEdit(
+        tester,
+        backups: backups,
+        probe: probe,
+        view: _localView(desktop: [icloudDest(probe)]),
+        destinationId: 'dst_icloud',
+      );
+
+      backups.setView(_localView());
+      await _settle(tester);
+      await _save(tester);
+
+      expect(page.backups.saves, isEmpty);
+      expect(page.route, const BackupSheetList());
+    });
+
+    testWidgets(
+      'two presses of remove destination in one frame open one dialog',
+      (tester) async {
+        final probe = _probe();
+        await _pumpEdit(
+          tester,
+          probe: probe,
+          view: _localView(desktop: [icloudDest(probe)]),
+          destinationId: 'dst_icloud',
+        );
+        final link = find.text('remove destination…');
+        await tester.ensureVisible(link);
+        await tester.pump();
+
+        await tester.tap(link);
+        await tester.tap(link, warnIfMissed: false);
+        await _settle(tester);
+
+        expect(find.byKey(backupsRemoveDialogKey), findsOneWidget);
+      },
+    );
+
+    testWidgets('remove destination is disabled while a save runs', (
+      tester,
+    ) async {
+      final backups = _U2Backups()..hold = Completer<void>();
+      final page = await _pumpEdit(
+        tester,
+        backups: backups,
+        view: _hostedView(server: [_server('default', _locBackups)]),
+        destinationId: 'default',
+      );
+
+      await tester.tap(find.byKey(backupsPageSaveKey));
+      await tester.pump();
+      await tester.tap(find.text('remove destination…'), warnIfMissed: false);
+      await _settle(tester);
+
+      expect(find.byKey(backupsRemoveDialogKey), findsNothing);
+      backups.hold!.complete();
+      await _settle(tester);
+      expect(page.backups.callsTo('saveServerDestinations'), hasLength(1));
+    });
+
+    testWidgets('a retried save clears the earlier reason while it runs', (
+      tester,
+    ) async {
+      final backups = _U2Backups()
+        ..saveResult = const DestinationsUnreachable();
+      await _pumpEdit(
+        tester,
+        backups: backups,
+        view: _hostedView(server: [_server('default', _locBackups)]),
+        destinationId: 'default',
+      );
+      await _save(tester);
+      expect(find.byKey(backupsPageErrorKey), findsOneWidget);
+
+      backups.hold = Completer<void>();
+      await tester.tap(find.byKey(backupsPageSaveKey));
+      await tester.pump();
+
+      expect(find.byKey(backupsPageErrorKey), findsNothing);
+      backups.hold!.complete();
+      await _settle(tester);
+    });
+
+    testWidgets('the close button pops the sheet route', (tester) async {
+      await _pump(
+        tester,
+        const SizedBox.shrink(),
+        view: _localView(),
+        route: const BackupSheetList(),
+      );
+      final navigator = tester.state<NavigatorState>(
+        find.byType(Navigator).first,
+      );
+      unawaited(
+        navigator.push(
+          MaterialPageRoute<void>(
+            builder: (_) => _frame(
+              const AddDestinationPage(
+                vault: _local,
+                kind: DestinationKind.desktop,
+              ),
+            ),
+          ),
+        ),
+      );
+      await _settle(tester);
+      expect(find.byKey(backupsAddPageKey), findsOneWidget);
+
+      await _tap(tester, find.byIcon(LucideIcons.x));
+      await tester.pump(const Duration(seconds: 1));
+      expect(navigator.canPop(), isFalse);
+
+      expect(find.byKey(backupsAddPageKey), findsNothing);
+    });
+  });
+
+  group('AC2 the picker rows read as buttons', () {
+    testWidgets('a used row is disabled and named with its reason', (
+      tester,
+    ) async {
+      final probe = _probe();
+      final handle = tester.ensureSemantics();
+      await _pumpAdd(
+        tester,
+        probe: probe,
+        view: _localView(
+          desktop: [
+            _desktop(
+              'dst_icloud',
+              CloudPlace(
+                provider: BackupProvider.icloud,
+                path: _icloudPath(probe),
+              ),
+            ),
+          ],
+        ),
+      );
+
+      final used = tester
+          .getSemantics(find.byKey(_icloudRow))
+          .getSemanticsData();
+      expect(used.label, contains('iCloud Drive'));
+      expect(used.label, contains(_dupLine));
+      expect(used.flagsCollection.isEnabled, isNot(Tristate.isTrue));
+
+      final free = tester
+          .getSemantics(find.byKey(_googleConnor))
+          .getSemanticsData();
+      expect(free.label, isNot(contains(_dupLine)));
+      expect(free.flagsCollection.isEnabled, Tristate.isTrue);
+      expect(free.flagsCollection.isChecked, CheckedState.isFalse);
+
+      await _pick(tester, _googleConnor);
+      expect(
+        tester
+            .getSemantics(find.byKey(_googleConnor))
+            .getSemanticsData()
+            .flagsCollection
+            .isChecked,
+        CheckedState.isTrue,
+      );
+      handle.dispose();
+    });
+
+    testWidgets('a used row is dimmed and the picked row is filled', (
+      tester,
+    ) async {
+      final probe = _probe();
+      await _pumpAdd(
+        tester,
+        probe: probe,
+        view: _localView(
+          desktop: [
+            _desktop(
+              'dst_icloud',
+              CloudPlace(
+                provider: BackupProvider.icloud,
+                path: _icloudPath(probe),
+              ),
+            ),
+          ],
+        ),
+      );
+
+      expect(_textColor(tester, 'iCloud Drive'), OmColors.fg2);
+      expect(
+        _textColor(tester, 'Google Drive · connor@example.com'),
+        OmColors.fg0,
+      );
+      expect(_pickedFill(find.byKey(_googleConnor)), isFalse);
+
+      await _pick(tester, _googleConnor);
+
+      expect(_pickedFill(find.byKey(_googleConnor)), isTrue);
     });
   });
 }

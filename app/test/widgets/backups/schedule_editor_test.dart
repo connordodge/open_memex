@@ -23,8 +23,11 @@ class _U2Emitted {
 /// and shown back, as a page holding the schedule does.
 Future<_U2Emitted> _pumpEditor(
   WidgetTester tester,
-  BackupSchedule initial,
-) async {
+  BackupSchedule initial, {
+  String? everyNote,
+  String? zoneNote,
+  ValueNotifier<BackupSchedule>? parent,
+}) async {
   final emitted = _U2Emitted();
   var current = initial;
   await pumpBackupWidget(
@@ -33,13 +36,18 @@ Future<_U2Emitted> _pumpEditor(
       child: SizedBox(
         width: 540,
         child: StatefulBuilder(
-          builder: (context, setState) => ScheduleEditor(
-            schedule: current,
-            onChanged: (next) {
-              emitted.all.add(next);
-              setState(() => current = next);
-            },
-          ),
+          builder: (context, setState) {
+            parent?.addListener(() => setState(() => current = parent.value));
+            return ScheduleEditor(
+              schedule: current,
+              everyNote: everyNote,
+              zoneNote: zoneNote,
+              onChanged: (next) {
+                emitted.all.add(next);
+                setState(() => current = next);
+              },
+            );
+          },
         ),
       ),
     ),
@@ -326,6 +334,320 @@ void main() {
       expect(find.byKey(backupsScheduleTimeKey), findsNothing);
       expect(find.byKey(backupsScheduleHoursKey), findsNothing);
       expect(emitted.all, isEmpty);
+    });
+  });
+
+  group('AC4 the editor keeps its parts and ignores no-ops', () {
+    testWidgets('off makes every at 4 hours daily at 03:00 weekly on sunday', (
+      tester,
+    ) async {
+      final emitted = await _pumpEditor(tester, const BackupScheduleOff());
+
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('every_hours')));
+      await tester.pumpAndSettle();
+      expect(emitted.last, const BackupScheduleEveryHours(4));
+
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('off')));
+      await tester.pumpAndSettle();
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('daily')));
+      await tester.pumpAndSettle();
+      expect(emitted.last, const BackupScheduleDaily(BackupWallTime(3, 0)));
+
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('off')));
+      await tester.pumpAndSettle();
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('weekly')));
+      await tester.pumpAndSettle();
+      expect(
+        emitted.last,
+        const BackupScheduleWeekly(BackupWeekday.sun, BackupWallTime(3, 0)),
+      );
+    });
+
+    testWidgets('switching kinds keeps the last hours day and time', (
+      tester,
+    ) async {
+      final emitted = await _pumpEditor(
+        tester,
+        const BackupScheduleWeekly(BackupWeekday.wed, BackupWallTime(21, 30)),
+      );
+
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('every_hours')));
+      await tester.pumpAndSettle();
+      expect(emitted.last, const BackupScheduleEveryHours(4));
+      await _tapOn(tester, find.byKey(backupsScheduleHoursKey));
+      await tester.pumpAndSettle();
+      await _tapOn(tester, _hoursOption(12).last);
+      await tester.pumpAndSettle();
+      expect(emitted.last, const BackupScheduleEveryHours(12));
+
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('daily')));
+      await tester.pumpAndSettle();
+      expect(emitted.last, const BackupScheduleDaily(BackupWallTime(21, 30)));
+
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('off')));
+      await tester.pumpAndSettle();
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('every_hours')));
+      await tester.pumpAndSettle();
+      expect(emitted.last, const BackupScheduleEveryHours(12));
+
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('weekly')));
+      await tester.pumpAndSettle();
+      expect(
+        emitted.last,
+        const BackupScheduleWeekly(BackupWeekday.wed, BackupWallTime(21, 30)),
+      );
+    });
+
+    testWidgets('a typed time is kept when switching from daily to weekly', (
+      tester,
+    ) async {
+      final emitted = await _pumpEditor(
+        tester,
+        const BackupScheduleDaily(BackupWallTime(3, 0)),
+      );
+
+      await _typeTime(tester, '18:45');
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('weekly')));
+      await tester.pumpAndSettle();
+
+      expect(
+        emitted.last,
+        const BackupScheduleWeekly(BackupWeekday.sun, BackupWallTime(18, 45)),
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(backupsScheduleTimeKey),
+          matching: find.text('18:45'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('pressing the shown kind again reports nothing', (
+      tester,
+    ) async {
+      final emitted = await _pumpEditor(
+        tester,
+        const BackupScheduleDaily(BackupWallTime(3, 0)),
+      );
+
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('daily')));
+      await tester.pumpAndSettle();
+      expect(emitted.all, isEmpty);
+
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('off')));
+      await tester.pumpAndSettle();
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('off')));
+      await tester.pumpAndSettle();
+      expect(emitted.all, hasLength(1));
+    });
+
+    testWidgets('the time already shown is not reported again', (tester) async {
+      final emitted = await _pumpEditor(
+        tester,
+        const BackupScheduleDaily(BackupWallTime(3, 0)),
+      );
+
+      await _typeTime(tester, '03:00');
+
+      expect(emitted.all, isEmpty);
+    });
+
+    testWidgets('a hand edited weekly time keeps its day', (tester) async {
+      final emitted = await _pumpEditor(
+        tester,
+        const BackupScheduleWeekly(BackupWeekday.fri, BackupWallTime(8, 0)),
+      );
+
+      await _typeTime(tester, '08:00');
+      expect(emitted.all, isEmpty);
+      await _typeTime(tester, '09:15');
+
+      expect(
+        emitted.last,
+        const BackupScheduleWeekly(BackupWeekday.fri, BackupWallTime(9, 15)),
+      );
+    });
+
+    testWidgets('a time typed and left by moving focus is made', (
+      tester,
+    ) async {
+      final emitted = await _pumpEditor(
+        tester,
+        const BackupScheduleDaily(BackupWallTime(3, 0)),
+      );
+
+      await tester.enterText(find.byKey(backupsScheduleTimeKey), '07:45');
+      await tester.pump();
+      expect(emitted.all, isEmpty);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+
+      expect(emitted.last, const BackupScheduleDaily(BackupWallTime(7, 45)));
+    });
+
+    testWidgets('a bad time left by moving focus shows the shown time again', (
+      tester,
+    ) async {
+      final emitted = await _pumpEditor(
+        tester,
+        const BackupScheduleDaily(BackupWallTime(5, 15)),
+      );
+
+      await tester.enterText(find.byKey(backupsScheduleTimeKey), '99:99');
+      await tester.pump();
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+
+      expect(emitted.all, isEmpty);
+      expect(
+        find.descendant(
+          of: find.byKey(backupsScheduleTimeKey),
+          matching: find.text('05:15'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a bad time typed and submitted shows the shown time again', (
+      tester,
+    ) async {
+      await _pumpEditor(
+        tester,
+        const BackupScheduleDaily(BackupWallTime(5, 15)),
+      );
+
+      await _typeTime(tester, '25:00');
+
+      expect(
+        find.descendant(
+          of: find.byKey(backupsScheduleTimeKey),
+          matching: find.text('05:15'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a time field takes at most five characters', (tester) async {
+      final emitted = await _pumpEditor(
+        tester,
+        const BackupScheduleDaily(BackupWallTime(3, 0)),
+      );
+
+      // An insert past five characters is cut from an empty field (a full
+      // field refuses the insert).
+      await tester.enterText(find.byKey(backupsScheduleTimeKey), '');
+      await _typeTime(tester, '21:30999');
+
+      expect(emitted.last, const BackupScheduleDaily(BackupWallTime(21, 30)));
+    });
+
+    testWidgets('a schedule the parent changes shows its time in the field', (
+      tester,
+    ) async {
+      final parent = ValueNotifier<BackupSchedule>(
+        const BackupScheduleDaily(BackupWallTime(3, 0)),
+      );
+      addTearDown(parent.dispose);
+      final emitted = await _pumpEditor(tester, parent.value, parent: parent);
+
+      parent.value = const BackupScheduleWeekly(
+        BackupWeekday.mon,
+        BackupWallTime(6, 0),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(
+          of: find.byKey(backupsScheduleTimeKey),
+          matching: find.text('06:00'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(backupsScheduleDayKey),
+          matching: find.text('monday'),
+        ),
+        findsOneWidget,
+      );
+      expect(emitted.all, isEmpty);
+
+      parent.value = const BackupScheduleEveryHours(8);
+      await tester.pumpAndSettle();
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('daily')));
+      await tester.pumpAndSettle();
+      expect(emitted.last, const BackupScheduleDaily(BackupWallTime(6, 0)));
+    });
+  });
+
+  group('AC3 the editor notes', () {
+    const zone = 'nas time (UTC)';
+    const every = 'counted from the last backup there';
+
+    testWidgets('the zone note follows the time of daily and weekly', (
+      tester,
+    ) async {
+      await _pumpEditor(
+        tester,
+        const BackupScheduleDaily(BackupWallTime(3, 0)),
+        zoneNote: zone,
+        everyNote: every,
+      );
+      expect(find.text(zone), findsOneWidget);
+      expect(find.text(every), findsNothing);
+
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('weekly')));
+      await tester.pumpAndSettle();
+      expect(find.text(zone), findsOneWidget);
+      expect(find.text(every), findsNothing);
+    });
+
+    testWidgets('the every note shows beside every and nowhere else', (
+      tester,
+    ) async {
+      await _pumpEditor(
+        tester,
+        const BackupScheduleEveryHours(6),
+        zoneNote: zone,
+        everyNote: every,
+      );
+      expect(find.text(every), findsOneWidget);
+      expect(find.text(zone), findsNothing);
+
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('off')));
+      await tester.pumpAndSettle();
+      expect(find.text(every), findsNothing);
+      expect(find.text(zone), findsNothing);
+    });
+
+    testWidgets('no notes show when none are given', (tester) async {
+      await _pumpEditor(tester, const BackupScheduleEveryHours(6));
+      expect(find.textContaining('counted from'), findsNothing);
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('daily')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('nas time'), findsNothing);
+    });
+  });
+
+  group('AC4 the editor fields are labelled', () {
+    testWidgets('the time field and the selects carry their labels', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await _pumpEditor(
+        tester,
+        const BackupScheduleWeekly(BackupWeekday.mon, BackupWallTime(9, 0)),
+      );
+      expect(find.bySemanticsLabel(RegExp('time, HH:MM')), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('day of the week')), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('every how many hours')), findsNothing);
+
+      await _tapOn(tester, find.byKey(backupScheduleKindKey('every_hours')));
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel(RegExp('every how many hours')), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('time, HH:MM')), findsNothing);
+      handle.dispose();
     });
   });
 }
