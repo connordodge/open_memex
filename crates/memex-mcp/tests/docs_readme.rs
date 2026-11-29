@@ -3443,21 +3443,26 @@ fn backups_doc_lists_every_key_of_the_vault_server_status_and_its_real_path() {
 }
 
 #[test]
-fn backups_doc_states_the_vault_servers_hourly_check_and_once_a_day_cadence_the_code_has() {
+fn backups_doc_states_the_vault_servers_minute_check_and_once_a_day_default_the_code_has() {
     let doc = wi328_doc();
     // Once a day: a backup is due 24 hours after the last success.
     assert_eq!(memex_core::backup::DUE_AFTER_MS, 24 * 60 * 60 * 1000);
-    wi328_assert_item_with(
-        "a vault server backs up a vault once a day",
+    // WI #221: the default server destination of a vault whose destinations
+    // were never saved is today's behaviour, once a day when the vault has
+    // changed.
+    wi221_assert_item(
+        "a vault with no saved destinations is backed up once a day, when changed",
         &doc,
-        &["vault server", "once a day"],
-        &["changed", "edits"],
+        &[
+            r"vault server|default (server )?destination",
+            r"once a day|every 24 hours|daily",
+            r"changed|edits",
+        ],
     );
     // The check interval is a private constant of the server, so it is read
     // off the source text (its behaviour is tested in server_backup.rs). It
-    // is one minute since Spec #197 R17 (#207); docs/backups.md still says
-    // "every hour" until the docs WI (D1, #221) rewrites it, and so do the
-    // two doc items below.
+    // is one minute since Spec #197 R17 (#207, ruling D8a), and WI #221
+    // rewrites the doc to say so.
     let source = include_str!("../src/server/mod.rs");
     let every =
         Regex::new(r"const BACKUP_CHECK_EVERY: [^=]*=\s*[\w:]*Duration::from_secs\(([\d\s*]+)\)")
@@ -3469,17 +3474,33 @@ fn backups_doc_states_the_vault_servers_hourly_check_and_once_a_day_cadence_the_
         .map(|n| n.trim().parse::<u64>().unwrap())
         .product();
     assert_eq!(seconds, 60, "the vault server checks every minute");
-    wi328_assert_item_with(
-        "a vault server checks when it starts and then every hour",
+    wi221_assert_item(
+        "a vault server checks when it starts and then every minute",
         &doc,
-        &["vault server", "every hour", "starts"],
-        &["checks"],
+        &[r"vault server", r"checks", r"starts", r"every minute"],
     );
-    wi328_assert_item_with(
-        "a vault copied in later is picked up by the next hourly check",
+    wi221_assert_item(
+        "a vault copied in later is picked up by the next check",
         &doc,
-        &["hourly check"],
-        &["copied into the root"],
+        &[
+            r"copied into the root",
+            r"picked up",
+            r"next check|within a minute|every minute",
+        ],
+    );
+    // D8a: no hourly check anywhere in the page.
+    let flat = hosted_flat_lower(&doc);
+    for stale in ["hourly check", "next hourly", "within the hour"] {
+        assert!(
+            !flat.contains(stale),
+            "{BACKUPS_DOC} no longer says `{stale}`"
+        );
+    }
+    assert!(
+        !Regex::new(r"checks?[^.]*every hour")
+            .unwrap()
+            .is_match(&flat),
+        "{BACKUPS_DOC} no longer says the vault server checks every hour"
     );
 }
 
@@ -5096,6 +5117,10 @@ fn leak_check_text_mode_passes_every_doc_this_wi_writes_and_flags_a_planted_home
         "release-notes/v0.2.0.md",
         "release-notes/README.md",
         "GLOSSARY.md",
+        // WI #221: the docs and notes this WI writes carry invented examples only.
+        "docs/backups.md",
+        "release-notes/v0.8.0.md",
+        "deploy/compose.yaml",
     ] {
         let abs = repo_root().join(rel);
         let (code, stdout, stderr) = wi377_run_script(
@@ -6084,46 +6109,49 @@ fn setup_guide_limits_say_agents_edit_note_text_with_edit_note_and_renaming_and_
 }
 
 #[test]
-fn hosted_vault_doc_notes_that_the_shared_token_means_agent_read_only_stops_mcp_agents_not_a_token_holder(
+fn hosted_vault_doc_says_agent_read_only_binds_an_agent_with_only_the_agent_token_not_an_access_token_holder(
 ) {
+    // WI #221 (Spec #197 R60-R62, R71): the agent token replaces the "one
+    // shared token" limitation (#26). The old text, and its #26 pointer, are
+    // gone.
     let doc = hosted_vault_doc();
-    wi17_assert_sentence(
-        "D24",
-        &doc,
-        &[
-            r"Agent read-only",
-            r"token",
-            r"`/mcp`",
-            r"`/api/v1`",
-            r"shell",
-        ],
+    assert!(
+        !doc.contains("#26"),
+        "the limitation text that points at #26 is replaced"
     );
     assert!(
-        doc.contains("#26"),
-        "the D24 note points at the follow-up, #26"
+        !hosted_flat_lower(&doc).contains("one bearer token is shared"),
+        "the shared-token paragraph is replaced"
     );
-    // The note names the one supported shell agent, Claude Code, as a token holder.
-    wi17_assert_sentence(
-        "D24 names Claude Code as a token holder that Agent read-only does not bind",
+    wi221_assert_item(
+        "Agent read-only binds an agent that holds only the agent token",
         &doc,
         &[
-            r"Agent read-only",
-            r"Claude Code",
-            r"shell",
-            r"holds the token",
-            r"does not bind",
-            r"#claude-code",
+            r"agent read-only",
+            r"agent token",
+            r"/api/v1",
+            r"\bbinds\b|\bis bound\b|\bare bound\b",
         ],
     );
-    // The Claude Code section carries the same warning where the token is exported.
+    wi221_assert_item(
+        "Agent read-only does not bind a holder of the access token",
+        &doc,
+        &[
+            r"agent read-only",
+            r"access token",
+            r"does not bind|doesn't bind|not bound|never binds",
+        ],
+    );
+    // The Claude Code section says what it holds now.
     let section = wi243_section(&doc, "### Claude Code");
-    wi17_assert_sentence(
-        "the Claude Code section says Agent read-only does not bind it on a hosted vault",
+    wi221_assert_item(
+        "the Claude Code section says Agent read-only binds it when it holds the agent token",
         &section,
         &[
-            r"Claude Code",
-            r"holds the access token",
-            r"Agent read-only does not bind it",
+            r"claude code",
+            r"agent token",
+            r"agent read-only",
+            r"\bbinds\b|\bis bound\b",
         ],
     );
 }
@@ -7081,5 +7109,1252 @@ fn self_update_docs_use_the_glossary_terms_no_avoided_terms_and_no_home_path() {
     assert!(
         acceptance.contains("/Applications/Open Memex.app"),
         "the checklist names the placeholder install path /Applications/Open Memex.app"
+    );
+}
+
+// ======================================================================
+// WI #221 (D1, Spec #197 R71; rulings D8a, D20, D21, D24, D25, D30, D31a):
+// the docs for backup destinations, backup schedules and the agent token,
+// and the v0.8.0 release notes.
+//
+// Facts the code decides are read off the code and the wire fixtures: the
+// schedule hours, the retry delay, the destination limit, the download's
+// header and query names, every JSON key of the destinations API
+// (`app/test/fixtures/api_v1/`), the HTTP status of each code. The prose is
+// pinned by regexes over one paragraph, list item or table row at a time, so
+// a fact cannot be satisfied by two unrelated sentences.
+//
+// Heading contract (the title regexes the tests look for):
+// - docs/backups.md: `Backup schedules`; `Desktop destinations of hosted
+//   vaults`; a heading with `--remote` (the CLI); `Server API …` (the
+//   routes); the existing `Error codes` (the only heading with those words).
+// - docs/hosted-vault.md: `The agent token` (level 2, after `The access token
+//   and rotating it`) with level-3 `Switch agents to the agent token` and
+//   `Rotate the agent token`; a Troubleshooting entry with `403`.
+// ======================================================================
+
+const WI221_NOTES: &str = "release-notes/v0.8.0.md";
+
+/// Some paragraph, list item or table row of `md` (outside fenced blocks,
+/// lower-cased, whitespace collapsed) matches every one of the
+/// case-insensitive regexes `all`.
+fn wi221_assert_item(what: &str, md: &str, all: &[&str]) {
+    let patterns: Vec<Regex> = all
+        .iter()
+        .map(|p| Regex::new(&format!("(?i){p}")).unwrap_or_else(|e| panic!("bad pattern {p}: {e}")))
+        .collect();
+    let items = wi328_items(md);
+    assert!(
+        items.iter().any(|i| patterns.iter().all(|r| r.is_match(i))),
+        "{what}: no single paragraph, list item or table row matches all of {all:?}"
+    );
+}
+
+/// `"key"` or `` `key` `` appears in `text`.
+fn wi221_mentions(text: &str, key: &str) -> bool {
+    text.contains(&format!("\"{key}\"")) || text.contains(&format!("`{key}`"))
+}
+
+fn wi221_fixture(rel: &str) -> Value {
+    let text = read_repo_file(&format!("app/test/fixtures/api_v1/{rel}"));
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("fixture {rel} is JSON: {e}"))
+}
+
+fn wi221_keys(v: &Value) -> BTreeSet<String> {
+    v.as_object()
+        .unwrap_or_else(|| panic!("a JSON object: {v}"))
+        .keys()
+        .cloned()
+        .collect()
+}
+
+// ---------- docs/backups.md: schedules, retry, waiting ----------
+
+#[test]
+fn backups_doc_has_a_backup_schedules_section_with_every_kind_the_default_and_the_time_zone() {
+    use memex_core::backup::schedule::EVERY_HOURS;
+    let doc = wi328_doc();
+    let section = hosted_section(&doc, "backup schedules", r"backup schedules");
+    let body = &section.body;
+    wi221_assert_item(
+        "a backup schedule is off, every N hours, daily or weekly",
+        body,
+        &[
+            r"\boff\b",
+            r"every [^.]*hours?",
+            r"\bdaily\b",
+            r"\bweekly\b",
+        ],
+    );
+    // The hours a schedule can repeat at are the ones the code accepts.
+    let hours = EVERY_HOURS
+        .iter()
+        .map(|h| h.to_string())
+        .collect::<Vec<_>>()
+        .join(r"\D+");
+    wi221_assert_item(
+        "the hours an every-N-hours schedule can use",
+        body,
+        &[hours.as_str()],
+    );
+    wi221_assert_item(
+        "only when changed writes nothing for an unchanged vault",
+        body,
+        &[
+            r"only when changed",
+            r"unchanged|has not changed|hasn't changed|writes nothing|nothing",
+        ],
+    );
+    wi221_assert_item(
+        "back up now always writes a file",
+        body,
+        &[r"back up now", r"always"],
+    );
+    wi221_assert_item(
+        "a new destination defaults to daily at 03:00, when changed",
+        body,
+        &[r"03:00", r"\bdaily\b", r"changed"],
+    );
+    wi221_assert_item(
+        "a server destination's times are in the vault server's time zone (TZ)",
+        body,
+        &[r"time zone", r"vault server", r"\btz\b"],
+    );
+    wi221_assert_item(
+        "a desktop destination's times are in this computer's time zone",
+        body,
+        &[r"time zone", r"this computer"],
+    );
+}
+
+#[test]
+fn backups_doc_no_longer_says_only_open_vaults_back_up_once_a_day() {
+    // The old text (Spec #197 R71, D8a): one daily backup, only while the
+    // vault is open, the first within the hour.
+    let flat = hosted_flat_lower(&wi328_doc());
+    for stale in [
+        "only while the vault is open in the app",
+        "is not backed up by the app",
+        "backs up only the vaults it has open",
+        "within the hour",
+    ] {
+        assert!(
+            !flat.contains(stale),
+            "{BACKUPS_DOC} no longer says `{stale}`"
+        );
+    }
+}
+
+#[test]
+fn backups_doc_explains_the_hourly_retry_waiting_and_catch_up() {
+    use memex_core::backup::schedule::RETRY_AFTER_MS;
+    // A failed attempt is retried an hour after the attempt (R31).
+    assert_eq!(RETRY_AFTER_MS, 60 * 60 * 1000);
+    let doc = wi328_doc();
+    wi221_assert_item(
+        "a failed backup is retried an hour after the attempt",
+        &doc,
+        &[
+            r"retr(y|ied|ies)|tries again|try again",
+            r"hour",
+            r"attempt",
+        ],
+    );
+    wi221_assert_item(
+        "a schedule of off never retries",
+        &doc,
+        &[r"\boff\b", r"never", r"retr|tries again|try again"],
+    );
+    // D24: after the clock went back, a failure whose attempt is in the
+    // future retries at the next check.
+    wi221_assert_item(
+        "after a clock change a failure whose attempt is in the future retries at the next check",
+        &doc,
+        &[r"clock", r"next check", r"future|back|earlier"],
+    );
+    // R23: waiting is not a failure.
+    wi221_assert_item(
+        "waiting is not a failure",
+        &doc,
+        &[
+            r"waiting",
+            r"not a failure|isn't a failure|never a failure|is not a failure",
+        ],
+    );
+    wi221_assert_item(
+        "a server that does not answer is waiting, not failed",
+        &doc,
+        &[r"waiting", r"server", r"answer"],
+    );
+    wi221_assert_item(
+        "a desktop destination only runs while the app runs, and a missed backup runs once on catch-up",
+        &doc,
+        &[
+            r"missed",
+            r"\bonce\b",
+            r"\b(not|never|rather than|instead of)\b",
+        ],
+    );
+}
+
+#[test]
+fn backups_doc_says_a_server_destination_with_a_missing_backup_location_never_runs() {
+    // D25: the stored path, no run, never "failed at <time>".
+    let doc = wi328_doc();
+    wi221_assert_item(
+        "backup_location_missing: the location is no longer among the server's --backup-dir values",
+        &doc,
+        &[r"backup_location_missing", r"--backup-dir", r"restart"],
+    );
+    wi221_assert_item(
+        "backup_location_missing shows the stored path",
+        &doc,
+        &[r"backup_location_missing", r"stored path|saved path"],
+    );
+    wi221_assert_item(
+        "a destination with a missing backup location never runs",
+        &doc,
+        &[
+            r"backup location|backup_location_missing",
+            r"never runs|does not run|doesn't run|never run",
+        ],
+    );
+    wi221_assert_item(
+        "a missing backup location is not shown as a failure at a time",
+        &doc,
+        &[
+            r"backup_location_missing",
+            r"(never|not|no)\b[^.]*(failed|failure)",
+        ],
+    );
+}
+
+// ---------- docs/backups.md: desktop destinations of hosted vaults ----------
+
+#[test]
+fn backups_doc_has_a_section_on_desktop_destinations_of_hosted_vaults() {
+    let doc = wi328_doc();
+    let section = hosted_section(
+        &doc,
+        "desktop destinations of hosted vaults",
+        r"desktop destinations of (a )?hosted vaults?",
+    );
+    let body = &section.body;
+    wi221_assert_item(
+        "the app downloads the backup from the vault server",
+        body,
+        &[r"download", r"vault server"],
+    );
+    wi221_assert_item(
+        "desktop destinations run only while the app runs",
+        body,
+        &[r"only while", r"\bapp\b"],
+    );
+    wi221_assert_item(
+        "every vault with desktop destinations, open or not",
+        body,
+        &[
+            r"desktop destination",
+            r"open or not|not open|isn't open|is not open|whether or not|whether it is open",
+        ],
+    );
+    wi221_assert_item("it needs the vault server to answer", body, &[r"answer"]);
+}
+
+#[test]
+fn backups_doc_covers_adding_a_destination_in_the_app() {
+    let doc = wi328_doc();
+    wi221_assert_item(
+        "Add destination… and Choose folder…",
+        &doc,
+        &[r"add destination", r"choose folder"],
+    );
+    wi221_assert_item(
+        "the named cloud folders",
+        &doc,
+        &[
+            r"cloud folders?",
+            r"icloud drive",
+            r"google drive",
+            r"onedrive",
+        ],
+    );
+    wi221_assert_item(
+        "a hosted vault's sheet lists the server's backup locations by path",
+        &doc,
+        &[
+            r"(backup|server) locations?",
+            r"sheet|add destination|choose",
+            r"path",
+        ],
+    );
+}
+
+// ---------- docs/backups.md: --backup-dir, spool, shared folders ----------
+
+#[test]
+fn backups_doc_explains_repeatable_backup_dir_and_that_the_first_one_is_the_default() {
+    let doc = wi328_doc();
+    wi221_assert_item(
+        "--backup-dir can be given more than once, each value a backup location",
+        &doc,
+        &[
+            r"--backup-dir",
+            r"repeat|more than once|several|more than one",
+            r"backup location",
+        ],
+    );
+    wi221_assert_item(
+        "vaults whose destinations were never saved use the first --backup-dir",
+        &doc,
+        &[
+            r"first",
+            r"--backup-dir",
+            r"unsaved|never (been )?saved|not (been )?saved",
+        ],
+    );
+    wi221_assert_item(
+        "reordering the --backup-dir flags moves those vaults",
+        &doc,
+        &[r"reorder", r"\bmov"],
+    );
+    wi221_assert_item(
+        "--backup-keep is the default keep",
+        &doc,
+        &[r"--backup-keep", r"default", r"keep"],
+    );
+}
+
+#[test]
+fn backups_doc_explains_the_download_spool_and_the_disk_it_needs() {
+    let doc = wi328_doc();
+    wi221_assert_item(
+        "the spool folder and its modes",
+        &doc,
+        &[r"<root>/\.memex/tmp/", r"0700", r"0600"],
+    );
+    wi221_assert_item(
+        "the spool needs about one backup of free disk",
+        &doc,
+        &[r"free disk|disk space", r"one backup"],
+    );
+    wi221_assert_item(
+        "the spool folder is a real folder on the vault root's volume",
+        &doc,
+        &[r"real folder", r"\.memex/tmp|spool"],
+    );
+}
+
+#[test]
+fn backups_doc_says_shared_folders_share_keep_and_old_partial_leftovers_are_cleaned() {
+    let doc = wi328_doc();
+    wi221_assert_item(
+        "two computers backing up one hosted vault to the same folder share its keep",
+        &doc,
+        &[
+            r"two computers",
+            r"same (cloud )?folder|one folder",
+            r"keep",
+        ],
+    );
+    wi221_assert_item(
+        "only .partial leftovers older than 24 hours are cleaned",
+        &doc,
+        &[r"\.partial", r"24 hours|24 h\b", r"older"],
+    );
+}
+
+#[test]
+fn backups_doc_says_what_a_vault_rename_and_removing_a_vault_server_do() {
+    let doc = wi328_doc();
+    wi221_assert_item(
+        "a vault renamed on the server: server destinations move to <location>/<new name>/ with fresh history",
+        &doc,
+        &[r"renam", r"<location>/<new name>/", r"history"],
+    );
+    wi221_assert_item(
+        "a vault renamed on the server: desktop destinations must be added again",
+        &doc,
+        &[r"renam", r"desktop destination", r"again"],
+    );
+    wi221_assert_item(
+        "removing a vault server drops its desktop destinations",
+        &doc,
+        &[
+            r"remov\w* (a|the) vault server",
+            r"desktop destination",
+            r"drop|delete|remove",
+        ],
+    );
+}
+
+// ---------- docs/backups.md: memex backup --remote ----------
+
+#[test]
+fn backups_doc_documents_memex_backup_remote_with_its_flags() {
+    let doc = wi328_doc();
+    let seen = wi328_flags_shown(BACKUPS_DOC, &doc);
+    wi328_assert_flags(
+        BACKUPS_DOC,
+        &seen,
+        "backup",
+        &[
+            "--remote",
+            "--state-file",
+            "--dest",
+            "--keep",
+            "--if-changed",
+        ],
+    );
+    // One command line carries --remote <server-url>/vaults/<name>, --dest
+    // and --state-file.
+    let code = wi328_code_text(&doc);
+    let line = code
+        .lines()
+        .find(|l| l.contains("memex backup") && l.contains("--remote"))
+        .unwrap_or_else(|| panic!("a code line runs `memex backup … --remote …`"));
+    for needle in ["/vaults/", "--dest", "--state-file"] {
+        assert!(line.contains(needle), "{line} has `{needle}`");
+    }
+}
+
+#[test]
+fn backups_doc_has_a_remote_section_with_the_token_state_file_timeouts_and_exit_codes() {
+    let doc = wi328_doc();
+    let section = hosted_section(&doc, "memex backup --remote", r"--remote");
+    let body = &section.body;
+    // The token comes from the environment, never argv.
+    wi221_assert_item(
+        "the access token comes from MEMEX_ACCESS_TOKEN, never from the command line",
+        body,
+        &[
+            r"memex_access_token",
+            r"(never|not)[^.]*(argv|command line)",
+            r"environment",
+        ],
+    );
+    wi221_assert_item(
+        "--state-file records the history, under a lock",
+        body,
+        &[r"--state-file", r"history|records", r"lock"],
+    );
+    wi221_assert_item(
+        "the same JSON line as a local backup",
+        body,
+        &[r"json", r"same|created|unchanged"],
+    );
+    // R57's three timeouts.
+    let flat = hosted_flat_lower(body);
+    for (what, pattern) in [
+        ("10 seconds to connect", r"\b10 ?(s|sec|seconds)\b"),
+        (
+            "30 minutes for the response headers",
+            r"\b30 ?(min|minutes)\b",
+        ),
+        ("60 seconds with no body bytes", r"\b60 ?(s|sec|seconds)\b"),
+    ] {
+        assert!(
+            Regex::new(pattern).unwrap().is_match(&flat),
+            "the --remote section gives the timeout `{what}`: {flat}"
+        );
+    }
+    // Exit codes, checked against the real binary: 1 for a failure, 2 for an
+    // unknown flag (the app reads 2 as "memex too old").
+    let bad_flag = Command::new(env!("CARGO_BIN_EXE_memex"))
+        .args(["backup", "--no-such-flag"])
+        .output()
+        .expect("run memex");
+    assert_eq!(bad_flag.status.code(), Some(2), "an unknown flag exits 2");
+    let scratch = tempfile::tempdir().unwrap();
+    let bad_url = Command::new(env!("CARGO_BIN_EXE_memex"))
+        .args(["backup", "--remote", "not-a-url", "--dest"])
+        .arg(scratch.path())
+        .arg("--state-file")
+        .arg(scratch.path().join("state.json"))
+        .env("MEMEX_ACCESS_TOKEN", "wi221-token")
+        .output()
+        .expect("run memex");
+    assert_eq!(bad_url.status.code(), Some(1), "a bad --remote exits 1");
+    wi221_assert_item(
+        "exit 0 on success and 1 on a failure, with one JSON line on stderr",
+        body,
+        &[r"exit", r"\b0\b|success", r"\b1\b", r"stderr"],
+    );
+    wi221_assert_item(
+        "exit 2 is an unknown flag, which the app reads as a memex that is too old",
+        body,
+        &[r"exit", r"\b2\b", r"unknown|too old|usage"],
+    );
+}
+
+#[test]
+fn backups_doc_remote_section_lists_the_codes_memex_backup_remote_fails_with() {
+    // The codes are the ones the CLI source raises.
+    let source = include_str!("../src/cli/backup_remote.rs");
+    for code in [
+        "server_unreachable",
+        "unauthorized",
+        "server_too_old",
+        "vault_not_found",
+    ] {
+        assert!(
+            source.contains(&format!("\"{code}\"")),
+            "backup_remote.rs raises `{code}`"
+        );
+    }
+    let doc = wi328_doc();
+    let section = hosted_section(&doc, "memex backup --remote", r"--remote");
+    // Each code has a table row (the first one naming it) that says when it
+    // happens; the phrase patterns are checked against the whole row.
+    let expected: [(&str, &str); 6] = [
+        (
+            "server_unreachable",
+            r"(?s)(connect|10 ?s|reach|answer).*(not recorded|nothing is recorded|\bno\b)|(not recorded|nothing is recorded|\bno\b).*(connect|10 ?s|reach|answer)",
+        ),
+        ("unauthorized", r"401"),
+        (
+            "server_too_old",
+            r"(?s)404.*(update|too old|older)|(update|too old|older).*404",
+        ),
+        ("vault_not_found", r"(?s)404.*vault|vault.*404"),
+        ("access_token_missing", r"memex_access_token"),
+        ("invalid_argument", r"--remote|url"),
+    ];
+    for (code, pattern) in expected {
+        let row = wi328_error_row(&section.body, code).join(" | ");
+        assert!(
+            Regex::new(&format!("(?i){pattern}"))
+                .unwrap()
+                .is_match(&row),
+            "the --remote section's row for `{code}` says when it happens (/{pattern}/): {row}"
+        );
+    }
+    wi221_assert_item(
+        "the failures a backup --remote records in --state-file, and the ones it does not",
+        &section.body,
+        &[r"recorded", r"--state-file|state file"],
+    );
+    wi221_assert_item(
+        "a held lock is backup_in_progress and is not recorded",
+        &section.body,
+        &[r"backup_in_progress", r"not recorded|never recorded"],
+    );
+}
+
+// ---------- docs/backups.md: the server API ----------
+
+#[test]
+fn backups_doc_documents_the_destinations_routes_and_every_key_of_their_fixtures() {
+    use memex_core::backup::settings::MAX_DESTINATIONS;
+    let doc = wi328_doc();
+    let section = hosted_section(&doc, "the server API", r"server api");
+    let body = &section.body;
+    // The three routes, one per item.
+    wi221_assert_item(
+        "GET …/backup/destinations",
+        body,
+        &[r"get /vaults/<name>/api/v1/backup/destinations[`\s.,:)]"],
+    );
+    wi221_assert_item(
+        "PUT …/backup/destinations",
+        body,
+        &[r"put /vaults/<name>/api/v1/backup/destinations[`\s.,:)]"],
+    );
+    wi221_assert_item(
+        "POST …/backup/destinations/<id>/run answers 202",
+        body,
+        &[
+            r"post /vaults/<name>/api/v1/backup/destinations/<id>/run",
+            r"202",
+        ],
+    );
+    wi221_assert_item(
+        "every route takes the access token and refuses the agent token",
+        body,
+        &[r"access token", r"agent token", r"refus|403|not accept"],
+    );
+    wi221_assert_item(
+        "times are unix milliseconds or null",
+        body,
+        &[r"unix", r"millisecond|\bms\b", r"null"],
+    );
+    // Every key of the GET body and the PUT request, read off the fixtures
+    // the app and the server both test against.
+    let saved = wi221_fixture("backup_destinations/get_saved.json");
+    let never = wi221_fixture("backup_destinations/get_never_saved.json");
+    let put = wi221_fixture("backup_destinations/put.request.json");
+    let mut keys: BTreeSet<String> = wi221_keys(&saved);
+    keys.extend(wi221_keys(&never));
+    keys.extend(wi221_keys(&put));
+    for loc in saved["locations"].as_array().unwrap() {
+        keys.extend(wi221_keys(loc));
+    }
+    keys.extend(wi221_keys(&saved["time_zone"]));
+    let mut kinds: BTreeSet<String> = BTreeSet::new();
+    for dest in saved["destinations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(put["destinations"].as_array().unwrap())
+    {
+        keys.extend(wi221_keys(dest));
+        keys.extend(wi221_keys(&dest["schedule"]));
+        kinds.insert(dest["schedule"]["kind"].as_str().unwrap().to_string());
+    }
+    assert_eq!(
+        kinds.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["daily", "every_hours", "off", "weekly"],
+        "the fixtures cover every schedule kind"
+    );
+    for key in keys.iter().chain(kinds.iter()) {
+        assert!(
+            wi221_mentions(body, key),
+            "the server API section documents `{key}` (a key or value of the destinations fixtures)"
+        );
+    }
+    // The limits and errors of the PUT and the run route.
+    wi221_assert_item(
+        "a vault has at most 8 server destinations",
+        body,
+        &[&format!(r"\b{MAX_DESTINATIONS}\b"), r"destinations"],
+    );
+    wi221_assert_item(
+        "a stale revision is 409 backup_settings_conflict",
+        body,
+        &[r"409", r"backup_settings_conflict", r"revision"],
+    );
+    wi221_assert_item(
+        "an unknown id, location, schedule or keep is 400 invalid_argument",
+        body,
+        &[r"400", r"invalid_argument"],
+    );
+    wi221_assert_item(
+        "no locations and a non-empty list is 409 backups_not_configured",
+        body,
+        &[r"409", r"backups_not_configured"],
+    );
+    wi221_assert_item(
+        "an unknown destination on the run route is 404 backup_destination_not_found",
+        body,
+        &[r"404", r"backup_destination_not_found"],
+    );
+    wi221_assert_item(
+        "a destination already running or queued is 409 backup_in_progress",
+        body,
+        &[r"409", r"backup_in_progress", r"queued|running"],
+    );
+    wi221_assert_item(
+        "a missing backup location on the run route is 409 backup_location_missing",
+        body,
+        &[r"409", r"backup_location_missing"],
+    );
+}
+
+#[test]
+fn backups_doc_documents_the_download_route_its_query_headers_and_statuses() {
+    use memex_mcp::server::backup_download::{
+        CREATED_AT_HEADER, FINGERPRINT_HEADER, IF_CHANGED_FROM_QUERY, VAULT_ID_HEADER,
+    };
+    let doc = wi328_doc();
+    let section = hosted_section(&doc, "the server API", r"server api");
+    let body = &section.body;
+    wi221_assert_item(
+        "GET …/backup/download with the if_changed_from query",
+        body,
+        &[
+            r"get /vaults/<name>/api/v1/backup/download",
+            &regex::escape(IF_CHANGED_FROM_QUERY),
+        ],
+    );
+    wi221_assert_item(
+        "an unchanged vault answers 204 with the fingerprint header",
+        body,
+        &[
+            r"204",
+            r"unchanged|matches",
+            &regex::escape(&FINGERPRINT_HEADER.to_lowercase()),
+        ],
+    );
+    wi221_assert_item(
+        "a changed vault answers 200 application/zip",
+        body,
+        &[r"200", r"application/zip"],
+    );
+    let flat = hosted_flat_lower(body);
+    for header in [
+        VAULT_ID_HEADER,
+        FINGERPRINT_HEADER,
+        CREATED_AT_HEADER,
+        "Content-Disposition",
+    ] {
+        assert!(
+            flat.contains(&header.to_lowercase()),
+            "the server API section names the `{header}` header"
+        );
+    }
+    wi221_assert_item(
+        "the download is built on the one runner and spooled to <root>/.memex/tmp/",
+        body,
+        &[r"spool", r"<root>/\.memex/tmp/"],
+    );
+    wi221_assert_item(
+        "the download never writes the vault's backup-state.json",
+        body,
+        &[r"backup-state\.json", r"never|not"],
+    );
+    // The legacy routes stay for v0.7.x apps (R56).
+    wi221_assert_item(
+        "GET …/backup describes the vault's first server destination",
+        &doc,
+        &[r"first server destination", r"get|status"],
+    );
+    wi221_assert_item(
+        "POST …/backup queues every server destination",
+        &doc,
+        &[r"post", r"every server destination", r"queue"],
+    );
+}
+
+#[test]
+fn backups_doc_error_codes_table_has_the_codes_the_new_routes_return_with_their_statuses() {
+    let doc = wi328_doc();
+    let section = hosted_section(&doc, "the Error codes table", r"error codes");
+    let expected: [(&str, &str); 3] = [
+        (
+            "backup_settings_conflict",
+            r"(?s)(revision|another computer|changed).*(read|again|reload)",
+        ),
+        ("backup_destination_not_found", r"(destination|id)"),
+        (
+            "backup_location_missing",
+            r"(?s)--backup-dir.*(stored path|saved path)|(stored path|saved path).*--backup-dir",
+        ),
+    ];
+    for (code, meaning_pattern) in expected {
+        let cells = wi328_error_row(&section.body, code);
+        assert!(
+            cells.len() >= 3,
+            "the `{code}` row has three cells: {cells:?}"
+        );
+        assert_eq!(
+            section.body.matches(&format!("`{code}`")).count(),
+            1,
+            "`{code}` has exactly one row in the table"
+        );
+        let status = memex_mcp::server::error::status_for_code(code).as_u16();
+        assert_eq!(
+            cells[1],
+            status.to_string(),
+            "the `{code}` row gives the HTTP status the server sends: {cells:?}"
+        );
+        let meaning = cells.last().unwrap();
+        assert!(
+            Regex::new(&format!("(?i){meaning_pattern}"))
+                .unwrap()
+                .is_match(meaning),
+            "the `{code}` meaning says when it happens (/{meaning_pattern}/): {meaning}"
+        );
+    }
+}
+
+// ---------- terms and invented examples ----------
+
+/// The `_Avoid_` terms of the glossary entries WI #221 writes about; each is
+/// asserted to be in GLOSSARY.md first.
+const WI221_AVOID_TERMS: [&str; 9] = [
+    "remote destination",
+    "hosted destination",
+    "local destination",
+    "mac destination",
+    "backup root",
+    "cloud destination",
+    "cloud upload",
+    "mcp key",
+    "agent key",
+];
+
+fn wi221_assert_glossary_terms(doc_name: &str, md: &str, required: &[&str]) {
+    has_all_terms(doc_name, md, required);
+    let glossary = read_repo_file("GLOSSARY.md").to_lowercase();
+    for term in WI221_AVOID_TERMS {
+        assert!(
+            glossary.contains(term),
+            "`{term}` is an `_Avoid_` term in GLOSSARY.md"
+        );
+    }
+    let prose = hosted_flat_lower(&prose_only(md));
+    for term in WI221_AVOID_TERMS {
+        let re = Regex::new(&format!(r"\b{}\b", regex::escape(term))).unwrap();
+        assert!(
+            !re.is_match(&prose),
+            "{doc_name} uses the GLOSSARY.md `_Avoid_` term `{term}`"
+        );
+    }
+}
+
+#[test]
+fn backups_doc_uses_the_glossary_terms_for_destinations_schedules_and_tokens() {
+    wi221_assert_glossary_terms(
+        BACKUPS_DOC,
+        &wi328_doc(),
+        &[
+            "server destination",
+            "desktop destination",
+            "cloud folder",
+            "backup location",
+            "backup schedule",
+            "access token",
+        ],
+    );
+}
+
+#[test]
+fn hosted_vault_doc_uses_the_glossary_terms_for_the_access_and_agent_tokens() {
+    wi221_assert_glossary_terms(
+        HOSTED_DOC,
+        &hosted_vault_doc(),
+        &["access token", "agent token"],
+    );
+}
+
+#[test]
+fn new_docs_and_notes_name_only_invented_hosts() {
+    let ip = Regex::new(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b").unwrap();
+    for rel in [BACKUPS_DOC, HOSTED_DOC, "deploy/compose.yaml", WI221_NOTES] {
+        let text = read_repo_file(rel);
+        for m in ip.find_iter(&text) {
+            let a = m.as_str();
+            assert!(
+                a.starts_with("192.168.1.")
+                    || ["0.0.0.0", "127.0.0.1", "100.101.102.103"].contains(&a),
+                "{rel} names the address {a}, which is not one of the invented examples"
+            );
+        }
+    }
+    for rel in [BACKUPS_DOC, WI221_NOTES] {
+        let text = read_repo_file(rel)
+            .replace("ghcr.io/connordodge/memex", "")
+            .replace("github.com/connordodge/open_memex", "");
+        assert!(
+            !text.contains("connordodge"),
+            "{rel} names no real account besides the public image and repository"
+        );
+    }
+}
+
+// ---------- docs/hosted-vault.md: the agent token ----------
+
+fn wi221_agent_section() -> HostedSection {
+    let section = hosted_section(&hosted_vault_doc(), "the agent token", r"^the agent token");
+    assert_eq!(section.level, 2, "`The agent token` is a `##` section");
+    section
+}
+
+#[test]
+fn hosted_vault_doc_agent_token_section_says_where_it_lives_how_it_is_made_and_what_it_reaches() {
+    use memex_mcp::server::token::{agent_token_path, AGENT_TOKEN_ENV};
+    // The facts are the code's.
+    assert_eq!(AGENT_TOKEN_ENV, "MEMEX_AGENT_TOKEN");
+    assert!(agent_token_path(std::path::Path::new("/r")).ends_with(".memex/agent-token"));
+    assert_eq!(
+        memex_mcp::server::error::status_for_code("agent_token_not_allowed").as_u16(),
+        403
+    );
+    let section = wi221_agent_section();
+    let body = &section.body;
+    wi221_assert_item(
+        "the agent token file and variable",
+        body,
+        &[r"<root>/\.memex/agent-token", r"memex_agent_token"],
+    );
+    wi221_assert_item(
+        "MEMEX_AGENT_TOKEN wins over the file, as for the access token",
+        body,
+        &[
+            r"memex_agent_token",
+            r"wins|takes precedence|instead of|rather than|over the file",
+        ],
+    );
+    wi221_assert_item(
+        "the first start generates it with mode 0600",
+        body,
+        &[r"first start", r"generat", r"0600"],
+    );
+    wi221_assert_item(
+        "it is never printed or logged",
+        body,
+        &[r"agent token", r"never (printed|logged)"],
+    );
+    wi221_assert_item(
+        "it must differ from the access token",
+        body,
+        &[
+            r"agent token",
+            r"differ|same as|equal|not (be )?the same",
+            r"start|refus|error",
+        ],
+    );
+    wi221_assert_item(
+        "it is accepted only on a vault's /mcp and its info route",
+        body,
+        &[r"/mcp", r"info", r"only"],
+    );
+    wi221_assert_item(
+        "anywhere else the agent token is 403 agent_token_not_allowed",
+        body,
+        &[r"403", r"agent_token_not_allowed"],
+    );
+    wi221_assert_item(
+        "the access token still works on every route",
+        body,
+        &[
+            r"access token",
+            r"every route|everywhere|any route|still works|keeps working",
+        ],
+    );
+    wi221_assert_item(
+        "GET /api/v1/agent-token returns the agent token to the access token only",
+        body,
+        &[r"get /api/v1/agent-token", r"access token", r"only"],
+    );
+    assert!(
+        wi221_mentions(body, "agent_token"),
+        "the section names the `agent_token` key of the answer"
+    );
+    wi221_assert_item(
+        "the answer is not cached",
+        body,
+        &[r"no-store|not cached|never cached"],
+    );
+}
+
+#[test]
+fn hosted_vault_doc_agent_token_section_says_how_the_connect_tab_hands_it_out() {
+    let section = wi221_agent_section();
+    let body = &section.body;
+    wi221_assert_item(
+        "the Connect tab gives agents the agent token, kept in the keychain",
+        body,
+        &[r"connect tab", r"agent token", r"keychain|copy|snippet"],
+    );
+    assert!(
+        hosted_flat_lower(body).contains("agent token · from"),
+        "the section quotes the Connect tab's label `Agent token · from <server>`"
+    );
+    wi221_assert_item(
+        "an older vault server keeps the access token in the snippets",
+        body,
+        &[r"older", r"access token", r"keep|still|snippet"],
+    );
+    wi221_assert_item(
+        "the notice the Connect tab shows against an older server",
+        body,
+        &[r"update the vault server to give agents their own token"],
+    );
+    wi221_assert_item(
+        "agents hold only the agent token, so Agent read-only binds them",
+        body,
+        &[
+            r"agent read-only",
+            r"agent token",
+            r"\bbinds\b|\bis bound\b|\bare bound\b",
+        ],
+    );
+}
+
+#[test]
+fn hosted_vault_doc_gives_the_order_to_switch_agents_then_rotate_the_access_token() {
+    let section = wi221_agent_section();
+    let switch = hosted_section(&section.body, "switching agents", r"switch");
+    assert_eq!(
+        switch.level, 3,
+        "`Switch agents to the agent token` is a `###`"
+    );
+    let flat = hosted_flat_lower(&switch.body);
+    let give = flat
+        .find("agent token")
+        .expect("the section says to give agents the agent token");
+    let rotate = Regex::new(r"rotat\w* the access token|delete[^.]*\.memex/access-token")
+        .unwrap()
+        .find(&flat)
+        .expect("the section says to rotate the access token");
+    assert!(
+        give < rotate.start(),
+        "the agents are switched to the agent token first, the access token is rotated after: {flat}"
+    );
+    wi221_assert_item(
+        "Claude Desktop is restarted after its config changes",
+        &switch.body,
+        &[r"restart", r"claude desktop"],
+    );
+    wi221_assert_item(
+        "an agent still holding the old access token is refused after the rotation",
+        &switch.body,
+        &[r"401|stops working|stop working|refused"],
+    );
+}
+
+#[test]
+fn hosted_vault_doc_explains_how_to_rotate_the_agent_token() {
+    let section = wi221_agent_section();
+    let rotate = hosted_section(
+        &section.body,
+        "rotating the agent token",
+        r"rotate the agent token",
+    );
+    assert_eq!(rotate.level, 3);
+    wi221_assert_item(
+        "stop the server, delete the agent-token file and start it again",
+        &rotate.body,
+        &[r"\.memex/agent-token", r"delete", r"start|restart"],
+    );
+    wi221_assert_item(
+        "with MEMEX_AGENT_TOKEN set, change the value and restart",
+        &rotate.body,
+        &[r"memex_agent_token", r"change|new value", r"restart"],
+    );
+    wi221_assert_item(
+        "every agent is updated, the app is not affected",
+        &rotate.body,
+        &[r"update (every|each|all)", r"agent"],
+    );
+    wi221_assert_item(
+        "rotating the agent token leaves the access token alone",
+        &rotate.body,
+        &[
+            r"access token",
+            r"unaffected|not affected|unchanged|keeps working|still works|no change",
+        ],
+    );
+}
+
+#[test]
+fn hosted_vault_doc_access_token_rotation_says_agents_on_the_agent_token_keep_working() {
+    let doc = hosted_vault_doc();
+    let token = hosted_section(&doc, "the access token and rotating it", r"token");
+    wi221_assert_item(
+        "rotating the access token leaves an agent on the agent token working",
+        &token.body,
+        &[
+            r"rotat",
+            r"agent token",
+            r"keep working|keeps working|still work|unaffected|not affected|leaves[^.]*working|stays? working",
+        ],
+    );
+    wi221_assert_item(
+        "give agents the agent token before rotating the access token",
+        &token.body,
+        &[r"rotat", r"agent token", r"before|first|switch"],
+    );
+}
+
+#[test]
+fn hosted_vault_doc_client_examples_say_the_value_to_paste_is_the_agent_token() {
+    let doc = hosted_vault_doc();
+    for heading in ["### Claude Desktop", "### Raycast", "### Claude Code"] {
+        let section = wi243_section(&doc, heading);
+        assert!(
+            hosted_flat_lower(&section.replace(
+                "paste-the-access-token-here",
+                "" // the placeholder the Connect tab snippets carry
+            ))
+            .contains("agent token"),
+            "the {heading} section says to use the agent token: {section}"
+        );
+    }
+    let connect = hosted_section(&doc, "connecting the app and agents", r"connect");
+    wi221_assert_item(
+        "the app takes the access token, never the agent token",
+        &connect.body,
+        &[
+            r"the app",
+            r"access token",
+            r"not the agent token|never the agent token",
+        ],
+    );
+    wi221_assert_item(
+        "agents get the agent token",
+        &connect.body,
+        &[r"agents?", r"agent token"],
+    );
+    wi221_assert_item(
+        "the bridge still reads the variable named MEMEX_ACCESS_TOKEN; its value is the agent token",
+        &connect.body,
+        &[
+            r"memex_access_token",
+            r"variable|name",
+            r"agent token",
+            r"bridge",
+        ],
+    );
+}
+
+#[test]
+fn hosted_vault_doc_troubleshooting_has_a_403_entry_for_the_agent_token_on_the_wrong_route() {
+    let doc = hosted_vault_doc();
+    let trouble = hosted_section(&doc, "troubleshooting", r"troubleshoot");
+    let entry = hosted_sections(&trouble.body)
+        .into_iter()
+        .find(|s| s.level > trouble.level && s.title.contains("403"))
+        .unwrap_or_else(|| panic!("troubleshooting has an entry whose heading has `403`"));
+    wi221_assert_item(
+        "the 403 entry names the code",
+        &entry.body,
+        &[r"agent_token_not_allowed"],
+    );
+    wi221_assert_item(
+        "the 403 entry says to paste the access token into the app",
+        &entry.body,
+        &[r"access token", r"\bapp\b"],
+    );
+}
+
+// ---------- release-notes/v0.8.0.md ----------
+
+fn wi221_notes() -> String {
+    read_repo_file(WI221_NOTES)
+}
+
+#[test]
+fn release_notes_v0_8_0_has_the_three_sections_and_no_vault_changes() {
+    let notes = wi221_notes();
+    let titles: Vec<String> = hosted_sections(&notes)
+        .into_iter()
+        .filter(|s| s.level == 2)
+        .map(|s| s.title)
+        .collect();
+    assert_eq!(titles, ["Highlights", "Upgrade", "Requirements"]);
+    for title in ["Highlights", "Upgrade", "Requirements"] {
+        assert!(
+            !wi377_section_text(&notes, title).trim().is_empty(),
+            "the `{title}` section is not empty (check-version.sh)"
+        );
+    }
+    let upgrade = wi377_flat(&wi377_section_text(&notes, "Upgrade"));
+    assert!(
+        upgrade.contains("no vault changes"),
+        "Upgrade says `No vault changes` (APP_SCHEMA_VERSION stays 9): {upgrade}"
+    );
+    assert!(
+        !upgrade.contains("migrates vaults to schema"),
+        "Upgrade has no schema migration line: {upgrade}"
+    );
+    let requirements = wi377_flat(&wi377_section_text(&notes, "Requirements"));
+    assert!(
+        requirements.contains("apple silicon mac, macos 14 or later"),
+        "Requirements keeps the app line: {requirements}"
+    );
+}
+
+#[test]
+fn release_notes_v0_8_0_highlights_name_destinations_schedules_and_the_agent_token() {
+    let highlights = wi377_flat(&wi377_section_text(&wi221_notes(), "Highlights"));
+    for needle in [
+        "backup destination",
+        "backup schedule",
+        "agent token",
+        "desktop destination",
+        "server destination",
+    ] {
+        assert!(
+            highlights.contains(needle),
+            "Highlights says `{needle}`: {highlights}"
+        );
+    }
+}
+
+#[test]
+fn release_notes_v0_8_0_give_the_rollback_steps_for_the_server_and_the_app() {
+    let notes = wi221_notes();
+    wi221_assert_item(
+        "before rolling the server back to v0.7.1, drop the extra --backup-dir flags",
+        &notes,
+        &[r"roll", r"v0\.7\.1", r"--backup-dir", r"drop|remove"],
+    );
+    wi221_assert_item(
+        "v0.7.1 refuses a repeated --backup-dir, so Docker restarts in a loop",
+        &notes,
+        &[r"--backup-dir", r"restart loop|keeps restarting|restart"],
+    );
+    wi221_assert_item(
+        "give agents the access token before rolling the server back",
+        &notes,
+        &[r"agents?", r"access token", r"before|first", r"roll"],
+    );
+    wi221_assert_item(
+        "an agent that holds the agent token gets 401 from v0.7.1",
+        &notes,
+        &[r"agent token", r"401"],
+    );
+    wi221_assert_item(
+        "an app rolled back to v0.7.1 returns to its single daily destination",
+        &notes,
+        &[
+            r"app",
+            r"v0\.7\.1",
+            r"\bsingle\b|\bone\b",
+            r"daily",
+            r"destination",
+        ],
+    );
+}
+
+#[test]
+fn release_notes_v0_8_0_say_to_switch_agents_to_the_agent_token_then_rotate_the_access_token() {
+    wi221_assert_item(
+        "switch agents and Claude Desktop to the agent token, then rotate the access token",
+        &wi221_notes(),
+        &[
+            r"agent token",
+            r"rotat",
+            r"access token",
+            r"\bthen\b|\bbefore\b|\bfirst\b|\bafter\b",
+        ],
+    );
+}
+
+#[test]
+fn release_notes_v0_8_0_say_checks_run_every_minute_and_the_spool_needs_about_one_backup_of_disk() {
+    let notes = wi221_notes();
+    wi221_assert_item(
+        "the vault server checks every minute",
+        &notes,
+        &[r"vault server|server", r"every minute"],
+    );
+    wi221_assert_item(
+        "the download spools to <root>/.memex/tmp/, about one backup of extra disk",
+        &notes,
+        &[r"<root>/\.memex/tmp/", r"one backup", r"disk"],
+    );
+    wi221_assert_item(
+        "the spool folder is 0700 and its files 0600",
+        &notes,
+        &[r"0700", r"0600"],
+    );
+    wi221_assert_item(
+        "the spool folder is a real folder",
+        &notes,
+        &[r"real folder", r"\.memex/tmp"],
+    );
+}
+
+#[test]
+fn release_notes_v0_8_0_tell_a_v0_7_app_how_to_clear_an_unreadable_backup_settings_file() {
+    // D31a.
+    let notes = wi221_notes();
+    wi221_assert_item(
+        "a v0.7.x app shows the error of an unreadable backup-settings.json in its Backups sheet",
+        &notes,
+        &[
+            r"backup-settings\.json",
+            r"v0\.7",
+            r"unreadable|can't be read|cannot be read|invalid|damaged",
+            r"backups sheet",
+        ],
+    );
+    wi221_assert_item(
+        "fix the file, or remove it to return to the default destination",
+        &notes,
+        &[r"backup-settings\.json", r"remov", r"default"],
     );
 }

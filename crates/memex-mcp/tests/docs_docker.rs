@@ -1271,3 +1271,140 @@ fn hosted_move_section_keeps_the_file_manager_rename_to_the_binary_routes() {
         ],
     );
 }
+
+// ---------- WI #221 (D1, Spec #197 R12, R71): the second-disk example ----------
+
+/// The `--backup-dir` values of `command`, in order.
+fn wi221_backup_dirs(command: &str) -> Vec<String> {
+    Regex::new(r"--backup-dir[= ](\S+)")
+        .unwrap()
+        .captures_iter(command)
+        .map(|c| c[1].to_string())
+        .collect()
+}
+
+/// Whether `dir` is `target` or a folder under it.
+fn wi221_under(dir: &str, target: &str) -> bool {
+    dir == target || dir.starts_with(&format!("{}/", target.trim_end_matches('/')))
+}
+
+// AC 1: the NAS example shows two --backup-dir values and the matching mounts.
+#[test]
+fn backups_nas_docker_second_disk_run_has_two_backup_dirs_and_the_two_matching_volume_mounts() {
+    let doc = read_repo_file(BACKUPS_DOC);
+    let section = docker_section(&doc, "NAS Docker backups", r"on a nas, in docker");
+    let blocks: Vec<String> = docker_fenced_blocks(&section.body)
+        .into_iter()
+        .map(|(_, b)| docker_one_line(&b))
+        .collect();
+    let run = blocks
+        .iter()
+        .find(|b| b.contains("docker run") && wi221_backup_dirs(b).len() == 2)
+        .unwrap_or_else(|| {
+            panic!("a `docker run` in the NAS Docker section passes --backup-dir twice: {blocks:?}")
+        });
+    let dirs = wi221_backup_dirs(run);
+    assert_ne!(
+        dirs[0], dirs[1],
+        "the two backup locations differ: {dirs:?}"
+    );
+    let mounts: Vec<(String, String)> = Regex::new(r"-v (\S+):(/\S+)")
+        .unwrap()
+        .captures_iter(run)
+        .map(|c| (c[1].to_string(), c[2].to_string()))
+        .collect();
+    // Every backup location is inside a mounted folder, and the two are on
+    // different mounts (the second disk).
+    let mount_of = |dir: &str| -> String {
+        mounts
+            .iter()
+            .filter(|(_, target)| wi221_under(dir, target))
+            .map(|(_, target)| target.clone())
+            .max_by_key(String::len)
+            .unwrap_or_else(|| panic!("no -v mount holds the backup location {dir}: {mounts:?}"))
+    };
+    assert_ne!(
+        mount_of(&dirs[0]),
+        mount_of(&dirs[1]),
+        "the two backup locations are on two different volume mounts: {run}"
+    );
+    for needle in [
+        "-v /volume1/memex:/vaults",
+        "-v /volume2/memex-backups:/backups",
+        "ghcr.io/connordodge/memex:latest",
+    ] {
+        assert!(
+            run.contains(needle),
+            "the second-disk run has `{needle}`: {run}"
+        );
+    }
+    // The single-location run above it stays.
+    assert!(
+        blocks.iter().any(
+            |b| b.contains("--backup-dir /vaults/.backups --backup-keep 30")
+                && wi221_backup_dirs(b).len() == 1
+        ),
+        "the one-location example stays: {blocks:?}"
+    );
+}
+
+// AC 4: deploy/compose.yaml has a commented second-disk example.
+#[test]
+fn compose_file_has_a_commented_second_disk_example_with_a_second_volume_and_backup_dir() {
+    let text = compose_text();
+    let comments = compose_comments(&text);
+    let flat = docker_flat_lower(&comments);
+    assert!(
+        flat.contains("second disk") || flat.contains("second volume"),
+        "a comment introduces the second-disk example: {comments}"
+    );
+    // The commented volume line: `#   - <host folder>:/backups`.
+    let volume = Regex::new(r"(?m)^\s*#\s+- (\S+):(/backups\S*)\s*$")
+        .unwrap()
+        .captures(&text)
+        .unwrap_or_else(|| panic!("a commented `- <host folder>:/backups` volume line: {text}"));
+    let (host, target) = (volume[1].to_string(), volume[2].to_string());
+    // The commented command line: two --backup-dir values.
+    let command = Regex::new(r"(?m)^\s*#\s+command: (memex serve .*)$")
+        .unwrap()
+        .captures_iter(&text)
+        .map(|c| c[1].trim().to_string())
+        .find(|c| wi221_backup_dirs(c).len() == 2)
+        .unwrap_or_else(|| panic!("a commented `command:` with two --backup-dir values: {text}"));
+    for needle in ["--root /vaults", "--listen 0.0.0.0:7878"] {
+        assert!(
+            command.contains(needle),
+            "the commented command has `{needle}`: {command}"
+        );
+    }
+    // Every backup location is inside the active ./vaults mount or the
+    // commented one, and one is in each.
+    let dirs = wi221_backup_dirs(&command);
+    assert!(
+        wi221_under(&dirs[0], "/vaults") ^ wi221_under(&dirs[1], "/vaults"),
+        "one backup location is under /vaults and the other on the second disk: {dirs:?}"
+    );
+    assert!(
+        dirs.iter().any(|d| wi221_under(d, &target)),
+        "one backup location is under the second mount {target}: {dirs:?}"
+    );
+    // Uncommented, the lines are valid YAML under the service.
+    let snippet = format!(
+        "services:\n  memex:\n    volumes:\n      - ./vaults:/vaults\n      - {host}:{target}\n    command: {command}\n"
+    );
+    let value: Value = serde_yaml::from_str(&snippet).expect("the commented example is valid YAML");
+    let memex = &value["services"]["memex"];
+    assert_eq!(memex["command"].as_str(), Some(command.as_str()));
+    assert_eq!(
+        memex["volumes"].as_sequence().map(Vec::len),
+        Some(2),
+        "the example adds a second volume"
+    );
+    // The second folder must be owned by the container's user, like ./vaults.
+    assert!(
+        comments
+            .lines()
+            .any(|l| l.contains("1000:1000") && l.to_lowercase().contains("backups")),
+        "a comment says to give the second folder to 1000:1000: {comments}"
+    );
+}
