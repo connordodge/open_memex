@@ -94,6 +94,10 @@ class _AddDestinationPageState extends ConsumerState<AddDestinationPage> {
   bool _scheduleStep = false;
   BackupSchedule _schedule = const BackupScheduleDaily(BackupWallTime(3, 0));
   bool _onlyWhenChanged = true;
+
+  /// Commits a time still being typed before a save.
+  final _scheduleEditor = ScheduleEditorController();
+
   late final KeepDraft _keep = KeepDraft(
     backupKeepDefault,
     onChanged: _changed,
@@ -237,6 +241,7 @@ class _AddDestinationPageState extends ConsumerState<AddDestinationPage> {
     final pick = _pick;
     if (pick == null) return;
     _busy = true;
+    _scheduleEditor.commit();
     _keep.commit();
     setState(() => _error = null);
     final String? refused;
@@ -279,7 +284,7 @@ class _AddDestinationPageState extends ConsumerState<AddDestinationPage> {
     if (vault is! HostedVaultRef || server == null) {
       return _C.serverRefused(
         const DestinationsUnreachable(),
-        server?.serverName ?? _C.vaultName(vault),
+        _view.server?.serverName ?? _C.vaultName(vault),
       );
     }
     if (!canAddServerDestination(server.destinations.map(_hostedOf))) {
@@ -363,9 +368,16 @@ class _AddDestinationPageState extends ConsumerState<AddDestinationPage> {
     }
     final added = await _backups.addDesktopDestination(widget.vault, candidate);
     if (added) return null;
-    // Refused by the limit or the duplicate rule (R5).
+    // Refused. Re-read the view: the limit or the duplicate rule (R5) when
+    // the list changed meanwhile, else the settings write itself failed.
     final now = [for (final d in _view.desktop) desktopDestinationOf(d)];
-    return canAddDesktopDestination(now) ? _C.duplicate : _C.limit;
+    if (isDuplicateDestination(candidate.place, [
+      for (final d in now) d.place,
+    ])) {
+      return _C.duplicate;
+    }
+    if (!canAddDesktopDestination(now)) return _C.limit;
+    return _C.updateRefused;
   }
 
   /// Why the folder [path] can't be used (#315's wording).
@@ -413,6 +425,7 @@ class _AddDestinationPageState extends ConsumerState<AddDestinationPage> {
           DestinationPlaceHeader(place: place, vault: widget.vault),
           const SizedBox(height: 22),
           DestinationSettingsFields(
+            scheduleController: _scheduleEditor,
             vaultName: vaultName,
             schedule: _schedule,
             onScheduleChanged: (s) => setState(() => _schedule = s),

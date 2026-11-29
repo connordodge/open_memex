@@ -45,8 +45,17 @@ class _EditDestinationPageState extends ConsumerState<EditDestinationPage> {
   /// The destination as last loaded (on open, and after a conflict).
   DestinationView? _destination;
 
+  /// The server revision the fields were loaded from (on open, and after a
+  /// conflict). A save sends it, so a draft older than the server's list
+  /// meets a conflict (P6) instead of overwriting another computer's change.
+  int? _revision;
+
   late BackupSchedule _schedule;
   late bool _onlyWhenChanged;
+
+  /// Commits a time still being typed before a save.
+  final _scheduleEditor = ScheduleEditorController();
+
   late final KeepDraft _keep;
 
   /// Why a save was refused (above the actions).
@@ -77,7 +86,7 @@ class _EditDestinationPageState extends ConsumerState<EditDestinationPage> {
         if (mounted) _toList();
       });
     } else {
-      _load(destination);
+      _load(destination, _view.server?.revision);
     }
   }
 
@@ -103,8 +112,9 @@ class _EditDestinationPageState extends ConsumerState<EditDestinationPage> {
     return null;
   }
 
-  void _load(DestinationView d) {
+  void _load(DestinationView d, int? revision) {
     _destination = d;
+    _revision = revision;
     _schedule = d.schedule;
     _onlyWhenChanged = d.onlyWhenChanged;
     _keep.set(d.keep);
@@ -116,6 +126,7 @@ class _EditDestinationPageState extends ConsumerState<EditDestinationPage> {
   Future<void> _save() async {
     if (_busy) return;
     _busy = true;
+    _scheduleEditor.commit();
     _keep.commit();
     setState(() => _error = null);
     final view = _view;
@@ -134,7 +145,7 @@ class _EditDestinationPageState extends ConsumerState<EditDestinationPage> {
       }
       final result = await _backups.saveServerDestinations(
         vault,
-        revision: server.revision,
+        revision: _revision ?? server.revision,
         entries: [
           for (final d in server.destinations)
             d.id == current.id
@@ -155,9 +166,10 @@ class _EditDestinationPageState extends ConsumerState<EditDestinationPage> {
           _toList();
         case DestinationsConflict():
           // P6: the controller re-read the list; show what it holds now.
-          final reread = _find(_view);
+          final rereadView = _view;
+          final reread = _find(rereadView);
           setState(() {
-            if (reread != null) _load(reread);
+            if (reread != null) _load(reread, rereadView.server?.revision);
             _conflict = true;
             _busy = false;
           });
@@ -251,6 +263,7 @@ class _EditDestinationPageState extends ConsumerState<EditDestinationPage> {
         Text(_C.editSub, style: destinationSubStyle),
         const SizedBox(height: 22),
         DestinationSettingsFields(
+          scheduleController: _scheduleEditor,
           vaultName: _C.vaultName(widget.vault),
           schedule: _schedule,
           onScheduleChanged: (s) => setState(() => _schedule = s),

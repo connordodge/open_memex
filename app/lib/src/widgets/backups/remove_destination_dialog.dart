@@ -112,7 +112,14 @@ class _RemoveDialogState extends ConsumerState<_RemoveDialog> {
       _fail(_C.removeFailed);
       return;
     }
-    if (mounted) Navigator.of(context).pop(true);
+    if (!mounted) return;
+    // The controller reports a failed settings write by leaving the
+    // destination in place, not by throwing: only its absence is success.
+    if (backups.viewOf(vault).desktop.any((d) => d.id == id)) {
+      _fail(_C.removeFailed);
+      return;
+    }
+    Navigator.of(context).pop(true);
   }
 
   void _fail(String why) {
