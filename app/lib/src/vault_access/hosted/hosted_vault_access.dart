@@ -168,6 +168,10 @@ class _ComposedClient implements HostedClient {
       _guard(() => _inner.probeServer(), 'probeServer');
 
   @override
+  Future<AgentTokenResult> agentToken() =>
+      _guard(() => _inner.agentToken(), 'agentToken');
+
+  @override
   Future<Map<String, Object?>> serverRequest(
     String method,
     String path, {

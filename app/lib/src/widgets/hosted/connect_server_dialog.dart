@@ -36,13 +36,12 @@ Future<SavedServer?> showConnectServerDialog(
 
 /// Probes `GET <url>/api/v1/info` through #77's [HostedClient] on
 /// [connectServerHttpClientProvider], reporting under [serverId].
-typedef _Probe =
-    Future<ServerProbe> Function({
-      required String serverId,
-      required String serverName,
-      required String serverUrl,
-      required String accessToken,
-    });
+typedef _Probe = Future<ServerProbe> Function({
+  required String serverId,
+  required String serverName,
+  required String serverUrl,
+  required String accessToken,
+});
 
 final _probeProvider = Provider<_Probe>(
   (ref) =>
@@ -68,6 +67,9 @@ const _unsavedServerId = 'connect-server-dialog';
 const _dialogWidth = 472.0;
 const _schemeError = 'enter a url starting with http:// or https://';
 const _tokenRejected = 'access token rejected';
+const _agentTokenGiven =
+    "that's the agent token — paste the access token from "
+    '<vault root>/.memex/access-token';
 const _connectHint =
     'from <vault root>/.memex/access-token on the server. '
     'kept in your keychain.';
@@ -237,6 +239,12 @@ class _ConnectServerDialogState extends ConsumerState<_ConnectServerDialog>
           _setConnecting(false);
           _tokenError = _tokenRejected;
         });
+      case ServerProbeKind.agentToken:
+        // The pasted token is the server's agent token (Spec #197 R64).
+        setState(() {
+          _setConnecting(false);
+          _tokenError = _agentTokenGiven;
+        });
       case ServerProbeKind.notMemex:
         setState(() {
           _setConnecting(false);
@@ -402,9 +410,8 @@ class _ConnectServerDialogState extends ConsumerState<_ConnectServerDialog>
                       ? _monoInput()
                       : _monoInput().copyWith(letterSpacing: 2),
                   placeholder: edit == null ? null : '•' * 26,
-                  placeholderStyle: _monoInput(
-                    color: OmColors.fg2,
-                  ).copyWith(letterSpacing: 2),
+                  placeholderStyle: _monoInput(color: OmColors.fg2)
+                      .copyWith(letterSpacing: 2),
                   onChanged: (_) {
                     if (_tokenError != null) {
                       setState(() => _tokenError = null);

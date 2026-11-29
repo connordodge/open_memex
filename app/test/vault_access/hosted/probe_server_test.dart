@@ -6,7 +6,11 @@
 // API under test:
 //   const kApiVersion = 1;
 //   enum ServerProbeKind { connected, unreachable, unauthorized, notMemex,
-//       apiMismatch }
+//       apiMismatch, agentToken }
+//
+// WI #217 (Spec #197 R61, R64; ruling D17): a 403 `agent_token_not_allowed`
+// on `GET /api/v1/info` (the token given is the server's agent token)
+// probes agentToken, never connected; any other 403 stays notMemex.
 //   class ServerProbe { ServerProbeKind kind; String? serverVersion; }
 //   Future<ServerProbe> HostedClient.probeServer()
 import 'dart:async';
@@ -227,6 +231,76 @@ void main() {
       final probe = await client.probeServer();
       expect(probe.kind, ServerProbeKind.connected);
       expect(env.status, HostedConnectionStatus.connected);
+    },
+  );
+  test(
+    'a 403 agent_token_not_allowed info probes agentToken and never connected',
+    () async {
+      final env = _probeEnv();
+      // The fake refuses its agent token on every route but a vault's info
+      // with the W0b errors/agent_token_not_allowed.json body.
+      final client = env.server.connect(
+        env.container,
+        accessToken: env.server.agentToken,
+      );
+      final probe = await client.probeServer();
+      expect(probe.kind, ServerProbeKind.agentToken);
+      expect(probe.serverVersion, isNull);
+      expect(env.status, isNot(HostedConnectionStatus.connected));
+      final request = env.server.requests.single;
+      expect(request.url.toString(), '$fakeServerUrl/api/v1/info');
+      expect(request.headers['authorization'], 'Bearer $fakeAgentToken');
+    },
+  );
+
+  test(
+    'a 403 agent_token_not_allowed info body given by route probes agentToken',
+    () async {
+      final env = _probeEnv();
+      env.server.route(
+        'GET',
+        '/api/v1/info',
+        status: 403,
+        json: {
+          'error': {
+            'code': 'agent_token_not_allowed',
+            'message': 'the agent token is not accepted on this route',
+          },
+        },
+      );
+      final probe = await env.client().probeServer();
+      expect(probe.kind, ServerProbeKind.agentToken);
+    },
+  );
+
+  for (final (name, body) in [
+    (
+      'a 403 info with another error code still probes notMemex',
+      '{"error":{"code":"forbidden","message":"no"}}',
+    ),
+    ('a 403 info without a C1 body still probes notMemex', '<html>403</html>'),
+  ]) {
+    test(name, () async {
+      final env = _probeEnv();
+      env.server.route('GET', '/api/v1/info', status: 403, body: body);
+      final probe = await env.client().probeServer();
+      expect(probe.kind, ServerProbeKind.notMemex, reason: body);
+    });
+  }
+
+  test(
+    'a 200 info whose body names agent_token_not_allowed is not agentToken',
+    () async {
+      final env = _probeEnv();
+      env.server.route(
+        'GET',
+        '/api/v1/info',
+        json: {
+          'error': {'code': 'agent_token_not_allowed', 'message': 'x'},
+        },
+      );
+      final probe = await env.client().probeServer();
+      expect(probe.kind, ServerProbeKind.notMemex);
     },
   );
 }
