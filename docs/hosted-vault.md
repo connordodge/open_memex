@@ -5,7 +5,7 @@ A **hosted vault** is a vault that lives on another machine. That machine runs t
 This page takes you from nothing to a working hosted vault:
 
 1. run the vault server on a NAS, on Unraid, on Linux or on an always-on Mac;
-2. choose the address it listens on, and find its access token;
+2. choose the address it listens on, and find its access token and its agent token;
 3. move an existing local vault onto it (optional);
 4. connect the app, Claude Desktop, Raycast and Claude Code;
 5. fix the usual problems.
@@ -16,7 +16,7 @@ To back up the vaults on a vault server, and to restore one, see [`backups.md`](
 
 - The **vault root** is the folder you pass to `--root`. Every immediate subfolder that is a vault is served under its folder name, so `<root>/home` is the vault `home` at `/vaults/home/`.
 - A subfolder counts as a vault when it holds `manifest.json` and `memex.db` (`memex init` makes both). Folders that start with a dot are never served, and neither are folders whose names break the vault-name rule (see [Move a local vault onto the server](#move-a-local-vault-onto-the-server)). A vault you copy in by hand shows up without a restart.
-- One access token protects the whole vault server (see [The access token and rotating it](#the-access-token-and-rotating-it)).
+- One access token protects the whole vault server (see [The access token and rotating it](#the-access-token-and-rotating-it)). A second secret, the agent token, reaches only a vault's `/mcp` endpoint and its info route, and is what you give agents (see [The agent token](#the-agent-token)).
 - It logs to `<root>/.memex/server.log` (rolled daily, so the files are named `server.log.<date>`). The access token is never written there.
 - `--with-embeddings` on `memex serve --root` turns on real embeddings for every vault it serves; leave it off for keyword search only.
 - The `memex` commands you run by hand (`memex add`, `memex ls`, and so on) stay local: they open a vault folder on the machine you run them on, never a URL.
@@ -66,7 +66,7 @@ Start on an empty folder. Connect from the app (see [Connect the app and agents]
 docker run --rm -v /volume1/memex:/vaults ghcr.io/connordodge/memex:latest memex init /vaults/home
 ```
 
-The server sets no `MEMEX_ACCESS_TOKEN`, so on its first start it makes its own access token. Run `docker logs memex-vault-server` and you will see one line, `memex serve: generated a new access token in /vaults/.memex/access-token`; the token itself is never printed. On the NAS that file is `/volume1/memex/.memex/access-token`: read it with `cat`, as the account that owns the folder, or run `docker exec memex-vault-server cat /vaults/.memex/access-token`.
+The server sets no `MEMEX_ACCESS_TOKEN`, so on its first start it makes its own access token. Run `docker logs memex-vault-server` and you will see a line like `memex serve: generated a new access token in /vaults/.memex/access-token` (a second line says the same for the agent token, see [The agent token](#the-agent-token)); the token itself is never printed. On the NAS that file is `/volume1/memex/.memex/access-token`: read it with `cat`, as the account that owns the folder, or run `docker exec memex-vault-server cat /vaults/.memex/access-token`.
 
 To turn on embeddings for every vault, add `--with-embeddings` to the end of the `memex serve` line and start the container again (remove the old one first with `docker rm -f memex-vault-server`; your vaults stay in the folder):
 
@@ -117,7 +117,7 @@ Create the folder and give it to `99:100`, the `nobody:users` owner Unraid uses 
 mkdir -p /mnt/cache/appdata/memex && chown 99:100 /mnt/cache/appdata/memex
 ```
 
-The compose file is [`deploy/compose.yaml`](https://raw.githubusercontent.com/connordodge/open_memex/main/deploy/compose.yaml) in the repository. This is the same file with two changes: an added `user: "99:100"` line, so the container runs as the folder's owner instead of the image's `1000:1000`, and your Unraid folder as the volume. Replace `Europe/London` with your own time zone (see [Time zone](#time-zone)). The comments are the file's own; on Unraid, read `./vaults` as the appdata folder and `1000:1000` as `99:100`.
+The compose file is [`deploy/compose.yaml`](https://raw.githubusercontent.com/connordodge/open_memex/main/deploy/compose.yaml) in the repository. This is the same file with two changes: an added `user: "99:100"` line, so the container runs as the folder's owner instead of the image's `1000:1000`, and your Unraid folder as the volume. Replace `Europe/London` with your own time zone (see [Time zone](#time-zone)). The comments are the file's own; on Unraid, read `./vaults` as the appdata folder and `1000:1000` as `99:100`. To back up to a second disk, see [On a NAS, in Docker](backups.md#on-a-nas-in-docker) and the commented lines about `./backups` in the file.
 
 ```yaml
 # The Open Memex vault server (memex serve) from the published image.
@@ -143,9 +143,19 @@ services:
       # stops with "Permission denied". If the folder has another owner, add
       # a user: line to this service (user: "<uid>:<gid>") instead.
       - /mnt/cache/appdata/memex:/vaults
+      # To keep backups on a second disk, mount a folder on that disk as a
+      # second volume. Make 1000:1000 its owner (chown 1000:1000 ./backups),
+      # then uncomment the next line and the second-disk command: line at the
+      # end of this file.
+      #   - ./backups:/backups
     # To turn on embeddings for every vault, add this line under the service
     # (it downloads about 130 MB on the first start):
     #   command: memex serve --root /vaults --listen 0.0.0.0:7878 --with-embeddings
+    # To back up every vault into both folders (a second disk survives the loss
+    # of the first), use this command: line in place of any other command: line
+    # (add --with-embeddings to it if you want embeddings too). Vaults whose
+    # backups you never set up in the app go to the first --backup-dir:
+    #   command: memex serve --root /vaults --listen 0.0.0.0:7878 --backup-dir /vaults/.backups --backup-dir /backups
 ```
 
 Start it with the Compose Manager plugin (add a stack, paste the file, then choose Compose Up), or from the Unraid terminal in the folder that holds the file:
@@ -160,7 +170,7 @@ Start on an empty folder. Connect from the app (see [Connect the app and agents]
 docker compose run --rm memex memex init /vaults/home
 ```
 
-The compose file sets no `MEMEX_ACCESS_TOKEN`, so the first start makes its own access token. `docker logs memex` shows one line, `memex serve: generated a new access token in /vaults/.memex/access-token`; the token itself is never printed. Read it on the host:
+The compose file sets no `MEMEX_ACCESS_TOKEN`, so the first start makes its own access token. `docker logs memex` shows a line like `memex serve: generated a new access token in /vaults/.memex/access-token` (and a second one for the agent token, see [The agent token](#the-agent-token)); the token itself is never printed. Read it on the host:
 
 ```bash
 cat /mnt/cache/appdata/memex/.memex/access-token
@@ -299,9 +309,51 @@ The vault server needs one access token, and every client sends it. The server r
 - If you set `MEMEX_ACCESS_TOKEN` in the service definition instead, that value wins and the file is not used.
 - If the token file is readable by group or others, the server still starts but logs a warning; run `chmod 600` on it.
 
-To rotate the token, stop the vault server, delete `<root>/.memex/access-token`, and start it again. It generates a new one. Then update every client (the app, the Claude Desktop and Raycast configs, `$MEMEX_ACCESS_TOKEN` for Claude Code), because the old token stops working at once. If you set `MEMEX_ACCESS_TOKEN` yourself, change the value in the service definition and restart.
+To rotate the access token, first switch your agents to the agent token (see [Switch agents to the agent token](#switch-agents-to-the-agent-token)): rotating the access token leaves an agent that holds only the agent token working. Then stop the vault server, delete `<root>/.memex/access-token`, and start it again. It generates a new one. Then update the app, and any client that still holds the access token (a Claude Desktop or Raycast config, `$MEMEX_ACCESS_TOKEN` for Claude Code), because the old access token stops working at once. If you set `MEMEX_ACCESS_TOKEN` yourself, change the value in the service definition and restart.
 
-On a hosted vault one bearer token is shared by `/mcp` (the agents' endpoint) and `/api/v1` (the app's endpoint), so Agent read-only stops agents that connect over MCP, but not a holder of the server token who also has shell access and can call `/api/v1` to clear it. That includes an agent you connect from Claude Code (see [Claude Code](#claude-code)) or any other client that runs a shell: it holds the token, so Agent read-only does not bind it until a separate token for agents lands. Keep the token away from anything an agent can run a shell in. That separate token is tracked in #26.
+## The agent token
+
+The **agent token** is the secret you give agents (Claude Desktop, Raycast, Claude Code and any other MCP client). The access token is the person's: it belongs in the app. The agent token opens less, so an agent that holds only the agent token cannot call the routes that change settings.
+
+- It lives in `<root>/.memex/agent-token`. The server reads it from the `MEMEX_AGENT_TOKEN` environment variable, and if that is not set, from that file, by the same rules as the access token: `MEMEX_AGENT_TOKEN` wins over the file, and leading and trailing whitespace is ignored. An empty token is a start-up error.
+- On the first start without either, the server generates a random one and writes it to `<root>/.memex/agent-token` with mode `0600` (only its owner can read it). It prints the path once on stderr, as `memex serve: generated a new agent token in <path>`. The agent token is never printed or logged, and it is never read from the command line. A vault server you upgrade makes it on its first start, so nothing else changes until you switch agents over.
+- The agent token must differ from the access token: if the two are equal, the server refuses to start with an error.
+- The agent token is accepted only on a vault's `/mcp` endpoint (every method, at `/vaults/<name>/mcp`) and on that vault's info route, `GET /vaults/<name>/api/v1/info`, which the bridge uses to probe the server. On any other route, `GET /api/v1/info` included, it gets 403 `agent_token_not_allowed`. A token the server does not know is still 401.
+- The access token still works on every route, so the app and agents that hold it keep working when you upgrade.
+- `GET /api/v1/agent-token` returns `{"agent_token": "<token>"}` to the access token only, so the app can hand it to agents. The answer is never cached (`Cache-Control: no-store`).
+
+Agent read-only binds an agent that holds only the agent token, because that token cannot call `/api/v1` to clear the flag.
+
+Agent read-only does not bind a holder of the access token, who can call `/api/v1`. Keep the access token away from anything an agent can run a shell in.
+
+### Where agents get it
+
+The Connect tab of the Agents sheet (⇧⌘A, also Window ▸ Agents…) fills in the setup snippets for this vault, and hands agents the agent token in every one of them. For a hosted vault it fetches the token each time the tab opens, with the app's access token, and keeps it in the keychain next to the access token. The token row is labelled "Agent token · from <server>", is masked until you reveal it, and every Copy carries the agent token. Copy works offline from the kept token. If the app has never fetched it and the server does not answer, Copy is disabled.
+
+Against a vault server older than v0.8.0 (it answers 404 on the agent token route), the snippets keep the access token, the token row reads "Access token · from this computer's keychain", and the tab says "Update the vault server to give agents their own token." Update the vault server and reopen the tab.
+
+### Switch agents to the agent token
+
+Do this before you rotate the access token:
+
+1. Open the Connect tab for the vault and copy the config for each agent: it holds the agent token now. Without the app, read the agent token on the vault server with `cat <root>/.memex/agent-token`.
+2. For Claude Desktop and Raycast, put the agent token in the config's `env` and restart Claude Desktop (or Raycast). For Claude Code, run `claude mcp remove memex-home` and add it again with the agent token (see [Claude Code](#claude-code)).
+3. Check one agent: it should list and read notes. To check by hand, the info route answers 200 with the agent token, and `/api/v1/vaults` answers 403:
+
+```bash
+curl -i -H "Authorization: Bearer $AGENT_TOKEN" http://192.168.1.20:7878/vaults/notes/api/v1/info
+curl -i -H "Authorization: Bearer $AGENT_TOKEN" http://192.168.1.20:7878/api/v1/vaults
+```
+
+4. Only then rotate the access token (see [The access token and rotating it](#the-access-token-and-rotating-it)). An agent that still holds the old access token gets 401 after the rotation, and stops working until you give it the agent token.
+
+### Rotate the agent token
+
+Stop the vault server, delete `<root>/.memex/agent-token`, and start it again. It generates a new one.
+
+- If you set `MEMEX_AGENT_TOKEN` yourself, change the value in the service definition and restart.
+- Update every agent with the new agent token, because the old one stops working at once (401).
+- Rotating the agent token leaves the access token alone: the app and the access token are not affected.
 
 ## Move a local vault onto the server
 
@@ -340,17 +392,19 @@ Notes:
 
 ## Connect the app and agents
 
-Every client needs the server URL, the vault name and the access token. Replace `192.168.1.20` with your vault server's address, `home` with your vault's name, and the token with yours.
+Every client needs the server URL, the vault name and a token. The app takes the access token, not the agent token. Agents get the agent token (see [The agent token](#the-agent-token)). Replace `192.168.1.20` with your vault server's address, `home` with your vault's name, and the token with yours.
 
 The Agents sheet (⇧⌘A, also Window ▸ Agents…, or `OPEN ↗` in the sidebar) is the quickest way to get these setup snippets filled in for this vault.
 
-**The app.** Choose "connect to a vault server…", then paste the server URL (`http://192.168.1.20:7878`) and the access token. You can create a vault from the app after you connect, or pick one the server already has.
+**The app.** Choose "connect to a vault server…", then paste the server URL (`http://192.168.1.20:7878`) and the access token, never the agent token. You can create a vault from the app after you connect, or pick one the server already has.
 
-**Claude Desktop, Raycast and other stdio clients** run `memex serve --remote <server-url>/vaults/<name>/mcp` as a bridge, with `MEMEX_ACCESS_TOKEN` in the client's `env`. The bridge sends your machine's current UTC offset with every request. It exits, so the client shows an error, if the token is missing, the server cannot be reached, the server answers 401, or the vault does not exist.
+**Claude Desktop, Raycast and other stdio clients** run `memex serve --remote <server-url>/vaults/<name>/mcp` as a bridge, with `MEMEX_ACCESS_TOKEN` in the client's `env`. The bridge reads the token from the variable named `MEMEX_ACCESS_TOKEN`, but the value to put in it is the agent token: the name stays, and the bridge sends whichever token it holds. The bridge sends your machine's current UTC offset with every request. It exits, so the client shows an error, if the token is missing, the server cannot be reached, the server answers 401, or the vault does not exist.
+
+The Connect tab of the Agents sheet fills these examples in with the agent token. In the examples below, the value to paste in place of `paste-the-access-token-here` is the agent token. Against a vault server older than v0.8.0 the same examples carry the access token (see [Where agents get it](#where-agents-get-it)).
 
 ### Claude Desktop
 
-Add this to `~/Library/Application Support/Claude/claude_desktop_config.json` (merge it into the existing `mcpServers`), then restart Claude Desktop. Use the absolute path to `memex` (here the Bundled memex inside the app, which the README's Install section describes; for a terminal, run the `ln -s` step in the [README](../README.md)); Claude Desktop does not expand `~`.
+Add this to `~/Library/Application Support/Claude/claude_desktop_config.json` (merge it into the existing `mcpServers`), then restart Claude Desktop. Use the absolute path to `memex` (here the Bundled memex inside the app, which the README's Install section describes; for a terminal, run the `ln -s` step in the [README](../README.md)); Claude Desktop does not expand `~`. Paste the agent token as the value of `MEMEX_ACCESS_TOKEN`, which is only the name of the variable the bridge reads.
 
 ```json
 {
@@ -366,7 +420,7 @@ Add this to `~/Library/Application Support/Claude/claude_desktop_config.json` (m
 
 ### Raycast
 
-Add a server in Raycast's MCP server settings (the menu names change between Raycast versions) with the same command, arguments and environment:
+Add a server in Raycast's MCP server settings (the menu names change between Raycast versions) with the same command, arguments and environment, and the agent token as the value:
 
 ```json
 {
@@ -382,7 +436,7 @@ Add a server in Raycast's MCP server settings (the menu names change between Ray
 
 ### Claude Code
 
-Claude Code speaks HTTP to the vault server directly, so it needs no bridge:
+Claude Code speaks HTTP to the vault server directly, so it needs no bridge. Put the agent token in the variable (its name is only a name) and the header carries it as the Bearer token:
 
 ```bash
 export MEMEX_ACCESS_TOKEN=paste-the-access-token-here
@@ -393,7 +447,7 @@ claude mcp add --transport http memex-home http://192.168.1.20:7878/vaults/home/
 
 Set `X-Memex-UTC-Offset` to your own offset from UTC, as `+HH:MM` or `-HH:MM`. Claude Code sends this header exactly as written, so it is a fixed offset: when daylight saving time changes, update the header (run `claude mcp remove memex-home` and add it again). The bridge that Claude Desktop and Raycast use sends the current offset automatically, so they need no such update. Without the header the vault server falls back to its own time zone (see [Time zone](#time-zone)).
 
-Claude Code runs a shell and holds the access token, so on a hosted vault Agent read-only does not bind it (see [The access token and rotating it](#the-access-token-and-rotating-it)).
+Claude Code runs a shell, so Agent read-only binds it only when it holds the agent token, not the access token (see [The agent token](#the-agent-token)).
 
 ## Troubleshooting
 
@@ -405,7 +459,11 @@ The access token is missing or wrong. Compare what the client sends with `cat <r
 curl -i -H "Authorization: Bearer $MEMEX_ACCESS_TOKEN" http://192.168.1.20:7878/api/v1/vaults
 ```
 
-A 200 answer with a list of vaults means the token and the address are fine. The bridge exits when the server answers 401, so fix the token in the client's `env` and restart the client.
+A 200 answer with a list of vaults means the token and the address are fine. The bridge exits when the server answers 401, so fix the token in the client's `env` and restart the client. An agent gets 401 when it still holds an old token: the access token you rotated, or an agent token you rotated (see [Rotate the agent token](#rotate-the-agent-token)).
+
+### 403 agent_token_not_allowed
+
+The server answered 403 `agent_token_not_allowed`: the agent token reached a route that is not a vault's `/mcp` endpoint or its info route. Most often it was pasted into the app's "connect to a vault server…" dialog, which says "that's the agent token — paste the access token from <root>/.memex/access-token". Paste the access token into the app, and keep the agent token for agents (see [The agent token](#the-agent-token)).
 
 ### Cannot reach the server
 
