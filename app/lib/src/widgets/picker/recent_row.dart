@@ -293,12 +293,13 @@ class _RecentRowState extends ConsumerState<RecentRow> {
     };
 
     final warning = _backupWarning(ref);
-    // The warn border wins over the open row's accent border (lead ruling);
-    // a danger border stays.
-    final border = view.border == _HostedView._dangerBorder
-        ? view.border
-        : warning != null
-        ? _HostedView._warnBorder
+    // With a backup warning the warn border wins over the open row's accent
+    // border (lead ruling), and a danger border outranks it (L-216-2). With
+    // no warning the border is as before.
+    final border = warning != null
+        ? (view.border == _HostedView._dangerBorder
+              ? view.border
+              : _HostedView._warnBorder)
         : widget.open
         ? OmColors.accentLine30
         : view.border;

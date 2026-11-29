@@ -28,8 +28,10 @@ final _warnLine = OmColors.warn.withAlpha(69);
 /// The open vault's backups row. With a failed destination it is the amber
 /// warning and reads the view's `warningLine` ("google drive backup failed",
 /// "2 of 3 backups failed", "nas · /mnt/archive backup location missing").
-/// Waiting destinations never warn: a vault whose destinations only wait
-/// reads "backups" and "waiting for `<server>`". Otherwise it shows the
+/// On a server too old for destinations, a failed #315 server backup with no
+/// such line reads "`<server>` backup failed". Waiting destinations never
+/// warn: a vault whose destinations only wait reads "backups" and "waiting
+/// for `<server>`". Otherwise it shows the
 /// card's state: off, never, backing up… or the newest backup's age. A press
 /// opens `showBackupsSheet`; a press while that sheet is still open from this
 /// row opens no second one. While it shows an age, one `clockProvider` timer
@@ -178,6 +180,20 @@ _Row _rowOf(
   final legacy = server?.state == ServerGroupState.tooOld
       ? server?.legacyStatus
       : null;
+  // A too-old server's own backup (#315 status) failed: the amber row, as
+  // the #315 entry read it ("nas backup failed"). `enabled: false` (no
+  // `--backup-dir`) never warns.
+  if (legacy != null &&
+      serverName != null &&
+      legacy.enabled != false &&
+      legacy.lastAttemptFailed) {
+    return _failedRow(
+      vaultName,
+      '$serverName backup failed',
+      legacy.lastAttemptAt,
+      now,
+    );
+  }
   if (view.card.state == BackupCardState.backingUp ||
       (legacy?.inProgress ?? false)) {
     return _plain(
@@ -216,8 +232,21 @@ _Row _rowOf(
         // Nothing read from the server yet: nothing to say beyond the label.
         return _plain(vaultName, status: '', state: 'backups');
       case ServerGroupState.tooOld:
-        final at = legacy?.lastFileCreatedAt ?? legacy?.lastSuccessAt;
+        // The #315 hosted states: not read yet (label only), `enabled:
+        // false` ("set on <server>"), the last backup's age, or never run.
+        if (legacy == null) {
+          return _plain(vaultName, status: '', state: 'backups');
+        }
+        if (legacy.enabled == false) {
+          return _plain(
+            vaultName,
+            status: 'set on $serverName',
+            state: 'set on $serverName',
+          );
+        }
+        final at = legacy.lastFileCreatedAt ?? legacy.lastSuccessAt;
         if (at != null) return _ok(vaultName, at, now);
+        return _plain(vaultName, status: 'never', state: 'never backed up');
       case ServerGroupState.listed:
       case ServerGroupState.offline:
         break;
@@ -257,19 +286,24 @@ _Row _warningRow(
   final at = only != null && backupLocationMissingSummary([only]) == null
       ? only.failure?.at
       : null;
-  return _Row(
-    icon: LucideIcons.triangleAlert,
-    iconColor: OmColors.warn,
-    label: line,
-    status: '',
-    semantics: _semantic(
-      vaultName,
-      at == null ? line : '$line ${_failedAtText(at, now)}',
-    ),
-    warning: true,
-    redrawAt: at == null ? null : _nextMidnight(now),
-  );
+  return _failedRow(vaultName, line, at, now);
 }
+
+/// The amber row reading [line]; with a failure time [at] the semantic label
+/// adds it ("… backup failed at 14:00").
+_Row _failedRow(String vaultName, String line, DateTime? at, DateTime now) =>
+    _Row(
+      icon: LucideIcons.triangleAlert,
+      iconColor: OmColors.warn,
+      label: line,
+      status: '',
+      semantics: _semantic(
+        vaultName,
+        at == null ? line : '$line ${_failedAtText(at, now)}',
+      ),
+      warning: true,
+      redrawAt: at == null ? null : _nextMidnight(now),
+    );
 
 /// [backupWhen] without its leading "today ": "at 14:00" today, "yesterday
 /// at 09:00", "9 nov at 09:00".
