@@ -475,6 +475,104 @@ void main() {
       },
     );
 
+    // Review r1 finding 3: the hosted branch has its own border chain.
+    testWidgets(
+      'the open hosted picker row with a failure keeps its OPEN tag and takes the warn border',
+      (tester) async {
+        await wi361PumpRows(
+          tester,
+          entries: const [_work],
+          openIndex: 0,
+          backups: _backups([_twoOfThree()]),
+        );
+        expect(_key('recent-row-open-tag-0'), findsOneWidget);
+        _expectWarningLine(tester, 0, '2 of 3 backups failed');
+        expect(_shell(tester, 0).border, _warnBorder);
+        expect(_shell(tester, 0).border, isNot(OmColors.accentLine30));
+      },
+    );
+
+    testWidgets(
+      'the open hosted picker row without a failure keeps its accent border',
+      (tester) async {
+        await wi361PumpRows(
+          tester,
+          entries: const [_work],
+          openIndex: 0,
+          backups: _backups([
+            _view(_work, desktop: [_cloud()]),
+          ]),
+        );
+        expect(_key('recent-row-open-tag-0'), findsOneWidget);
+        _expectNoWarningLine(tester, 0);
+        expect(_shell(tester, 0).border, OmColors.accentLine30);
+      },
+    );
+
+    // The danger border outranks the backup warning only while a warning
+    // shows (L-216-2); without one the row is as on main.
+    testWidgets(
+      'the open hosted picker row in a danger state without a warning keeps its accent border',
+      (tester) async {
+        const message = 'token rejected by nas';
+        await wi361PumpRows(
+          tester,
+          entries: const [_work],
+          openIndex: 0,
+          recorded: {
+            _work: const RecentRowFailed(
+              HostedTokenRejected(_work, fakeServerName, message),
+            ),
+          },
+          backups: _backups([]),
+        );
+        expect(_rowText(0, message), findsOneWidget);
+        _expectNoWarningLine(tester, 0);
+        expect(_shell(tester, 0).border, OmColors.accentLine30);
+      },
+    );
+
+    testWidgets(
+      'the open hosted picker row in a danger state keeps its danger border under the warning line',
+      (tester) async {
+        const message = 'token rejected by nas';
+        await wi361PumpRows(
+          tester,
+          entries: const [_work],
+          openIndex: 0,
+          recorded: {
+            _work: const RecentRowFailed(
+              HostedTokenRejected(_work, fakeServerName, message),
+            ),
+          },
+          backups: _backups([_twoOfThree()]),
+        );
+        expect(_rowText(0, message), findsOneWidget);
+        expect(_warning(0), findsOneWidget);
+        expect(_shell(tester, 0).border, OmColors.danger.withAlpha(89));
+      },
+    );
+
+    testWidgets(
+      'a hosted picker row in a danger state without a warning keeps its danger border',
+      (tester) async {
+        const message = 'token rejected by nas';
+        await wi361PumpRows(
+          tester,
+          entries: const [_work],
+          recorded: {
+            _work: const RecentRowFailed(
+              HostedTokenRejected(_work, fakeServerName, message),
+            ),
+          },
+          backups: _backups([]),
+        );
+        expect(_rowText(0, message), findsOneWidget);
+        expect(_warning(0), findsNothing);
+        expect(_shell(tester, 0).border, OmColors.danger.withAlpha(89));
+      },
+    );
+
     testWidgets(
       'a picker row gains and drops its warning line as the controller view changes',
       (tester) async {

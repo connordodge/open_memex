@@ -124,6 +124,7 @@ DestinationView _cloudDest({
   DestinationWaiting? waiting,
   BackupStatus? status,
   DestinationFailure? failure,
+  bool inProgress = false,
 }) => DestinationView(
   id: id,
   place: CloudPlace(
@@ -138,6 +139,7 @@ DestinationView _cloudDest({
   failure: failure ?? (failed ? _failure() : null),
   waiting: waiting,
   dueSince: waiting == null ? null : _failedAt,
+  inProgress: inProgress,
 );
 
 /// The card the controller (`LiveBackupsController._card`) builds from
@@ -180,6 +182,7 @@ VaultBackupsView _view(
   List<DestinationView> server = const [],
   List<DestinationView> desktop = const [],
   ServerGroupState serverState = ServerGroupState.listed,
+  BackupStatus? legacy,
 }) {
   final rows = [...server, ...desktop];
   return VaultBackupsView(
@@ -190,6 +193,7 @@ VaultBackupsView _view(
             serverName: 'nas',
             state: serverState,
             destinations: server,
+            legacyStatus: legacy,
           )
         : null,
     desktop: desktop,
@@ -566,8 +570,9 @@ void main() {
         final handle = tester.ensureSemantics();
         await _pump(tester, view: _twoOfThreeFailed());
         final label = _entrySemantics(tester).label;
-        expect(label, startsWith('backups for work: 2 of 3 backups failed'));
-        expect(label, endsWith('. open backups'));
+        // The whole label: several failures carry no failure time.
+        expect(label, 'backups for work: 2 of 3 backups failed. open backups');
+        expect(label, isNot(contains('failed at')));
         expect(label, isNot(contains('google drive')));
         expect(label, isNot(contains('/mnt/archive')));
         expect(tester.getSemantics(_entry).childrenCount, 0);
@@ -648,9 +653,18 @@ void main() {
             ),
           ],
         );
+        final handle = tester.ensureSemantics();
         await _pump(tester, view: view);
         _expectWarningRow(tester, 'nas · /mnt/archive backup failed');
         expect(_entryText(tester), isNot(contains('2 of 2')));
+        // The row's own failure count ignores the waiting destination: one
+        // failure, so the label carries its time.
+        expect(
+          _entrySemantics(tester).label,
+          'backups for work: nas · /mnt/archive backup failed at 14:00. '
+          'open backups',
+        );
+        handle.dispose();
       },
     );
 
@@ -667,9 +681,17 @@ void main() {
             ),
           ],
         );
+        final handle = tester.ensureSemantics();
         await _pump(tester, view: view);
         _expectNoWarning(tester);
         expect(_rowText('backups'), findsOneWidget);
+        expect(_rowText('vault folder not found'), findsOneWidget);
+        expect(_iconIn(tester, LucideIcons.hourglass).color, OmColors.fg2);
+        expect(
+          _entrySemantics(tester).label,
+          'backups for journal: vault folder not found. open backups',
+        );
+        handle.dispose();
       },
     );
 
@@ -895,6 +917,497 @@ void main() {
       expect(harness.read(currentVaultProvider), isNull);
       expect(_entry, findsNothing);
       expect(find.text('nas · /mnt/archive backup failed'), findsNothing);
+    });
+  });
+
+  // ============================================== carried over from 315
+  // The row states `_rowOf` still renders besides the warning (review r1
+  // findings 1, 2, 6), driven through the controller views.
+  group('the sidebar row states carried over from 315', () {
+    /// A server's legacy `GET .../backup` status.
+    BackupStatus legacy({
+      bool? enabled = true,
+      String? result,
+      DateTime? attemptAt,
+      DateTime? successAt,
+      DateTime? fileAt,
+      bool inProgress = false,
+    }) => BackupStatus(
+      enabled: enabled,
+      lastResult: result,
+      lastAttemptAt: attemptAt,
+      lastSuccessAt: successAt,
+      lastFile: fileAt == null ? null : 'memex-backup.memex.zip',
+      lastFileCreatedAt: fileAt,
+      inProgress: inProgress,
+    );
+
+    VaultBackupsView tooOld(
+      BackupStatus? status, {
+      List<DestinationView> desktop = const [],
+    }) => _view(
+      _work,
+      serverState: ServerGroupState.tooOld,
+      legacy: status,
+      desktop: desktop,
+    );
+
+    /// The icon, the label, the right-hand text and the announcement.
+    void expectRow(
+      WidgetTester tester, {
+      required IconData icon,
+      required Color color,
+      required String right,
+      required String announced,
+    }) {
+      expect(_iconIn(tester, icon).color, color);
+      expect(_rowText('backups'), findsOneWidget);
+      if (right.isEmpty) {
+        expect(_entryText(tester), 'backups');
+      } else {
+        expect(_rowText(right), findsOneWidget);
+        expect(_entryText(tester), 'backups\n$right');
+      }
+      expect(_entrySemantics(tester).label, announced);
+      _expectNoWarning(tester);
+    }
+
+    testWidgets(
+      'a running destination reads backing up with a turning spinner',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        await _pump(
+          tester,
+          view: _view(_journal, desktop: [_cloudDest(inProgress: true)]),
+        );
+        expectRow(
+          tester,
+          icon: LucideIcons.loaderCircle,
+          color: OmColors.info,
+          right: 'backing up…',
+          announced: 'backups for journal: backing up. open backups',
+        );
+        final spin = find.descendant(
+          of: _entry,
+          matching: find.byType(RotationTransition),
+        );
+        expect(spin, findsOneWidget, reason: 'the icon turns');
+        expect(
+          tester.binding.transientCallbackCount,
+          greaterThan(0),
+          reason: 'the spinner is animating',
+        );
+        final before = tester.widget<RotationTransition>(spin).turns.value;
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          tester.widget<RotationTransition>(spin).turns.value,
+          isNot(before),
+          reason: 'it has turned',
+        );
+        handle.dispose();
+      },
+    );
+
+    testWidgets('the spinner stands still when animations are off', (
+      tester,
+    ) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await _pump(
+        tester,
+        view: _view(_journal, desktop: [_cloudDest(inProgress: true)]),
+      );
+      expect(_rowText('backing up…'), findsOneWidget);
+      expect(
+        find.descendant(of: _entry, matching: find.byType(RotationTransition)),
+        findsOneWidget,
+      );
+      expect(
+        tester.binding.transientCallbackCount,
+        0,
+        reason: 'no animation with disableAnimations',
+      );
+    });
+
+    testWidgets(
+      'the spinner stops when animations are turned off while it turns',
+      (tester) async {
+        await _pump(
+          tester,
+          view: _view(_journal, desktop: [_cloudDest(inProgress: true)]),
+        );
+        expect(tester.binding.transientCallbackCount, greaterThan(0));
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(disableAnimations: true);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+        await _frames(tester);
+        expect(tester.binding.transientCallbackCount, 0);
+      },
+    );
+
+    testWidgets('a too old server running a backup reads backing up', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await _pump(tester, view: tooOld(legacy(inProgress: true)));
+      expectRow(
+        tester,
+        icon: LucideIcons.loaderCircle,
+        color: OmColors.info,
+        right: 'backing up…',
+        announced: 'backups for work: backing up. open backups',
+      );
+      handle.dispose();
+    });
+
+    testWidgets('destinations that never backed up read never', (tester) async {
+      final handle = tester.ensureSemantics();
+      await _pump(
+        tester,
+        view: _view(
+          _journal,
+          desktop: [_cloudDest(status: const BackupStatus())],
+        ),
+      );
+      expectRow(
+        tester,
+        icon: LucideIcons.archive,
+        color: OmColors.fg2,
+        right: 'never',
+        announced: 'backups for journal: never backed up. open backups',
+      );
+      handle.dispose();
+    });
+
+    testWidgets(
+      'a hosted vault with destinations that never ran reads never not off',
+      (tester) async {
+        await _pump(
+          tester,
+          view: _view(
+            _work,
+            server: [_serverDest(status: const BackupStatus())],
+          ),
+        );
+        expect(_rowText('never'), findsOneWidget);
+        expect(_rowText('off'), findsNothing);
+      },
+    );
+
+    testWidgets('a server with no backup directory reads set on nas', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await _pump(
+        tester,
+        view: _view(_work, serverState: ServerGroupState.notConfigured),
+      );
+      expectRow(
+        tester,
+        icon: LucideIcons.archive,
+        color: OmColors.fg2,
+        right: 'set on nas',
+        announced: 'backups for work: set on nas. open backups',
+      );
+      expect(_rowText('off'), findsNothing);
+      handle.dispose();
+    });
+
+    testWidgets('a server not yet read shows the label only', (tester) async {
+      final handle = tester.ensureSemantics();
+      await _pump(
+        tester,
+        view: _view(_work, serverState: ServerGroupState.nothingKnownYet),
+      );
+      expectRow(
+        tester,
+        icon: LucideIcons.archive,
+        color: OmColors.fg2,
+        right: '',
+        announced: 'backups for work: backups. open backups',
+      );
+      handle.dispose();
+    });
+
+    testWidgets(
+      'a local vault whose folder is missing reads vault folder not found',
+      (tester) async {
+        await _pump(
+          tester,
+          view: _view(
+            _journal,
+            desktop: [
+              _cloudDest(waiting: DestinationWaiting.vaultFolderMissing),
+            ],
+          ),
+        );
+        expect(_rowText('vault folder not found'), findsOneWidget);
+        expect(_rowText('waiting for nas'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'a hosted vault waiting only for its folder reads vault folder not found',
+      (tester) async {
+        await _pump(
+          tester,
+          view: _view(
+            _work,
+            desktop: [
+              _cloudDest(waiting: DestinationWaiting.vaultFolderMissing),
+            ],
+          ),
+        );
+        expect(_rowText('vault folder not found'), findsOneWidget);
+        expect(_rowText('waiting for nas'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'a vault with one ok and one waiting destination reads its age',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        await _pump(
+          tester,
+          view: _view(
+            _work,
+            serverState: ServerGroupState.nothingKnownYet,
+            desktop: [
+              _cloudDest(
+                waiting: DestinationWaiting.serverUnreachable,
+                status: _failedStatus(),
+              ),
+              _cloudDest(
+                id: 'd-icloud',
+                provider: BackupProvider.icloud,
+                account: null,
+              ),
+            ],
+          ),
+        );
+        expectRow(
+          tester,
+          icon: LucideIcons.check,
+          color: OmColors.accent,
+          right: '2 h ago',
+          announced:
+              'backups for work: last backup today at 14:03. open backups',
+        );
+        expect(_rowText('waiting for nas'), findsNothing);
+        handle.dispose();
+      },
+    );
+
+    testWidgets('a too old server reads the age of its last backup file', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await _pump(
+        tester,
+        view: tooOld(
+          legacy(
+            result: 'created',
+            attemptAt: _okAt,
+            successAt: _yesterday,
+            fileAt: _okAt,
+          ),
+        ),
+      );
+      expectRow(
+        tester,
+        icon: LucideIcons.check,
+        color: OmColors.accent,
+        right: '2 h ago',
+        announced: 'backups for work: last backup today at 14:03. open backups',
+      );
+      handle.dispose();
+    });
+
+    testWidgets('a too old server with only a success time reads that age', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        view: tooOld(legacy(result: 'created', successAt: _okAt)),
+      );
+      expect(_rowText('2 h ago'), findsOneWidget);
+    });
+
+    testWidgets('a too old server with an ok backup reads its age', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        view: tooOld(legacy(result: 'unchanged', fileAt: _okAt)),
+      );
+      expect(_rowText('2 h ago'), findsOneWidget);
+      _expectNoWarning(tester);
+    });
+
+    testWidgets('a too old server that never ran reads never', (tester) async {
+      final handle = tester.ensureSemantics();
+      await _pump(tester, view: tooOld(legacy()));
+      expectRow(
+        tester,
+        icon: LucideIcons.archive,
+        color: OmColors.fg2,
+        right: 'never',
+        announced: 'backups for work: never backed up. open backups',
+      );
+      expect(_rowText('off'), findsNothing);
+      handle.dispose();
+    });
+
+    testWidgets('a too old server with no backup directory reads set on nas', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await _pump(tester, view: tooOld(legacy(enabled: false)));
+      expectRow(
+        tester,
+        icon: LucideIcons.archive,
+        color: OmColors.fg2,
+        right: 'set on nas',
+        announced: 'backups for work: set on nas. open backups',
+      );
+      handle.dispose();
+    });
+
+    testWidgets('a too old server not yet read shows the label only', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await _pump(tester, view: tooOld(null));
+      expectRow(
+        tester,
+        icon: LucideIcons.archive,
+        color: OmColors.fg2,
+        right: '',
+        announced: 'backups for work: backups. open backups',
+      );
+      handle.dispose();
+    });
+
+    testWidgets(
+      'a too old server whose last backup failed reads nas backup failed',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        await _pump(
+          tester,
+          view: tooOld(
+            legacy(
+              result: 'internal',
+              attemptAt: _failedAt,
+              successAt: _yesterday,
+              fileAt: _yesterday,
+            ),
+          ),
+        );
+        _expectWarningRow(tester, 'nas backup failed');
+        expect(
+          _entrySemantics(tester).label,
+          'backups for work: nas backup failed at 14:00. open backups',
+        );
+        expect(tester.getSemantics(_entry).childrenCount, 0);
+        handle.dispose();
+      },
+    );
+
+    testWidgets('a too old server failure from a day ago announces its day', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await _pump(
+        tester,
+        view: tooOld(
+          legacy(
+            result: 'internal',
+            attemptAt: _yesterday,
+            successAt: _yesterday,
+          ),
+        ),
+      );
+      _expectWarningRow(tester, 'nas backup failed');
+      expect(
+        _entrySemantics(tester).label,
+        'backups for work: nas backup failed yesterday at 10:00. open backups',
+      );
+      handle.dispose();
+    });
+
+    testWidgets(
+      'a too old server failure with no attempt time announces no time',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        await _pump(
+          tester,
+          view: tooOld(legacy(enabled: null, result: 'internal')),
+        );
+        _expectWarningRow(tester, 'nas backup failed');
+        expect(
+          _entrySemantics(tester).label,
+          'backups for work: nas backup failed. open backups',
+        );
+        handle.dispose();
+      },
+    );
+
+    testWidgets('a too old server without a backup directory never warns', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        view: tooOld(
+          legacy(enabled: false, result: 'internal', attemptAt: _failedAt),
+        ),
+      );
+      _expectNoWarning(tester);
+      expect(_rowText('set on nas'), findsOneWidget);
+    });
+
+    testWidgets('a too old server failure beats its running backup', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        view: tooOld(
+          legacy(result: 'internal', attemptAt: _failedAt, inProgress: true),
+        ),
+      );
+      _expectWarningRow(tester, 'nas backup failed');
+      expect(_rowText('backing up…'), findsNothing);
+    });
+
+    testWidgets(
+      'a too old server failure shows beside destinations that are fine',
+      (tester) async {
+        await _pump(
+          tester,
+          view: tooOld(
+            legacy(result: 'internal', attemptAt: _failedAt),
+            desktop: [_cloudDest()],
+          ),
+        );
+        _expectWarningRow(tester, 'nas backup failed');
+      },
+    );
+
+    testWidgets('a destination warning outranks a too old server failure', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        view: tooOld(
+          legacy(result: 'internal', attemptAt: _failedAt),
+          desktop: [_cloudDest(failed: true)],
+        ),
+      );
+      _expectWarningRow(tester, 'google drive backup failed');
     });
   });
 
