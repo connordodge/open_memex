@@ -8,7 +8,7 @@
 // and the Sketch's copy, never through a sibling's widgets.
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show CheckedState, Tristate;
+import 'dart:ui' show CheckedState, PointerDeviceKind, Tristate;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/rendering.dart';
@@ -24,6 +24,7 @@ import 'package:open_memex_app/src/theme/colors.dart';
 import 'package:open_memex_app/src/vault_access/hosted/backup.dart';
 import 'package:open_memex_app/src/widgets/backups/add_destination_page.dart';
 import 'package:open_memex_app/src/widgets/backups/backup_keys.dart';
+import 'package:open_memex_app/src/widgets/backups/backup_sheet_primitives.dart';
 import 'package:open_memex_app/src/widgets/backups/edit_destination_page.dart';
 import 'package:open_memex_app/src/widgets/backups/remove_destination_dialog.dart';
 
@@ -160,8 +161,13 @@ class _U2Backups extends FakeBackupsController {
   /// Runs inside each `addDesktopDestination` before it answers.
   void Function(_U2Backups backups)? onDesktopAdd;
 
-  /// Thrown by the next `removeDesktopDestination` (once).
+  /// Thrown by the next `removeDesktopDestination` (once). The real
+  /// controller never throws; the dialog keeps a guard for it all the same.
   Exception? removeError;
+
+  /// True: `removeDesktopDestination` acts like the real controller when the
+  /// settings write fails (the view is left as it was, and it returns).
+  bool removeFails = false;
 
   Future<void> _wait() async {
     final h = hold;
@@ -211,6 +217,22 @@ class _U2Backups extends FakeBackupsController {
     final error = removeError;
     removeError = null;
     if (error != null) throw error;
+    if (removeFails) return;
+    // Like the real controller: a saved removal drops the row from the view.
+    final view = viewOf(vault);
+    setView(
+      VaultBackupsView(
+        vault: view.vault,
+        card: view.card,
+        server: view.server,
+        backUpNowDisabledReason: view.backUpNowDisabledReason,
+        warningLine: view.warningLine,
+        desktop: [
+          for (final d in view.desktop)
+            if (d.id != destinationId) d,
+        ],
+      ),
+    );
   }
 
   @override
@@ -526,6 +548,67 @@ class _HeldPicker extends FakeFilePicker {
     return answer.future;
   }
 }
+
+/// The cursor a mouse shows over the centre of [target]; the mouse is removed
+/// afterwards.
+Future<MouseCursor?> _cursorOver(WidgetTester tester, Finder target) async {
+  await tester.ensureVisible(target.first);
+  await tester.pump();
+  final at = tester.getCenter(target.first);
+  final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+  await mouse.addPointer(location: const Offset(1, 1));
+  try {
+    await tester.pump();
+    await mouse.moveTo(at);
+    await tester.pump();
+    return RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1);
+  } finally {
+    await mouse.removePointer();
+    await tester.pump();
+  }
+}
+
+/// Whether a [Pressable] in [target] draws its focus ring (the accent border
+/// over the control).
+bool _ringOn(Finder target) => find
+    .descendant(
+      of: target,
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is DecoratedBox &&
+            w.position == DecorationPosition.foreground &&
+            w.decoration is BoxDecoration &&
+            (w.decoration as BoxDecoration).border is Border &&
+            ((w.decoration as BoxDecoration).border! as Border).top.color ==
+                OmColors.accent,
+      ),
+    )
+    .evaluate()
+    .isNotEmpty;
+
+Future<void> _press(WidgetTester tester, LogicalKeyboardKey key) async {
+  await tester.sendKeyEvent(key);
+  await _settle(tester);
+}
+
+/// The "remove destination…" link of the edit page.
+Finder _removeLink() => find.ancestor(
+  of: find.text('remove destination…'),
+  matching: find.byType(Pressable),
+);
+
+/// The "next" button of the add page.
+Finder _nextButton() =>
+    find.ancestor(of: find.text('next'), matching: find.byType(SheetButton));
+
+/// A fresh destination at [place], daily at 03:00.
+DestinationView _dailyDesktop(String id, BackupPlace place, {int keep = 14}) =>
+    _desktop(
+      id,
+      place,
+      schedule: const BackupScheduleDaily(BackupWallTime(3, 0)),
+      keep: keep,
+    );
 
 void main() {
   holdFontFetches();
@@ -2400,7 +2483,7 @@ void main() {
 
   group('AC5 an add the controller refused', () {
     testWidgets(
-      'an add refused by the controller under the limit shows the duplicate line',
+      'an add refused by the controller with no duplicate and room left says the settings were not saved',
       (tester) async {
         final backups = _U2Backups()..addResult = false;
         final page = await _pumpAdd(
@@ -2416,6 +2499,55 @@ void main() {
         await _save(tester);
 
         expect(page.backups.callsTo('addDesktopDestination'), hasLength(1));
+        expect(
+          _inKey(
+            backupsPageErrorKey,
+            find.text(
+              "open memex couldn't save these settings. go back to the list "
+              'and try again.',
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text(_dupLine), findsNothing);
+        expect(find.textContaining(_limitLine), findsNothing);
+        expect(page.route, const BackupSheetAdd(DestinationKind.desktop));
+      },
+    );
+
+    testWidgets(
+      'an add refused by the controller once the place is listed shows the duplicate line',
+      (tester) async {
+        final probe = _probe();
+        final backups = _U2Backups()..addResult = false;
+        backups.onDesktopAdd = (b) {
+          // Another computer's settings now list iCloud Drive.
+          b.setView(
+            _localView(
+              desktop: [
+                _desktop(
+                  'dst_other',
+                  CloudPlace(
+                    provider: BackupProvider.icloud,
+                    path: _icloudPath(probe),
+                  ),
+                ),
+              ],
+            ),
+          );
+          b.onDesktopAdd = null;
+        };
+        final page = await _pumpAdd(
+          tester,
+          backups: backups,
+          probe: probe,
+          view: _localView(),
+        );
+
+        await _pick(tester, _icloudRow);
+        await _next(tester);
+        await _save(tester);
+
         expect(
           _inKey(backupsPageErrorKey, find.text(_dupLine)),
           findsOneWidget,
@@ -3379,6 +3511,895 @@ void main() {
       await _pick(tester, _googleConnor);
 
       expect(_pickedFill(find.byKey(_googleConnor)), isTrue);
+    });
+  });
+  // -------------------------------------------------------------------------
+  // Fix round 1: review r1 findings 1, 3, 4, 5 and the remove retry
+  // -------------------------------------------------------------------------
+  group('AC3 a desktop pick on a hosted vault', () {
+    for (final (name, row) in <(String, Key)>[
+      (
+        'an iCloud pick on a hosted vault keeps 30 not the server default',
+        _icloudRow,
+      ),
+      (
+        'a Google Drive pick on a hosted vault keeps 30 not the server default',
+        _googleConnor,
+      ),
+      (
+        'a OneDrive pick on a hosted vault keeps 30 not the server default',
+        _oneDriveRow,
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        final page = await _pumpAdd(
+          tester,
+          view: _hostedView(
+            server: [_server('default', _locBackups)],
+            defaultKeep: 14,
+          ),
+        );
+
+        await _pick(tester, row);
+        await _next(tester);
+
+        expect(_inKey(backupsKeepKey, find.text('30')), findsOneWidget);
+        expect(_inKey(backupsKeepKey, find.text('14')), findsNothing);
+
+        await _save(tester);
+
+        final saved =
+            page.backups.callsTo('addDesktopDestination').single.argument!
+                as DesktopDestination;
+        expect(saved.keep, backupKeepDefault);
+        expect(saved.keep, 30);
+      });
+    }
+  });
+
+  group('AC8 the edit page sends the revision it was loaded from', () {
+    testWidgets(
+      'a save after the server list moved on sends the revision the draft came from',
+      (tester) async {
+        final backups = _U2Backups();
+        final page = await _pumpEdit(
+          tester,
+          backups: backups,
+          view: _hostedView(
+            revision: 7,
+            server: [
+              _server('default', _locBackups),
+              _server('s2', _locOffsite, keep: 14),
+            ],
+          ),
+          destinationId: 's2',
+        );
+
+        // Another computer changed s2's keep; this computer's controller
+        // re-read the list in the background.
+        backups.setView(
+          _hostedView(
+            revision: 8,
+            server: [
+              _server('default', _locBackups),
+              _server('s2', _locOffsite, keep: 99),
+            ],
+          ),
+        );
+        await _settle(tester);
+        expect(_inKey(backupsKeepKey, find.text('14')), findsOneWidget);
+
+        await _tap(tester, find.byKey(_keepIncKey));
+        await _save(tester);
+
+        final puts = page.backups.callsTo('saveServerDestinations');
+        expect(puts, hasLength(1));
+        final (revision, entries) = _put(puts.single);
+        expect(revision, 7);
+        expect(entries.last.$1, 's2');
+        expect(entries.last.$5, 15);
+      },
+    );
+  });
+
+  group('AC4 a typed time is saved without leaving the field', () {
+    testWidgets('a time typed on the add page is saved by add destination', (
+      tester,
+    ) async {
+      final page = await _pumpAdd(tester, view: _localView());
+
+      await _pick(tester, _icloudRow);
+      await _next(tester);
+      await tester.enterText(find.byKey(backupsScheduleTimeKey), '05:30');
+      await tester.pump();
+      await _save(tester);
+
+      final saved =
+          page.backups.callsTo('addDesktopDestination').single.argument!
+              as DesktopDestination;
+      expect(saved.schedule, const BackupScheduleDaily(BackupWallTime(5, 30)));
+    });
+
+    testWidgets(
+      'a time that is not valid on the add page saves the last time',
+      (tester) async {
+        final page = await _pumpAdd(tester, view: _localView());
+
+        await _pick(tester, _icloudRow);
+        await _next(tester);
+        await tester.enterText(find.byKey(backupsScheduleTimeKey), '99:99');
+        await tester.pump();
+        await _save(tester);
+
+        final saved =
+            page.backups.callsTo('addDesktopDestination').single.argument!
+                as DesktopDestination;
+        expect(saved.schedule, const BackupScheduleDaily(BackupWallTime(3, 0)));
+      },
+    );
+
+    testWidgets('a time typed on the edit page is saved by save', (
+      tester,
+    ) async {
+      final probe = _probe();
+      final page = await _pumpEdit(
+        tester,
+        probe: probe,
+        view: _localView(
+          desktop: [
+            _dailyDesktop(
+              'dst_icloud',
+              CloudPlace(
+                provider: BackupProvider.icloud,
+                path: _icloudPath(probe),
+              ),
+            ),
+          ],
+        ),
+        destinationId: 'dst_icloud',
+      );
+
+      await tester.enterText(find.byKey(backupsScheduleTimeKey), '05:30');
+      await tester.pump();
+      await _save(tester);
+
+      final saved =
+          page.backups.callsTo('updateDesktopDestination').single.argument!
+              as DesktopDestination;
+      expect(saved.schedule, const BackupScheduleDaily(BackupWallTime(5, 30)));
+    });
+
+    testWidgets('a time typed on a server destination is saved by save', (
+      tester,
+    ) async {
+      final page = await _pumpEdit(
+        tester,
+        view: _hostedView(
+          server: [
+            _server('default', _locBackups),
+            _server(
+              's2',
+              _locOffsite,
+              schedule: const BackupScheduleDaily(BackupWallTime(3, 0)),
+            ),
+          ],
+        ),
+        destinationId: 's2',
+      );
+
+      await tester.enterText(find.byKey(backupsScheduleTimeKey), '05:30');
+      await tester.pump();
+      await _save(tester);
+
+      final (_, entries) = _put(
+        page.backups.callsTo('saveServerDestinations').single,
+      );
+      expect(entries.last.$3, const BackupScheduleDaily(BackupWallTime(5, 30)));
+    });
+  });
+
+  group('AC9 a removal that does not take', () {
+    DestinationView google(FakeCloudFolderProbe probe) => _desktop(
+      'dst_google',
+      CloudPlace(
+        provider: BackupProvider.googleDrive,
+        account: 'connor@example.com',
+        path: _googlePath(probe, 'connor@example.com'),
+      ),
+    );
+
+    testWidgets(
+      'a desktop removal that leaves the destination listed keeps the dialog with the reason',
+      (tester) async {
+        final dest = google(_probe());
+        final backups = _U2Backups()..removeFails = true;
+        final (page, result) = await _openRemove(
+          tester,
+          backups: backups,
+          view: _hostedView(desktop: [dest]),
+          destination: dest,
+        );
+
+        await _tap(tester, find.byKey(backupsRemoveConfirmKey));
+
+        expect(
+          _inKey(
+            backupsRemoveDialogKey,
+            find.text(
+              "open memex couldn't remove this destination. try again.",
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(result.done, isFalse);
+        expect(find.byKey(backupsRemoveDialogKey), findsOneWidget);
+
+        // Not busy any more: the next press saves again, and it takes.
+        backups.removeFails = false;
+        await _tap(tester, find.byKey(backupsRemoveConfirmKey));
+
+        expect(page.backups.callsTo('removeDesktopDestination'), hasLength(2));
+        expect(result.value, isTrue);
+        expect(find.byKey(backupsRemoveDialogKey), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'the edit page stays open when its destination could not be removed',
+      (tester) async {
+        final probe = _probe();
+        final backups = _U2Backups()..removeFails = true;
+        final page = await _pumpEdit(
+          tester,
+          backups: backups,
+          probe: probe,
+          view: _localView(desktop: [icloudDest(probe)]),
+          destinationId: 'dst_icloud',
+        );
+
+        await _tap(tester, _removeLink());
+        await _tap(tester, find.byKey(backupsRemoveConfirmKey));
+
+        expect(find.byKey(backupsRemoveDialogKey), findsOneWidget);
+        expect(page.route, const BackupSheetEdit('dst_icloud'));
+        expect(find.byKey(backupsEditPageKey), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'a removal retried after a conflict saves the re-read list with its revision',
+      (tester) async {
+        final dest = _server('s2', _locArchive);
+        final backups = _U2Backups()
+          ..saveResult = const DestinationsConflict()
+          ..onServerSave = (b) {
+            b.setView(
+              _hostedView(
+                revision: 8,
+                conflict: true,
+                server: [
+                  _server('default', _locBackups),
+                  dest,
+                  _server('s3', _locOffsite),
+                ],
+              ),
+            );
+            b.onServerSave = null;
+          };
+        final (page, result) = await _openRemove(
+          tester,
+          backups: backups,
+          view: _hostedView(server: [_server('default', _locBackups), dest]),
+          destination: dest,
+        );
+
+        await _tap(tester, find.byKey(backupsRemoveConfirmKey));
+        expect(
+          _inKey(backupsRemoveDialogKey, find.text(_conflictLine)),
+          findsOneWidget,
+        );
+
+        backups.saveResult = const DestinationsSaved(HostedDestinations());
+        await _tap(tester, find.byKey(backupsRemoveConfirmKey));
+
+        final puts = page.backups.callsTo('saveServerDestinations');
+        expect(puts, hasLength(2));
+        final (first, _) = _put(puts.first);
+        expect(first, 7);
+        final (revision, entries) = _put(puts.last);
+        expect(revision, 8);
+        expect([for (final e in entries) e.$1], ['default', 's3']);
+        expect(result.value, isTrue);
+      },
+    );
+  });
+
+  // -------------------------------------------------------------------------
+  // D38: focus, hover and the keyboard on the controls these pages build
+  // -------------------------------------------------------------------------
+  group('D38 the kind picker by keyboard and mouse', () {
+    testWidgets('Tab reaches a picker row with a ring and Enter picks it', (
+      tester,
+    ) async {
+      await _pumpAdd(tester, view: _localView());
+      final row = find.byKey(_icloudRow);
+      expect(_ringOn(row), isFalse);
+
+      await _tabTo(tester, row);
+      expect(_ringOn(row), isTrue);
+      expect(_pickedFill(row), isFalse);
+
+      await _press(tester, LogicalKeyboardKey.enter);
+
+      expect(_pickedFill(row), isTrue);
+    });
+
+    testWidgets('Space picks the focused row and moves the pick off the last', (
+      tester,
+    ) async {
+      await _pumpAdd(tester, view: _localView());
+      await _pick(tester, _icloudRow);
+      expect(_pickedFill(find.byKey(_icloudRow)), isTrue);
+
+      await _tabTo(tester, find.byKey(_googleConnor));
+      expect(_ringOn(find.byKey(_googleConnor)), isTrue);
+      await _press(tester, LogicalKeyboardKey.space);
+
+      expect(_pickedFill(find.byKey(_googleConnor)), isTrue);
+      expect(_pickedFill(find.byKey(_icloudRow)), isFalse);
+    });
+
+    testWidgets('a used row takes focus but Enter and Space pick nothing', (
+      tester,
+    ) async {
+      final probe = _probe();
+      await _pumpAdd(
+        tester,
+        probe: probe,
+        view: _localView(
+          desktop: [
+            _desktop(
+              'dst_icloud',
+              CloudPlace(
+                provider: BackupProvider.icloud,
+                path: _icloudPath(probe),
+              ),
+            ),
+          ],
+        ),
+      );
+      final row = find.byKey(_icloudRow);
+
+      await _tabTo(tester, row);
+      expect(_ringOn(row), isTrue);
+      await _press(tester, LogicalKeyboardKey.enter);
+      await _press(tester, LogicalKeyboardKey.space);
+
+      expect(_pickedFill(row), isFalse);
+      await _next(tester);
+      expect(_onScheduleStep(), isFalse);
+    });
+
+    testWidgets('Tab reaches choose folder and Enter opens the folder dialog', (
+      tester,
+    ) async {
+      final picker = installFakeFilePicker();
+      await _pumpAdd(tester, view: _localView());
+      final row = find.byKey(backupsDestinationChooseKey);
+
+      await _tabTo(tester, row);
+      expect(_ringOn(row), isTrue);
+      expect(picker.calls, isEmpty);
+      await _press(tester, LogicalKeyboardKey.enter);
+
+      expect(picker.calls.map((c) => c.method), ['getDirectoryPath']);
+    });
+
+    testWidgets('Tab reaches next and Enter goes to the schedule step', (
+      tester,
+    ) async {
+      await _pumpAdd(tester, view: _localView());
+      await _pick(tester, _icloudRow);
+
+      await _tabTo(tester, _nextButton());
+      expect(_ringOn(_nextButton()), isTrue);
+      await _press(tester, LogicalKeyboardKey.enter);
+
+      expect(_onScheduleStep(), isTrue);
+    });
+
+    testWidgets('Tab reaches cancel and Enter returns to the list', (
+      tester,
+    ) async {
+      final page = await _pumpAdd(tester, view: _localView());
+
+      await _tabTo(tester, find.byKey(backupsPageCancelKey));
+      expect(_ringOn(find.byKey(backupsPageCancelKey)), isTrue);
+      await _press(tester, LogicalKeyboardKey.enter);
+
+      expect(page.route, const BackupSheetList());
+      expect(page.backups.saves, isEmpty);
+    });
+
+    testWidgets('Tab reaches the back arrow and Space returns to the list', (
+      tester,
+    ) async {
+      final page = await _pumpAdd(tester, view: _localView());
+
+      await _tabTo(tester, find.byKey(backupsPageBackKey));
+      expect(_ringOn(find.byKey(backupsPageBackKey)), isTrue);
+      await _press(tester, LogicalKeyboardKey.space);
+
+      expect(page.route, const BackupSheetList());
+    });
+
+    testWidgets(
+      'an enabled picker row shows the click cursor, a used one not',
+      (tester) async {
+        final probe = _probe();
+        await _pumpAdd(
+          tester,
+          probe: probe,
+          view: _localView(
+            desktop: [
+              _desktop(
+                'dst_icloud',
+                CloudPlace(
+                  provider: BackupProvider.icloud,
+                  path: _icloudPath(probe),
+                ),
+              ),
+            ],
+          ),
+        );
+
+        expect(
+          await _cursorOver(tester, find.byKey(_googleConnor)),
+          SystemMouseCursors.click,
+        );
+        expect(
+          await _cursorOver(tester, find.byKey(backupsDestinationChooseKey)),
+          SystemMouseCursors.click,
+        );
+        expect(
+          await _cursorOver(tester, find.byKey(_icloudRow)),
+          isNot(SystemMouseCursors.click),
+        );
+      },
+    );
+
+    testWidgets('the back arrow and the close button show the click cursor', (
+      tester,
+    ) async {
+      await _pumpAdd(tester, view: _localView());
+
+      expect(
+        await _cursorOver(tester, find.byKey(backupsPageBackKey)),
+        SystemMouseCursors.click,
+      );
+      expect(
+        await _cursorOver(tester, find.byType(IconBtn)),
+        SystemMouseCursors.click,
+      );
+    });
+
+    testWidgets('the close button is filled while the mouse is over it', (
+      tester,
+    ) async {
+      await _pumpAdd(tester, view: _localView());
+      bool filled() => find
+          .descendant(
+            of: find.byType(IconBtn),
+            matching: find.byWidgetPredicate(
+              (w) =>
+                  w is Container &&
+                  w.decoration is BoxDecoration &&
+                  (w.decoration! as BoxDecoration).color == OmColors.surface3,
+            ),
+          )
+          .evaluate()
+          .isNotEmpty;
+      expect(filled(), isFalse, reason: 'first frame: not hovered');
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(1, 1));
+      await tester.pump();
+      await mouse.moveTo(tester.getCenter(find.byType(IconBtn)));
+      await tester.pump();
+      expect(filled(), isTrue, reason: 'mouse in');
+
+      await mouse.moveTo(const Offset(1, 1));
+      await tester.pump();
+      expect(filled(), isFalse, reason: 'mouse out');
+      await mouse.removePointer();
+    });
+  });
+
+  group('D38 the schedule and keep controls by keyboard and mouse', () {
+    Future<_U2Page> scheduleStep(WidgetTester tester) async {
+      final page = await _pumpAdd(tester, view: _localView());
+      await _pick(tester, _icloudRow);
+      await _next(tester);
+      return page;
+    }
+
+    DesktopDestination savedAdd(_U2Page page) =>
+        page.backups.callsTo('addDesktopDestination').single.argument!
+            as DesktopDestination;
+
+    testWidgets('Tab reaches a schedule segment and Space chooses it', (
+      tester,
+    ) async {
+      final page = await scheduleStep(tester);
+      final weekly = find.byKey(backupScheduleKindKey('weekly'));
+      expect(find.byKey(backupsScheduleDayKey), findsNothing);
+
+      await _tabTo(tester, weekly);
+      expect(_ringOn(weekly), isTrue);
+      await _press(tester, LogicalKeyboardKey.space);
+
+      expect(find.byKey(backupsScheduleDayKey), findsOneWidget);
+      await _save(tester);
+      expect(savedAdd(page).schedule, isA<BackupScheduleWeekly>());
+    });
+
+    testWidgets('Enter chooses the focused every segment', (tester) async {
+      final page = await scheduleStep(tester);
+
+      await _tabTo(tester, find.byKey(backupScheduleKindKey('every_hours')));
+      await _press(tester, LogicalKeyboardKey.enter);
+
+      expect(find.byKey(backupsScheduleHoursKey), findsOneWidget);
+      await _save(tester);
+      expect(savedAdd(page).schedule, isA<BackupScheduleEveryHours>());
+    });
+
+    testWidgets('the focused day select opens its menu on Enter', (
+      tester,
+    ) async {
+      await scheduleStep(tester);
+      await _tap(tester, find.byKey(backupScheduleKindKey('weekly')));
+      expect(find.text('saturday'), findsNothing);
+
+      await _tabTo(tester, find.byKey(backupsScheduleDayKey));
+      await _press(tester, LogicalKeyboardKey.enter);
+
+      expect(find.text('saturday'), findsWidgets);
+    });
+
+    testWidgets('Tab reaches the time field and it takes typing', (
+      tester,
+    ) async {
+      final page = await scheduleStep(tester);
+
+      await _tabTo(tester, find.byKey(backupsScheduleTimeKey));
+      await tester.enterText(find.byKey(backupsScheduleTimeKey), '07:15');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _settle(tester);
+      await _save(tester);
+
+      expect(
+        savedAdd(page).schedule,
+        const BackupScheduleDaily(BackupWallTime(7, 15)),
+      );
+    });
+
+    testWidgets('Tab reaches only when changed and Space turns it off', (
+      tester,
+    ) async {
+      final page = await scheduleStep(tester);
+      final toggle = find.byKey(backupsOnlyWhenChangedKey);
+
+      await _tabTo(tester, toggle);
+      expect(_ringOn(toggle), isTrue);
+      await _press(tester, LogicalKeyboardKey.space);
+      await _save(tester);
+
+      expect(savedAdd(page).onlyWhenChanged, isFalse);
+    });
+
+    testWidgets('the keep stepper cells take Tab, Enter and Space', (
+      tester,
+    ) async {
+      final page = await scheduleStep(tester);
+
+      await _tabTo(tester, find.byKey(_keepDecKey));
+      expect(_ringOn(find.byKey(_keepDecKey)), isTrue);
+      await _press(tester, LogicalKeyboardKey.enter);
+      expect(_inKey(backupsKeepKey, find.text('29')), findsOneWidget);
+
+      await _tabTo(tester, find.byKey(_keepIncKey));
+      expect(_ringOn(find.byKey(_keepIncKey)), isTrue);
+      expect(_ringOn(find.byKey(_keepDecKey)), isFalse);
+      await _press(tester, LogicalKeyboardKey.space);
+      await _press(tester, LogicalKeyboardKey.enter);
+      expect(_inKey(backupsKeepKey, find.text('31')), findsOneWidget);
+
+      await _save(tester);
+      expect(savedAdd(page).keep, 31);
+    });
+
+    testWidgets('the focused plus at 365 stays a stop and does nothing', (
+      tester,
+    ) async {
+      final probe = _probe();
+      final page = await _pumpEdit(
+        tester,
+        probe: probe,
+        view: _localView(
+          desktop: [
+            _desktop(
+              'dst_icloud',
+              CloudPlace(
+                provider: BackupProvider.icloud,
+                path: _icloudPath(probe),
+              ),
+              keep: 365,
+            ),
+          ],
+        ),
+        destinationId: 'dst_icloud',
+      );
+
+      await _tabTo(tester, find.byKey(_keepIncKey));
+      expect(_ringOn(find.byKey(_keepIncKey)), isTrue);
+      await _press(tester, LogicalKeyboardKey.enter);
+      await _press(tester, LogicalKeyboardKey.space);
+
+      expect(_inKey(backupsKeepKey, find.text('365')), findsOneWidget);
+      await _save(tester);
+      final saved =
+          page.backups.callsTo('updateDesktopDestination').single.argument!
+              as DesktopDestination;
+      expect(saved.keep, 365);
+    });
+
+    testWidgets('the focused minus at 1 stays a stop and does nothing', (
+      tester,
+    ) async {
+      final probe = _probe();
+      final page = await _pumpEdit(
+        tester,
+        probe: probe,
+        view: _localView(
+          desktop: [
+            _desktop(
+              'dst_icloud',
+              CloudPlace(
+                provider: BackupProvider.icloud,
+                path: _icloudPath(probe),
+              ),
+              keep: 1,
+            ),
+          ],
+        ),
+        destinationId: 'dst_icloud',
+      );
+
+      await _tabTo(tester, find.byKey(_keepDecKey));
+      expect(_ringOn(find.byKey(_keepDecKey)), isTrue);
+      await _press(tester, LogicalKeyboardKey.enter);
+      await _press(tester, LogicalKeyboardKey.space);
+
+      expect(_inKey(backupsKeepKey, find.text('1')), findsOneWidget);
+      await _save(tester);
+      final saved =
+          page.backups.callsTo('updateDesktopDestination').single.argument!
+              as DesktopDestination;
+      expect(saved.keep, 1);
+    });
+
+    testWidgets('Tab reaches add destination and Enter saves once', (
+      tester,
+    ) async {
+      final page = await scheduleStep(tester);
+
+      await _tabTo(tester, find.byKey(backupsPageSaveKey));
+      expect(_ringOn(find.byKey(backupsPageSaveKey)), isTrue);
+      await _press(tester, LogicalKeyboardKey.enter);
+
+      expect(page.backups.callsTo('addDesktopDestination'), hasLength(1));
+      expect(page.route, const BackupSheetList());
+    });
+
+    testWidgets(
+      'the segments, the toggle and the stepper show the click cursor',
+      (tester) async {
+        await scheduleStep(tester);
+
+        for (final key in [
+          backupScheduleKindKey('off'),
+          backupScheduleKindKey('weekly'),
+          backupsOnlyWhenChangedKey,
+          _keepIncKey,
+          _keepDecKey,
+        ]) {
+          expect(
+            await _cursorOver(tester, find.byKey(key)),
+            SystemMouseCursors.click,
+            reason: '$key',
+          );
+        }
+      },
+    );
+
+    testWidgets('the stepper cell at its limit shows no click cursor', (
+      tester,
+    ) async {
+      final probe = _probe();
+      await _pumpEdit(
+        tester,
+        probe: probe,
+        view: _localView(
+          desktop: [
+            _desktop(
+              'dst_icloud',
+              CloudPlace(
+                provider: BackupProvider.icloud,
+                path: _icloudPath(probe),
+              ),
+              keep: 365,
+            ),
+          ],
+        ),
+        destinationId: 'dst_icloud',
+      );
+
+      expect(
+        await _cursorOver(tester, find.byKey(_keepIncKey)),
+        isNot(SystemMouseCursors.click),
+      );
+      expect(
+        await _cursorOver(tester, find.byKey(_keepDecKey)),
+        SystemMouseCursors.click,
+      );
+    });
+  });
+
+  group('D38 the edit page and the remove dialog by keyboard and mouse', () {
+    Future<_U2Page> editPage(WidgetTester tester) {
+      final probe = _probe();
+      return _pumpEdit(
+        tester,
+        probe: probe,
+        view: _localView(desktop: [icloudDest(probe)]),
+        destinationId: 'dst_icloud',
+      );
+    }
+
+    DestinationView googleDest() => _desktop(
+      'dst_google',
+      CloudPlace(
+        provider: BackupProvider.googleDrive,
+        account: 'connor@example.com',
+        path: _googlePath(_probe(), 'connor@example.com'),
+      ),
+    );
+
+    testWidgets('Tab reaches remove destination and Enter opens the dialog', (
+      tester,
+    ) async {
+      await editPage(tester);
+      expect(_ringOn(_removeLink()), isFalse);
+
+      await _tabTo(tester, _removeLink());
+      expect(_ringOn(_removeLink()), isTrue);
+      expect(find.byKey(backupsRemoveDialogKey), findsNothing);
+      await _press(tester, LogicalKeyboardKey.enter);
+
+      expect(find.byKey(backupsRemoveDialogKey), findsOneWidget);
+    });
+
+    testWidgets('remove destination shows the click cursor', (tester) async {
+      await editPage(tester);
+
+      expect(
+        await _cursorOver(tester, _removeLink()),
+        SystemMouseCursors.click,
+      );
+    });
+
+    testWidgets('Tab reaches save on the edit page and Enter saves once', (
+      tester,
+    ) async {
+      final page = await editPage(tester);
+
+      await _tabTo(tester, find.byKey(backupsPageSaveKey));
+      expect(_ringOn(find.byKey(backupsPageSaveKey)), isTrue);
+      await _press(tester, LogicalKeyboardKey.enter);
+
+      expect(page.backups.callsTo('updateDesktopDestination'), hasLength(1));
+      expect(page.route, const BackupSheetList());
+    });
+
+    testWidgets('Tab reaches cancel on the edit page and Enter leaves', (
+      tester,
+    ) async {
+      final page = await editPage(tester);
+
+      await _tabTo(tester, find.byKey(backupsPageCancelKey));
+      expect(_ringOn(find.byKey(backupsPageCancelKey)), isTrue);
+      await _press(tester, LogicalKeyboardKey.enter);
+
+      expect(page.route, const BackupSheetList());
+      expect(page.backups.saves, isEmpty);
+    });
+
+    testWidgets('Tab reaches cancel in the dialog and Enter closes it', (
+      tester,
+    ) async {
+      final dest = googleDest();
+      final (page, result) = await _openRemove(
+        tester,
+        view: _hostedView(desktop: [dest]),
+        destination: dest,
+      );
+
+      await _tabTo(tester, find.byKey(backupsRemoveCancelKey));
+      expect(_ringOn(find.byKey(backupsRemoveCancelKey)), isTrue);
+      expect(_ringOn(find.byKey(backupsRemoveConfirmKey)), isFalse);
+      await _press(tester, LogicalKeyboardKey.enter);
+
+      expect(result.value, isFalse);
+      expect(find.byKey(backupsRemoveDialogKey), findsNothing);
+      expect(page.backups.saves, isEmpty);
+    });
+
+    testWidgets('Tab reaches remove in the dialog and Space removes once', (
+      tester,
+    ) async {
+      final dest = googleDest();
+      final (page, result) = await _openRemove(
+        tester,
+        view: _hostedView(desktop: [dest]),
+        destination: dest,
+      );
+
+      await _tabTo(tester, find.byKey(backupsRemoveConfirmKey));
+      expect(_ringOn(find.byKey(backupsRemoveConfirmKey)), isTrue);
+      await _press(tester, LogicalKeyboardKey.space);
+
+      expect(page.backups.callsTo('removeDesktopDestination'), hasLength(1));
+      expect(result.value, isTrue);
+    });
+
+    testWidgets('the remove button shows the click cursor when enabled', (
+      tester,
+    ) async {
+      final dest = googleDest();
+      await _openRemove(
+        tester,
+        view: _hostedView(desktop: [dest]),
+        destination: dest,
+      );
+
+      expect(
+        await _cursorOver(tester, find.byKey(backupsRemoveConfirmKey)),
+        SystemMouseCursors.click,
+      );
+    });
+
+    testWidgets('the remove button shows no click cursor while it saves', (
+      tester,
+    ) async {
+      final dest = googleDest();
+      final backups = _U2Backups()..hold = Completer<void>();
+      await _openRemove(
+        tester,
+        backups: backups,
+        view: _hostedView(desktop: [dest]),
+        destination: dest,
+      );
+
+      await tester.tap(find.byKey(backupsRemoveConfirmKey));
+      await tester.pump();
+
+      expect(
+        await _cursorOver(tester, find.byKey(backupsRemoveConfirmKey)),
+        isNot(SystemMouseCursors.click),
+      );
+      backups.hold!.complete();
+      await _settle(tester);
     });
   });
 }
