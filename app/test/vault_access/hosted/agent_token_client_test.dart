@@ -229,6 +229,9 @@ void main() {
   });
 
   // Answers that carry no usable agent token are never Ok, and never throw.
+  // Only a 401 and a 403 agent_token_not_allowed are answers that refuse the
+  // saved token; every other one is unreachable, never too old (which would
+  // hand agents the access token).
   for (final (name, status, body) in [
     (
       'agentToken given a 500 never returns a token',
@@ -273,6 +276,17 @@ void main() {
       final result = await env.client().agentToken();
 
       expect(result, isNot(isA<AgentTokenOk>()), reason: body);
+      if (status == 403) {
+        expect(
+          result,
+          isA<AgentTokenUnauthorized>(),
+          reason:
+              'the saved token is itself the agent token: the server '
+              'answered and refused it',
+        );
+      } else {
+        expect(result, isA<AgentTokenUnreachable>(), reason: body);
+      }
       expect(env.agentTokenGets, [
         'GET $fakeServerUrl/api/v1/agent-token',
       ], reason: 'the request was sent');

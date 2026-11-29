@@ -828,4 +828,244 @@ void main() {
       },
     );
   });
+
+  group('answers other than the agent token (review r1)', () {
+    testWidgets(
+      'a 500 on the agent token request never turns the tab into the older server state',
+      (tester) async {
+        final server = _newServer()
+          ..route(
+            'GET',
+            '/api/v1/agent-token',
+            status: 500,
+            body: '{"error":{"code":"internal","message":"boom"}}',
+          );
+        final rig = await _pump(tester, server: server);
+
+        expect(rig.agentTokenGets(), 1);
+        expect(inSheet(textShowing(_cantReach)), findsOneWidget);
+        expect(textShowing(_accessLabel), findsNothing);
+        expect(textShowing(_noticeTitle), findsNothing);
+        expect(textShowing(_refused), findsNothing);
+        for (final label in [copyDesktopConfigLabel, copyCodeCommandLabel]) {
+          if (copyButton(label).evaluate().isEmpty) continue;
+          await rig.copy(label);
+        }
+        await _copyTokenRow(tester, rig);
+        expect(
+          [
+            ...rig.sensitive,
+            ...rig.clipboard,
+          ].where((c) => c.contains(_access)),
+          isEmpty,
+          reason: 'no Copy hands out the access token',
+        );
+        expect(rig.harness.tokens.tokens.containsKey(_agentId), isFalse);
+      },
+    );
+
+    testWidgets(
+      'a 500 on the agent token request with an agent token kept keeps handing out the kept one',
+      (tester) async {
+        final kept = List.filled(8, 'beef').join();
+        final server = _newServer()
+          ..route(
+            'GET',
+            '/api/v1/agent-token',
+            status: 500,
+            body: '{"error":{"code":"internal","message":"boom"}}',
+          );
+        final rig = await _pump(
+          tester,
+          tokens: {agentsSheetServer.id: _access, _agentId: kept},
+          server: server,
+        );
+
+        expect(inSheet(textShowing(_agentLabel)), findsOneWidget);
+        expect(inSheet(textShowing(maskToken(kept))), findsOneWidget);
+        expect(textShowing(_cantReach), findsNothing);
+        expect(textShowing(_accessLabel), findsNothing);
+        expect(textShowing(_noticeTitle), findsNothing);
+        await rig.copy(copyDesktopConfigLabel);
+        expect(rig.sensitive, [_entry(RealTokenText(kept))]);
+      },
+    );
+
+    testWidgets(
+      'a 403 agent_token_not_allowed on the agent token request shows the refused message not the cant reach one',
+      (tester) async {
+        final server = _newServer()
+          ..route(
+            'GET',
+            '/api/v1/agent-token',
+            status: 403,
+            body:
+                '{"error":{"code":"agent_token_not_allowed",'
+                '"message":"the agent token cannot be used here"}}',
+          );
+        final rig = await _pump(tester, server: server);
+
+        expect(inSheet(textShowing(_refused)), findsOneWidget);
+        expect(textShowing(_cantReach), findsNothing);
+        expect(textShowing(_accessLabel), findsNothing);
+        expect(textShowing(_noticeTitle), findsNothing);
+        await _copyTokenRow(tester, rig);
+        expect(rig.sensitive, isEmpty);
+      },
+    );
+  });
+
+  group('no access token at the open (review r1)', () {
+    testWidgets(
+      'with no access token at the open a Copy never carries the access token saved later',
+      (tester) async {
+        final rig = await _pump(tester, tokens: {});
+        expect(inSheet(textShowing(_accessLabel)), findsOneWidget);
+        expect(rig.agentTokenGets(), 0, reason: 'no access token to ask with');
+
+        // The access token lands in the keychain with no event for the tab.
+        rig.harness.tokens.tokens[agentsSheetServer.id] = _access;
+        final calls = rig.harness.tokens.calls.length;
+        for (final label in [copyDesktopConfigLabel, copyCodeCommandLabel]) {
+          if (copyButton(label).evaluate().isEmpty) {
+            await rig.chooseClient(
+              label == copyDesktopConfigLabel
+                  ? 'Claude Desktop'
+                  : 'Claude Code',
+            );
+          }
+          await rig.copy(label);
+        }
+
+        expect(rig.sensitive, isNotEmpty);
+        expect(
+          [
+            ...rig.sensitive,
+            ...rig.clipboard,
+          ].where((c) => c.contains(_access)),
+          isEmpty,
+          reason: 'never the access token in an agent token place',
+        );
+        expect(
+          _callsSince(rig, calls),
+          isNot(contains('read ${agentsSheetServer.id}')),
+          reason: 'the access entry is not read for a Copy',
+        );
+      },
+    );
+
+    testWidgets(
+      'saving the access token through the Update token path opens the tab flow again and hands out the agent token',
+      (tester) async {
+        final rig = await _pump(tester, tokens: {});
+        expect(rig.agentTokenGets(), 0);
+        expect(inSheet(textShowing(_accessLabel)), findsOneWidget);
+
+        await rig.container
+            .read(settingsProvider.notifier)
+            .updateServer(agentsSheetServer.id, token: _access);
+        await rig.settle();
+
+        expect(rig.agentTokenGets(), 1, reason: 'one GET after the update');
+        expect(rig.harness.tokens.tokens[_agentId], fakeAgentToken);
+        expect(inSheet(textShowing(_agentLabel)), findsOneWidget);
+        expect(inSheet(textShowing(maskToken(fakeAgentToken))), findsOneWidget);
+        expect(textShowing(_accessLabel), findsNothing);
+
+        await rig.copy(copyDesktopConfigLabel);
+        expect(rig.sensitive, [_entry(RealTokenText(fakeAgentToken))]);
+      },
+    );
+
+    testWidgets(
+      'editing the saved server without a new url while the access token is kept does not fetch again',
+      (tester) async {
+        final rig = await _pump(tester);
+        expect(rig.agentTokenGets(), 1);
+
+        await rig.container
+            .read(settingsProvider.notifier)
+            .updateServer(agentsSheetServer.id, name: 'renamed');
+        await rig.settle();
+
+        expect(rig.agentTokenGets(), 1, reason: 'the open flow ran once');
+      },
+    );
+
+    testWidgets(
+      'changing the saved server url while the tab is open fetches the agent token again',
+      (tester) async {
+        final rig = await _pump(tester);
+        expect(rig.agentTokenGets(), 1);
+
+        await rig.container
+            .read(settingsProvider.notifier)
+            .updateServer(agentsSheetServer.id, url: 'http://nas2.local:7878');
+        await rig.settle();
+
+        expect(rig.agentTokenGets(), 2, reason: 'a new url, a new ask');
+        expect(rig.harness.tokens.tokens[_agentId], fakeAgentToken);
+      },
+    );
+
+    testWidgets(
+      'an agent token answer that lands after the server was removed is not kept',
+      (tester) async {
+        final server = _newServer()..hold();
+        final rig = await _pump(tester, server: server);
+        expect(rig.agentTokenGets(), 1, reason: 'the ask is in flight');
+
+        await rig.container
+            .read(settingsProvider.notifier)
+            .removeServer(agentsSheetServer.id);
+        server.release();
+        await rig.settle();
+
+        expect(
+          rig.harness.tokens.tokens.containsKey(_agentId),
+          isFalse,
+          reason:
+              'removing the server deleted its agent entry (P8); a late '
+              'answer must not bring it back',
+        );
+        expect(
+          rig.harness.tokens.calls.where((c) => c == 'write $_agentId'),
+          isEmpty,
+        );
+      },
+    );
+
+    testWidgets(
+      'a keychain write that fails for a new agent token shows and hands out the kept one',
+      (tester) async {
+        final kept = List.filled(8, 'f00d').join();
+        final store = _AgentWriteFailsStore({
+          agentsSheetServer.id: _access,
+          _agentId: kept,
+        });
+        final rig = await _pump(
+          tester,
+          tokens: {agentsSheetServer.id: _access, _agentId: kept},
+          overrides: [tokenStoreProvider.overrideWithValue(store)],
+        );
+
+        expect(rig.agentTokenGets(), 1);
+        expect(inSheet(textShowing(maskToken(kept))), findsOneWidget);
+        expect(textShowing(maskToken(fakeAgentToken)), findsNothing);
+        await rig.copy(copyDesktopConfigLabel);
+        expect(rig.sensitive, [_entry(RealTokenText(kept))]);
+      },
+    );
+  });
+}
+
+/// A keychain whose write of an agent token entry always throws.
+class _AgentWriteFailsStore extends FakeTokenStore {
+  _AgentWriteFailsStore(super.initial);
+
+  @override
+  Future<void> write(String serverId, String token) async {
+    if (serverId.endsWith('#agent')) throw StateError('keychain locked');
+    return super.write(serverId, token);
+  }
 }

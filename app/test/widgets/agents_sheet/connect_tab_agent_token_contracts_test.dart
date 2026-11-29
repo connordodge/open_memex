@@ -13,7 +13,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/agents_sheet/connect/claude_config_reader.dart';
-import 'package:open_memex_app/src/agents_sheet/connect/snippets.dart';
 import 'package:open_memex_app/src/agents_sheet/connect/token_text.dart';
 import 'package:open_memex_app/src/state/settings.dart';
 import 'package:open_memex_app/src/state/token_store.dart';
@@ -329,7 +328,7 @@ void main() {
 
   group('keychain write fails', () {
     testWidgets(
-      'a fetched agent token that cannot be kept is still shown masked and Copy then gives the placeholder',
+      'a fetched agent token that cannot be kept and none kept before shows no token and hands out no token',
       (tester) async {
         final store = _WriteFails({agentsSheetServer.id: _access});
         final rig = await _pump(
@@ -340,19 +339,24 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(store.calls, contains('write $_agentId'));
         expect(inSheet(textShowing(_agentLabel)), findsOneWidget);
-        expect(inSheet(textShowing(maskToken(fakeAgentToken))), findsOneWidget);
+        expect(
+          textShowing(maskToken(fakeAgentToken)),
+          findsNothing,
+          reason: 'the row shows only a token a Copy can hand out',
+        );
+        expect(inSheet(textShowing('not fetched yet')), findsOneWidget);
+        expect(textContaining(fakeAgentToken), findsNothing);
+        expect(textContaining(_access), findsNothing);
 
-        await rig.copy(copyDesktopConfigLabel);
-        expect(rig.sensitive, [
-          hostedClaudeDesktopEntry(
-            memexPath: connectMemexPath,
-            vaultName: 'studio',
-            mcpAddress: connectMcpAddress,
-            token: const PlaceholderTokenText(),
-          ),
-        ], reason: 'nothing was kept to read back');
-        expect(rig.sensitive.single, isNot(contains(fakeAgentToken)));
-        expect(rig.sensitive.single, isNot(contains(_access)));
+        expect(copyButton(copyDesktopConfigLabel), findsNothing);
+        expect(
+          [
+            ...rig.sensitive,
+            ...rig.clipboard,
+          ].where((c) => c.contains(fakeAgentToken) || c.contains(_access)),
+          isEmpty,
+          reason: 'nothing was kept to read back',
+        );
       },
     );
   });
