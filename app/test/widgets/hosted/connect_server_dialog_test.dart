@@ -18,6 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:open_memex_app/src/state/hosted_connection_state.dart';
+import 'package:open_memex_app/src/state/token_store.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 import 'package:open_memex_app/src/widgets/hosted/connect_server_dialog.dart';
 
@@ -1472,14 +1473,21 @@ void main() {
         await tester.pumpAndSettle();
 
         final calls = tokens.calls.skip(callsBefore).toList();
-        expect(calls, hasLength(2), reason: 'the save write, then the undo');
+        expect(
+          calls,
+          hasLength(3),
+          reason: 'the save write, then the undo: both token deletes',
+        );
         expect(calls.first, startsWith('write '));
         final id = calls.first.substring('write '.length);
         expect(
-          calls.last,
+          calls[1],
           'delete $id',
           reason: 'removeServer deletes the new server token',
         );
+        // WI #209 (P8): and its agent token entry, which a new server never
+        // had.
+        expect(calls.last, 'delete ${agentTokenStoreId(id)}');
         _expectNothingSaved(env);
       },
     );
