@@ -193,6 +193,9 @@ void main() {
         expect(r.textIn(r.status(id)), contains('failed at 15:00'));
         expect(r.strip(id), findsOneWidget);
         expect(r.textIn(r.strip(id)), contains('icloud drive'));
+        expect(r.textIn(r.strip(id)), contains("can't write to"));
+        expect(r.textIn(r.strip(id)), contains('still there and connected'));
+        expect(r.textIn(r.strip(id)), contains('last good backup'));
         expect(r.textIn(r.strip(id)), contains('tries again at 16:00'));
         expect(r.warning, findsOneWidget);
         expect(r.entryText, contains('icloud drive backup failed'));
