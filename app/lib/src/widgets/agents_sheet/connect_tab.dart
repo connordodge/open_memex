@@ -161,6 +161,13 @@ class _ConnectBodyState extends ConsumerState<_ConnectBody> {
   /// The `Locate memex…` picker is open.
   bool _locating = false;
 
+  /// [_loadToken] is running; further calls are dropped.
+  bool _loadingToken = false;
+
+  /// The saved server's URL changed while [_loadToken] ran: its answer is
+  /// dropped and it runs again.
+  bool _reloadToken = false;
+
   @override
   void initState() {
     super.initState();
@@ -170,7 +177,36 @@ class _ConnectBodyState extends ConsumerState<_ConnectBody> {
     ref.listenManual<bool>(appFocusProvider, (previous, focused) {
       if (previous == false && focused) _detect();
     });
-    if (widget.vault is HostedVaultRef) _loadToken();
+    if (widget.vault case HostedVaultRef(:final serverId)) {
+      ref.listenManual<SavedServer?>(
+        settingsProvider.select(
+          (s) => s.savedServers.where((x) => x.id == serverId).firstOrNull,
+        ),
+        _serverSaved,
+      );
+      _loadToken();
+    }
+  }
+
+  /// The saved server was written (the No-token row's `Update token`, an
+  /// edit of the server): with no access token at the open, or a new URL,
+  /// the open flow runs again, so agents still get the agent token (R65).
+  void _serverSaved(SavedServer? previous, SavedServer? next) {
+    if (next == null) return; // Removed: only the intro shows.
+    final moved =
+        previous == null ||
+        normalizeServerUrl(previous.url) != normalizeServerUrl(next.url);
+    if (_loadingToken) {
+      if (moved) _reloadToken = true;
+      return;
+    }
+    if (moved || _hostedToken == _HostedToken.noAccessToken) {
+      // Detection compares with the access token only once agents get the
+      // agent token, so it reads again after.
+      _loadToken().then((_) {
+        if (mounted) _detect();
+      });
+    }
   }
 
   // --- Claude Desktop detection (req 13, 29) -------------------------------
@@ -219,6 +255,7 @@ class _ConnectBodyState extends ConsumerState<_ConnectBody> {
       _openAccessToken = null;
     }
     if (tokenUnknown) _readBeforeToken = read;
+    if (!mounted) return;
     setState(() => _setup = _match(read, target, accessToken));
   }
 
@@ -267,15 +304,17 @@ class _ConnectBodyState extends ConsumerState<_ConnectBody> {
   }
 
   /// One keychain read of the token handed out: the agent token's entry
-  /// while agents get it, else the access token's.
+  /// while agents get it, the access token's only for a server older than
+  /// the agent-token route (R67). In every other state no token is handed
+  /// out and nothing is read: never the access token in an agent's place.
   Future<String?> _readToken() async {
     final vault = widget.vault;
     if (vault is! HostedVaultRef) return null;
-    return _readEntry(
-      _hostedToken == _HostedToken.agent
-          ? agentTokenStoreId(vault.serverId)
-          : vault.serverId,
-    );
+    return switch (_hostedToken) {
+      _HostedToken.agent => _readEntry(agentTokenStoreId(vault.serverId)),
+      _HostedToken.access => _readEntry(vault.serverId),
+      _ => null,
+    };
   }
 
   /// [token] masked, its Semantics label naming the token handed out.
@@ -289,6 +328,19 @@ class _ConnectBodyState extends ConsumerState<_ConnectBody> {
   /// `agentTokenStoreId`; with no answer the kept one, if any, is used
   /// (R66); an older server keeps the access token (R67).
   Future<void> _loadToken() async {
+    if (_loadingToken) return;
+    _loadingToken = true;
+    try {
+      do {
+        _reloadToken = false;
+        await _loadTokenOnce();
+      } while (_reloadToken && mounted);
+    } finally {
+      _loadingToken = false;
+    }
+  }
+
+  Future<void> _loadTokenOnce() async {
     final vault = widget.vault;
     if (vault is! HostedVaultRef) return;
     final agentId = agentTokenStoreId(vault.serverId);
@@ -306,16 +358,23 @@ class _ConnectBodyState extends ConsumerState<_ConnectBody> {
     } else {
       final result = await ref.read(_agentTokenFetchProvider)(server, access);
       if (!mounted) return;
+      // The server was removed or moved while asked: its answer is not
+      // kept (P8); a move runs the open again ([_serverSaved]).
+      if (_reloadToken || _server() == null) return;
       switch (result) {
         case AgentTokenOk(:final token):
+          var kept = true;
           try {
             await ref.read(tokenStoreProvider).write(agentId, token);
           } on Object {
             // Dropped unlogged: the next open fetches it again.
+            kept = false;
           }
           if (!mounted) return;
           kind = _HostedToken.agent;
-          handedOut = token;
+          // A failed write shows what a Copy hands out: the kept one, if any.
+          handedOut = kept ? token : await _readEntry(agentId);
+          if (!mounted) return;
         case AgentTokenTooOld():
           kind = _HostedToken.access;
           handedOut = access;
@@ -338,6 +397,7 @@ class _ConnectBodyState extends ConsumerState<_ConnectBody> {
     setState(() {
       _hostedToken = kind;
       _masked = handedOut == null ? null : _maskOf(handedOut);
+      _revealed = null;
       if (readBefore != null && target != null) {
         _setup = _match(readBefore, target, compareWith);
       }

@@ -256,10 +256,13 @@ class HostedClient {
   /// `GET /api/v1/agent-token` with the access token, through
   /// [serverRequest] (Spec #197 R63; ruling D17). Never throws.
   ///
-  /// A 404 `not_found` is [AgentTokenTooOld] (R67) and a 401
-  /// [AgentTokenUnauthorized]. Every other answer without a non-empty string
-  /// `agent_token` (another error, a malformed body), like no answer at all,
-  /// is [AgentTokenUnreachable]: no agent token could be had from the server.
+  /// A 404 `not_found` is [AgentTokenTooOld] (R67). A 401, or a 403
+  /// `agent_token_not_allowed` (the saved token is itself the agent token,
+  /// and the route takes only the access token), is [AgentTokenUnauthorized]:
+  /// the server answered and refused the saved token. Every other answer
+  /// without a non-empty string `agent_token` (another error, a malformed
+  /// body), like no answer at all, is [AgentTokenUnreachable]: no agent token
+  /// could be had from the server.
   /// Errors are dropped unlogged; their messages never carry the token.
   Future<AgentTokenResult> agentToken() async {
     final Map<String, Object?> body;
@@ -273,7 +276,8 @@ class HostedClient {
       return const AgentTokenUnreachable();
     } on MemexException catch (e) {
       return switch (e.code) {
-        'unauthorized' => const AgentTokenUnauthorized(),
+        'unauthorized' ||
+        'agent_token_not_allowed' => const AgentTokenUnauthorized(),
         'not_found' => const AgentTokenTooOld(),
         _ => const AgentTokenUnreachable(),
       };
