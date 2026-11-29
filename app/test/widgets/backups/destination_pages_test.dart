@@ -7,6 +7,7 @@
 // route turning `BackupSheetList`. The pages are asserted through A0's Keys
 // and the Sketch's copy, never through a sibling's widgets.
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show CheckedState, PointerDeviceKind, Tristate;
 
@@ -27,10 +28,12 @@ import 'package:open_memex_app/src/widgets/backups/backup_keys.dart';
 import 'package:open_memex_app/src/widgets/backups/backup_sheet_primitives.dart';
 import 'package:open_memex_app/src/widgets/backups/edit_destination_page.dart';
 import 'package:open_memex_app/src/widgets/backups/remove_destination_dialog.dart';
+import 'package:path/path.dart' as p;
 
 import '../../support/backup_fakes.dart';
 import '../../support/backup_harness.dart';
 import '../../support/file_picker_fakes.dart';
+import '../../support/flaky_prefs_store.dart';
 import '../../support/font_fetch_hold.dart';
 
 // ---------------------------------------------------------------------------
@@ -4401,5 +4404,168 @@ void main() {
       backups.hold!.complete();
       await _settle(tester);
     });
+  });
+
+  // -------------------------------------------------------------------------
+  // L-215-2: the real controller over real settings whose write fails
+  // -------------------------------------------------------------------------
+  group('a settings write that fails under the live controller', () {
+    LocalVaultRef openFolder() {
+      final root = Directory.systemTemp.createTempSync('wi215-');
+      addTearDown(() {
+        try {
+          root.deleteSync(recursive: true);
+        } on FileSystemException {
+          // Best effort.
+        }
+      });
+      final dir = Directory(p.join(root.path, 'journal'))..createSync();
+      return LocalVaultRef(dir.path);
+    }
+
+    Future<(BackupHarness, FlakyPrefsStore)> pumpLive(
+      WidgetTester tester,
+      VaultRef vault,
+      Widget page,
+      BackupSheetRoute route,
+    ) async {
+      final harness = await pumpBackupWidget(
+        tester,
+        _frame(page),
+        realBackupsController: true,
+        vault: vault,
+        probe: _probe(),
+        surfaceSize: const Size(1200, 1600),
+      );
+      harness.container.listen(backupSheetRouteProvider, (_, _) {});
+      harness.container.read(backupSheetRouteProvider.notifier).state = route;
+      final store = await FlakyPrefsStore.install();
+      await _settle(tester);
+      return (harness, store);
+    }
+
+    List<String> listed(BackupHarness harness, VaultRef vault) => [
+      for (final d
+          in harness
+              .read(backupsControllerProvider.notifier)
+              .viewOf(vault)
+              .desktop)
+        d.id,
+    ];
+
+    for (final c in <(String, PrefsWrite)>[
+      (
+        'an add whose settings write throws says it could not save and lists nothing',
+        PrefsWrite.throws,
+      ),
+      (
+        'an add whose settings write is refused says it could not save and lists nothing',
+        PrefsWrite.refuses,
+      ),
+    ]) {
+      testWidgets(c.$1, (tester) async {
+        final vault = openFolder();
+        final (harness, store) = await pumpLive(
+          tester,
+          vault,
+          AddDestinationPage(vault: vault, kind: DestinationKind.desktop),
+          const BackupSheetAdd(DestinationKind.desktop),
+        );
+        store.mode = c.$2;
+
+        await _pick(tester, _icloudRow);
+        await _next(tester);
+        await _save(tester);
+
+        expect(
+          _inKey(
+            backupsPageErrorKey,
+            find.text(
+              "open memex couldn't save these settings. go back to the list "
+              'and try again.',
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text(_dupLine), findsNothing);
+        expect(listed(harness, vault), isEmpty);
+        expect(
+          harness.read(backupSheetRouteProvider),
+          const BackupSheetAdd(DestinationKind.desktop),
+        );
+
+        // The disk works again: the same page saves, once.
+        store.mode = PrefsWrite.saves;
+        await _save(tester);
+
+        expect(listed(harness, vault), hasLength(1));
+        expect(harness.read(backupSheetRouteProvider), const BackupSheetList());
+      });
+    }
+
+    for (final c in <(String, PrefsWrite)>[
+      (
+        'a removal whose settings write throws keeps the dialog open with the row listed',
+        PrefsWrite.throws,
+      ),
+      (
+        'a removal whose settings write is refused keeps the dialog open with the row listed',
+        PrefsWrite.refuses,
+      ),
+    ]) {
+      testWidgets(c.$1, (tester) async {
+        final vault = openFolder();
+        late BuildContext host;
+        final (harness, store) = await pumpLive(
+          tester,
+          vault,
+          Builder(
+            builder: (context) {
+              host = context;
+              return const SizedBox(height: 10);
+            },
+          ),
+          const BackupSheetList(),
+        );
+        final controller = harness.read(backupsControllerProvider.notifier);
+        final candidate = DesktopDestination(
+          id: 'dst_folder',
+          kind: DesktopDestinationKind.folder,
+          path: '/Volumes/disk1/Open Memex Backups',
+          schedule: const BackupScheduleEveryHours(24),
+          onlyWhenChanged: true,
+          keep: 14,
+        );
+        expect(await controller.addDesktopDestination(vault, candidate), true);
+        final row = controller.viewOf(vault).desktop.single;
+        final result = _U2Result(
+          showRemoveDestinationDialog(host, vault: vault, destination: row),
+        );
+        await _settle(tester);
+        store.mode = c.$2;
+
+        await _tap(tester, find.byKey(backupsRemoveConfirmKey));
+
+        expect(
+          _inKey(
+            backupsRemoveDialogKey,
+            find.text(
+              "open memex couldn't remove this destination. try again.",
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(result.done, isFalse);
+        expect(listed(harness, vault), ['dst_folder']);
+
+        // The disk works again: the next press removes it.
+        store.mode = PrefsWrite.saves;
+        await _tap(tester, find.byKey(backupsRemoveConfirmKey));
+
+        expect(result.value, isTrue);
+        expect(find.byKey(backupsRemoveDialogKey), findsNothing);
+        expect(listed(harness, vault), isEmpty);
+      });
+    }
   });
 }
