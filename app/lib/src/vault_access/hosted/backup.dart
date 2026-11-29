@@ -7,9 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../memex_cli.dart';
 import '../../state/backup_models.dart';
+import '../../state/backup_schedule.dart';
 import '../../state/vault_open_controller.dart';
 import '../../state/vault_open_hosted.dart';
 import '../../state/vault_state.dart';
+import '../errors.dart';
 import 'hosted_client.dart';
 import 'hosted_vault_access.dart' show vaultNotFoundCode;
 
@@ -229,7 +231,8 @@ abstract class HostedBackupApi {
   Future<RunDestinationResult> runDestination(String id);
 }
 
-/// [HostedBackupApi] through `HostedClient.vaultRequest` (A1 fills it).
+/// [HostedBackupApi] through `HostedClient.vaultRequest` (A1 filled the
+/// legacy calls, A3 #210 the destinations calls).
 class ClientHostedBackupApi implements HostedBackupApi {
   ClientHostedBackupApi({
     required this.client,
@@ -252,21 +255,109 @@ class ClientHostedBackupApi implements HostedBackupApi {
   @override
   Future<HostedBackupResult> start() => _send('POST', 'backup start');
 
-  // WI #206: neutral until A3 (#210) fills them; "too old" is the safe
-  // answer (the app falls back to the legacy routes, R46, P7).
   @override
-  Future<DestinationsResult> destinations() async =>
-      const DestinationsServerTooOld();
+  Future<DestinationsResult> destinations() => _destinationsCall(
+    'GET',
+    _destinationsPath,
+    operation: 'backup destinations',
+    ok: DestinationsOk.new,
+  );
 
   @override
   Future<SaveDestinationsResult> saveDestinations(
     int revision,
     List<HostedDestinationEntry> entries,
-  ) async => const DestinationsServerTooOld();
+  ) => _destinationsCall(
+    'PUT',
+    _destinationsPath,
+    operation: 'backup destinations save',
+    body: {
+      'revision': revision,
+      'destinations': [for (final e in entries) _entryJson(e)],
+    },
+    ok: DestinationsSaved.new,
+    refusal: (code, message) => switch (code) {
+      'backup_settings_conflict' => const DestinationsConflict(),
+      'invalid_argument' ||
+      'backups_not_configured' => DestinationsInvalid(code, message),
+      _ => null,
+    },
+  );
 
   @override
-  Future<RunDestinationResult> runDestination(String id) async =>
-      const DestinationsServerTooOld();
+  Future<RunDestinationResult> runDestination(String id) => _destinationsCall(
+    'POST',
+    '$_destinationsPath/${Uri.encodeComponent(id)}/run',
+    operation: 'backup destination run',
+    ok: DestinationRunStarted.new,
+    refusal: (code, message) => switch (code) {
+      'backup_in_progress' => const DestinationRunAlreadyRunning(),
+      'backup_destination_not_found' => const DestinationRunNotFound(),
+      'backup_location_missing' => DestinationRunLocationMissing(message),
+      _ => null,
+    },
+  );
+
+  static const _destinationsPath = '/backup/destinations';
+
+  /// One request to a destinations route, with no polling and no follow-up
+  /// GET. Nothing is thrown: [refusal] maps the call's own C1 codes first;
+  /// then `not_found` is too old, `vault_not_found` is vault gone (and runs
+  /// [onVaultGone] once), `unauthorized` is unauthorized, an unreachable
+  /// server (refused, no network, 10 s without an answer) is unreachable,
+  /// and any other refusal or a body that is not R51's is a
+  /// [DestinationsError]. A refusal's message is the server's own text,
+  /// without the client's `'<operation> failed: '` label.
+  ///
+  /// [R] is one of the three sealed result types; the shared results
+  /// implement all three, so the casts to [R] hold.
+  Future<R> _destinationsCall<R extends Object>(
+    String method,
+    String path, {
+    required String operation,
+    Object? body,
+    required R Function(HostedDestinations view) ok,
+    R? Function(String code, String message)? refusal,
+  }) async {
+    final Map<String, Object?> json;
+    try {
+      json = await client.vaultRequest(
+        method,
+        vaultName,
+        path,
+        operation: operation,
+        body: body,
+      );
+    } on VaultUnreachableException {
+      return const DestinationsUnreachable() as R;
+    } on MemexException catch (e) {
+      final code = e.code;
+      // The server's own text, as the fake and the desktop rows carry it:
+      // without the client's `'<operation> failed: '` label.
+      final prefix = '$operation failed: ';
+      final message = e.message.startsWith(prefix)
+          ? e.message.substring(prefix.length)
+          : e.message;
+      // No C1 code: an answer that is not JSON (or not an object).
+      if (code == null) return DestinationsError('internal', message) as R;
+      final own = refusal?.call(code, message);
+      if (own != null) return own;
+      if (code == vaultNotFoundCode) onVaultGone?.call();
+      final Object shared = switch (code) {
+        'not_found' => const DestinationsServerTooOld(),
+        vaultNotFoundCode => const DestinationsVaultGone(),
+        'unauthorized' => const DestinationsUnauthorized(),
+        _ => DestinationsError(code, message),
+      };
+      return shared as R;
+    }
+    try {
+      return ok(_destinationsFromJson(json));
+    } on FormatException catch (e) {
+      return DestinationsError('internal', '$operation failed: ${e.message}')
+          as R;
+    }
+  }
 
   /// One request (no body, no polling). Only `404 not_found` (both methods)
   /// and, for `POST`, `409 backup_in_progress` / `backups_not_configured` are
@@ -326,3 +417,126 @@ final hostedBackupApiProvider = Provider<HostedBackupApi?>((ref) {
     },
   );
 });
+
+// ---------------------------------------------------------------------------
+// WI #210 (A3): the R51 body and the R53 entry. A missing or wrong-typed
+// field throws [FormatException]; only `time_zone.name`, `next_run_at`,
+// `retry_at` and the D17 status keys may be null.
+// ---------------------------------------------------------------------------
+
+/// A destination's D17 status keys, read by `BackupStatus.fromHostedJson`.
+/// Not `keep`: there it is the server's `--backup-keep`, not the
+/// destination's.
+const _statusKeys = [
+  'last_attempt_at',
+  'last_success_at',
+  'last_result',
+  'last_error',
+  'last_file',
+  'last_file_created_at',
+  'last_bytes',
+  'in_progress',
+];
+
+/// One R53 entry: no `id` key for a new destination, never a `path` (R13).
+Map<String, Object?> _entryJson(HostedDestinationEntry e) => {
+  'id': ?e.id,
+  'location': e.locationId,
+  'schedule': e.schedule.toJson(),
+  'only_when_changed': e.onlyWhenChanged,
+  'keep': e.keep,
+};
+
+/// The R51 body (also the PUT 200 and run 202 bodies).
+HostedDestinations _destinationsFromJson(Map<String, Object?> json) {
+  final timeZone = _object(json, 'time_zone');
+  return HostedDestinations(
+    locations: [
+      for (final l in _objects(json, 'locations'))
+        HostedBackupLocation(id: _string(l, 'id'), path: _string(l, 'path')),
+    ],
+    defaultKeep: _int(json, 'default_keep'),
+    timeZone: HostedTimeZone(
+      name: _optional<String>(timeZone, 'name', 'a string'),
+      utcOffsetMinutes: _int(timeZone, 'utc_offset_minutes'),
+    ),
+    saved: _bool(json, 'saved'),
+    revision: _int(json, 'revision'),
+    destinations: [
+      for (final d in _objects(json, 'destinations')) _destinationFromJson(d),
+    ],
+  );
+}
+
+HostedServerDestination _destinationFromJson(Map<String, Object?> json) =>
+    HostedServerDestination(
+      id: _string(json, 'id'),
+      locationId: _string(json, 'location'),
+      path: _string(json, 'path'),
+      schedule: BackupSchedule.fromJson(_object(json, 'schedule')),
+      onlyWhenChanged: _bool(json, 'only_when_changed'),
+      keep: _int(json, 'keep'),
+      inProgress: _bool(json, 'in_progress'),
+      status: BackupStatus.fromHostedJson({
+        for (final key in _statusKeys) key: json[key],
+      }),
+      nextRunAt: _instant(json, 'next_run_at'),
+      retryAt: _instant(json, 'retry_at'),
+    );
+
+/// [json]'s [key] as a [T], or null when it is null or missing; any other
+/// type throws [FormatException] naming [what] it must be.
+T? _optional<T extends Object>(
+  Map<String, Object?> json,
+  String key,
+  String what,
+) {
+  final v = json[key];
+  if (v == null) return null;
+  if (v is T) return v;
+  throw FormatException('"$key" must be $what, got ${v.runtimeType}');
+}
+
+T _required<T extends Object>(
+  Map<String, Object?> json,
+  String key,
+  String what,
+) =>
+    _optional<T>(json, key, what) ??
+    (throw FormatException('"$key" is missing'));
+
+String _string(Map<String, Object?> json, String key) =>
+    _required<String>(json, key, 'a string');
+
+int _int(Map<String, Object?> json, String key) =>
+    _required<int>(json, key, 'an integer');
+
+bool _bool(Map<String, Object?> json, String key) =>
+    _required<bool>(json, key, 'a boolean');
+
+Map<String, Object?> _object(Map<String, Object?> json, String key) =>
+    _required<Map<String, Object?>>(json, key, 'an object');
+
+List<Map<String, Object?>> _objects(Map<String, Object?> json, String key) => [
+  for (final item in _required<List<Object?>>(json, key, 'a list'))
+    if (item is Map<String, Object?>)
+      item
+    else
+      throw FormatException(
+        '"$key" must hold objects, got ${item.runtimeType}',
+      ),
+];
+
+/// DateTime holds +-8.64e15 ms; a wider value is malformed input.
+const _maxInstantMs = 8640000000000000;
+
+/// Unix ms as a UTC [DateTime], or null.
+DateTime? _instant(Map<String, Object?> json, String key) {
+  final ms = _optional<int>(json, key, 'an integer');
+  if (ms == null) return null;
+  // Not `ms.abs()`: it overflows for the int64 minimum.
+  if (ms < -_maxInstantMs || ms > _maxInstantMs) {
+    throw FormatException('"$key" is not a valid time: $ms');
+  }
+  return DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+}
