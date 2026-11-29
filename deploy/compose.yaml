@@ -20,6 +20,21 @@ services:
       # stops with "Permission denied". If the folder has another owner, add
       # a user: line to this service (user: "<uid>:<gid>") instead.
       - ./vaults:/vaults
+      # To keep backups on a second disk, mount a folder on that disk as a
+      # second volume. Make 1000:1000 its owner (chown 1000:1000 ./backups),
+      # create the first backup location too (mkdir ./vaults/.backups, then
+      # chown 1000:1000 ./vaults/.backups), because the server creates a folder
+      # for each vault inside a backup location but never the location itself.
+      # Then uncomment the next line and the second-disk command: line at the
+      # end of this file.
+      #   - ./backups:/backups
     # To turn on embeddings for every vault, add this line under the service
     # (it downloads about 130 MB on the first start):
     #   command: memex serve --root /vaults --listen 0.0.0.0:7878 --with-embeddings
+    # To give the vault server a second backup location on another disk (a
+    # second disk survives the loss of the first), use this command: line in
+    # place of any other command: line (add --with-embeddings to it if you want
+    # embeddings too). Then add the second location to each vault as a server
+    # destination in its Backups sheet. Vaults you never set up in the app back
+    # up to the first --backup-dir only:
+    #   command: memex serve --root /vaults --listen 0.0.0.0:7878 --backup-dir /vaults/.backups --backup-dir /backups
