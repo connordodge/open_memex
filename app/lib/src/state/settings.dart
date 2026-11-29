@@ -303,7 +303,9 @@ class SettingsController extends StateNotifier<AppSettings> {
   /// Stores [list] as [vault]'s whole desktop destination list and returns
   /// true. Returns false, storing nothing, when the list holds more than
   /// [maxDestinationsPerKind] (A0's [canAddDesktopDestination]) or the same
-  /// place twice (A0's [isDuplicateDestination], within this vault's list).
+  /// place twice (A0's [isDuplicateDestination], within this vault's list),
+  /// and false when the settings write throws or reports failure: [vault]'s
+  /// previous list is then back in the state and no other vault's changes.
   /// An empty list is stored as `[]`, an entry, so the migration never brings
   /// a removed destination back.
   Future<bool> setDesktopDestinations(
@@ -317,37 +319,85 @@ class SettingsController extends StateNotifier<AppSettings> {
         return false;
       }
     }
-    await _writeDesktopDestinations({
-      ...state.desktopDestinations,
-      vault: List.unmodifiable(list),
-    }, hosted: vault is HostedVaultRef);
-    return true;
+    try {
+      return await _writeDesktopDestinations(
+        {...state.desktopDestinations, vault: List.unmodifiable(list)},
+        hosted: vault is HostedVaultRef,
+        changed: [vault],
+      );
+    } catch (_) {
+      return false;
+    }
   }
 
-  /// Removes [vault]'s desktop destination entry, `[]` included, and changes
-  /// no other vault's; a no-op when there is none.
-  Future<void> removeDesktopDestinations(VaultRef vault) async {
-    if (!state.desktopDestinations.containsKey(vault)) return;
-    await _writeDesktopDestinations(
-      {...state.desktopDestinations}..remove(vault),
-      hosted: vault is HostedVaultRef,
-    );
+  /// Removes [vault]'s desktop destination entry, `[]` included, changes no
+  /// other vault's and returns true; true too when there is none. Returns
+  /// false when the settings write throws or reports failure, with [vault]'s
+  /// entry back in the state.
+  Future<bool> removeDesktopDestinations(VaultRef vault) async {
+    if (!state.desktopDestinations.containsKey(vault)) return true;
+    try {
+      return await _writeDesktopDestinations(
+        {...state.desktopDestinations}..remove(vault),
+        hosted: vault is HostedVaultRef,
+        changed: [vault],
+      );
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Makes [all] the state, then writes the hosted or the local desktop
-  /// destination key from it. The state changes before the await, so a
-  /// second write started while this one is in flight builds on this one's
-  /// change instead of dropping it (SharedPreferences updates its cache
-  /// before the await too).
-  Future<void> _writeDesktopDestinations(
+  /// destination key from it, and returns whether the write succeeded. The
+  /// state changes before the await, so a second write started while this
+  /// one is in flight builds on this one's change instead of dropping it
+  /// (SharedPreferences updates its cache before the await too).
+  ///
+  /// When the write throws (rethrown) or returns false, each vault in
+  /// [changed] whose entry is still the one this write made gets its
+  /// previous entry back; every other vault's entry, a concurrent write's
+  /// included, stays as it is.
+  Future<bool> _writeDesktopDestinations(
     Map<VaultRef, List<DesktopDestination>> all, {
     required bool hosted,
+    required Iterable<VaultRef> changed,
   }) async {
+    final before = state.desktopDestinations;
+    final previous = {
+      for (final vault in changed)
+        if (before.containsKey(vault)) vault: before[vault]!,
+    };
     state = state.copyWith(desktopDestinations: all);
-    await _prefs.setString(
-      hosted ? _kHostedDestinations : _kLocalDestinations,
-      hosted ? _encodeHostedDestinations(all) : _encodeLocalDestinations(all),
-    );
+    var saved = false;
+    try {
+      saved = await _prefs.setString(
+        hosted ? _kHostedDestinations : _kLocalDestinations,
+        hosted ? _encodeHostedDestinations(all) : _encodeLocalDestinations(all),
+      );
+    } finally {
+      if (!saved) _restoreDesktopDestinations(all, previous, changed);
+    }
+    return saved;
+  }
+
+  /// Puts back [previous]'s entry (or no entry) for each vault in [changed]
+  /// whose current entry is still the one [written] holds.
+  void _restoreDesktopDestinations(
+    Map<VaultRef, List<DesktopDestination>> written,
+    Map<VaultRef, List<DesktopDestination>> previous,
+    Iterable<VaultRef> changed,
+  ) {
+    final current = {...state.desktopDestinations};
+    for (final vault in changed) {
+      if (!identical(current[vault], written[vault])) continue;
+      final old = previous[vault];
+      if (old == null) {
+        current.remove(vault);
+      } else {
+        current[vault] = old;
+      }
+    }
+    state = state.copyWith(desktopDestinations: current);
   }
 
   /// Turns spelling checking on or off and persists it.
@@ -478,10 +528,14 @@ class SettingsController extends StateNotifier<AppSettings> {
     if (clearLast) await _prefs.remove(_kLastRef);
     state = state.copyWith(recentRefs: refs, clearLastVault: clearLast);
     if (state.desktopDestinations.keys.any(onServer)) {
-      await _writeDesktopDestinations({
-        for (final e in state.desktopDestinations.entries)
-          if (!onServer(e.key)) e.key: e.value,
-      }, hosted: true);
+      await _writeDesktopDestinations(
+        {
+          for (final e in state.desktopDestinations.entries)
+            if (!onServer(e.key)) e.key: e.value,
+        },
+        hosted: true,
+        changed: state.desktopDestinations.keys.where(onServer).toList(),
+      );
     }
     try {
       await _tokens.delete(id);
