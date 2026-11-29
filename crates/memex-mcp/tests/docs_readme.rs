@@ -7800,7 +7800,10 @@ fn backups_doc_documents_the_download_route_its_query_headers_and_statuses() {
     wi221_assert_item(
         "the download never writes the vault's backup-state.json",
         body,
-        &[r"backup-state\.json", r"never|not"],
+        &[
+            r"never writes the vault's `backup-state\.json`",
+            r"in_progress",
+        ],
     );
     // The legacy routes stay for v0.7.x apps (R56).
     wi221_assert_item(
@@ -7855,6 +7858,197 @@ fn backups_doc_error_codes_table_has_the_codes_the_new_routes_return_with_their_
             "the `{code}` meaning says when it happens (/{meaning_pattern}/): {meaning}"
         );
     }
+}
+
+// Review r1 (WI #221): the Error codes table counts and statuses every row.
+#[test]
+fn backups_doc_error_codes_table_gives_every_row_the_status_the_server_sends_and_counts_eleven() {
+    let doc = wi328_doc();
+    let section = hosted_section(&doc, "the Error codes table", r"error codes");
+    let rows: Vec<Vec<String>> = section
+        .body
+        .lines()
+        .filter(|l| l.trim_start().starts_with("| `"))
+        .map(|l| {
+            l.trim()
+                .trim_matches('|')
+                .split('|')
+                .map(|c| c.trim().to_string())
+                .collect()
+        })
+        .collect();
+    assert_eq!(rows.len(), 11, "the table has eleven rows: {rows:?}");
+    assert!(
+        hosted_flat_lower(&section.body).contains("these eleven codes"),
+        "the intro counts the same eleven codes the table lists"
+    );
+    for cells in &rows {
+        let code = cells[0].trim_matches('`');
+        if cells[1] == "none" {
+            // No HTTP status is documented: the server never sends one for it.
+            assert!(
+                !matches!(
+                    code,
+                    "backup_in_progress"
+                        | "backups_not_configured"
+                        | "backup_settings_conflict"
+                        | "backup_destination_not_found"
+                        | "backup_location_missing"
+                ),
+                "`{code}` is a code the server sends with a status: {cells:?}"
+            );
+        } else {
+            assert_eq!(
+                cells[1],
+                memex_mcp::server::error::status_for_code(code)
+                    .as_u16()
+                    .to_string(),
+                "the `{code}` row gives the HTTP status the server sends: {cells:?}"
+            );
+        }
+    }
+}
+
+// Review r1 (WI #221): the run route and the legacy POST say every answer the
+// code gives (D6, D31), with the statuses the server maps them to.
+#[test]
+fn backups_doc_run_route_and_legacy_post_list_their_not_configured_location_missing_and_internal_answers(
+) {
+    use memex_mcp::server::error::status_for_code;
+    let doc = wi328_doc();
+    let section = hosted_section(&doc, "the server API", r"server api");
+    let start = section
+        .body
+        .find("The run route fails with")
+        .expect("the server API section has the run route's failure list");
+    let rest = &section.body[start..];
+    let run = &rest[..rest.find("\n### ").unwrap_or(rest.len())];
+    for (code, meaning) in [
+        ("backup_destination_not_found", r"no destination"),
+        ("backup_in_progress", r"already running or queued"),
+        ("backups_not_configured", r"without `--backup-dir`"),
+        ("backup_location_missing", r"stored path"),
+        ("internal", r"backup-settings\.json"),
+    ] {
+        let status = status_for_code(code).as_u16();
+        wi221_assert_item(
+            &format!("the run route's {status} `{code}`"),
+            run,
+            &[&format!(r"\b{status}\b `{code}`"), meaning],
+        );
+    }
+    wi221_assert_item(
+        "the run route's 500 says the vault's server destinations do not run until the file is fixed or removed",
+        run,
+        &[r"500", r"do not run", r"fix it or remove it"],
+    );
+    // The legacy POST.
+    let legacy = hosted_section(&doc, "the legacy routes", r"legacy routes");
+    wi221_assert_item(
+        "the legacy POST queues the destinations whose backup location is present and answers 202",
+        &legacy.body,
+        &[
+            r"\bpost\b",
+            r"every server destination of the vault whose backup location is present",
+            r"answers 202",
+        ],
+    );
+    for (code, status, meaning) in [
+        (
+            "backups_not_configured",
+            status_for_code("backups_not_configured").as_u16(),
+            r"no `--backup-dir` or the vault has no server destination",
+        ),
+        (
+            "backup_in_progress",
+            status_for_code("backup_in_progress").as_u16(),
+            r"running or queued",
+        ),
+        (
+            "backup_location_missing",
+            status_for_code("backup_location_missing").as_u16(),
+            r"naming the stored path, and queueing nothing\) when every destination's backup location is missing",
+        ),
+        (
+            "internal",
+            status_for_code("internal").as_u16(),
+            r"naming the file\) when the vault's `backup-settings\.json` cannot be read or is invalid",
+        ),
+    ] {
+        wi221_assert_item(
+            &format!("the legacy POST's {status} `{code}`"),
+            &legacy.body,
+            &[&format!(r"\b{status}\b `{code}`"), meaning],
+        );
+    }
+}
+
+// Review r1 (WI #221): the retry and due rules of every schedule kind, and the
+// catch-up-once rule, are pinned word for word.
+#[test]
+fn backups_doc_states_the_due_and_retry_rule_of_each_schedule_kind_and_that_a_missed_run_catches_up_once(
+) {
+    let doc = wi328_doc();
+    let due = hosted_section(&doc, "when a backup is due", r"when a backup is due");
+    wi221_assert_item(
+        "every N hours is due with no success yet or when the last success is N hours old",
+        &due.body,
+        &[
+            r"every n hours",
+            r"no success yet",
+            r"last success is n hours old",
+        ],
+    );
+    wi221_assert_item(
+        "daily and weekly are due when there is no success at or after the most recent slot",
+        &due.body,
+        &[
+            r"daily and weekly",
+            r"most recent scheduled time that has passed",
+            r"no success at or after that slot",
+        ],
+    );
+    wi221_assert_item(
+        "a missed backup runs once when it next can, not once per missed slot",
+        &due.body,
+        &[
+            r"missed while the app was closed, the mac asleep or the server down",
+            r"runs once when it next can",
+            r"not once for every missed slot",
+        ],
+    );
+    let failed = hosted_section(&doc, "when a backup fails", r"when a backup fails");
+    wi221_assert_item(
+        "a pending failure is a failure no later success has cleared",
+        &failed.body,
+        &[
+            r"failure is pending",
+            r"last result is a failure that no later success has cleared",
+        ],
+    );
+    wi221_assert_item(
+        "every N hours retries an hour after the last attempt",
+        &failed.body,
+        &[r"with every n hours", r"an hour after the last attempt"],
+    );
+    wi221_assert_item(
+        "daily and weekly retry at the earlier of an hour after the attempt and the first slot after it",
+        &failed.body,
+        &[
+            r"with daily and weekly",
+            r"at the earlier of an hour after the last attempt and the first slot after it",
+        ],
+    );
+    wi221_assert_item(
+        "off never retries",
+        &failed.body,
+        &[r"with off", r"never", r"never retries"],
+    );
+    wi221_assert_item(
+        "a failed Back up now retries too, and the sheet says when",
+        &failed.body,
+        &[r"failed back up now", r"tries again at"],
+    );
 }
 
 // ---------- terms and invented examples ----------

@@ -1408,3 +1408,75 @@ fn compose_file_has_a_commented_second_disk_example_with_a_second_volume_and_bac
         "a comment says to give the second folder to 1000:1000: {comments}"
     );
 }
+
+// Review r1 (WI #221): the commented second-disk example is honest about what
+// a second `--backup-dir` does, and creates the first backup location.
+#[test]
+fn compose_second_disk_comments_create_the_first_backup_location_and_say_what_a_second_dir_does() {
+    let text = compose_text();
+    let comments = compose_comments(&text);
+    let flat = docker_flat_lower(&comments);
+    let command = Regex::new(r"(?m)^\s*#\s+command: (memex serve .*)$")
+        .unwrap()
+        .captures_iter(&text)
+        .map(|c| c[1].trim().to_string())
+        .find(|c| wi221_backup_dirs(c).len() == 2)
+        .expect("a commented command: with two --backup-dir values");
+    let first = wi221_backup_dirs(&command).remove(0);
+    // The first backup location is inside the active ./vaults mount; the host
+    // folder to create is that location under the mount's host side.
+    assert!(
+        wi221_under(&first, "/vaults"),
+        "the first backup location is inside the active /vaults mount: {first}"
+    );
+    let host_dir = format!("./vaults{}", &first["/vaults".len()..]);
+    for needle in [
+        format!("mkdir {host_dir}"),
+        format!("chown 1000:1000 {host_dir}"),
+    ] {
+        assert!(
+            flat.contains(&needle),
+            "a comment says to run `{needle}` (the server never creates a backup location): {comments}"
+        );
+    }
+    assert!(
+        flat.contains("but never the location itself"),
+        "the comment says why: the server makes a folder per vault, not the location: {comments}"
+    );
+    // A second --backup-dir is a second location, added per vault; it does not
+    // copy every vault into both folders.
+    assert!(
+        flat.contains("add the second location to each vault as a server destination"),
+        "a comment says to add the second location to each vault as a server destination: {comments}"
+    );
+    assert!(
+        flat.contains("back up to the first --backup-dir only"),
+        "a comment says unsaved vaults back up to the first --backup-dir only: {comments}"
+    );
+    assert!(
+        !flat.contains("into both folders"),
+        "no comment claims every vault is backed up into both folders: {comments}"
+    );
+}
+
+#[test]
+fn hosted_unraid_compose_block_carries_the_same_second_disk_wording_as_the_compose_file() {
+    let block = docker_flat_lower(&compose_comments(
+        &unraid_compose_block(&hosted_vault_doc()),
+    ));
+    for needle in [
+        "mkdir ./vaults/.backups",
+        "chown 1000:1000 ./vaults/.backups",
+        "add the second location to each vault as a server destination",
+        "back up to the first --backup-dir only",
+    ] {
+        assert!(
+            block.contains(needle),
+            "the Unraid compose block says `{needle}`: {block}"
+        );
+    }
+    assert!(
+        !block.contains("into both folders"),
+        "the Unraid compose block does not claim both folders get every vault: {block}"
+    );
+}
