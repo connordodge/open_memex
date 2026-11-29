@@ -188,27 +188,24 @@ void main() {
       },
     );
 
-    test(
-      'while focused the poller reads the revision every 2 s and never more often',
-      () async {
-        final env = await _start();
-        final reader = env.readerFor(_vaultA);
-        final base = reader.reads;
+    test('while focused the poller reads the revision every 2 s and never more often', () async {
+      final env = await _start();
+      final reader = env.readerFor(_vaultA);
+      final base = reader.reads;
 
-        await env.advance(_s2 - _s1);
-        expect(reader.reads, base);
-        await env.advance(_s1);
-        expect(reader.reads, base + 1);
+      await env.advance(_s2 - _s1);
+      expect(reader.reads, base);
+      await env.advance(_s1);
+      expect(reader.reads, base + 1);
 
-        for (var i = 0; i < 20; i++) {
-          await env.advance(const Duration(milliseconds: 500));
-        }
-        expect(reader.reads, base + 6);
+      for (var i = 0; i < 20; i++) {
+        await env.advance(const Duration(milliseconds: 500));
+      }
+      expect(reader.reads, base + 6);
 
-        await env.advance(const Duration(seconds: 10));
-        expect(reader.reads, base + 11);
-      },
-    );
+      await env.advance(const Duration(seconds: 10));
+      expect(reader.reads, base + 11);
+    });
 
     test(
       'a wall clock jump backward or forward leaves the 2 s cadence unchanged',
@@ -538,45 +535,39 @@ void main() {
       },
     );
 
-    test(
-      'a pending read that fails frees the poller for the next tick with no bump',
-      () async {
-        final reader = ScriptedRevisionReader('a');
-        final env = await _start(reader: reader);
-        reader.gated = true;
-        await env.advance(_s2);
-        expect(reader.pending, 1);
-        final reads = reader.reads;
+    test('a pending read that fails frees the poller for the next tick with no bump', () async {
+      final reader = ScriptedRevisionReader('a');
+      final env = await _start(reader: reader);
+      reader.gated = true;
+      await env.advance(_s2);
+      expect(reader.pending, 1);
+      final reads = reader.reads;
 
-        reader.fail(StateError('socket closed'));
-        await env.settle();
-        expect(env.revision, 0);
+      reader.fail(StateError('socket closed'));
+      await env.settle();
+      expect(env.revision, 0);
 
-        reader
-          ..gated = false
-          ..revision = 'b';
-        await env.advance(_s2);
-        expect(reader.reads, reads + 1);
-        expect(env.revision, 1);
-      },
-    );
+      reader
+        ..gated = false
+        ..revision = 'b';
+      await env.advance(_s2);
+      expect(reader.reads, reads + 1);
+      expect(env.revision, 1);
+    });
   });
 
   group('a changed revision (AC6)', () {
-    test(
-      'a changed revision after the baseline bumps the vault revision exactly once',
-      () async {
-        final reader = ScriptedRevisionReader('a');
-        final env = await _start(reader: reader);
+    test('a changed revision after the baseline bumps the vault revision exactly once', () async {
+      final reader = ScriptedRevisionReader('a');
+      final env = await _start(reader: reader);
 
-        reader.revision = 'b';
-        await env.advance(_s2);
-        expect(env.revision, 1);
+      reader.revision = 'b';
+      await env.advance(_s2);
+      expect(env.revision, 1);
 
-        await env.advance(const Duration(seconds: 10));
-        expect(env.revision, 1);
-      },
-    );
+      await env.advance(const Duration(seconds: 10));
+      expect(env.revision, 1);
+    });
 
     test('an unchanged revision bumps nothing', () async {
       final reader = ScriptedRevisionReader('a');
@@ -760,298 +751,266 @@ void main() {
   });
 
   group('a real SQLite vault (AC9)', () {
-    test(
-      'a write from a second connection to a real temp SQLite vault is noticed through the local VaultAccess revision',
-      () async {
-        final dir = createVaultFolder('om79_vault_');
-        final clock = FakeClock(DateTime(2026, 10, 20, 9));
-        final c = ProviderContainer(
-          overrides: [
-            clockProvider.overrideWithValue(clock),
-            appFocusProvider.overrideWith(() => FakeAppFocus()),
-            currentVaultProvider.overrideWith((_) => LocalVaultRef(dir.path)),
-            memexCliProvider.overrideWithValue(null),
-          ],
-        );
-        addTearDown(c.dispose);
-        c.listen<void>(revisionPollerProvider, (_, _) {});
-        await pumpEventQueue();
-        expect(c.read(revisionReaderProvider), isNotNull);
-        final handle = c.read(vaultDbProvider)!;
-        final before = c.read(vaultRevisionProvider);
+    test('a write from a second connection to a real temp SQLite vault is noticed through the local VaultAccess revision', () async {
+      final dir = createVaultFolder('om79_vault_');
+      final clock = FakeClock(DateTime(2026, 10, 20, 9));
+      final c = ProviderContainer(
+        overrides: [
+          clockProvider.overrideWithValue(clock),
+          appFocusProvider.overrideWith(() => FakeAppFocus()),
+          currentVaultProvider.overrideWith((_) => LocalVaultRef(dir.path)),
+          memexCliProvider.overrideWithValue(null),
+        ],
+      );
+      addTearDown(c.dispose);
+      c.listen<void>(revisionPollerProvider, (_, _) {});
+      await pumpEventQueue();
+      expect(c.read(revisionReaderProvider), isNotNull);
+      final handle = c.read(vaultDbProvider)!;
+      final before = c.read(vaultRevisionProvider);
 
-        clock.advance(_s2);
-        await pumpEventQueue();
-        expect(c.read(vaultRevisionProvider), before, reason: 'no write yet');
+      clock.advance(_s2);
+      await pumpEventQueue();
+      expect(c.read(vaultRevisionProvider), before, reason: 'no write yet');
 
-        final writer = sqlite3.open(p.join(dir.path, 'memex.db'));
-        addTearDown(writer.dispose);
-        writer.execute(
-          'INSERT INTO notes (id, title, content_md, frontmatter, version, '
-          'created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          [
-            'n-79',
-            'From the CLI',
-            'body',
-            '{}',
-            1,
-            1759500000000,
-            1759500000000,
-          ],
-        );
+      final writer = sqlite3.open(p.join(dir.path, 'memex.db'));
+      addTearDown(writer.dispose);
+      writer.execute(
+        'INSERT INTO notes (id, title, content_md, frontmatter, version, '
+        'created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        ['n-79', 'From the CLI', 'body', '{}', 1, 1759500000000, 1759500000000],
+      );
 
-        clock.advance(_s2);
-        await pumpEventQueue();
-        expect(c.read(vaultRevisionProvider), before + 1);
-        // Each poll is an autocommit read: no read transaction stays open.
-        expect(handle.db.autocommit, isTrue);
+      clock.advance(_s2);
+      await pumpEventQueue();
+      expect(c.read(vaultRevisionProvider), before + 1);
+      // Each poll is an autocommit read: no read transaction stays open.
+      expect(handle.db.autocommit, isTrue);
 
-        clock.advance(const Duration(seconds: 6));
-        await pumpEventQueue();
-        expect(c.read(vaultRevisionProvider), before + 1);
-      },
-    );
+      clock.advance(const Duration(seconds: 6));
+      await pumpEventQueue();
+      expect(c.read(vaultRevisionProvider), before + 1);
+    });
 
-    test(
-      'with no open vault the revision reader is null and the poller holds no timer',
-      () async {
-        final clock = FakeClock(DateTime(2026, 10, 20, 9));
-        final c = ProviderContainer(
-          overrides: [
-            clockProvider.overrideWithValue(clock),
-            appFocusProvider.overrideWith(() => FakeAppFocus()),
-            currentVaultProvider.overrideWith((_) => null),
-            vaultDbProvider.overrideWithValue(null),
-            memexCliProvider.overrideWithValue(null),
-          ],
-        );
-        addTearDown(c.dispose);
+    test('with no open vault the revision reader is null and the poller holds no timer', () async {
+      final clock = FakeClock(DateTime(2026, 10, 20, 9));
+      final c = ProviderContainer(
+        overrides: [
+          clockProvider.overrideWithValue(clock),
+          appFocusProvider.overrideWith(() => FakeAppFocus()),
+          currentVaultProvider.overrideWith((_) => null),
+          vaultDbProvider.overrideWithValue(null),
+          memexCliProvider.overrideWithValue(null),
+        ],
+      );
+      addTearDown(c.dispose);
 
-        expect(c.read(revisionReaderProvider), isNull);
-        c.listen<void>(revisionPollerProvider, (_, _) {});
-        await pumpEventQueue();
-        clock.advance(const Duration(seconds: 10));
-        await pumpEventQueue();
+      expect(c.read(revisionReaderProvider), isNull);
+      c.listen<void>(revisionPollerProvider, (_, _) {});
+      await pumpEventQueue();
+      clock.advance(const Duration(seconds: 10));
+      await pumpEventQueue();
 
-        expect(clock.pendingTimers, 0);
-        expect(c.read(vaultRevisionProvider), 0);
-      },
-    );
+      expect(clock.pendingTimers, 0);
+      expect(c.read(vaultRevisionProvider), 0);
+    });
   });
 
   group('unauthorized stops polling (AC10)', () {
     MemexException unauthorized() =>
         MemexException('revision failed: token rejected', code: 'unauthorized');
 
-    test(
-      'a revision read that fails with unauthorized stops polling until the server returns to connected',
-      () async {
-        final reader = ScriptedRevisionReader('a');
-        final env = await _start(vault: _hosted, reader: reader);
-        reader.error = unauthorized();
+    test('a revision read that fails with unauthorized stops polling until the server returns to connected', () async {
+      final reader = ScriptedRevisionReader('a');
+      final env = await _start(vault: _hosted, reader: reader);
+      reader.error = unauthorized();
+      await env.advance(_s2);
+      final stopped = reader.reads;
+      // HostedClient's 401 hook marks the server (#77).
+      await env.setStatus(_serverId, HostedConnectionStatus.tokenRejected);
+      reader.error = null;
+
+      await env.advance(const Duration(seconds: 20));
+      expect(reader.reads, stopped);
+      await env.setFocused(false);
+      await env.setFocused(true);
+      expect(reader.reads, stopped, reason: 'refocus does not restart it');
+
+      await env.setStatus(_serverId, HostedConnectionStatus.connected);
+      final resumed = reader.reads;
+      expect(resumed - stopped, lessThanOrEqualTo(1));
+      for (var i = 1; i <= 3; i++) {
         await env.advance(_s2);
-        final stopped = reader.reads;
-        // HostedClient's 401 hook marks the server (#77).
-        await env.setStatus(_serverId, HostedConnectionStatus.tokenRejected);
-        reader.error = null;
+        expect(reader.reads, resumed + i);
+      }
+      expect(env.revision, 0, reason: 'the revision did not change');
+    });
 
-        await env.advance(const Duration(seconds: 20));
-        expect(reader.reads, stopped);
-        await env.setFocused(false);
-        await env.setFocused(true);
-        expect(reader.reads, stopped, reason: 'refocus does not restart it');
+    test('after an unauthorized stop only the open vault server returning to connected resumes polling', () async {
+      final reader = ScriptedRevisionReader('a');
+      final env = await _start(vault: _hosted, reader: reader);
+      reader.error = unauthorized();
+      await env.advance(_s2);
+      await env.setStatus(_serverId, HostedConnectionStatus.tokenRejected);
+      reader.error = null;
+      final stopped = reader.reads;
 
-        await env.setStatus(_serverId, HostedConnectionStatus.connected);
-        final resumed = reader.reads;
-        expect(resumed - stopped, lessThanOrEqualTo(1));
-        for (var i = 1; i <= 3; i++) {
-          await env.advance(_s2);
-          expect(reader.reads, resumed + i);
-        }
-        expect(env.revision, 0, reason: 'the revision did not change');
-      },
-    );
+      await env.setStatus('srv-other', HostedConnectionStatus.connected);
+      await env.advance(const Duration(seconds: 10));
+      expect(reader.reads, stopped);
 
-    test(
-      'after an unauthorized stop only the open vault server returning to connected resumes polling',
-      () async {
-        final reader = ScriptedRevisionReader('a');
-        final env = await _start(vault: _hosted, reader: reader);
-        reader.error = unauthorized();
-        await env.advance(_s2);
-        await env.setStatus(_serverId, HostedConnectionStatus.tokenRejected);
-        reader.error = null;
-        final stopped = reader.reads;
+      await env.setStatus(_serverId, HostedConnectionStatus.unreachable);
+      await env.advance(const Duration(seconds: 10));
+      expect(reader.reads, stopped);
 
-        await env.setStatus('srv-other', HostedConnectionStatus.connected);
-        await env.advance(const Duration(seconds: 10));
-        expect(reader.reads, stopped);
+      await env.setStatus(_serverId, HostedConnectionStatus.connected);
+      await env.advance(_s2);
+      expect(reader.reads, greaterThan(stopped));
+    });
 
-        await env.setStatus(_serverId, HostedConnectionStatus.unreachable);
-        await env.advance(const Duration(seconds: 10));
-        expect(reader.reads, stopped);
+    test('polling resumed after unauthorized runs at the unfocused interval while the window is unfocused', () async {
+      final reader = ScriptedRevisionReader('a');
+      final env = await _start(vault: _hosted, reader: reader);
+      reader.error = unauthorized();
+      await env.advance(_s2);
+      await env.setStatus(_serverId, HostedConnectionStatus.tokenRejected);
+      reader.error = null;
+      await env.setFocused(false);
 
-        await env.setStatus(_serverId, HostedConnectionStatus.connected);
-        await env.advance(_s2);
-        expect(reader.reads, greaterThan(stopped));
-      },
-    );
+      await env.setStatus(_serverId, HostedConnectionStatus.connected);
+      final resumed = reader.reads;
+      await env.advance(_s30);
+      expect(reader.reads, resumed + 1);
+      await env.advance(_s30 - _s1);
+      expect(reader.reads, resumed + 1);
+      await env.advance(_s1);
+      expect(reader.reads, resumed + 2);
+    });
 
-    test(
-      'polling resumed after unauthorized runs at the unfocused interval while the window is unfocused',
-      () async {
-        final reader = ScriptedRevisionReader('a');
-        final env = await _start(vault: _hosted, reader: reader);
-        reader.error = unauthorized();
-        await env.advance(_s2);
-        await env.setStatus(_serverId, HostedConnectionStatus.tokenRejected);
-        reader.error = null;
-        await env.setFocused(false);
+    test('a revision change made while polling was stopped bumps once when polling resumes', () async {
+      final reader = ScriptedRevisionReader('a');
+      final env = await _start(vault: _hosted, reader: reader);
+      reader.error = unauthorized();
+      await env.advance(_s2);
+      await env.setStatus(_serverId, HostedConnectionStatus.tokenRejected);
+      reader
+        ..error = null
+        ..revision = 'b';
 
-        await env.setStatus(_serverId, HostedConnectionStatus.connected);
-        final resumed = reader.reads;
-        await env.advance(_s30);
-        expect(reader.reads, resumed + 1);
-        await env.advance(_s30 - _s1);
-        expect(reader.reads, resumed + 1);
-        await env.advance(_s1);
-        expect(reader.reads, resumed + 2);
-      },
-    );
+      await env.setStatus(_serverId, HostedConnectionStatus.connected);
+      await env.advance(const Duration(seconds: 6));
 
-    test(
-      'a revision change made while polling was stopped bumps once when polling resumes',
-      () async {
-        final reader = ScriptedRevisionReader('a');
-        final env = await _start(vault: _hosted, reader: reader);
-        reader.error = unauthorized();
-        await env.advance(_s2);
-        await env.setStatus(_serverId, HostedConnectionStatus.tokenRejected);
-        reader
-          ..error = null
-          ..revision = 'b';
-
-        await env.setStatus(_serverId, HostedConnectionStatus.connected);
-        await env.advance(const Duration(seconds: 6));
-
-        expect(env.revision, 1);
-      },
-    );
+      expect(env.revision, 1);
+    });
   });
 
   group('unauthorized with the real hosted client (AC10)', () {
-    test(
-      'with the real hosted client a 401 leaves the server token rejected and a later connected probe resumes polling',
-      () async {
-        const vault = HostedVaultRef(fakeServerId, 'work');
-        const revisionPath = '/vaults/work/api/v1/revision';
-        final server = FakeVaultServer()
-          ..route('GET', revisionPath, json: {'revision': 'r1'})
-          ..route(
-            'GET',
-            '/api/v1/info',
-            json: {'server_version': '0.1.0', 'api_version': kApiVersion},
-          );
-        final clock = FakeClock(DateTime(2026, 10, 20, 9));
-        late final HostedClient client;
-        final c = ProviderContainer(
-          overrides: [
-            clockProvider.overrideWithValue(clock),
-            appFocusProvider.overrideWith(() => FakeAppFocus()),
-            currentVaultProvider.overrideWith((_) => vault),
-            vaultDbProvider.overrideWithValue(null),
-            memexCliProvider.overrideWithValue(null),
-            revisionReaderProvider.overrideWith(
-              (_) => () async {
-                final body = await client.vaultRequest(
-                  'GET',
-                  'work',
-                  '/revision',
-                  operation: 'revision',
-                );
-                return body['revision']! as String;
-              },
-            ),
-          ],
+    test('with the real hosted client a 401 leaves the server token rejected and a later connected probe resumes polling', () async {
+      const vault = HostedVaultRef(fakeServerId, 'work');
+      const revisionPath = '/vaults/work/api/v1/revision';
+      final server = FakeVaultServer()
+        ..route('GET', revisionPath, json: {'revision': 'r1'})
+        ..route(
+          'GET',
+          '/api/v1/info',
+          json: {'server_version': '0.1.0', 'api_version': kApiVersion},
         );
-        addTearDown(c.dispose);
-        client = server.connect(c);
-        HostedConnectionStatus? status() =>
-            c.read(hostedConnectionStatusProvider(fakeServerId));
-        int revisionReads() =>
-            server.requests.where((r) => r.url.path == revisionPath).length;
-        Future<void> advance(Duration by) async {
-          for (var left = by; left > Duration.zero; left -= _step) {
-            clock.advance(left < _step ? left : _step);
-            await pumpEventQueue();
-          }
+      final clock = FakeClock(DateTime(2026, 10, 20, 9));
+      late final HostedClient client;
+      final c = ProviderContainer(
+        overrides: [
+          clockProvider.overrideWithValue(clock),
+          appFocusProvider.overrideWith(() => FakeAppFocus()),
+          currentVaultProvider.overrideWith((_) => vault),
+          vaultDbProvider.overrideWithValue(null),
+          memexCliProvider.overrideWithValue(null),
+          revisionReaderProvider.overrideWith(
+            (_) => () async {
+              final body = await client.vaultRequest(
+                'GET',
+                'work',
+                '/revision',
+                operation: 'revision',
+              );
+              return body['revision']! as String;
+            },
+          ),
+        ],
+      );
+      addTearDown(c.dispose);
+      client = server.connect(c);
+      HostedConnectionStatus? status() =>
+          c.read(hostedConnectionStatusProvider(fakeServerId));
+      int revisionReads() =>
+          server.requests.where((r) => r.url.path == revisionPath).length;
+      Future<void> advance(Duration by) async {
+        for (var left = by; left > Duration.zero; left -= _step) {
+          clock.advance(left < _step ? left : _step);
+          await pumpEventQueue();
         }
+      }
 
-        c.listen<void>(revisionPollerProvider, (_, _) {});
-        await pumpEventQueue();
-        await advance(_s2);
-        expect(revisionReads(), 2);
-        expect(status(), HostedConnectionStatus.connected);
+      c.listen<void>(revisionPollerProvider, (_, _) {});
+      await pumpEventQueue();
+      await advance(_s2);
+      expect(revisionReads(), 2);
+      expect(status(), HostedConnectionStatus.connected);
 
-        // The token is rotated on the server: the next read gets a 401.
-        server.token = 'rotated-on-the-server';
-        await advance(_s2);
-        expect(revisionReads(), 3);
-        expect(
-          status(),
-          HostedConnectionStatus.tokenRejected,
-          reason:
-              'the 401 hook marks the server before the poller stops, so a '
-              'later connected is a change the poller hears',
-        );
-        await advance(const Duration(seconds: 20));
-        expect(revisionReads(), 3, reason: 'polling stopped');
+      // The token is rotated on the server: the next read gets a 401.
+      server.token = 'rotated-on-the-server';
+      await advance(_s2);
+      expect(revisionReads(), 3);
+      expect(
+        status(),
+        HostedConnectionStatus.tokenRejected,
+        reason:
+            'the 401 hook marks the server before the poller stops, so a '
+            'later connected is a change the poller hears',
+      );
+      await advance(const Duration(seconds: 20));
+      expect(revisionReads(), 3, reason: 'polling stopped');
 
-        // The token is updated and the re-probe (#98) connects.
-        server
-          ..token = fakeServerToken
-          ..route('GET', revisionPath, json: {'revision': 'r2'});
-        final probe = await client.probeServer();
-        await pumpEventQueue();
-        expect(probe.kind, ServerProbeKind.connected);
-        expect(status(), HostedConnectionStatus.connected);
-        expect(revisionReads(), 4, reason: 'one immediate read on resume');
-        expect(c.read(vaultRevisionProvider), 1);
-        await advance(_s2);
-        expect(revisionReads(), 5);
-        expect(c.read(vaultRevisionProvider), 1);
-      },
-    );
+      // The token is updated and the re-probe (#98) connects.
+      server
+        ..token = fakeServerToken
+        ..route('GET', revisionPath, json: {'revision': 'r2'});
+      final probe = await client.probeServer();
+      await pumpEventQueue();
+      expect(probe.kind, ServerProbeKind.connected);
+      expect(status(), HostedConnectionStatus.connected);
+      expect(revisionReads(), 4, reason: 'one immediate read on resume');
+      expect(c.read(vaultRevisionProvider), 1);
+      await advance(_s2);
+      expect(revisionReads(), 5);
+      expect(c.read(vaultRevisionProvider), 1);
+    });
   });
 
   group('vault_not_found stops polling (AC11)', () {
-    test(
-      'a revision read that fails with vault_not_found stops polling and nothing restarts it',
-      () async {
-        final reader = ScriptedRevisionReader('a');
-        final env = await _start(vault: _hosted, reader: reader);
-        reader.error = MemexException(
-          'revision failed: no vault named work',
-          code: 'vault_not_found',
-        );
-        await env.advance(_s2);
-        final stopped = reader.reads;
-        expect(stopped, 2, reason: 'the start read and the failing read');
-        reader
-          ..error = null
-          ..revision = 'b';
+    test('a revision read that fails with vault_not_found stops polling and nothing restarts it', () async {
+      final reader = ScriptedRevisionReader('a');
+      final env = await _start(vault: _hosted, reader: reader);
+      reader.error = MemexException(
+        'revision failed: no vault named work',
+        code: 'vault_not_found',
+      );
+      await env.advance(_s2);
+      final stopped = reader.reads;
+      expect(stopped, 2, reason: 'the start read and the failing read');
+      reader
+        ..error = null
+        ..revision = 'b';
 
-        await env.advance(const Duration(seconds: 60));
-        await env.setFocused(false);
-        await env.setFocused(true);
-        await env.setStatus(_serverId, HostedConnectionStatus.tokenRejected);
-        await env.setStatus(_serverId, HostedConnectionStatus.connected);
-        await env.advance(const Duration(seconds: 60));
+      await env.advance(const Duration(seconds: 60));
+      await env.setFocused(false);
+      await env.setFocused(true);
+      await env.setStatus(_serverId, HostedConnectionStatus.tokenRejected);
+      await env.setStatus(_serverId, HostedConnectionStatus.connected);
+      await env.advance(const Duration(seconds: 60));
 
-        expect(reader.reads, stopped);
-        expect(env.revision, 0);
-      },
-    );
+      expect(reader.reads, stopped);
+      expect(env.revision, 0);
+    });
   });
 
   group('other errors keep polling (AC12)', () {
@@ -1173,16 +1132,15 @@ void main() {
         expect(counter.reads, 0);
         expect(clock.activeWith(_s2), isEmpty);
         expect(clock.activeWith(_s30), isEmpty);
-        // The backup controllers' ticks are app-wide and outlive the
-        // workspace: the hourly one (D23, kept alive by Sidebar.build, WI
-        // #326) and the destinations controller's minute one (#212, D16, kept
-        // alive from the app root); no poller timer is a 1 h or 1 min one.
+        // The destinations controller's tick is app-wide and outlives the
+        // workspace (#212, D16, kept alive from the app root): a minute one;
+        // no poller timer is a 1 min one. (The #315 controller's hourly tick
+        // went with that controller, D19, D35.)
         expect(
           clock.timers.where(
             (t) =>
                 t.periodic &&
                 t.timer.isActive &&
-                t.duration != const Duration(hours: 1) &&
                 t.duration != const Duration(minutes: 1),
           ),
           isEmpty,
@@ -1190,35 +1148,32 @@ void main() {
       },
     );
 
-    test(
-      'switching vaults restarts polling on the new vault and never applies the old vault revision',
-      () async {
-        final a = ScriptedRevisionReader('a-1');
-        final env = await _start(reader: a);
-        a.gated = true;
-        await env.advance(_s2);
-        expect(a.pending, 1);
-        final aReads = a.reads;
+    test('switching vaults restarts polling on the new vault and never applies the old vault revision', () async {
+      final a = ScriptedRevisionReader('a-1');
+      final env = await _start(reader: a);
+      a.gated = true;
+      await env.advance(_s2);
+      expect(a.pending, 1);
+      final aReads = a.reads;
 
-        await env.switchTo(_vaultB);
-        final b = env.readerFor(_vaultB);
-        expect(b.reads, 1, reason: 'the new vault reads its baseline at once');
-        expect(env.revision, 0);
+      await env.switchTo(_vaultB);
+      final b = env.readerFor(_vaultB);
+      expect(b.reads, 1, reason: 'the new vault reads its baseline at once');
+      expect(env.revision, 0);
 
-        a.release('a-2');
-        await env.settle();
-        expect(env.revision, 0, reason: 'the old vault read is dropped');
+      a.release('a-2');
+      await env.settle();
+      expect(env.revision, 0, reason: 'the old vault read is dropped');
 
-        await env.advance(const Duration(seconds: 10));
-        expect(a.reads, aReads);
-        expect(b.reads, 6);
-        expect(env.revision, 0);
+      await env.advance(const Duration(seconds: 10));
+      expect(a.reads, aReads);
+      expect(b.reads, 6);
+      expect(env.revision, 0);
 
-        b.revision = 'rev-1';
-        await env.advance(_s2);
-        expect(env.revision, 1);
-      },
-    );
+      b.revision = 'rev-1';
+      await env.advance(_s2);
+      expect(env.revision, 1);
+    });
 
     test(
       'closing the vault in a running container stops the poller timer',
@@ -1236,66 +1191,60 @@ void main() {
       },
     );
 
-    test(
-      'with no open vault the poller holds no timer even when a revision reader is supplied',
-      () async {
-        final reader = ScriptedRevisionReader('a');
-        final clock = FakeClock(DateTime(2026, 10, 20, 9));
-        final c = ProviderContainer(
-          overrides: [
-            clockProvider.overrideWithValue(clock),
-            appFocusProvider.overrideWith(() => FakeAppFocus()),
-            currentVaultProvider.overrideWith((_) => null),
-            vaultDbProvider.overrideWithValue(null),
-            memexCliProvider.overrideWithValue(null),
-            revisionReaderProvider.overrideWith((_) => reader.read),
-          ],
-        );
-        addTearDown(c.dispose);
+    test('with no open vault the poller holds no timer even when a revision reader is supplied', () async {
+      final reader = ScriptedRevisionReader('a');
+      final clock = FakeClock(DateTime(2026, 10, 20, 9));
+      final c = ProviderContainer(
+        overrides: [
+          clockProvider.overrideWithValue(clock),
+          appFocusProvider.overrideWith(() => FakeAppFocus()),
+          currentVaultProvider.overrideWith((_) => null),
+          vaultDbProvider.overrideWithValue(null),
+          memexCliProvider.overrideWithValue(null),
+          revisionReaderProvider.overrideWith((_) => reader.read),
+        ],
+      );
+      addTearDown(c.dispose);
 
-        c.listen<void>(revisionPollerProvider, (_, _) {});
-        await pumpEventQueue();
-        expect(clock.pendingTimers, 0);
-        clock.advance(const Duration(seconds: 10));
-        await pumpEventQueue();
+      c.listen<void>(revisionPollerProvider, (_, _) {});
+      await pumpEventQueue();
+      expect(clock.pendingTimers, 0);
+      clock.advance(const Duration(seconds: 10));
+      await pumpEventQueue();
 
-        expect(reader.reads, 0);
-        expect(clock.pendingTimers, 0);
-        expect(c.read(vaultRevisionProvider), 0);
-      },
-    );
+      expect(reader.reads, 0);
+      expect(clock.pendingTimers, 0);
+      expect(c.read(vaultRevisionProvider), 0);
+    });
 
-    test(
-      'closing the vault while a revision reader stays supplied stops the poller timer',
-      () async {
-        final reader = ScriptedRevisionReader('a');
-        final clock = FakeClock(DateTime(2026, 10, 20, 9));
-        final c = ProviderContainer(
-          overrides: [
-            clockProvider.overrideWithValue(clock),
-            appFocusProvider.overrideWith(() => FakeAppFocus()),
-            currentVaultProvider.overrideWith((_) => _vaultA),
-            vaultDbProvider.overrideWithValue(null),
-            memexCliProvider.overrideWithValue(null),
-            revisionReaderProvider.overrideWith((_) => reader.read),
-          ],
-        );
-        addTearDown(c.dispose);
-        c.listen<void>(revisionPollerProvider, (_, _) {});
-        await pumpEventQueue();
-        expect(reader.reads, 1);
-        expect(clock.pendingTimers, 1);
+    test('closing the vault while a revision reader stays supplied stops the poller timer', () async {
+      final reader = ScriptedRevisionReader('a');
+      final clock = FakeClock(DateTime(2026, 10, 20, 9));
+      final c = ProviderContainer(
+        overrides: [
+          clockProvider.overrideWithValue(clock),
+          appFocusProvider.overrideWith(() => FakeAppFocus()),
+          currentVaultProvider.overrideWith((_) => _vaultA),
+          vaultDbProvider.overrideWithValue(null),
+          memexCliProvider.overrideWithValue(null),
+          revisionReaderProvider.overrideWith((_) => reader.read),
+        ],
+      );
+      addTearDown(c.dispose);
+      c.listen<void>(revisionPollerProvider, (_, _) {});
+      await pumpEventQueue();
+      expect(reader.reads, 1);
+      expect(clock.pendingTimers, 1);
 
-        c.read(currentVaultProvider.notifier).state = null;
-        await pumpEventQueue();
-        expect(clock.pendingTimers, 0);
-        clock.advance(const Duration(seconds: 10));
-        await pumpEventQueue();
+      c.read(currentVaultProvider.notifier).state = null;
+      await pumpEventQueue();
+      expect(clock.pendingTimers, 0);
+      clock.advance(const Duration(seconds: 10));
+      await pumpEventQueue();
 
-        expect(reader.reads, 1);
-        expect(c.read(vaultRevisionProvider), 0);
-      },
-    );
+      expect(reader.reads, 1);
+      expect(c.read(vaultRevisionProvider), 0);
+    });
   });
 
   group('no per-note poll remains (AC14)', () {
@@ -1354,38 +1303,35 @@ void main() {
       expect(offenders, isEmpty);
     });
 
-    test(
-      'the poller-gone guard tells the removed noteUpdatedAt method from a field of that name',
-      () {
-        // The removed `PollReads.noteUpdatedAt(String noteId)` was a method
-        // (a declaration or a call). `Echo.noteUpdatedAt` (#424) is a field,
-        // read as a member and passed as a named argument, in any file.
-        for (final offending in const [
-          'int? noteUpdatedAt(String noteId) {',
-          'final t = reads.noteUpdatedAt(id);',
-          'noteUpdatedAt (id);',
-        ]) {
-          expect(
-            _declaresOrCallsPollerNoteUpdatedAt(offending),
-            isTrue,
-            reason: offending,
-          );
-        }
-        for (final fine in const [
-          'final int noteUpdatedAt;',
-          'required this.noteUpdatedAt,',
-          'noteUpdatedAt: _required<int>(json, "note_updated_at"),',
-          'Text(rel(echo.noteUpdatedAt));',
-          'other.noteUpdatedAt == noteUpdatedAt;',
-        ]) {
-          expect(
-            _declaresOrCallsPollerNoteUpdatedAt(fine),
-            isFalse,
-            reason: fine,
-          );
-        }
-      },
-    );
+    test('the poller-gone guard tells the removed noteUpdatedAt method from a field of that name', () {
+      // The removed `PollReads.noteUpdatedAt(String noteId)` was a method
+      // (a declaration or a call). `Echo.noteUpdatedAt` (#424) is a field,
+      // read as a member and passed as a named argument, in any file.
+      for (final offending in const [
+        'int? noteUpdatedAt(String noteId) {',
+        'final t = reads.noteUpdatedAt(id);',
+        'noteUpdatedAt (id);',
+      ]) {
+        expect(
+          _declaresOrCallsPollerNoteUpdatedAt(offending),
+          isTrue,
+          reason: offending,
+        );
+      }
+      for (final fine in const [
+        'final int noteUpdatedAt;',
+        'required this.noteUpdatedAt,',
+        'noteUpdatedAt: _required<int>(json, "note_updated_at"),',
+        'Text(rel(echo.noteUpdatedAt));',
+        'other.noteUpdatedAt == noteUpdatedAt;',
+      ]) {
+        expect(
+          _declaresOrCallsPollerNoteUpdatedAt(fine),
+          isFalse,
+          reason: fine,
+        );
+      }
+    });
   });
 }
 
