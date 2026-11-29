@@ -369,8 +369,14 @@ class _AddDestinationPageState extends ConsumerState<AddDestinationPage> {
     final added = await _backups.addDesktopDestination(widget.vault, candidate);
     if (added) return null;
     // Refused. Re-read the view: the limit or the duplicate rule (R5) when
-    // the list changed meanwhile, else the settings write itself failed.
-    final now = [for (final d in _view.desktop) desktopDestinationOf(d)];
+    // the list changed meanwhile, else the settings write itself failed. A
+    // failed write can leave the candidate itself listed (its id is freshly
+    // minted, so only this add puts it there): it is never its own duplicate
+    // and never counts towards the limit.
+    final now = [
+      for (final d in _view.desktop)
+        if (d.id != candidate.id) desktopDestinationOf(d),
+    ];
     if (isDuplicateDestination(candidate.place, [
       for (final d in now) d.place,
     ])) {
