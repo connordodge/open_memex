@@ -10,6 +10,12 @@
 // - a fixed UTC offset (`utcOffsetProvider`, +05:45) for the hosted Claude
 //   Code line;
 // - a recording `updateTokenSeamProvider`;
+// - WI #217 (Spec #197 R65-R67): `hostedHttpClientProvider` on a
+//   FakeVaultServer ([ConnectRig.server]) that knows the access token the
+//   FakeTokenStore holds. By default it is an older server: `GET
+//   /api/v1/agent-token` answers 404 `not_found`, so the tab keeps the
+//   access token (R67). Pass `server:` for a server with the route;
+
 // - the clipboard (`Clipboard.setData`), `copySensitive` on
 //   `open_memex/files` and the accessibility channel, mocked and recorded.
 //
@@ -30,14 +36,19 @@ import 'package:open_memex_app/src/state/vault_open_hosted.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
 import 'package:open_memex_app/src/state/vault_trash.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
+import 'package:open_memex_app/src/vault_access/hosted/hosted_vault_access.dart'
+    show hostedHttpClientProvider;
 import 'package:open_memex_app/src/widgets/om_copy_button.dart';
 
 import 'agents_sheet_harness.dart';
 import 'claude_config_reader_fakes.dart';
 import 'fake_memex_cli.dart';
+import 'fake_vault_server.dart';
 
 export 'agents_sheet_harness.dart';
 export 'claude_config_reader_fakes.dart';
+export 'fake_vault_server.dart'
+    show FakeVaultServer, FakeServerFailure, fakeAgentToken;
 
 /// The picked memex binary the harness seeds by default.
 const connectMemexPath = '/Users/tester/.cargo/bin/memex';
@@ -85,10 +96,18 @@ const copyAccessTokenLabel = 'Copy access token';
 
 /// Everything a Connect test drives and inspects.
 class ConnectRig {
-  ConnectRig._(this.tester, this.harness, this.reader);
+  ConnectRig._(this.tester, this.harness, this.reader, this.server);
 
   final WidgetTester tester;
   final AgentsSheetHarness harness;
+
+  /// WI #217: the vault server behind `hostedHttpClientProvider`.
+  final FakeVaultServer server;
+
+  /// WI #217: the `GET /api/v1/agent-token` requests sent so far.
+  int agentTokenGets() => server.requests
+      .where((r) => r.method == 'GET' && r.url.path == '/api/v1/agent-token')
+      .length;
 
   /// Behind `claudeConfigReaderProvider` (null when the test passed its own
   /// override for it).
@@ -181,6 +200,9 @@ class ConnectRig {
 /// Pumps the Agents sheet open on Connect with the rig's overrides.
 ///
 /// [reader] answers the config reads (default: the file is missing).
+/// [server] answers hosted requests (default: an older server whose
+/// `GET /api/v1/agent-token` is 404 `not_found`, knowing the access token
+/// [tokens] holds for [agentsSheetServer]).
 /// [overrides] come last, so a test's own override wins.
 Future<ConnectRig> pumpConnect(
   WidgetTester tester, {
@@ -189,11 +211,21 @@ Future<ConnectRig> pumpConnect(
   Map<String, String>? tokens,
   List<SavedServer> servers = const [agentsSheetServer],
   FakeClaudeConfigReader? reader,
+  FakeVaultServer? server,
   List<Override> overrides = const [],
   Size size = const Size(1000, 900),
   double textScale = 1.0,
 }) async {
   final fakeReader = reader ?? FakeClaudeConfigReader.missing();
+  final accessToken = tokens == null
+      ? agentsSheetToken
+      : tokens[agentsSheetServer.id];
+  final fakeServer =
+      server ??
+      FakeVaultServer(
+        token: accessToken ?? fakeServerToken,
+        url: 'http://nas.local:7878',
+      );
   // A second pump in one test would otherwise keep the first app's
   // navigator, and with it the first sheet: start from an empty tree.
   await tester.pumpWidget(const SizedBox.shrink());
@@ -218,10 +250,11 @@ Future<ConnectRig> pumpConnect(
       updateTokenSeamProvider.overrideWithValue(
         (serverId) => rig.updateTokenCalls.add(serverId),
       ),
+      hostedHttpClientProvider.overrideWithValue(fakeServer.client),
       ...overrides,
     ],
   );
-  rig = ConnectRig._(tester, harness, fakeReader);
+  rig = ConnectRig._(tester, harness, fakeReader, fakeServer);
   _mockChannels(tester, rig);
   await harness.open();
   await rig.settle();
