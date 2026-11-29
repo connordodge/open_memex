@@ -1,12 +1,14 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path/path.dart' as p;
 
 import '../../state/app_version.dart';
+import '../../state/backup_controller.dart';
 import '../../state/picker_actions.dart';
 import '../../state/server_probes.dart';
 import '../../state/settings.dart';
@@ -75,6 +77,26 @@ class VaultPickerBodyState extends ConsumerState<VaultPickerBody> {
   /// An open or flow started from the modal is running: a second press
   /// (the same frame, say) starts nothing.
   bool _busy = false;
+
+  /// The RECENT vaults last handed to `pickerOpened`; null before the
+  /// first.
+  Set<VaultRef>? _backupsListed;
+
+  /// WI #216 (P5, D16, lead ruling L-216-1): tells the backups controller
+  /// which vaults the RECENT list shows (their warning lines), after the
+  /// frame: once when the list first builds, then only when its set of
+  /// vaults changes.
+  void _listBackups(List<VaultRef> recents) {
+    final listed = recents.toSet();
+    final sent = _backupsListed;
+    if (sent == null ? listed.isEmpty : setEquals(sent, listed)) return;
+    _backupsListed = listed;
+    final vaults = List<VaultRef>.of(recents);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(backupsControllerProvider.notifier).pickerOpened(vaults);
+    });
+  }
 
   /// Shows what an open gave: nothing for a hosted failure (its recent row
   /// shows it, D19), a refusal dialog for a refused folder, the
@@ -234,6 +256,7 @@ class VaultPickerBodyState extends ConsumerState<VaultPickerBody> {
       for (final r in settings.recentRefs)
         if (current == null || !_sameVault(r, current)) r,
     ];
+    _listBackups(recents);
     final servers = settings.savedServers;
     final openHosted = current is HostedVaultRef ? current : null;
     final onClose = widget.onClose;
@@ -889,9 +912,8 @@ class _CreateVaultDialogState extends State<_CreateVaultDialog> {
       setState(() => _error = 'Choose a parent folder.');
       return;
     }
-    Navigator.of(
-      context,
-    ).pop(_CreateVaultResult(parentDir: _parentDir!, name: name));
+    Navigator.of(context)
+        .pop(_CreateVaultResult(parentDir: _parentDir!, name: name));
   }
 
   @override

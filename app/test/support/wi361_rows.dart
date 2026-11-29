@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:open_memex_app/src/state/backup_controller.dart';
 import 'package:open_memex_app/src/state/file_revealer.dart';
 import 'package:open_memex_app/src/state/picker_actions.dart';
 import 'package:open_memex_app/src/state/settings.dart';
@@ -28,6 +29,7 @@ import 'package:open_memex_app/src/widgets/vault_menu.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'backup_fakes.dart';
 import 'fake_file_revealer.dart';
 import 'fake_vault_trash.dart';
 import 'token_store_fakes.dart';
@@ -173,6 +175,7 @@ Future<Wi361Rows> _wi361Env(
   required List<VaultRef> recents,
   required List<SavedServer> savedServers,
   required Map<VaultRef, RecentRowOutcome> recorded,
+  FakeBackupsController? backups,
 }) async {
   SharedPreferences.setMockInitialValues({
     'memex.binary_path': 'fake-memex',
@@ -197,6 +200,11 @@ Future<Wi361Rows> _wi361Env(
       fileRevealerProvider.overrideWithValue(revealer),
       vaultTrashProvider.overrideWithValue(trash),
       pickerActionsProvider.overrideWithValue(actions),
+      // WI #216: rows read the backups controller (P5 warning line). A fake,
+      // so no bare-row test starts the live controller's real timers.
+      backupsControllerProvider.overrideWith(
+        (_) => backups ?? FakeBackupsController(),
+      ),
     ],
   );
   addTearDown(container.dispose);
@@ -229,6 +237,8 @@ Widget _wi361App(ProviderContainer container, Widget body) =>
 /// Bare `RecentRow`s for [entries] (index = position), 6 apart in a 560
 /// column, with [entries] as the recents in prefs. The row at [openIndex]
 /// gets `open: true`; every row records its taps in `Wi361Rows.opened`.
+/// [backups] answers `backupsControllerProvider` (WI #216: the rows' backup
+/// warning lines); an empty [FakeBackupsController] when null.
 Future<Wi361Rows> wi361PumpRows(
   WidgetTester tester, {
   required List<VaultRef> entries,
@@ -236,12 +246,14 @@ Future<Wi361Rows> wi361PumpRows(
   bool binaryMissing = false,
   List<SavedServer> savedServers = const [wi97Nas],
   Map<VaultRef, RecentRowOutcome> recorded = const {},
+  FakeBackupsController? backups,
 }) async {
   final env = await _wi361Env(
     tester,
     recents: entries,
     savedServers: savedServers,
     recorded: recorded,
+    backups: backups,
   );
   await tester.pumpWidget(
     _wi361App(
