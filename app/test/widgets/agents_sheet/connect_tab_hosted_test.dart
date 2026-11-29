@@ -560,6 +560,8 @@ void main() {
               reason: at,
             );
             if (hasToken) {
+              await tester.ensureVisible(inSheet(find.text('Reveal')));
+              await tester.pump();
               await rig.tap(inSheet(find.text('Reveal')));
               expect(tester.takeException(), isNull, reason: 'revealed, $at');
               expect(inSheet(textShowing(_token)), findsOneWidget, reason: at);

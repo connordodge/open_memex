@@ -5,7 +5,7 @@
 // (`ServerProbeKind.agentToken`); the dialog shows the A5 inline error under
 // the token field, saves nothing, keeps connect enabled, and an edit of the
 // token clears the error.
-import 'package:flutter/widgets.dart' show Key;
+import 'package:flutter/widgets.dart' show Key, Text;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 
@@ -87,10 +87,24 @@ void main() {
         reason: 'the agent token is never written to the keychain',
       );
       expect(await env.prefsWith(fakeAgentToken), isEmpty);
+      // The field keeps the pasted text behind its dots (board A6 · 3), so
+      // its EditableText holds it: the token stays obscured, and no Text
+      // widget shows it.
       expect(
-        find.textContaining(fakeAgentToken.substring(0, 16)),
-        findsNothing,
+        wi98EditableOf(tester, kWi98Token).obscureText,
+        isTrue,
         reason: 'the pasted token stays obscured',
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Text &&
+              (w.data ?? w.textSpan?.toPlainText() ?? '').contains(
+                fakeAgentToken.substring(0, 16),
+              ),
+        ),
+        findsNothing,
+        reason: 'no label or message shows the token',
       );
     },
   );
