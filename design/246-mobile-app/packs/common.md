@@ -1,0 +1,35 @@
+# Common tokens and shared elements (read with every pack)
+
+Source: `design/246-mobile-app.sketch` (pages iPhone, States, iPad, Desktop, Dynamic Type), extracted with `sketch-spec.py`. Numbers are px @1x = Flutter logical points. Board PNGs are `../A*.png` (390x844 @1x; iPad 1180x820; desktop sheets 560 wide). **Not built:** the phone bezel (r48), status bar area (54 px at top), dynamic island, home indicator, and the iOS keyboard mock. The app draws inside the safe area. Where a WI's Acceptance criteria or Question rulings disagree with a board, the WI wins and the pack says so.
+
+## Colours (`OmColors`, `app/lib/src/theme/colors.dart`)
+page void `surface0` #07090B · app bg `surface1` #0B0E11 · tab bar / sheet bg `surface2` #11151A · cards, fields, chip, segmented bg `surface3` #181D23 · alert, menu, popup `surface4` #20262E · pressed, selected, small buttons `surface5` #2A313A · text `fg0` #F4F1EA, `fg1` #D6D3CC, `fg2` #9B9A94 (meta, hints), `fg3` #6B6C68 (dots only, never text: 3.66:1) · `accent` #7CFFB2, `accentSoft` #4FCF8A (checked box fill; board name `ok`), `accentFg` #061410 · `warn` #FFD27A, `danger` #FF7A8A, `info` #7AA2FF.
+Tints are the translucent tokens over `surface1`: `warnBg` (alpha 26) = #24221C, `dangerBg` (26) = #24191D. Hairlines are `#FFFCF0` at alpha: row dividers `line1` (15); card/chip rings, tab-bar top border, field rings are alpha 26 to 31 (board literals #FFFCF01A, #FFFCF01F; use `line2` for 26, and `Color(0xFFFFFCF0).withAlpha(31)` for 31); sheet/menu rings alpha 41 (`line3`, 40); alert ring alpha 36; alert separators alpha 20. Warn ring #FFD27A at alpha 64 (0x40); danger ring `dangerLine` (alpha 69). Scrim: black alpha 140 (#0000008C) for sheets and alerts, alpha 89 (#00000059) behind the note menu. Shadows: sheet/popup `dialogShadow`/`menuShadow` (black 60%/55%), menu offset (0,18) blur 40, popup (0,12) blur 32.
+
+## Type (`OmType`, `theme/typography.dart`; boards name the shared style "iPhone/<family> <size>/<line-height ratio>/<colour>")
+Families: sans Inter Tight, mono JetBrains Mono, serif Newsreader. All sizes are the board's at 100% Dynamic Type; text scales with the system setting up to 200%.
+- Large title (Days, Topics, Notes, Tags, Vaults): Newsreader 500 34/1.21 ls -0.4 fg0, block pad [0,20,8,20].
+- Note title: Newsreader 500 32/1.19 ls -0.4 (read view, iPad 40/1.15 ls -0.5), editor title 30/1.2 ls -0.3.
+- Nav title/text button: Inter Tight 17/1.2, weight 600 title, 400 plain button (accent), 600 bold button ("Done", "Create", "Connect", "Save").
+- Row title 17/1.29 (21.93) fg0; row subtitle 14/1.36 (19.04) fg2; paragraph 17/1.41; note body 17/1.53 (26.01) fg0; hint 14/1.43 (20.02) fg2; field label 15/1.2 fg1; banner text 15/1.33 (19.95) fg0.
+- Mono: eyebrow 12/1.33 w500 ls 1.0 UPPERCASE fg2 (11 for the link popup and the conflict block); note meta 13/1.38 fg2; vault chip name 14 w500; tag rows 17; counts 14 fg2; status pill 13 w500.
+- Inline: wikilink `accent`, unresolved wikilink `fg2`, external link `info` underlined, markers `fg2`, done task text `fg2`.
+- Mono rule: the boards set eyebrows, meta, chip name, ISO dates, tags, counts, pills, URL/token fields and table cells in JetBrains Mono. WI B1 AC12 says "mono only for code-styled labels"; read "code-styled" as this list (listed in conflicts).
+
+## Icons: `lucide_icons_flutter` (`LucideIcons.<camelCase>`), size in boards
+sun, calendar, folderTree, fileText, hash (tab bar 22; iPad pill 16) · search, ellipsis, plus (nav, 22) · chevronLeft (22), chevronRight (16, fg2), chevronDown (16) · qrCode, keyboard (22, buttons) · eye, eyeOff (22, fg2) · triangleAlert (22 banners/errors), wifiOff, keyRound (22) · vault (22, fg2, vault rows) · folder (22), check (22 accent / 16 on checkbox) · copy, rotateCw (16) · camera, image (22) · squareCheck, list, listIndentIncrease, listIndentDecrease (22) · pencil, type, trash (22 menu) · clock (16) · panelLeft (22) · smartphone, server, lock, x, slidersHorizontal (desktop, 16; lock 28) · globe (40, Split View mock only).
+
+## Shared elements
+- **Nav bar**: 44 high (52 at 200%), pad L8 R8 (L14 where the vault chip leads), gap 2, controls 44x44 (52 at 200%). Back: chevronLeft 22 + label, accent, pad h6 or 10. Right controls are icon buttons (fg0) or text buttons (accent, pad h10).
+- **Vault chip** (slot owned by B1, filled by A7): 32 high, r16, `surface3`, ring line2, pad L10 R8, gap 6: status dot 7 (`accent` connected, `warn` unreachable or unsent, `danger` 401), name mono 500 14 fg0, chevronDown 16. Unsent badge: 20x20 pill r10 `warn` fill, pad h6, mono 700 12 text #1B1608 (12.66:1); chip grows 26 px. Semantics: "Vault home on nas, 3 not saved".
+- **Tab bar**: 82 high incl. 34 bottom inset (+1 top border alpha 26), `surface2`, pad h4; five items 76.4 wide, column gap 3, icon 22 + label Inter Tight 500 11/1.2; selected `accent`, others `fg2`. At 200% icons only (26 px), no labels. iPad two-column: floating top pill instead (A5.1).
+- **Banner** (A4.1/A4.2): 366 wide with 12 px side margin, min 56, r12, pad [8,6,8,12], gap 10, icon 22, text 15/1.33 fg0, button 36 high pad h12 r8 `surface5` Inter 600 15 fg0. Unreachable: `warnBg`, ring warn alpha 64, wifiOff warn. 401: `dangerBg`, `dangerLine`, keyRound danger.
+- **Status pill**: 26 high, r13, pad h10, gap 7, dot 7, mono 500 13. Warn (A4.3): `warnBg`, dot+text `warn` (11.17:1). Danger (undrawn, from tokens): `dangerBg`, dot+text `danger` (6.82:1), max 2 lines, ellipsis.
+- **iOS alert** (A2.4/A2.5/A4.8/A4.9): `surface4`, r16, ring alpha 36, width 280 (300 for A4.8/A4.9), scrim #0000008C. Title Inter 600 17/1.29 fg0 centred, pad [20,16,4,16]; detail 14/1.36 `fg1` centred pad [0,16,18,16]; button row 46 high, top and middle 1 px separators alpha 20, two equal buttons: cancel Inter 400 17 `accent`, action Inter 600 17 `accent` (create) or `danger` (delete, remove, discard). Top of alert at y=300 (A4.8/A4.9: 290) of 844. Contrast: danger 6.10:1, accent 12.19:1 on `surface4`.
+- **Field** (A3.3, A4.7): label 15 fg1 above, 8 gap; box 50 high r10 `surface3` ring alpha 31, pad L14 R4, text mono 400 16/1.2 fg0; error ring 1.5 `danger`. Hint under field: pad-top 2, 14/1.43 fg2.
+- **Primary/secondary button** (A3.1, A3.5, A3.6): 52 high, r12, gap 10, icon 22 + Inter Tight 17 label; primary `accent` fill, label 600 `accentFg` (15.07:1); secondary `surface3`, ring alpha 31, label 500 `fg0`.
+- **Group (grouped list)**: inset 16, `surface3`, r12, rows 52 with 1 px `line1` dividers (A4.6). **Row**: pad V7 H20, gap 12, divider line1 under; title+subtitle column, trailing chevronRight 16 fg2 (or mono count 14).
+- **Touch targets** at least 44x44, VoiceOver labels, 200% layouts must not overflow (WI ACs).
+
+## Golden vs board (applies to every pack)
+The implementer reports, per board the WI covers: golden (or widget screenshot) at the board's size, @1x, `holdFontFetches()` fonts; list each difference over 1 px with its cause; do not chase the unbuilt chrome listed at the top. Where the WI overrides the board, the golden follows the WI and the report names the override.
