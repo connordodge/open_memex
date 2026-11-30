@@ -218,6 +218,20 @@ _Avoid_: static row, resting row, read-only row
 A flag the person sets on one note that makes it read-only to agents: agents can still read, search and link to the note, but cannot change it. Only the person can set or clear it.
 _Avoid_: locked, protected, pinned (Pinned is the Smart Folder flag)
 
+## Mobile app (#246)
+
+**Mobile app**:
+The iPhone and iPad build of Open Memex. It opens hosted vaults only.
+_Avoid_: phone app, iOS client, companion app
+
+**Desktop app**:
+The macOS build of Open Memex. It opens local vaults and hosted vaults. "The app" still means either build when the platform does not matter.
+_Avoid_: Mac client
+
+**Connect code**:
+The QR code the desktop app shows that carries a vault server's URL and access token, for the mobile app to scan.
+_Avoid_: pairing code, QR login, link code
+
 ## Agents sheet (#394)
 
 **Semantic recall**:
