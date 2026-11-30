@@ -293,3 +293,17 @@ _Avoid_: auto-update, upgrade, patch
 **Appcast**:
 The signed feed of Releases, in Sparkle's appcast XML format, that Self-update reads to learn the newest version and where to download it.
 _Avoid_: update feed, manifest, releases.json
+
+## Mobile app (#246)
+
+**Mobile app**:
+The iPhone and iPad build of Open Memex. It opens hosted vaults only.
+_Avoid_: phone app, iOS client, companion app
+
+**Desktop app**:
+The macOS build of Open Memex. It opens local vaults and hosted vaults. "The app" still means either build when the platform does not matter.
+_Avoid_: Mac client
+
+**Connect code**:
+The QR code the desktop app shows that carries a vault server's URL and access token, for the mobile app to scan.
+_Avoid_: pairing code, QR login, link code
