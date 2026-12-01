@@ -1,7 +1,14 @@
 // WI #260 (B3, Spec #248 Req 31): the read view's pure block model, built
 // from the `editor/` parsers only (`classifyLines`, `tokenizeInline`,
-// `parseTable`, `splitRows`, `split`/`splitNoteBody`/`splitDailyBody`,
-// `parseAttachmentReference`, `isInlineImageName`). No Flutter imports.
+// `parseTable`, `split`/`splitNoteBody`/`splitDailyBody`,
+// `parseTransclusions`, `parseAttachmentReference`, `isInlineImageName`),
+// and the task toggle (`splitRows`, `toggleTask`). No Flutter imports.
+import '../../editor/attachment_ref.dart';
+import '../../editor/editor_rows.dart';
+import '../../editor/markdown_inline.dart';
+import '../../editor/markdown_lines.dart';
+import '../../editor/markdown_table.dart';
+import '../../editor/segments.dart';
 
 /// The kind of one read view block.
 enum ReadBlockKind {
@@ -96,6 +103,7 @@ class ReadBlock {
     this.to,
     this.path,
     this.name,
+    this.indent = 0,
   });
 
   final ReadBlockKind kind;
@@ -118,8 +126,8 @@ class ReadBlock {
   /// Whether a task is checked.
   final bool done;
 
-  /// For an item (bullet, numbered, task, quote): the 0-based index of its
-  /// line in the note body it was built from. A task toggle edits that line.
+  /// The 0-based index of the block's (first) line in the note body it was
+  /// built from. A task toggle edits that line.
   final int? sourceRow;
 
   /// A table's cells, header row first, each cell's text trimmed.
@@ -133,10 +141,327 @@ class ReadBlock {
   /// An image or file Attachment's decoded vault-relative path and name.
   final String? path;
   final String? name;
+
+  /// An item's leading indentation in columns (a tab counts 4), else 0.
+  final int indent;
+}
+
+/// The topics and tags of a note's footer, in order (Spec #248 Req 35).
+typedef ReadFooter = ({List<String> topics, List<String> tags});
+
+/// The footer of note body [contentMd]: a daily note's ([isDaily]) or the
+/// Note footer, read by `splitDailyBody` / `splitNoteBody`.
+ReadFooter readFooterOf(String contentMd, {required bool isDaily}) {
+  final footer = isDaily ? splitDailyBody(contentMd) : splitNoteBody(contentMd);
+  return (topics: footer.chips, tags: footer.tags);
 }
 
 /// The read view blocks of note body [contentMd], in body order. The Note
 /// footer (a daily note's when [isDaily], else the Note footer) is not part
 /// of the body and gives no block.
-List<ReadBlock> buildReadBlocks(String contentMd, {required bool isDaily}) =>
-    const [];
+List<ReadBlock> buildReadBlocks(String contentMd, {required bool isDaily}) {
+  final body = _withoutFooter(contentMd, isDaily: isDaily);
+  final lines = classifyLines(body, atSegmentStart: true);
+  final blocks = <ReadBlock>[];
+  String content(MdLine line) => body.substring(line.start, line.contentEnd);
+  String textOf(MdLine line) => body.substring(line.textStart, line.contentEnd);
+
+  var i = 0;
+  while (i < lines.length) {
+    final line = lines[i];
+    final row = i;
+    switch (line.kind) {
+      case MdLineKind.blank || MdLineKind.frontmatter || MdLineKind.fenceClose:
+        i++;
+      case MdLineKind.heading:
+        final text = textOf(line);
+        blocks.add(
+          ReadBlock(
+            kind: ReadBlockKind.heading,
+            text: text,
+            spans: readSpans(text),
+            level: line.level,
+            sourceRow: row,
+          ),
+        );
+        i++;
+      case MdLineKind.bullet ||
+          MdLineKind.numbered ||
+          MdLineKind.task ||
+          MdLineKind.quote:
+        final text = textOf(line);
+        blocks.add(
+          ReadBlock(
+            kind: _itemKinds[line.kind]!,
+            text: text,
+            spans: readSpans(text),
+            number: line.number,
+            done: line.done,
+            sourceRow: row,
+            indent: line.indent,
+          ),
+        );
+        i++;
+      case MdLineKind.rule:
+        blocks.add(ReadBlock(kind: ReadBlockKind.rule, sourceRow: row));
+        i++;
+      case MdLineKind.fenceOpen || MdLineKind.fenceInside:
+        // classifyLines always opens a fence before its inside lines.
+        var j = line.kind == MdLineKind.fenceOpen ? i + 1 : i;
+        final code = <String>[];
+        while (j < lines.length && lines[j].kind == MdLineKind.fenceInside) {
+          code.add(content(lines[j]));
+          j++;
+        }
+        final closed =
+            j < lines.length && lines[j].kind == MdLineKind.fenceClose;
+        // An unclosed fence runs to the end of the text: its last empty
+        // line (after the final terminator) is no code.
+        if (!closed && code.isNotEmpty && code.last.isEmpty) {
+          code.removeLast();
+        }
+        blocks.add(
+          ReadBlock(
+            kind: ReadBlockKind.code,
+            text: code.join('\n'),
+            sourceRow: row,
+          ),
+        );
+        i = closed ? j + 1 : j;
+      case MdLineKind.tableHeader:
+        var j = i + 1;
+        while (j < lines.length &&
+            (lines[j].kind == MdLineKind.tableDelimiter ||
+                lines[j].kind == MdLineKind.tableBody)) {
+          j++;
+        }
+        final rowText = body.substring(line.start, lines[j - 1].contentEnd);
+        final table = parseTable(rowText);
+        if (table == null) {
+          blocks.add(_paragraph([content(line)], row));
+          i++;
+          continue;
+        }
+        List<String> cells(List<TableCell> of) => [
+          for (final c in of) c.text(rowText),
+        ];
+        blocks.add(
+          ReadBlock(
+            kind: ReadBlockKind.table,
+            cells: [
+              cells(table.header.cells),
+              for (final b in table.body) cells(b.cells),
+            ],
+            sourceRow: row,
+          ),
+        );
+        i = j;
+      case MdLineKind.plain ||
+          MdLineKind.tableDelimiter ||
+          MdLineKind.tableBody:
+        final own = _lineBlock(content(line), row);
+        if (own != null) {
+          blocks.add(own);
+          i++;
+          continue;
+        }
+        // A paragraph: this line and the plain lines after it, up to a
+        // blank line, another kind of line, or a card or Attachment line.
+        final text = <String>[content(line)];
+        var j = i + 1;
+        while (j < lines.length &&
+            lines[j].kind == MdLineKind.plain &&
+            _lineBlock(content(lines[j]), j) == null) {
+          text.add(content(lines[j]));
+          j++;
+        }
+        blocks.add(_paragraph(text, row));
+        i = j;
+    }
+  }
+  return blocks;
+}
+
+const _itemKinds = {
+  MdLineKind.bullet: ReadBlockKind.bullet,
+  MdLineKind.numbered: ReadBlockKind.numbered,
+  MdLineKind.task: ReadBlockKind.task,
+  MdLineKind.quote: ReadBlockKind.quote,
+};
+
+ReadBlock _paragraph(List<String> lines, int row) {
+  final text = lines.join('\n');
+  return ReadBlock(
+    kind: ReadBlockKind.paragraph,
+    text: text,
+    spans: readSpans(text),
+    sourceRow: row,
+  );
+}
+
+/// The block a plain line [content] is on its own, or null: exactly one
+/// transclusion token (trailing spaces and `\r` aside) is a card, exactly
+/// one Attachment reference (whitespace aside) an image or a file row.
+ReadBlock? _lineBlock(String content, int row) {
+  final trimmed = _trimLineEnd(content);
+  final tokens = parseTransclusions(trimmed);
+  if (tokens.length == 1 &&
+      tokens.single.start == 0 &&
+      tokens.single.end == trimmed.length) {
+    final t = tokens.single;
+    return ReadBlock(
+      kind: ReadBlockKind.transclusion,
+      date: t.date,
+      from: t.from,
+      to: t.to,
+      sourceRow: row,
+    );
+  }
+  final ref = parseAttachmentReference(content.trim());
+  if (ref == null) return null;
+  final image =
+      ref.kind == AttachmentRefKind.image && isInlineImageName(ref.target.name);
+  return ReadBlock(
+    kind: image ? ReadBlockKind.image : ReadBlockKind.file,
+    path: ref.target.path,
+    name: ref.target.name,
+    sourceRow: row,
+  );
+}
+
+/// [body] without its footer: a daily note's from its first marker line
+/// (`splitDailyBody`), a Note footer from its first marker line outside
+/// fenced code (`split`).
+String _withoutFooter(String body, {required bool isDaily}) {
+  if (isDaily) {
+    var start = 0;
+    for (final line in body.split('\n')) {
+      if (_trimLineEnd(line) == topicsMarker) return body.substring(0, start);
+      start += line.length + 1;
+    }
+    return body;
+  }
+  final footer = split(
+    body,
+    isDaily: false,
+  ).whereType<FooterSegment>().firstOrNull?.raw;
+  return footer == null ? body : body.substring(0, body.length - footer.length);
+}
+
+/// [line] without trailing spaces and `\r`.
+String _trimLineEnd(String line) {
+  var end = line.length;
+  while (end > 0 && (line[end - 1] == ' ' || line[end - 1] == '\r')) {
+    end--;
+  }
+  return line.substring(0, end);
+}
+
+/// The inline spans of [text] (`tokenizeInline`), markers left out:
+/// emphasis and strike give their kind to the text inside them, a
+/// wikilink shows its alias or title and targets its title, a link shows
+/// its text and targets its URL as written, a transclusion inside a line
+/// shows its date and targets it, an escape shows the escaped character.
+/// Adjacent text, emphasis or strike spans of one kind merge.
+List<ReadSpan> readSpans(String text) {
+  final tokens = tokenizeInline(text);
+  final out = <ReadSpan>[];
+  var i = 0;
+
+  void add(ReadSpanKind kind, String shown, String? target) {
+    if (shown.isEmpty) return;
+    final last = out.lastOrNull;
+    if (last != null &&
+        last.kind == kind &&
+        last.target == target &&
+        _merges.contains(kind)) {
+      out[out.length - 1] = ReadSpan(kind, last.text + shown, target: target);
+      return;
+    }
+    out.add(ReadSpan(kind, shown, target: target));
+  }
+
+  void walk(int from, int to, ReadSpanKind kind) {
+    var at = from;
+    while (i < tokens.length && tokens[i].start < to) {
+      final t = tokens[i++];
+      if (t.start < at) continue;
+      add(kind, text.substring(at, t.start), null);
+      final shown = t.content.of(text);
+      switch (t) {
+        case WikilinkToken(:final target):
+          add(ReadSpanKind.wikilink, shown, target);
+        case TransclusionLinkToken(:final date):
+          add(ReadSpanKind.wikilink, date, date);
+        case LinkToken(:final url):
+          add(ReadSpanKind.link, _plain(shown), url);
+        case _ when t.kind == InlineTokenKind.codeSpan:
+          add(ReadSpanKind.code, shown, null);
+        case _ when t.kind == InlineTokenKind.tag:
+          add(ReadSpanKind.tag, shown, null);
+        case _ when t.kind == InlineTokenKind.escape:
+          add(kind, shown, null);
+        case _:
+          walk(t.content.start, t.content.end, _emphasis[t.kind]!);
+      }
+      // Tokens nested in one the walk did not enter are left out.
+      while (i < tokens.length && tokens[i].start < t.end) {
+        i++;
+      }
+      at = t.end;
+    }
+    add(kind, text.substring(at, to), null);
+  }
+
+  walk(0, text.length, ReadSpanKind.text);
+  return out;
+}
+
+const _merges = {
+  ReadSpanKind.text,
+  ReadSpanKind.bold,
+  ReadSpanKind.italic,
+  ReadSpanKind.boldItalic,
+  ReadSpanKind.strike,
+};
+
+const _emphasis = {
+  InlineTokenKind.bold: ReadSpanKind.bold,
+  InlineTokenKind.italic: ReadSpanKind.italic,
+  InlineTokenKind.boldItalic: ReadSpanKind.boldItalic,
+  InlineTokenKind.strike: ReadSpanKind.strike,
+};
+
+/// [text] with its inline markers left out (a link's text).
+String _plain(String text) => readSpans(text).map((s) => s.text).join();
+
+/// [contentMd] with the task on its line [sourceRow] toggled (`toggleTask`
+/// on that line's `splitRows` row: only the box character changes), or
+/// null when that line is no task.
+String? toggleTaskAt(String contentMd, int sourceRow) {
+  final lines = classifyLines(contentMd, atSegmentStart: true);
+  if (sourceRow < 0 || sourceRow >= lines.length) return null;
+  final line = lines[sourceRow];
+  if (line.kind != MdLineKind.task) return null;
+  final row = splitRows(
+    contentMd,
+    atSegmentStart: true,
+  ).where((r) => r.start == line.start).firstOrNull;
+  final edit = row == null ? null : toggleTask(contentMd, row);
+  if (edit == null) return null;
+  return contentMd.replaceRange(edit.start, edit.end, edit.replacement);
+}
+
+/// The text of [body]'s first line holding a wikilink to [title], its
+/// marker and inline markers left out (a backlink's excerpt, ruling Q2),
+/// or null when no line holds one.
+String? linkingLineOf(String body, String title) {
+  for (final line in classifyLines(body, atSegmentStart: true)) {
+    final text = body.substring(line.textStart, line.contentEnd);
+    final links = tokenizeInline(text).whereType<WikilinkToken>();
+    if (links.any((t) => t.target == title)) {
+      return readSpans(text).map((s) => s.text).join().trim();
+    }
+  }
+  return null;
+}

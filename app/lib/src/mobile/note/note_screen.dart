@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../editor/mobile_editor.dart';
+import '../read/read_view.dart';
 import '../shell/mobile_banner.dart';
 import '../shell/mobile_chrome.dart';
 
@@ -20,7 +21,7 @@ typedef MobileEditorSlot = Widget Function(String noteId, VoidCallback onDone);
 /// The note screen's read view slot.
 final mobileReadViewSlotProvider = Provider<MobileReadViewSlot>(
   (ref) =>
-      (_) => const SizedBox.shrink(),
+      (noteId) => ReadView(noteId: noteId),
 );
 
 /// The note screen's editor slot.

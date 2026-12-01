@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show immutable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../vault_access/attachments_access.dart';
+import '../attachments_state.dart';
 
 /// The key of an inline image: the note that shows it and the decoded
 /// vault-relative path of the Attachment.
@@ -23,11 +24,16 @@ class InlineImageSource {
   final String? statusLabel;
 }
 
-/// The source of the inline image [InlineImageRef].
+/// The source of the inline image [InlineImageRef]: by default the open
+/// vault's `AttachmentsAccess.read` of its path (the hosted attachments
+/// route with the access token on a hosted vault), with no status label;
+/// with no open vault each load fails as `unsupported`.
 final inlineImageSourceProvider =
-    Provider.family<InlineImageSource, InlineImageRef>(
-      (ref, image) => InlineImageSource(
+    Provider.family<InlineImageSource, InlineImageRef>((ref, image) {
+      final attachments = ref.watch(attachmentsProvider);
+      return InlineImageSource(
         load: () async =>
+            await attachments?.read(image.path) ??
             const AttachmentReadFailed(AttachmentLookupFailure.unsupported),
-      ),
-    );
+      );
+    });

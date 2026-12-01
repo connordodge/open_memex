@@ -183,6 +183,19 @@ class MobileSelection extends Notifier<MobileSelectionState> {
   Future<void> showToday(String noteId) =>
       _show(state._with(todayNoteId: noteId));
 
+  /// Shows [tab] at its root: clears [tab]'s stack and selects it, through
+  /// the same flush-then-show path as the other navigation. Every other
+  /// tab's stack stays as it was (a footer tag opening the Tags root's tag
+  /// notes screen, WI #260). Completes once the note that became visible,
+  /// if any, is loaded.
+  Future<void> showTabRoot(MobileTab tab) =>
+      _show(state._with(tab: tab, stacks: {...state.stacks, tab: const []}));
+
+  /// The copy of note [noteId] this selection last read from the open
+  /// vault, or null when it has read none (the read view's meta line and
+  /// role, WI #260: no second read of the note).
+  Note? lastRead(String noteId) => _copies[noteId];
+
   MobileStackEntry _entry(String noteId) =>
       MobileStackEntry(id: _nextEntryId++, noteId: noteId);
 
