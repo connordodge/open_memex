@@ -323,14 +323,20 @@ class EditorController extends StateNotifier<EditorStateValue> {
   }
 
   /// Gives every queued `virtual-today:` entry of the open hosted vault
-  /// with no [_VirtualDraft] for its date one holding the queued text.
+  /// with no [_VirtualDraft] for its date one holding the queued text. The
+  /// text counts as possibly created already ([_VirtualDraft.maybeCreated]):
+  /// the app may have been killed after the server made the daily note with
+  /// it, so a daily note whose person section ends with it resolves as that
+  /// create and the text is not added twice.
   void _restoreVirtualDrafts() {
     final hosted = _hostedVault();
     if (hosted == null) return;
     for (final q in _queue.entriesOf(hosted)) {
       final date = VirtualTodayTab.dateOf(q.save.noteId);
       if (date == null || _drafts.containsKey(date)) continue;
-      _drafts[date] = _VirtualDraft()..text = q.save.text;
+      _drafts[date] = _VirtualDraft()
+        ..text = q.save.text
+        ..maybeCreated.add(q.save.text);
     }
   }
 

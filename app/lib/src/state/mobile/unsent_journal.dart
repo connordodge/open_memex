@@ -28,8 +28,12 @@ typedef _DraftValues = (
 /// the draft. Drafts stay outside `pendingSaveQueueProvider`'s state; they
 /// become queue entries only on `PendingSaveQueue.restore()`.
 ///
-/// - A debounced edit is the editor's status turning `saving`: the draft is
-///   asked for before the save's request goes out.
+/// - A debounced edit is an edit of the open note's text or title followed
+///   by [saveDebounce] with no further edit, also while an earlier save of
+///   the note is in flight (its save waits for that one). The draft is also
+///   asked for whenever the editor's status turns `saving`, before the
+///   save's request goes out; a draft already written with the same values
+///   is not written again.
 /// - A note the queue holds already writes no draft (the queue writes its
 ///   text through on every edit).
 /// - A draft goes once the server confirmed the note: the editor shows it
@@ -48,6 +52,7 @@ class UnsentJournal {
       (_, next) => unawaited(onLifecycle(next)),
       onError: (_, _) {},
     );
+    _ref.onDispose(() => _debounce?.cancel());
   }
 
   final Ref _ref;
@@ -60,11 +65,16 @@ class UnsentJournal {
   /// The draft writes asked for and not landed yet (failures swallowed).
   final Set<Future<void>> _pending = {};
 
+  /// The debounce of the last edit; its tick writes the draft.
+  Timer? _debounce;
+
   EditorController get _editor => _ref.read(editorControllerProvider.notifier);
 
   /// Writes the editor's unconfirmed save (if any) as its draft now.
   /// Completes once that store write has landed.
   Future<void> flush() async {
+    _debounce?.cancel();
+    _debounce = null;
     _write();
     await Future.wait([..._pending]);
   }
@@ -82,6 +92,16 @@ class UnsentJournal {
   }
 
   void _onEditor(EditorStateValue? previous, EditorStateValue next) {
+    if (next.status == SaveStatus.dirty &&
+        (previous == null ||
+            previous.contentMd != next.contentMd ||
+            previous.title != next.title)) {
+      _debounce?.cancel();
+      _debounce = _ref.read(clockProvider).after(saveDebounce, () {
+        _debounce = null;
+        _write();
+      });
+    }
     if (next.status == SaveStatus.saving &&
         previous?.status != SaveStatus.saving) {
       _write();

@@ -177,6 +177,9 @@ String _hexOf(String serverId) =>
 
 final _queueFileName = RegExp(r'^queue-[0-9a-f]+\.json$');
 
+/// A queue file a load set aside as unreadable, with its server id in hex.
+final _setAsideFileName = RegExp(r'^queue-([0-9a-f]+)\.json\.bad[0-9]*$');
+
 /// The file-backed [UnsentStore] under [directory]: one ordered file per
 /// saved server, written to a temp file and then renamed over the old one.
 /// Queue files keep the iOS default file protection
@@ -188,6 +191,10 @@ final _queueFileName = RegExp(r'^queue-[0-9a-f]+\.json$');
 /// server's whole file on each change. Photo bytes files live under
 /// `photos/<server>/` and their records hold paths relative to
 /// [directory], so a moved app container still finds them.
+///
+/// A queue file that can't be read whole (damaged, or a format this build
+/// doesn't know) is loaded not at all and renamed to `<file>.bad`, so no
+/// later write of its server replaces it; `removeServer` deletes it.
 class FileUnsentStore implements UnsentStore {
   FileUnsentStore(this.directory, {@visibleForTesting this.beforeRename});
 
@@ -200,6 +207,9 @@ class FileUnsentStore implements UnsentStore {
   final FutureOr<void> Function(String tempPath)? beforeRename;
 
   Map<String, _ServerQueue>? _docs;
+
+  /// The names of unreadable queue files a load could not set aside.
+  final Set<String> _stuck = {};
 
   /// The last call queued; it never completes with an error.
   Future<void> _tail = Future<void>.value();
@@ -219,39 +229,88 @@ class FileUnsentStore implements UnsentStore {
     final docs = <String, _ServerQueue>{};
     final dir = Directory(directory);
     if (await dir.exists()) {
-      await for (final f in dir.list(followLinks: false)) {
+      // Listed first: a file set aside below is renamed in this folder.
+      final listed = await dir.list(followLinks: false).toList();
+      for (final f in listed) {
         if (f is! File || !_queueFileName.hasMatch(p.basename(f.path))) {
           continue;
         }
+        final String serverId;
+        final _ServerQueue doc;
         try {
-          final json = jsonDecode(await f.readAsString());
-          if (json is! Map<String, Object?>) continue;
-          final serverId = json['serverId']! as String;
-          final doc = docs.putIfAbsent(serverId, _ServerQueue.new);
-          for (final e in json['entries']! as List<Object?>) {
-            doc.entries.add(_decodeSave(e! as Map<String, Object?>));
-          }
-          for (final d in json['drafts']! as List<Object?>) {
-            doc.drafts.add(_decodeSave(d! as Map<String, Object?>));
-          }
-          for (final ph in json['photos']! as List<Object?>) {
-            final m = ph! as Map<String, Object?>;
-            doc.photos.add(
-              UnsentPhoto(
-                vault: HostedVaultRef(serverId, m['vault']! as String),
-                name: m['name']! as String,
-                sha256: m['sha256']! as String,
-                bytesPath: p.join(directory, m['file']! as String),
-              ),
-            );
-          }
+          (serverId, doc) = _decodeFile(await f.readAsString());
         } on Object {
-          // An unreadable file holds nothing this store can send.
+          // A file this build can't read whole (damaged, or another
+          // format) is set aside: never loaded in part, never overwritten.
+          await _setAside(f.path);
           continue;
         }
+        if (p.basename(_queuePath(serverId)) != p.basename(f.path)) {
+          // Not the file this server's writes go to.
+          await _setAside(f.path);
+          continue;
+        }
+        docs[serverId] = doc;
       }
     }
     return _docs = docs;
+  }
+
+  /// A queue file's saved server id and contents, decoded whole. Throws
+  /// when any part of it can't be read or its format isn't this store's.
+  (String, _ServerQueue) _decodeFile(String body) {
+    final json = jsonDecode(body) as Map<String, Object?>;
+    if (json['format'] != _formatVersion) {
+      throw FormatException('queue file format ${json['format']}');
+    }
+    final serverId = json['serverId']! as String;
+    final doc = _ServerQueue();
+    for (final e in json['entries']! as List<Object?>) {
+      doc.entries.add(_decodeSave(e! as Map<String, Object?>));
+    }
+    for (final d in json['drafts']! as List<Object?>) {
+      doc.drafts.add(_decodeSave(d! as Map<String, Object?>));
+    }
+    for (final ph in json['photos']! as List<Object?>) {
+      final m = ph! as Map<String, Object?>;
+      final file = p.join(directory, m['file']! as String);
+      if (!p.isWithin(directory, file)) {
+        throw const FormatException('photo file outside the store');
+      }
+      doc.photos.add(
+        UnsentPhoto(
+          vault: HostedVaultRef(serverId, m['vault']! as String),
+          name: m['name']! as String,
+          sha256: m['sha256']! as String,
+          bytesPath: file,
+        ),
+      );
+    }
+    for (final q in [...doc.entries, ...doc.drafts]) {
+      if (q.vault.serverId != serverId) {
+        throw const FormatException('an entry of another server');
+      }
+    }
+    return (serverId, doc);
+  }
+
+  /// Renames the unreadable queue file at [path] to a `.bad` name no other
+  /// file has, so no later write replaces it. When the rename fails the
+  /// file stays in [_stuck] and every write to it fails until a later
+  /// rename works ([_persist]).
+  Future<bool> _setAside(String path) async {
+    try {
+      var target = '$path.bad';
+      for (var i = 1; await File(target).exists(); i++) {
+        target = '$path.bad$i';
+      }
+      await File(path).rename(target);
+      _stuck.remove(p.basename(path));
+      return true;
+    } on Object {
+      _stuck.add(p.basename(path));
+      return false;
+    }
   }
 
   String _queuePath(String serverId) =>
@@ -266,6 +325,9 @@ class FileUnsentStore implements UnsentStore {
     final docs = _docs!;
     final doc = docs[serverId];
     final path = _queuePath(serverId);
+    if (_stuck.contains(p.basename(path)) && !await _setAside(path)) {
+      throw FileSystemException('unreadable queue file kept', path);
+    }
     if (doc == null || doc.isEmpty) {
       docs.remove(serverId);
       final f = File(path);
@@ -410,9 +472,19 @@ class FileUnsentStore implements UnsentStore {
   Future<void> removeServer(String serverId) => _serial(() async {
     final docs = await _loaded();
     docs.remove(serverId);
+    // Its unreadable file, if any, goes too.
+    _stuck.remove(p.basename(_queuePath(serverId)));
     await _persist(serverId);
     final photos = Directory(_photosDir(serverId));
     if (await photos.exists()) await photos.delete(recursive: true);
+    // The server's set-aside queue files go with it.
+    final dir = Directory(directory);
+    if (!await dir.exists()) return;
+    final hex = _hexOf(serverId);
+    await for (final f in dir.list(followLinks: false)) {
+      final m = _setAsideFileName.firstMatch(p.basename(f.path));
+      if (f is File && m != null && m.group(1) == hex) await f.delete();
+    }
   });
 
   @override
