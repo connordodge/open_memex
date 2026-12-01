@@ -7,6 +7,7 @@ import '../lists/notes_list.dart';
 import '../lists/tags_list.dart';
 import '../lists/topics_list.dart';
 import '../search/search_screen.dart';
+import '../servers/vault_chip.dart';
 
 /// The search route's slot (Req 22; B2 fills it): what every nav bar's
 /// search button opens. The filler changes this default in place, one
@@ -19,7 +20,10 @@ final mobileSearchSlotProvider = Provider<WidgetBuilder>(
 /// The nav bar's vault chip slot (A7 fills it). Null: the nav bar shows the
 /// open vault's name there. The filler changes this default in place, one
 /// line.
-final mobileVaultChipSlotProvider = Provider<WidgetBuilder?>((ref) => null);
+final mobileVaultChipSlotProvider = Provider<WidgetBuilder?>(
+  (ref) =>
+      (_) => const VaultChip(),
+);
 
 /// The Today tab's root (B4 fills it, one line, in place): shown under the
 /// Today nav bar, and in the iPad's right column.
