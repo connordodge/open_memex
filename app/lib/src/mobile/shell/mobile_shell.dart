@@ -32,8 +32,8 @@ const mobileTopBarHeight = 54.0;
 ///   the tab pill, search and the note's "Edit" and "…"), the selected
 ///   tab's root in the list column (Key `mobile-list-column`, 360 wide) and
 ///   the top of its stack in the note column (Key `mobile-note-column`).
-///   Today has no list: its root, or the top of its stack, fills the note
-///   column.
+///   Today has no list: its root (centred at 640 wide), or the top of its
+///   stack, fills the note column.
 ///
 /// The layouts switch live. Every root and note screen keeps its State
 /// across a switch (GlobalKeys), so an open editor keeps its text and
@@ -198,7 +198,15 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     if (top != null) {
       note = _noteScreen(selection, top, twoColumns: true);
     } else if (today) {
-      note = _rootContent(MobileTab.today);
+      // Q1 ruling: Today's root fills the note column, its content block
+      // centred at the note column's 640 width like a note screen's body.
+      note = Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: _rootContent(MobileTab.today),
+        ),
+      );
     } else {
       note = const SizedBox.expand();
     }
