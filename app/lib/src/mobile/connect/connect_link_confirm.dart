@@ -38,6 +38,13 @@ Widget connectLinkHostBuilder(BuildContext context, Widget? child) =>
 /// for a connect code, the invalid-link alert otherwise. A confirm whose
 /// probe connected lands on the vault list (A3.4). Nothing is pushed by a
 /// route name (D3).
+///
+/// A connect link arriving while a confirm is up replaces it (lead ruling):
+/// the up confirm is removed, its code dropped and its running probe's
+/// answer ignored, and the newest link's confirm shows. When the up
+/// confirm's probe already answered and its save is running, the newest
+/// link's confirm shows once that save's outcome is in (over the vault list
+/// when it connected); a link superseded meanwhile is dropped.
 class ConnectLinkHost extends ConsumerStatefulWidget {
   const ConnectLinkHost({super.key, required this.child});
 
@@ -49,6 +56,13 @@ class ConnectLinkHost extends ConsumerStatefulWidget {
 }
 
 class _ConnectLinkHostState extends ConsumerState<ConnectLinkHost> {
+  /// The confirm that is up, or null.
+  _ShownConfirm? _shown;
+
+  /// The number of the newest connect link: an older one still waiting on
+  /// a save is dropped.
+  int _newest = 0;
+
   @override
   Widget build(BuildContext context) {
     ref.listen<IncomingLink?>(incomingLinksProvider, (_, next) {
@@ -56,7 +70,7 @@ class _ConnectLinkHostState extends ConsumerState<ConnectLinkHost> {
       // Taken at once: from here only the confirm holds the code.
       switch (ref.read(incomingLinksProvider.notifier).take()) {
         case IncomingConnectLink(:final code):
-          unawaited(_confirm(_confirmRoute(code)));
+          unawaited(_confirm(code));
         case IncomingInvalidLink():
           _navigator?.push(_invalidRoute());
         case null:
@@ -69,29 +83,80 @@ class _ConnectLinkHostState extends ConsumerState<ConnectLinkHost> {
   NavigatorState? get _navigator =>
       ref.read(mobileNavigatorKeyProvider).currentState;
 
-  Future<void> _confirm(Route<SavedServer> route) async {
+  Future<void> _confirm(ConnectCode code) async {
+    final link = ++_newest;
+    final previous = _shown;
+    if (previous != null) {
+      final commit = previous.commit;
+      if (commit != null) {
+        // Its connected answer is being saved: the save's outcome comes
+        // first.
+        await commit;
+        if (!mounted || link != _newest) return;
+        // Still up after a failed save: replaced. Then the host acts on its
+        // outcome (the vault list when it connected) before this shows.
+        previous.remove();
+        await previous.done.future;
+        if (!mounted || link != _newest) return;
+      } else {
+        previous.remove();
+      }
+    }
     final navigator = _navigator;
     if (navigator == null) return;
-    final saved = await navigator.push(route);
-    if (!mounted) return;
-    if (saved == null) {
-      // Cancelled or dismissed: the open note's save goes now (Q12).
-      ref.read(incomingLinksProvider.notifier).flushOpenNoteNow();
-      return;
+    final shown = _ShownConfirm(code);
+    _shown = shown;
+    try {
+      final saved = await navigator.push(shown.route);
+      if (!mounted) return;
+      if (saved == null) {
+        // Cancelled, dismissed or replaced: the open note's save goes now
+        // (Q12).
+        ref.read(incomingLinksProvider.notifier).flushOpenNoteNow();
+        return;
+      }
+      unawaited(
+        navigator.push(connectRoute<void>(VaultListScreen(server: saved))),
+      );
+    } finally {
+      if (identical(_shown, shown)) _shown = null;
+      shown.done.complete();
     }
-    unawaited(
-      navigator.push(connectRoute<void>(VaultListScreen(server: saved))),
-    );
   }
 }
 
-Route<SavedServer> _confirmRoute(ConnectCode code) =>
-    RawDialogRoute<SavedServer>(
+/// A confirm [ConnectLinkHost] pushed: its route, and its state through
+/// [_key].
+class _ShownConfirm {
+  _ShownConfirm(ConnectCode code) {
+    route = RawDialogRoute<SavedServer>(
       barrierColor: _scrim,
       barrierLabel: 'Dismiss',
       transitionDuration: const Duration(milliseconds: 150),
-      pageBuilder: (_, _, _) => ConnectLinkConfirm(code: code),
+      pageBuilder: (_, _, _) => ConnectLinkConfirm(key: _key, code: code),
     );
+  }
+
+  final _key = GlobalKey<_ConnectLinkConfirmState>();
+  late final Route<SavedServer> route;
+
+  /// Completes once the confirm closed and the host acted on its outcome.
+  final done = Completer<void>();
+
+  /// While its probe answered and a connected answer is being saved: that
+  /// save's outcome, handled. Null otherwise.
+  Future<void>? get commit {
+    final commit = _key.currentState?._commit;
+    if (commit == null || commit.isCompleted) return null;
+    return commit.future;
+  }
+
+  /// Takes the confirm off the navigator at once (its result is null): its
+  /// code is dropped and a running probe's answer ignored.
+  void remove() {
+    if (route.isActive) route.navigator?.removeRoute(route);
+  }
+}
 
 Route<void> _invalidRoute() => RawDialogRoute<void>(
   barrierColor: _scrim,
@@ -134,6 +199,10 @@ class _ConnectLinkConfirmState extends ConsumerState<ConnectLinkConfirm> {
   /// being saved, so Cancel and a tap outside do nothing until the outcome.
   bool _committing = false;
 
+  /// Created when [_committing] starts; completes once the save's outcome
+  /// was handled (or the confirm went away).
+  Completer<void>? _commit;
+
   /// The last probe's failure, shown under the URL.
   String? _error;
 
@@ -151,7 +220,13 @@ class _ConnectLinkConfirmState extends ConsumerState<ConnectLinkConfirm> {
   @override
   void dispose() {
     _closed = true;
+    _endCommit();
     super.dispose();
+  }
+
+  void _endCommit() {
+    final commit = _commit;
+    if (commit != null && !commit.isCompleted) commit.complete();
   }
 
   /// Whether this confirm is gone or going: a probe's answer is ignored.
@@ -171,6 +246,14 @@ class _ConnectLinkConfirmState extends ConsumerState<ConnectLinkConfirm> {
 
   Future<void> _connect() async {
     if (_probing || _gone) return;
+    try {
+      await _probeAndSave();
+    } finally {
+      _endCommit();
+    }
+  }
+
+  Future<void> _probeAndSave() async {
     final code = widget.code;
     final saved = _match();
     setState(() {
@@ -187,6 +270,9 @@ class _ConnectLinkConfirmState extends ConsumerState<ConnectLinkConfirm> {
             token: code.token,
             name: code.name,
             cancelled: _probeAnswered,
+            // The link's token is not accepted until saved: a failed or
+            // cancelled probe leaves the saved server's status alone.
+            unacceptedToken: true,
           );
     } on Object {
       if (!_gone) {
@@ -235,6 +321,7 @@ class _ConnectLinkConfirmState extends ConsumerState<ConnectLinkConfirm> {
   /// closing on Cancel or a tap outside until the outcome.
   bool _probeAnswered() {
     if (_gone) return true;
+    _commit = Completer<void>();
     setState(() => _committing = true);
     return false;
   }
