@@ -2,6 +2,7 @@
 // "Image block", "File row"): an inline image Attachment, read as bytes
 // through `inlineImageSourceProvider` (never a native image loader), and
 // the file row of any other Attachment.
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -30,8 +31,8 @@ const _placeholderHeight = 236.0;
 /// An inline image of note [noteId]: the Attachment at [path] named [name].
 ///
 /// While its source loads it shows the placeholder ("objects/" and its
-/// name, then " · photo"), on failure "Couldn't load" and "Retry" (which loads once
-/// more, busy-guarded), else the picture from its bytes at the column's
+/// name, then " · photo"), when the read fails or its bytes do not decode
+/// "Couldn't load" and "Retry" (which loads once more, busy-guarded), else the picture from its bytes at the column's
 /// width, aspect kept. The source's status label, when set, sits under it.
 /// A tap on it does nothing (it never enters Edit).
 class ReadImage extends ConsumerStatefulWidget {
@@ -78,12 +79,20 @@ class _ReadImageState extends ConsumerState<ReadImage> {
     }
   }
 
+  /// Loads the current Attachment's bytes, unless a load is in flight. A
+  /// load that answers for a path (or note) the block no longer shows is
+  /// dropped and the current one is loaded instead.
   Future<void> _load() async {
     if (_loading) return;
     final ref = _ref;
     setState(() => _loading = true);
     final result = await this.ref.read(inlineImageSourceProvider(ref)).load();
-    if (!mounted || ref != _ref) return;
+    if (!mounted) return;
+    if (ref != _ref) {
+      _loading = false;
+      unawaited(_load());
+      return;
+    }
     setState(() {
       _loading = false;
       switch (result) {
@@ -95,6 +104,27 @@ class _ReadImageState extends ConsumerState<ReadImage> {
       }
     });
   }
+
+  /// "Retry": drops the picture whose bytes did not decode, if any, and
+  /// loads once more (nothing while a load is in flight).
+  void _retry() {
+    if (_loading) return;
+    _image = null;
+    _failed = false;
+    unawaited(_load());
+  }
+
+  /// The block when a load failed: "Couldn't load" and "Retry".
+  Widget _couldNotLoad() => _Placeholder(
+    children: [
+      Text(
+        "Couldn't load",
+        textAlign: TextAlign.center,
+        style: OmType.sans(size: 15, height: 1.4, color: OmColors.fg1),
+      ),
+      _RetryButton(onTap: _retry),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -114,18 +144,11 @@ class _ReadImageState extends ConsumerState<ReadImage> {
                 child: ColoredBox(color: _placeholderFill),
               )
             : child,
+        // Bytes that are no picture fail like a failed read.
+        errorBuilder: (context, error, stack) => _couldNotLoad(),
       );
     } else if (_failed && !_loading) {
-      box = _Placeholder(
-        children: [
-          Text(
-            "Couldn't load",
-            textAlign: TextAlign.center,
-            style: OmType.sans(size: 15, height: 1.4, color: OmColors.fg1),
-          ),
-          _RetryButton(onTap: _load),
-        ],
-      );
+      box = _couldNotLoad();
     } else {
       box = _Placeholder(
         children: [

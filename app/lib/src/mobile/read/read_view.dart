@@ -44,7 +44,8 @@ const _readBodyKey = Key('mobile-read-body');
 /// Above the body: the meta line (role, last update) and the title. Below
 /// it: the Note footer's topics and tags, then the backlinks. Wikilinks,
 /// footer topics and tags, backlinks and excerpt days open notes through
-/// `MobileSelection` (D8); external links through `urlOpenerProvider`; a
+/// `MobileSelection` (D8); http, https and mailto links through
+/// `urlOpenerProvider` (any other scheme does nothing, ruling Q4); a
 /// task's checkbox row toggles it through the editor controller's save
 /// path (`onContentChanged`, then `flushPendingSave`). A tap on any other
 /// part of the body enters Edit (Req 33a, 37).
@@ -92,6 +93,17 @@ class _ReadViewState extends ConsumerState<ReadView> {
   String _title = '';
 
   @override
+  void initState() {
+    super.initState();
+    // A read view rebuilt after a pop or a tab switch starts at the top,
+    // while its note screen's controller may still hold the collapsed title
+    // of the scrolled view it replaces: report the real state once laid out.
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncTitle();
+    });
+  }
+
+  @override
   void dispose() {
     _disposeRecognizers();
     super.dispose();
@@ -121,12 +133,27 @@ class _ReadViewState extends ConsumerState<ReadView> {
     return false;
   }
 
+  /// Reports the title's state at the view's current scroll offset (the
+  /// top while nothing scrolls yet).
+  void _syncTitle() {
+    final scrollable = _titleKey.currentContext
+        ?.findAncestorStateOfType<ScrollableState>();
+    _reportTitle(scrollable?.position.pixels ?? 0);
+  }
+
+  /// Reports the title as scrolled out at offset [pixels], or as in view
+  /// (null) when it is, or while the view shows no title.
   void _reportTitle(double pixels) {
     final controller = MobileNoteController.maybeOf(context);
+    if (controller == null) return;
     final title = _titleKey.currentContext?.findRenderObject();
-    if (controller == null || title is! RenderBox || !title.hasSize) return;
-    final viewport = RenderAbstractViewport.maybeOf(title);
-    if (viewport == null) return;
+    final viewport = title is RenderBox && title.hasSize
+        ? RenderAbstractViewport.maybeOf(title)
+        : null;
+    if (title is! RenderBox || viewport == null) {
+      controller.showCollapsedTitle(null);
+      return;
+    }
     // The scroll offset at which the title's bottom edge leaves the top.
     final out = viewport.getOffsetToReveal(title, 0).offset + title.size.height;
     controller.showCollapsedTitle(pixels >= out ? _title : null);
@@ -159,12 +186,33 @@ class _ReadViewState extends ConsumerState<ReadView> {
     if (create && mounted) widget.onCreateFromUnresolved?.call(title);
   }
 
-  void _openDay(String date) {
-    final id = _lookup.ids?[date];
-    if (id != null) unawaited(_selection.open(id));
+  /// Opens the daily note of [date], looked up through the daily domain as
+  /// desktop's excerpt card does (so the title cap never hides it); nothing
+  /// when there is none or the read fails. A late answer is dropped once
+  /// another note became visible.
+  Future<void> _openDay(String date) async {
+    final access = ref.read(vaultAccessProvider);
+    if (access == null) return;
+    final visible = ref.read(mobileSelectionProvider).visibleNoteId;
+    final String? noteId;
+    try {
+      noteId = (await access.daily.dailyNoteForDate(date))?.noteId;
+    } on Object {
+      return;
+    }
+    if (noteId == null || !mounted) return;
+    if (ref.read(mobileSelectionProvider).visibleNoteId != visible) return;
+    unawaited(_selection.open(noteId));
   }
 
-  void _openUrl(String url) => unawaited(ref.read(urlOpenerProvider).open(url));
+  /// Opens [url] exactly as written through `urlOpenerProvider` when its
+  /// scheme is http, https or mailto (lead ruling Q4); any other scheme does
+  /// nothing, with no error UI. The tap is still the link's, so it never
+  /// enters Edit.
+  void _openUrl(String url) {
+    if (!isOpenableUrl(url)) return;
+    unawaited(ref.read(urlOpenerProvider).open(url));
+  }
 
   /// Shows the Tags root's tag notes screen of [tag] (WI #259), whatever
   /// the Tags stack held.
@@ -297,17 +345,25 @@ class _ReadViewState extends ConsumerState<ReadView> {
   }
 
   /// "topic note · updated 2 hours ago" (A2.1; "topic note · 2 h ago" in
-  /// the 200% layouts): the note's role and how long ago it was updated,
-  /// "updated just now" once a save of it landed here.
+  /// the 200% layouts): the note's role and how long ago it was updated;
+  /// once a save of it landed here, how long ago that save landed.
   String _meta(Note? note, EditorStateValue shown, {required bool large}) {
     final role = note?.role;
     final kind = role == null || role.isEmpty ? 'note' : '$role note';
     if (note == null || note.updatedAt <= 0) return kind;
     final saved = shown.lastSavedVersion;
     final now = ref.watch(clockProvider).now();
-    final updatedAt = saved != null && saved > note.version
-        ? now.millisecondsSinceEpoch
-        : note.updatedAt;
+    var updatedAt = note.updatedAt;
+    if (saved != null && saved > note.version) {
+      // The first build that sees a save of this note records when it
+      // landed; later builds age from that time.
+      final times = ref.read(_readSaveTimesProvider);
+      final known = times[widget.noteId];
+      if (known == null || known.version != saved) {
+        times[widget.noteId] = (version: saved, at: now.millisecondsSinceEpoch);
+      }
+      updatedAt = times[widget.noteId]!.at;
+    }
     if (large) return '$kind · ${_shortAgo(updatedAt, now)}';
     return '$kind · updated ${mobileEditedAgo(updatedAt, now)}';
   }
@@ -391,7 +447,7 @@ class _ReadViewState extends ConsumerState<ReadView> {
           date: block.date!,
           from: block.from!,
           to: block.to,
-          onOpenDay: _openDay,
+          onOpenDay: (date) => unawaited(_openDay(date)),
         );
       case ReadBlockKind.image:
         return ReadImage(
@@ -593,6 +649,16 @@ class _ReadViewState extends ConsumerState<ReadView> {
     );
   }
 }
+
+/// When this app first saw each note's latest save land, by note id, for
+/// the open vault: the meta line's update time until the note is read
+/// again (a fresh map per vault).
+final _readSaveTimesProvider = Provider<Map<String, ({int version, int at})>>((
+  ref,
+) {
+  ref.watch(currentVaultProvider);
+  return {};
+});
 
 const _listKinds = {
   ReadBlockKind.bullet,
