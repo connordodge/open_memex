@@ -26,6 +26,8 @@ dependencies:
   xml: ^7.1.0
   desktop_drop: ^0.8.4
   material_ui: ^1.11.1
+  # Connect code QR encoder (#251, ruling D4): pure Dart, no native code.
+  qr: ^3.0.2
 
 dev_dependencies:
   flutter_test:
