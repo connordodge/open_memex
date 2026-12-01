@@ -396,13 +396,16 @@ class ListsRig extends ShellRig {
 /// Pumps the Mobile app at [size] with the vault open on "nas", the lists
 /// fixtures served (empty lists with [empty]), the clock at [now]
 /// ([listsNow] by default), the read view, editor and Today root filled
-/// with stand-ins, and B2's real lists and search. [overrides] come after
-/// the rig's own.
+/// with stand-ins, and B2's real lists and search. With [offline] the server
+/// refuses every connection from before launch, so the app takes its real
+/// offline cold launch (`openHostedVaultOffline`) and no list ever loaded.
+/// [overrides] come after the rig's own.
 Future<ListsRig> pumpListsShell(
   WidgetTester tester, {
   MobileSize size = MobileSize.iPhone,
   DateTime? now,
   bool empty = false,
+  bool offline = false,
   double? textScale,
   List<Override> overrides = const [],
   List<ProviderObserver> observers = const [],
@@ -410,6 +413,7 @@ Future<ListsRig> pumpListsShell(
   final at = now ?? listsNow;
   final fixture = mobileServer();
   serveListsFixtures(fixture.server, now: at, empty: empty);
+  if (offline) fixture.server.failure = FakeServerFailure.refused;
   final log = ShellSlotLog();
   final rig = await pumpMobileApp(
     tester,

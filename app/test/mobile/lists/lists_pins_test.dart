@@ -18,6 +18,8 @@ import 'package:open_memex_app/src/mobile/lists/list_parts.dart';
 import 'package:open_memex_app/src/mobile/lists/notes_list.dart';
 import 'package:open_memex_app/src/mobile/lists/tags_list.dart';
 import 'package:open_memex_app/src/mobile/lists/topics_list.dart';
+import 'package:open_memex_app/src/state/hosted_identity.dart'
+    show hostedClientForServerProvider, hostedServerNameProvider;
 import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
 import 'package:open_memex_app/src/state/topics_tree.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
@@ -417,6 +419,36 @@ void main() {
           shown(find.byKey(listsDaysRowKey('2026-11-29'))),
           findsOneWidget,
         );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'Retry with no hosted client for the server calls onReload once',
+      (tester) async {
+        var reloads = 0;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              currentVaultProvider.overrideWith(
+                (_) => const HostedVaultRef('wi259-gone', 'notes'),
+              ),
+              hostedClientForServerProvider.overrideWith((ref, id) => null),
+              hostedServerNameProvider.overrideWith((ref, id) => 'gone'),
+            ],
+            child: MaterialApp(
+              home: Material(
+                child: MobileListNotLoaded(onReload: () => reloads++),
+              ),
+            ),
+          ),
+        );
+        expect(reloads, 0);
+
+        await tester.tap(find.byKey(listsRetryKey));
+        await tester.pump();
+
+        expect(reloads, 1, reason: 'the list reads again');
       },
       variant: _ios,
     );

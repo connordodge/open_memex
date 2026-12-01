@@ -5,10 +5,10 @@
 // server answers, the list loads. A list loaded earlier stays as it is
 // under B1's unreachable banner.
 //
-// On this branch the launch open needs the server (A5 #254 adds the
-// offline open), so each test opens the vault online and takes the server
-// away before the list's first read: the list then has nothing loaded and
-// the server is unreachable, as after an offline cold launch.
+// Each never-loaded test launches the app with the server refusing every
+// connection, so the real offline cold launch (A5 #254, the launch open's
+// fallback to `openHostedVaultOffline`) opens the vault and no list ever
+// loaded.
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/state/hosted_connection_state.dart';
@@ -40,11 +40,10 @@ Finder _wi259NotLoaded() => shown(find.text(listsNotLoadedCopy));
 /// The shown list Retry button.
 Finder _wi259Retry() => shown(find.byKey(listsRetryKey));
 
-/// A rig whose server became unreachable before [tab]'s list first read,
+/// A rig launched while the server is unreachable (the offline cold launch),
 /// now on [tab].
 Future<ListsRig> _wi259NeverLoaded(WidgetTester tester, MobileTab tab) async {
-  final rig = await pumpListsShell(tester);
-  rig.goOffline();
+  final rig = await pumpListsShell(tester, offline: true);
   await rig.tapTab(tester, tab);
   return rig;
 }
@@ -190,8 +189,7 @@ void main() {
     testWidgets(
       'at text scale 2.0 Not loaded and Retry lay out without overflow',
       (tester) async {
-        final rig = await pumpListsShell(tester, textScale: 2.0);
-        rig.goOffline();
+        final rig = await pumpListsShell(tester, textScale: 2.0, offline: true);
         await rig.tapTab(tester, MobileTab.days);
 
         expect(_wi259NotLoaded(), findsOneWidget);
