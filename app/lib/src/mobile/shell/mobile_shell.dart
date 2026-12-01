@@ -417,8 +417,10 @@ class _RootActions extends ConsumerWidget {
 }
 
 /// A tab root in one column: the nav bar (vault chip, search, the root's
-/// actions), a list tab's large title, the banner, then [child].
-class _RootPage extends StatelessWidget {
+/// actions), a list tab's large title, the banner, then [child]. While the
+/// root shows a sub-page ([mobileRootSubpageProvider]) the nav bar holds
+/// its back control and search, and the large title is the sub-page's.
+class _RootPage extends ConsumerWidget {
   const _RootPage({
     required this.tab,
     required this.showBanner,
@@ -430,39 +432,75 @@ class _RootPage extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      MobileNavBar(
-        children: [
-          const SizedBox(width: 6),
-          const MobileVaultChipSlot(),
-          const Spacer(),
-          const MobileSearchButton(),
-          _RootActions(tab: tab),
-        ],
-      ),
-      if (tab != MobileTab.today) MobileLargeTitle(mobileTabLabel(tab)),
-      if (showBanner) const MobileHostedBanner(),
-      Expanded(child: child),
-    ],
-  );
+  Widget build(BuildContext context, WidgetRef ref) {
+    final subpage = ref.watch(mobileRootSubpageProvider(tab));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MobileNavBar(
+          children: subpage == null
+              ? [
+                  const SizedBox(width: 6),
+                  const MobileVaultChipSlot(),
+                  const Spacer(),
+                  const MobileSearchButton(),
+                  _RootActions(tab: tab),
+                ]
+              : [
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: MobileBackButton(
+                        label: subpage.backLabel,
+                        onTap: subpage.onBack,
+                      ),
+                    ),
+                  ),
+                  const MobileSearchButton(),
+                ],
+        ),
+        if (subpage != null)
+          MobileLargeTitle(subpage.title, style: subpage.titleStyle)
+        else if (tab != MobileTab.today)
+          MobileLargeTitle(mobileTabLabel(tab)),
+        if (showBanner) const MobileHostedBanner(),
+        Expanded(child: child),
+      ],
+    );
+  }
 }
 
 /// A list tab's root in the iPad's list column: its large title, then
-/// [child].
-class _ListColumnRoot extends StatelessWidget {
+/// [child]. While the root shows a sub-page ([mobileRootSubpageProvider])
+/// its back control sits above the sub-page's large title.
+class _ListColumnRoot extends ConsumerWidget {
   const _ListColumnRoot({required this.tab, required this.child});
 
   final MobileTab tab;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      if (tab != MobileTab.today) MobileLargeTitle(mobileTabLabel(tab), top: 6),
-      Expanded(child: child),
-    ],
-  );
+  Widget build(BuildContext context, WidgetRef ref) {
+    final subpage = ref.watch(mobileRootSubpageProvider(tab));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (subpage != null) ...[
+          Padding(
+            padding: const EdgeInsets.only(left: 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: MobileBackButton(
+                label: subpage.backLabel,
+                onTap: subpage.onBack,
+              ),
+            ),
+          ),
+          MobileLargeTitle(subpage.title, style: subpage.titleStyle),
+        ] else if (tab != MobileTab.today)
+          MobileLargeTitle(mobileTabLabel(tab), top: 6),
+        Expanded(child: child),
+      ],
+    );
+  }
 }
