@@ -31,6 +31,12 @@ dependencies:
   mobile_scanner: ^7.5.0
   # Attachment content hash (#255, ruling D4): SHA-256, as memex-core.
   crypto: ^3.0.6
+  # Photos (#265, ruling D4): the image codec runs in Isolate.run; the
+  # picker is the iOS implementation and its platform interface directly
+  # (not the app-facing image_picker), so it registers on iOS only.
+  image: ^4.8.0
+  image_picker_ios: ^0.8.13+6
+  image_picker_platform_interface: ^2.11.1
 
 dev_dependencies:
   flutter_test:

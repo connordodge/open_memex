@@ -1,0 +1,524 @@
+// WI #265 (B8) AC4, AC5, AC6 (Spec #248 Req 51, 52; rulings D10, D11,
+// D19): adding picked photos to a note.
+//
+// - AC4: names `IMG-<yyyyMMdd-HHmmss>[-<n>].jpg` from `clockProvider` in
+//   local time; the next ones in the same second get `-2`, `-3`.
+// - AC5: two picked photos go on their own lines after the caret's line, in
+//   pick order, each `attachmentMarkdown(name, attachmentContentHash(bytes))`
+//   of the prepared bytes, placed by `planAttachmentInsert` (R12), written
+//   to the field's controller (text and selection, D19); the caret's line is
+//   never split.
+// - AC6: each photo's record and bytes file are in the durable store before
+//   `uploadQueuedPhoto` is first called for it, and the lines are inserted
+//   before the upload finishes.
+//
+// A mobile container with "nas" saved and "notes" open on it, the real
+// file store under the container's temp app-support dir, FakeVaultServer
+// behind mobile_pump's router. Invented images only.
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+import 'package:open_memex_app/src/editor/attachment_insert.dart';
+import 'package:open_memex_app/src/editor/attachment_ref.dart';
+import 'package:open_memex_app/src/state/app_support_dir.dart';
+import 'package:open_memex_app/src/state/clock.dart';
+import 'package:open_memex_app/src/state/editor_controller.dart';
+import 'package:open_memex_app/src/state/mobile/photo_insert.dart';
+import 'package:open_memex_app/src/state/mobile/prepare_photo.dart';
+import 'package:open_memex_app/src/state/mobile/unsent_retry.dart';
+import 'package:open_memex_app/src/state/mobile/unsent_store.dart';
+import 'package:open_memex_app/src/state/pending_saves.dart';
+import 'package:open_memex_app/src/state/tabs_state.dart';
+import 'package:open_memex_app/src/state/vault_open_controller.dart';
+import 'package:open_memex_app/src/vault_access/attachments_access.dart';
+
+import '../../support/fake_clock.dart';
+import '../../support/fake_vault_server.dart';
+import '../../support/hosted_harness.dart';
+import '../../support/mobile_photos_rig.dart';
+import '../../support/mobile_pump.dart';
+
+/// The note the photos go to (invented id).
+const _note = '01M6B8PH0T0N0TE0000000B801';
+
+/// A clock frozen at [at] (any time zone).
+class _FixedClock implements AppClock {
+  _FixedClock(this.at);
+
+  final DateTime at;
+
+  @override
+  DateTime now() => at;
+
+  @override
+  Timer periodic(Duration interval, void Function(Timer timer) callback) =>
+      throw UnimplementedError();
+
+  @override
+  Timer after(Duration delay, void Function() callback) =>
+      throw UnimplementedError();
+}
+
+/// What the durable store held, on disk, when `uploadQueuedPhoto` was
+/// called for photo [name].
+typedef _UploadCall = ({String name, bool bytesOnDisk, bool recordOnDisk});
+
+/// The retry driver with `uploadQueuedPhoto` recorded: each call checks the
+/// store's folder on disk for the photo's bytes file and its record, then
+/// uploads as usual.
+class _RecordingRetry extends UnsentRetry {
+  _RecordingRetry(super.ref, this.storeDir);
+
+  final String storeDir;
+  final List<_UploadCall> calls = [];
+
+  @override
+  Future<PhotoUploadResult> uploadQueuedPhoto(
+    UnsentPhoto photo,
+    AttachmentsAccess attachments,
+  ) {
+    final bytes = File(photo.bytesPath);
+    var record = false;
+    final dir = Directory(storeDir);
+    if (dir.existsSync()) {
+      for (final f in dir.listSync().whereType<File>()) {
+        if (f.path.endsWith('.tmp')) continue;
+        if (f.readAsStringSync().contains(photo.sha256)) record = true;
+      }
+    }
+    calls.add((
+      name: photo.name,
+      bytesOnDisk: bytes.existsSync() && bytes.lengthSync() > 0,
+      recordOnDisk: record,
+    ));
+    return super.uploadQueuedPhoto(photo, attachments);
+  }
+}
+
+class _Rig {
+  _Rig(this.mobile, this.nas, this.retry);
+
+  final MobileRig mobile;
+  final HostedServerFixture nas;
+  final _RecordingRetry retry;
+
+  ProviderContainer get c => mobile.container;
+  FakeVaultServer get server => nas.server;
+  PendingSaveQueue get queue => c.read(pendingSaveQueueProvider.notifier);
+  UnsentStore get store => c.read(unsentStoreProvider);
+  PhotoInsert get insert => c.read(photoInsertProvider);
+
+  List<String> get uploads => [
+    for (final r in server.requests)
+      if (r.method == 'POST' && r.url.path.endsWith('/api/v1/attachments'))
+        r.url.queryParameters['name'] ?? '',
+  ];
+
+  Future<void> settle() async {
+    for (var i = 0; i < 8; i++) {
+      await pumpEventQueue();
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
+
+  /// Adds [picked] to [_note] through [controller]; completes once the
+  /// lines are in (addPhotos never waits for an upload), then lets the
+  /// uploads it started reach the server (an upload held there stays in
+  /// flight; nothing reads the container after the test).
+  Future<List<UnsentPhoto>> add(
+    TextEditingController controller,
+    List<Uint8List> picked,
+  ) async {
+    final before = uploads.length;
+    final photos = await insert
+        .addPhotos(noteId: _note, controller: controller, picked: picked)
+        .timeout(const Duration(seconds: 30));
+    for (var i = 0; i < 400; i++) {
+      if (uploads.length - before >= photos.length) break;
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    await settle();
+    return photos;
+  }
+}
+
+/// A mobile container with "nas" saved and "notes" open on it, the
+/// attachment routes served, the clock at [clock] (2026-11-30 09:00:00 by
+/// default) and [_RecordingRetry] behind `unsentRetryProvider`.
+Future<_Rig> _rig({FakeClock? clock}) async {
+  final nas = mobileServer();
+  nas.server.serveAttachments(mobileVaultName);
+  late _RecordingRetry retry;
+  final mobile = await mobileContainer(
+    servers: [nas],
+    recents: const [mobileHomeRef],
+    lastVault: mobileHomeRef,
+    clock: clock ?? FakeClock(DateTime(2026, 11, 30, 9)),
+    overrides: [
+      unsentRetryProvider.overrideWith((ref) {
+        final dir = unsentStoreDirIn(ref.read(appSupportDirProvider));
+        return retry = _RecordingRetry(ref, dir);
+      }),
+    ],
+  );
+  final c = mobile.container;
+  c.listen(tabsProvider, (_, _) {});
+  c.listen(editorControllerProvider, (_, _) {});
+  final outcome = await c
+      .read(vaultOpenControllerProvider)
+      .openVault(mobileHomeRef);
+  expect(outcome, isA<VaultOpened>());
+  c.read(unsentRetryProvider);
+  final rig = _Rig(mobile, nas, retry);
+  // Registered after the container's own teardown, so it runs first: every
+  // store write lands before the temp dir goes.
+  addTearDown(() async {
+    try {
+      await rig.queue.flush().timeout(const Duration(seconds: 5));
+    } on Object {
+      // Nothing to wait on.
+    }
+  });
+  return rig;
+}
+
+/// The text before and the text after the caret's [marker] `|`.
+TextEditingController _field(String marked) {
+  final caret = marked.indexOf('|');
+  final text = marked.replaceFirst('|', '');
+  return TextEditingController.fromValue(
+    TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: caret),
+    ),
+  );
+}
+
+/// [plan] applied to [body].
+String _applied(String body, AttachmentInsertPlan plan) =>
+    body.replaceRange(plan.start, plan.end, plan.replacement);
+
+void main() {
+  group('AC4 photo names', () {
+    test('names come from the clock in local time with -2 and -3 for the same second', () {
+      final clock = FakeClock(DateTime(2026, 11, 30, 9, 15));
+      final namer = PhotoNamer(clock);
+
+      expect(namer.next(), 'IMG-20261130-091500.jpg');
+      expect(namer.next(), 'IMG-20261130-091500-2.jpg');
+      expect(namer.next(), 'IMG-20261130-091500-3.jpg');
+
+      clock.advance(const Duration(seconds: 1));
+      expect(namer.next(), 'IMG-20261130-091501.jpg', reason: 'a new second');
+      expect(namer.next(), 'IMG-20261130-091501-2.jpg');
+    });
+
+    test('every date and time field is zero padded', () {
+      final namer = PhotoNamer(FakeClock(DateTime(2026, 1, 5, 7, 8, 9)));
+      expect(namer.next(), 'IMG-20260105-070809.jpg');
+    });
+
+    test('a UTC clock reading is named in local time', () {
+      final utc = DateTime.utc(2026, 11, 30, 23, 45, 6);
+      final local = utc.toLocal();
+      String two(int n) => n.toString().padLeft(2, '0');
+      final expected =
+          'IMG-${local.year}${two(local.month)}${two(local.day)}-'
+          '${two(local.hour)}${two(local.minute)}${two(local.second)}.jpg';
+
+      expect(PhotoNamer(_FixedClock(utc)).next(), expected);
+    });
+
+    test('a clock that steps back names the photo by the earlier second', () {
+      final clock = FakeClock(DateTime(2026, 11, 30, 9, 15));
+      final namer = PhotoNamer(clock);
+      expect(namer.next(), 'IMG-20261130-091500.jpg');
+      expect(namer.next(), 'IMG-20261130-091500-2.jpg');
+
+      clock.advance(const Duration(seconds: -1));
+      expect(namer.next(), 'IMG-20261130-091459.jpg');
+    });
+
+    test('three photos picked at once are named in pick order and a later action in the same second goes on counting', () async {
+      final rig = await _rig(clock: FakeClock(DateTime(2026, 11, 30, 9, 15)));
+      rig.server.holdAttachmentUploads = true;
+      final controller = _field('Starter at 9am:|\n');
+
+      final first = await rig.add(controller, [
+        wi265Jpeg(shade: 1),
+        wi265Jpeg(shade: 2),
+        wi265Jpeg(shade: 3),
+      ]);
+      final second = await rig.add(controller, [wi265Jpeg(shade: 4)]);
+
+      expect(
+        [for (final p in first) p.name],
+        [
+          'IMG-20261130-091500.jpg',
+          'IMG-20261130-091500-2.jpg',
+          'IMG-20261130-091500-3.jpg',
+        ],
+      );
+      expect([for (final p in second) p.name], ['IMG-20261130-091500-4.jpg']);
+    });
+  });
+
+  group('AC5 insertion', () {
+    test('two photos picked with the caret on Starter at 9am go on two lines after it in pick order', () async {
+      final rig = await _rig();
+      rig.server.holdAttachmentUploads = true;
+      const before = 'Feed the starter\nStarter at 9am:\nBake at noon\n';
+      // The caret in the middle of the line: the line is never split.
+      final controller = _field(
+        'Feed the starter\nStarter| at 9am:\nBake at noon\n',
+      );
+      final a = wi265Jpeg(shade: 1);
+      final b = wi265Jpeg(shade: 2, width: 80, height: 60);
+
+      final photos = await rig.add(controller, [a, b]);
+
+      expect([for (final p in photos) p.name], [wi265Name1, wi265Name2]);
+      final preparedA = (await preparePhoto(a))!;
+      final preparedB = (await preparePhoto(b))!;
+      final lineA = attachmentMarkdown(
+        wi265Name1,
+        attachmentContentHash(preparedA),
+      );
+      final lineB = attachmentMarkdown(
+        wi265Name2,
+        attachmentContentHash(preparedB),
+      );
+      final plan = planAttachmentInsert(
+        body: before,
+        anchorLine: 1,
+        lines: [lineA, lineB],
+        daily: false,
+      );
+      expect(controller.text, _applied(before, plan));
+      expect(
+        controller.text,
+        'Feed the starter\nStarter at 9am:\n\n$lineA\n$lineB\n\nBake at noon\n',
+      );
+      expect(controller.selection, TextSelection.collapsed(offset: plan.caret));
+      expect(controller.text.split('\n'), contains('Starter at 9am:'));
+
+      // The lines name what was queued: the prepared bytes' content hash.
+      expect(photos[0].sha256, attachmentContentHash(preparedA));
+      expect(photos[1].sha256, attachmentContentHash(preparedB));
+      expect(await rig.store.readPhotoBytes(photos[0]), preparedA);
+      expect(await rig.store.readPhotoBytes(photos[1]), preparedB);
+      expect(photos.every((p) => p.vault == mobileHomeRef), isTrue);
+    });
+
+    test(
+      'the lines go after the caret line and never into the middle of a word',
+      () async {
+        final rig = await _rig();
+        rig.server.holdAttachmentUploads = true;
+        final controller = _field('Sta|rter at 9am:');
+
+        final photos = await rig.add(controller, [wi265Jpeg(shade: 5)]);
+        expect(photos, hasLength(1), reason: 'one photo queued');
+
+        final line = attachmentMarkdown(
+          photos.single.name,
+          photos.single.sha256,
+        );
+        final plan = planAttachmentInsert(
+          body: 'Starter at 9am:',
+          anchorLine: 0,
+          lines: [line],
+          daily: false,
+        );
+        expect(controller.text, _applied('Starter at 9am:', plan));
+        expect(controller.text, startsWith('Starter at 9am:\n'));
+        expect(controller.text, endsWith(line));
+      },
+    );
+
+    test(
+      'with no caret the lines go at the end of the person section',
+      () async {
+        final rig = await _rig();
+        rig.server.holdAttachmentUploads = true;
+        const text = 'Starter at 9am:\nBake at noon\n';
+        final controller = TextEditingController(text: text)
+          ..selection = const TextSelection.collapsed(offset: -1);
+
+        final photos = await rig.add(controller, [wi265Jpeg(shade: 6)]);
+        expect(photos, hasLength(1), reason: 'one photo queued');
+
+        final line = attachmentMarkdown(
+          photos.single.name,
+          photos.single.sha256,
+        );
+        final plan = planAttachmentInsert(
+          body: text,
+          anchorLine: null,
+          lines: [line],
+          daily: false,
+        );
+        expect(controller.text, _applied(text, plan));
+        expect(controller.text, startsWith(text));
+        expect(controller.text.trimRight(), endsWith(line));
+      },
+    );
+
+    test('the insert is one write of the controller value', () async {
+      final rig = await _rig();
+      rig.server.holdAttachmentUploads = true;
+      final controller = _field('Starter at 9am:|\n');
+      final seen = <String>[];
+      controller.addListener(() {
+        if (seen.isEmpty || seen.last != controller.text) {
+          seen.add(controller.text);
+        }
+      });
+
+      final photos = await rig.add(controller, [
+        wi265Jpeg(shade: 1),
+        wi265Jpeg(shade: 2),
+      ]);
+
+      expect(seen, hasLength(1), reason: 'both lines land in one text change');
+      for (final p in photos) {
+        expect(seen.single, contains(attachmentMarkdown(p.name, p.sha256)));
+      }
+    });
+
+    test('picking nothing inserts nothing and queues nothing', () async {
+      final rig = await _rig();
+      final controller = _field('Starter at 9am:|\n');
+
+      final photos = await rig.add(controller, const []);
+
+      expect(photos, isEmpty);
+      expect(controller.text, 'Starter at 9am:\n');
+      expect(rig.queue.photos, isEmpty);
+      expect(rig.retry.calls, isEmpty);
+      expect(rig.uploads, isEmpty);
+    });
+
+    test('a picked file that is not an image is skipped and the others are inserted', () async {
+      final rig = await _rig();
+      rig.server.holdAttachmentUploads = true;
+      final controller = _field('Starter at 9am:|\n');
+
+      final photos = await rig.add(controller, [
+        Uint8List.fromList([1, 2, 3, 4]),
+        wi265Jpeg(shade: 7),
+      ]);
+
+      expect(photos, hasLength(1));
+      expect(rig.queue.photos, hasLength(1));
+      final line = attachmentMarkdown(photos.single.name, photos.single.sha256);
+      final plan = planAttachmentInsert(
+        body: 'Starter at 9am:\n',
+        anchorLine: 0,
+        lines: [line],
+        daily: false,
+      );
+      expect(controller.text, _applied('Starter at 9am:\n', plan));
+      expect(photos.single.name, wi265Name1, reason: 'named after the skip');
+    });
+
+    test('the queued bytes are the prepared JPEG with no EXIF', () async {
+      final rig = await _rig();
+      rig.server.holdAttachmentUploads = true;
+      // A picked photo carrying EXIF (orientation 6 and GPS).
+      final source = img.Image(width: 120, height: 80);
+      source.exif.imageIfd.orientation = 6;
+      source.exif.gpsIfd.setGpsLocation(latitude: 12.5, longitude: 65.5);
+      final picked = img.encodeJpg(source);
+      final controller = _field('Starter at 9am:|\n');
+
+      final photos = await rig.add(controller, [picked]);
+      expect(photos, hasLength(1), reason: 'one photo queued');
+
+      final bytes = (await rig.store.readPhotoBytes(photos.single))!;
+      expect(wi265JpegMarkers(bytes), isNot(contains(0xFFE1)));
+      final decoded = img.decodeJpg(bytes)!;
+      expect((decoded.width, decoded.height), (80, 120), reason: 'upright');
+      expect(decoded.exif.gpsIfd.isEmpty, isTrue);
+    });
+  });
+
+  group('AC6 durable before upload', () {
+    test('each photo record and bytes file are on disk before uploadQueuedPhoto is first called for it', () async {
+      final rig = await _rig();
+      final controller = _field('Starter at 9am:|\n');
+
+      final photos = await rig.add(controller, [
+        wi265Jpeg(shade: 1),
+        wi265Jpeg(shade: 2),
+      ]);
+      await rig.settle();
+
+      expect(
+        [for (final c in rig.retry.calls) c.name],
+        [wi265Name1, wi265Name2],
+        reason: 'one upload per photo, in pick order',
+      );
+      for (final call in rig.retry.calls) {
+        expect(call.bytesOnDisk, isTrue, reason: '${call.name} bytes file');
+        expect(call.recordOnDisk, isTrue, reason: '${call.name} record');
+      }
+      expect(photos, hasLength(2));
+      // Online: both uploaded, so both left the queue.
+      expect(rig.uploads, [wi265Name1, wi265Name2]);
+      expect(rig.queue.photos, isEmpty);
+    });
+
+    test('the markdown is inserted before the upload finishes', () async {
+      final rig = await _rig();
+      rig.server.holdAttachmentUploads = true;
+      final controller = _field('Starter at 9am:|\n');
+
+      final photos = await rig.add(controller, [wi265Jpeg(shade: 3)]);
+      expect(photos, hasLength(1), reason: 'one photo queued');
+      await rig.settle();
+
+      final photo = photos.single;
+      expect(
+        controller.text,
+        contains(attachmentMarkdown(photo.name, photo.sha256)),
+      );
+      expect(rig.uploads, [photo.name], reason: 'its upload is in flight');
+      expect(rig.retry.calls, hasLength(1));
+      expect(rig.queue.photos.single.bytesPath, photo.bytesPath);
+      expect(
+        rig.c.read(unsentPhotoStateProvider(photo.bytesPath)),
+        UnsentPhotoState.waiting,
+      );
+    });
+
+    test('with the server unreachable the photo stays queued with its line inserted', () async {
+      final rig = await _rig();
+      rig.server.failure = FakeServerFailure.refused;
+      final controller = _field('Starter at 9am:|\n');
+
+      final photos = await rig.add(controller, [wi265Jpeg(shade: 4)]);
+      expect(photos, hasLength(1), reason: 'one photo queued');
+      await rig.settle();
+
+      final photo = photos.single;
+      expect(
+        controller.text,
+        contains(attachmentMarkdown(photo.name, photo.sha256)),
+      );
+      expect(rig.retry.calls, hasLength(1));
+      expect(rig.queue.photos.single.name, photo.name);
+      final stored = await rig.store.load();
+      expect([for (final p in stored.photos) p.name], [photo.name]);
+      expect(
+        rig.c.read(unsentPhotoStateProvider(photo.bytesPath)),
+        UnsentPhotoState.waiting,
+      );
+    });
+  });
+}
