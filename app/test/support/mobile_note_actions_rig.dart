@@ -22,6 +22,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/hosted_connection_state.dart';
 import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
+import 'package:open_memex_app/src/state/mobile/unsent_store.dart';
 import 'package:open_memex_app/src/state/pending_saves.dart';
 
 import 'fake_clock.dart';
@@ -181,6 +182,14 @@ class Wi263Server extends FakeVaultServer {
   /// While set, a delete is applied but its answer waits for this.
   Completer<void>? holdDeletes;
 
+  /// While true, the connection drops once a delete went through: every
+  /// later read of the deleted note fails as an unreachable server does
+  /// (the read `flushThenWrite` does after the write).
+  bool dropReadAfterDelete = false;
+
+  /// The ids deleted while [dropReadAfterDelete] was true.
+  final Set<String> _unreadable = {};
+
   late final http.Client _wi263Client = MockClient(_wi263Handle);
 
   @override
@@ -203,6 +212,12 @@ class Wi263Server extends FakeVaultServer {
 
   Future<http.Response> _wi263Handle(http.Request request) async {
     final path = request.url.path;
+    if (failure == null &&
+        request.method == 'GET' &&
+        _unreadable.any((id) => path == '$_api/notes/$id')) {
+      requests.add(request);
+      throw fakeTransportException(FakeServerFailure.refused, request.url)!;
+    }
     if (failure == null && path.startsWith('$_api/')) {
       final answer = _answer(request, path.substring(_api.length));
       if (answer != null) {
@@ -388,6 +403,7 @@ class Wi263Server extends FakeVaultServer {
     );
     if (expected != n.version) return _stale(expected);
     notes.remove(id);
+    if (dropReadAfterDelete) _unreadable.add(id);
     return _json({
       'vault_id': '01M5DK9Z8CWPQGFA893JX9VRZF',
       'note_id': id,
@@ -479,6 +495,31 @@ class NoteActionsRig {
   /// The queued save of [noteId] in the open vault, or null.
   QueuedSave? queued(String noteId) =>
       read(pendingSaveQueueProvider.notifier).entryFor(mobileHomeRef, noteId);
+
+  /// What the durable unsent store holds on disk now, as a relaunch would
+  /// load it (every queued write landed first).
+  Future<UnsentContents> stored(WidgetTester tester) async {
+    // The queue's writes were started in the test's fake-async zone: real
+    // time passes for the file IO and a pump runs what it resumed.
+    var landed = false;
+    unawaited(
+      read(pendingSaveQueueProvider.notifier)
+          .flush()
+          .then((_) => read(unsentStoreProvider).flush())
+          .then((_) => landed = true),
+    );
+    for (var i = 0; i < 200 && !landed; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump();
+    }
+    expect(landed, isTrue, reason: 'the queue writes landed');
+    final contents = await tester.runAsync(
+      () => FileUnsentStore(unsentStoreDirIn(mobile.appSupport.path)).load(),
+    );
+    return contents!;
+  }
 
   /// Taps [tab]'s tab bar item.
   Future<void> tapTab(WidgetTester tester, MobileTab tab) =>

@@ -10,6 +10,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
+import 'package:open_memex_app/src/state/mobile/unsent_store.dart'
+    show UnsentContents;
 import 'package:open_memex_app/src/theme/colors.dart';
 
 import '../../support/font_fetch_hold.dart';
@@ -40,6 +42,12 @@ Future<NoteActionsRig> _wi263SaveNotFound(WidgetTester tester) async {
   expect(rig.patches(wi263Sourdough), isNotEmpty, reason: 'the save went');
   return rig;
 }
+
+/// The text of every durable entry and draft of the note in [stored].
+List<String> _storedTexts(UnsentContents stored, NoteActionsRig rig) => [
+  for (final q in [...stored.entries, ...stored.drafts])
+    if (q.save.noteId == wi263Sourdough) q.save.text,
+];
 
 /// Expects the notice with its two buttons.
 void _expectNotice(WidgetTester tester) {
@@ -186,6 +194,89 @@ void main() {
         expect(fills, isNotEmpty);
         expect(fills.first, OmColors.dangerBg);
         semantics.dispose();
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC13 the unsent text stays durable', () {
+    testWidgets(
+      'a save answering not found leaves the typed text in the durable store and Copy my text keeps it there',
+      (tester) async {
+        final rig = await _wi263SaveNotFound(tester);
+
+        final stored = await rig.stored(tester);
+        expect(
+          _storedTexts(stored, rig),
+          contains(_typed),
+          reason: 'a relaunch restores the unsent text',
+        );
+        expect([
+          for (final e in stored.entries) e.save.noteId,
+        ], contains(wi263Sourdough));
+
+        final copied = wi263RecordClipboard(tester);
+        await tapShown(tester, find.byKey(wi263DeletedCopyKey));
+        expect(copied, [_typed]);
+
+        final after = await rig.stored(tester);
+        expect(_storedTexts(after, rig), contains(_typed));
+        expect(
+          [for (final e in after.entries) e.save.noteId],
+          contains(wi263Sourdough),
+          reason: 'Copy keeps the durable entry',
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a queued edit whose retry answers not found keeps the durable entry',
+      (tester) async {
+        final rig = await _wi263Editing(tester);
+        await rig.goOffline(tester);
+        await rig.type(tester, _typed);
+        await rig.advance(tester);
+        rig.server.deleteElsewhere(wi263Sourdough);
+        await rig.goOnline(tester);
+        await rig.advance(tester);
+        _expectNotice(tester);
+
+        final stored = await rig.stored(tester);
+
+        expect(_storedTexts(stored, rig), contains(_typed));
+        expect([
+          for (final e in stored.entries) e.save.noteId,
+        ], contains(wi263Sourdough));
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'Close leaves neither a durable entry nor a draft of the note so a relaunch restores nothing',
+      (tester) async {
+        final rig = await _wi263SaveNotFound(tester);
+        expect(
+          _storedTexts(await rig.stored(tester), rig),
+          contains(_typed),
+          reason: 'before Close the text is durable',
+        );
+
+        await tapShown(tester, find.byKey(wi263DeletedCloseKey));
+        await rig.advance(tester, const Duration(seconds: 30));
+
+        final stored = await rig.stored(tester);
+        expect(
+          [for (final e in stored.entries) e.save.noteId],
+          isNot(contains(wi263Sourdough)),
+          reason: 'the entry is gone',
+        );
+        expect(
+          [for (final d in stored.drafts) d.save.noteId],
+          isNot(contains(wi263Sourdough)),
+          reason: 'the write-ahead draft is gone',
+        );
+        expect(_storedTexts(stored, rig), isNot(contains(_typed)));
       },
       variant: _ios,
     );

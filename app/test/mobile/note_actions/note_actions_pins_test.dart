@@ -13,7 +13,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/mobile/note/note_actions.dart';
+import 'package:open_memex_app/src/mobile/editor/mobile_editor.dart'
+    show mobileAddPhotoProvider, mobilePhotoStripSlotProvider;
 import 'package:open_memex_app/src/state/editor_controller.dart';
+import 'package:open_memex_app/src/state/mobile/mobile_selection.dart'
+    show MobileTab;
 import 'package:open_memex_app/src/state/mobile/note_actions_state.dart';
 import 'package:open_memex_app/src/state/pending_saves.dart';
 import 'package:open_memex_app/src/state/topic_actions.dart'
@@ -21,6 +25,7 @@ import 'package:open_memex_app/src/state/topic_actions.dart'
 import 'package:open_memex_app/src/state/vault_state.dart';
 
 import '../../support/font_fetch_hold.dart';
+import '../../support/mobile_editor_rig.dart' show wi261KeyboardHeight;
 import '../../support/mobile_note_actions_rig.dart';
 import '../../support/mobile_pump.dart';
 import '../../support/mobile_shell_rig.dart' show shown, tapShown;
@@ -329,6 +334,102 @@ void main() {
       expect(rig.queued(wi263Sourdough), isNull, reason: 'entry removed');
       expect(rig.server.notes.containsKey(wi263Sourdough), isFalse);
     }, variant: _ios);
+  });
+
+  group('AC9 a delete the server did', () {
+    testWidgets(
+      'a delete whose read after the write fails still closes the note and drops its queue entry',
+      (tester) async {
+        final rig = await _wi263Editing(tester);
+        rig.server.dropReadAfterDelete = true;
+        final queue = rig.container.read(pendingSaveQueueProvider.notifier);
+        queue.put(
+          vault: mobileHomeRef,
+          noteId: wi263Sourdough,
+          title: wi263SourdoughTitle,
+          text: _typed,
+          baseVersion: wi263SourdoughVersion,
+          now: rig.clock.now(),
+          serverName: wi263ServerName,
+        );
+        queue.hold(
+          mobileHomeRef,
+          wi263Sourdough,
+          SaveStatus.error,
+          'held for the test',
+        );
+        final revision = rig.read(vaultRevisionProvider);
+
+        await rig.menu(tester, 'Delete…');
+        await tapShown(tester, find.text('Delete'));
+
+        expect(rig.deletes(wi263Sourdough), hasLength(1));
+        expect(rig.server.notes.containsKey(wi263Sourdough), isFalse);
+        expect(
+          find.byKey(wi263WriteErrorKey),
+          findsNothing,
+          reason: 'the note is gone: nothing failed',
+        );
+        expect(rig.state.visibleNoteId, isNot(wi263Sourdough));
+        expect(rig.state.stackOf(MobileTab.notes), isEmpty);
+        expect(rig.field, findsNothing);
+        expect(rig.queued(wi263Sourdough), isNull, reason: 'entry removed');
+        expect(
+          rig.read(vaultRevisionProvider),
+          greaterThan(revision),
+          reason: 'the lists reload',
+        );
+        expect(rig.deletes(wi263Sourdough), hasLength(1), reason: 'once');
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC13 a deleted note takes no photo', () {
+    testWidgets(
+      'while the deleted notice shows the photo strip is hidden and add photo does nothing',
+      (tester) async {
+        final added = <String>[];
+        const stripKey = Key('wi263-photo-strip');
+        const photoKey = Key('mobile-accessory-photo');
+        final rig = await pumpNoteActions(
+          tester,
+          overrides: [
+            mobilePhotoStripSlotProvider.overrideWithValue(
+              (vault, noteId) => const ColoredBox(
+                key: stripKey,
+                color: Color(0xFF123456),
+                child: SizedBox(height: 40, width: double.infinity),
+              ),
+            ),
+            mobileAddPhotoProvider.overrideWithValue(
+              (noteId, controller) => added.add(noteId),
+            ),
+          ],
+        );
+        await rig.openFromNotes(tester, wi263Sourdough);
+        await rig.tapEdit(tester);
+        tester.view.viewInsets = const FakeViewPadding(
+          bottom: wi261KeyboardHeight,
+        );
+        addTearDown(tester.view.resetViewInsets);
+        await settleMobile(tester);
+        expect(shown(find.byKey(stripKey)), findsOneWidget, reason: 'strip');
+        await tapShown(tester, find.byKey(photoKey));
+        expect(added, [wi263Sourdough], reason: 'add photo works');
+
+        rig.server.deleteElsewhere(wi263Sourdough);
+        await rig.type(tester, _typed);
+        await rig.advance(tester);
+        expect(shown(find.byKey(wi263DeletedBannerKey)), findsOneWidget);
+
+        expect(find.byKey(stripKey), findsNothing, reason: 'strip hidden');
+        expect(shown(find.byKey(photoKey)), findsOneWidget);
+        await tapShown(tester, find.byKey(photoKey));
+        expect(added, [wi263Sourdough], reason: 'no second photo');
+      },
+      variant: _ios,
+    );
   });
 
   group('AC13 deleted notice pins', () {
