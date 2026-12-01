@@ -6,6 +6,7 @@ import '../vault_access/hosted/hosted_vault_access.dart'
 import 'hosted_connection_state.dart';
 import 'settings.dart';
 import 'token_store.dart';
+import 'vault_open_controller.dart';
 
 /// Shared connect logic (ruling D14): the desktop connect dialog, the Mobile
 /// connect screens (#252), incoming connect links (#253) and the URL edit of
@@ -92,6 +93,8 @@ class ServerConnect {
   /// (the URL's host when null or blank). A failed probe writes nothing to
   /// settings or the token store. When [cancelled] answers true once the
   /// probe answered, nothing is saved and the outcome is [ConnectCancelled].
+  /// A saved server whose token was replaced hands the new token to the open
+  /// hosted vault on it (`serverTokenChanged`) before this returns.
   Future<ConnectOutcome> probeAndSave({
     required String url,
     required String token,
@@ -126,13 +129,19 @@ class ServerConnect {
       _ref.read(settingsProvider).savedServers,
       normalized,
     );
-    final saved = now != null
-        ? await settings.updateServer(now.id, token: token)
-        : await settings.saveServer(
-            name: serverName,
-            url: normalized,
-            token: token,
-          );
+    if (now == null) {
+      return ConnectSaved(
+        await settings.saveServer(
+          name: serverName,
+          url: normalized,
+          token: token,
+        ),
+      );
+    }
+    final saved = await settings.updateServer(now.id, token: token);
+    // As the desktop edit-server dialog does: the open hosted vault on this
+    // server sends its later requests with the new token.
+    await _ref.read(vaultOpenControllerProvider).serverTokenChanged(now.id);
     return ConnectSaved(saved);
   }
 

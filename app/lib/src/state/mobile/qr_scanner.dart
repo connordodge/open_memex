@@ -40,26 +40,39 @@ final qrScannerProvider = Provider<QrScanner Function()>(
 /// [buildPreview] returns stays in the tree; once that preview is gone,
 /// [start] answers [QrCameraAccess.denied] and [stop] does nothing.
 class MobileQrScanner implements QrScanner {
-  MobileQrScanner()
-    : _controller = MobileScannerController(
-        autoStart: false,
-        formats: const [BarcodeFormat.qrCode],
-      );
+  /// [controller] is for tests; by default a QR-only controller that the
+  /// scan screen starts itself.
+  MobileQrScanner({@visibleForTesting MobileScannerController? controller})
+    : _controller =
+          controller ??
+          MobileScannerController(
+            autoStart: false,
+            formats: const [BarcodeFormat.qrCode],
+          );
 
   final MobileScannerController _controller;
   bool _disposed = false;
 
+  /// [QrCameraAccess.granted] only when the camera is running once
+  /// `start` returned. `MobileScannerController.start` does not throw when
+  /// camera access is declined: it records the permission error in its
+  /// value and leaves the camera stopped. Any camera that did not start
+  /// (access declined or off in Settings, or a camera that can't scan) is
+  /// [QrCameraAccess.denied]: the screen offers Settings and Enter manually.
   @override
   Future<QrCameraAccess> start() async {
     if (_disposed) return QrCameraAccess.denied;
     try {
       await _controller.start();
-      return QrCameraAccess.granted;
     } on MobileScannerException {
-      // Denied access, or a device the camera can't scan on: either way
-      // the camera is off and the screen offers Settings and Enter manually.
+      // Thrown before the camera was asked to start (the controller was
+      // disposed or its preview never attached): the camera is off.
       return QrCameraAccess.denied;
     }
+    if (_disposed) return QrCameraAccess.denied;
+    return _controller.value.isRunning
+        ? QrCameraAccess.granted
+        : QrCameraAccess.denied;
   }
 
   @override
