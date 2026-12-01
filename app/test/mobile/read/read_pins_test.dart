@@ -9,6 +9,7 @@ import 'package:open_memex_app/src/mobile/note/note_screen.dart';
 import 'package:open_memex_app/src/mobile/read/read_footer.dart';
 import 'package:open_memex_app/src/mobile/read/read_view.dart';
 import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
+import 'package:open_memex_app/src/state/note_state.dart';
 
 import '../../support/font_fetch_hold.dart';
 import '../../support/mobile_pump.dart';
@@ -58,6 +59,48 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('topic note · updated 2 hours ago'), findsNothing);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'the meta line ages from the time of the save and not from each rebuild',
+      (tester) async {
+        final rig = await pumpMobileRead(tester);
+        await rig.openNote(tester, readNoteId);
+        await tapShown(tester, find.byKey(readTaskKey(5)));
+        expect(
+          shown(find.text('topic note · updated just now')),
+          findsOneWidget,
+        );
+
+        rig.shell.mobile.clock.advance(const Duration(hours: 2));
+        await rig.shell.resize(tester, const Size(391, 844));
+
+        expect(
+          shown(find.text('topic note · updated 2 hours ago')),
+          findsOneWidget,
+          reason: 'two hours after the save',
+        );
+        expect(find.text('topic note · updated just now'), findsNothing);
+
+        // A later save (version 9) is a new save time.
+        rig.server.route(
+          'PATCH',
+          _api('/notes/$readNoteId'),
+          json: {
+            'note_id': readNoteId,
+            'version': 9,
+            'updated_at': readNow.millisecondsSinceEpoch,
+          },
+        );
+        await tapShown(tester, find.byKey(readTaskKey(5)));
+        expect(rig.saves(readNoteId), hasLength(2));
+        expect(
+          shown(find.text('topic note · updated just now')),
+          findsOneWidget,
+          reason: 'the second save landed now',
+        );
       },
       variant: _ios,
     );
@@ -152,6 +195,110 @@ void main() {
 
         expect(rig.state.stackOf(MobileTab.topics), stack);
         expect(find.byKey(editorStandInKey(ryeNoteId)), findsNothing);
+      },
+      variant: _ios,
+    );
+  });
+
+  group('title cap', () {
+    /// Serves `GET /titles` with [count] titles: the fixture's and filler.
+    void serveTitles(ReadRig rig, int count) {
+      final titles = <Map<String, Object?>>[
+        {'id': ryeNoteId, 'title': ryeNoteTitle, 'updated_at': readUpdatedAt},
+        {'id': day28NoteId, 'title': '2026-11-28', 'updated_at': readUpdatedAt},
+        for (var i = 0; i < count - 2; i++)
+          {
+            'id': '01M5RDF1LLER${i.toString().padLeft(14, '0')}',
+            'title': 'Filler note $i',
+            'updated_at': readUpdatedAt,
+          },
+      ];
+      rig.server.route(
+        'GET',
+        _api('/titles?limit=1000'),
+        json: {'titles': titles},
+      );
+    }
+
+    testWidgets(
+      'with 1000 titles tapping an excerpt day still opens that day note',
+      (tester) async {
+        final rig = await pumpMobileRead(tester);
+        serveTitles(rig, 1000);
+        await rig.openNote(tester, readNoteId);
+        final day = find.text('2026-11-28', findRichText: true);
+        await rig.reveal(tester, day);
+        expect(
+          rig.read(noteTitlesAsyncProvider).value?.value,
+          hasLength(1000),
+          reason: 'the titles list is at its cap',
+        );
+
+        await tapText(tester, '2026-11-28');
+
+        expect(rig.state.stackOf(MobileTab.topics).map((e) => e.noteId), [
+          readNoteId,
+          day28NoteId,
+        ], reason: 'found through the daily domain, not the titles');
+        expect(find.byKey(editorStandInKey(readNoteId)), findsNothing);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'with 1000 titles tapping a wikilink opens nothing and shows no prompt',
+      (tester) async {
+        final rig = await pumpMobileRead(tester);
+        serveTitles(rig, 1000);
+        await rig.openNote(tester, readNoteId);
+        expect(rig.read(noteTitlesAsyncProvider).value?.value, hasLength(1000));
+        final stack = rig.state.stackOf(MobileTab.topics);
+
+        await tapText(tester, 'Rye ratios');
+        await tapText(tester, 'Bakers percentages');
+
+        expect(rig.state.stackOf(MobileTab.topics), stack);
+        expect(find.textContaining('No note called'), findsNothing);
+        expect(find.byKey(editorStandInKey(readNoteId)), findsNothing);
+      },
+      variant: _ios,
+    );
+  });
+
+  group('daily note footer', () {
+    const dailyId = '01M5RDDAY27N0TE00000000012';
+    const fenced =
+        'Before the fence\n'
+        '```\n'
+        '<!-- memex:topics -->\n'
+        'inside the fence\n'
+        '```\n'
+        'After the fence\n';
+
+    testWidgets(
+      'a daily note ends at its first footer marker even inside fenced code',
+      (tester) async {
+        final rig = await pumpMobileRead(tester);
+        _serveNote(rig, dailyId, '2026-11-27', fenced, role: 'daily');
+        await rig.openNote(tester, dailyId);
+
+        expect(shownRichTextContaining('Before the fence'), findsOneWidget);
+        expect(find.textContaining('inside the fence'), findsNothing);
+        expect(find.textContaining('After the fence'), findsNothing);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'any other note keeps text after a footer marker inside fenced code',
+      (tester) async {
+        final rig = await pumpMobileRead(tester);
+        _serveNote(rig, ryeNoteId, ryeNoteTitle, fenced);
+        await rig.openNote(tester, ryeNoteId);
+
+        expect(shownRichTextContaining('Before the fence'), findsOneWidget);
+        expect(shownRichTextContaining('inside the fence'), findsOneWidget);
+        expect(shownRichTextContaining('After the fence'), findsOneWidget);
       },
       variant: _ios,
     );

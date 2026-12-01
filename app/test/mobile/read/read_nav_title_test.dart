@@ -4,9 +4,12 @@
 // `mobile-nav-title`, Inter Tight 600 17 `fg0`), clamped left of search,
 // Edit and "..." when it is long; it is hidden again when the title is back
 // in view, while editing, and in the iPad top bar.
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/mobile/note/note_screen.dart';
+import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 
 import '../../support/font_fetch_hold.dart';
@@ -217,6 +220,59 @@ void main() {
           _titleOut(tester) + _position(tester, rig).pixels + 3,
         );
         expect(shown(find.byKey(_navTitleKey)), findsOneWidget);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'after a link and back the read view is at the top with no nav title',
+      (tester) async {
+        final rig = await pumpMobileRead(tester);
+        await rig.openNote(tester, readNoteId);
+        await _jump(tester, rig, _titleOut(tester) + 3);
+        expect(shown(find.byKey(_navTitleKey)), findsOneWidget);
+
+        unawaited(rig.selection.open(ryeNoteId));
+        await settleMobile(tester);
+        expect(rig.state.visibleNoteId, ryeNoteId);
+        await tapShown(tester, find.byKey(mobileNavBackKey));
+
+        expect(rig.state.visibleNoteId, readNoteId);
+        expect(shown(find.byKey(readViewKey)), findsOneWidget);
+        expect(_position(tester, rig).pixels, 0, reason: 'back at the top');
+        expect(
+          shown(find.text(readNoteTitle)),
+          findsOneWidget,
+          reason: 'the heading is in view',
+        );
+        expect(find.byKey(_navTitleKey), findsNothing, reason: 'not stale');
+
+        await _jump(tester, rig, _titleOut(tester) + 3);
+        expect(
+          shown(find.byKey(_navTitleKey)),
+          findsOneWidget,
+          reason: 'reported anew once scrolled',
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'after a tab switch and back the read view is at the top with no nav title',
+      (tester) async {
+        final rig = await pumpMobileRead(tester);
+        await rig.openNote(tester, readNoteId);
+        await _jump(tester, rig, _titleOut(tester) + 3);
+        expect(shown(find.byKey(_navTitleKey)), findsOneWidget);
+
+        await rig.shell.selectTab(tester, MobileTab.days);
+        expect(find.byKey(readViewKey), findsNothing, reason: 'left the note');
+        await rig.shell.selectTab(tester, MobileTab.topics);
+
+        expect(rig.state.visibleNoteId, readNoteId);
+        expect(shown(find.byKey(readViewKey)), findsOneWidget);
+        expect(_position(tester, rig).pixels, 0, reason: 'back at the top');
+        expect(find.byKey(_navTitleKey), findsNothing, reason: 'not stale');
       },
       variant: _ios,
     );

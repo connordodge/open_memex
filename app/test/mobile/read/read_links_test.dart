@@ -194,4 +194,61 @@ void main() {
       expect(rig.opener.opened, [url]);
     }, variant: _ios);
   });
+
+  group('Q4 link schemes', () {
+    testWidgets(
+      'a link with any scheme but http https or mailto opens nothing and does not enter edit',
+      (tester) async {
+        final rig = await pumpMobileRead(tester);
+        await rig.openNote(tester, readNoteId);
+        for (final url in [
+          'openmemex://connect?server=nas',
+          'javascript:void0',
+          'tel:+15550100',
+          'custom-app://open/x',
+          'example.com/page',
+        ]) {
+          rig.shell.typeUnsaved('Read [the odd link]($url) first.\n');
+          await settleMobile(tester);
+          final requests = rig.requests.length;
+
+          await tapText(tester, 'the odd link');
+
+          expect(rig.opener.opened, isEmpty, reason: url);
+          expect(
+            find.byKey(editorStandInKey(readNoteId)),
+            findsNothing,
+            reason: 'the tap is the link\'s, not Edit: $url',
+          );
+          expect(shown(find.byKey(readViewKey)), findsOneWidget, reason: url);
+          expect(rig.requests.length, requests, reason: 'no request: $url');
+        }
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'http https and mailto links open in any case exactly as written',
+      (tester) async {
+        final rig = await pumpMobileRead(tester);
+        await rig.openNote(tester, readNoteId);
+        const urls = [
+          'http://example.com/a',
+          'HTTPS://Example.com/B?x=1',
+          'mailto:reader@example.com',
+          'MAILTO:Reader@example.com',
+        ];
+        for (final (i, url) in urls.indexed) {
+          rig.shell.typeUnsaved('Read [the open link]($url) first.\n');
+          await settleMobile(tester);
+
+          await tapText(tester, 'the open link');
+
+          expect(rig.opener.opened, urls.sublist(0, i + 1), reason: url);
+          expect(find.byKey(editorStandInKey(readNoteId)), findsNothing);
+        }
+      },
+      variant: _ios,
+    );
+  });
 }
