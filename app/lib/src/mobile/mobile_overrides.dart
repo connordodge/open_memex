@@ -1,12 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../state/command_palette_state.dart';
+import '../state/editor_controller.dart';
 import '../state/hosted_identity.dart';
+import '../state/mobile/mobile_selection.dart';
 import '../state/mobile/unsent_store.dart';
 import '../state/palette_passages.dart';
 import '../state/palette_titles.dart';
 import '../state/pending_saves.dart';
 import 'connect/connect_flow.dart';
+import 'shell/mobile_slots.dart';
+import 'today/today_screen.dart';
 
 /// The overrides the Mobile app root adds to its `ProviderScope` (D1): the
 /// mobile arm of `main()`'s one `runApp`. Mobile WIs append one line each.
@@ -16,6 +20,16 @@ import 'connect/connect_flow.dart';
 /// lifecycle).
 final List<Override> mobileRootOverrides = [
   hostedUpdateTokenProvider.overrideWith(mobileUpdateTokenSeam), // #252
+  // B4 (#261): Today's root, its nav bar "Done", and the virtual Today seam
+  // going to MobileSelection (D9).
+  mobileTodayRootSlotProvider.overrideWithValue((_) => const TodayScreen()),
+  mobileRootNavActionsSlotProvider(MobileTab.today)
+      .overrideWithValue((_) => const TodayNavDone()),
+  virtualTodayResolvedProvider.overrideWith(
+    (ref) =>
+        ({required String date, required String noteId}) =>
+            mobileVirtualTodayResolved(ref.read, date: date, noteId: noteId),
+  ),
   // A5 (#254, D10): the queue writes through to the durable unsent store.
   pendingSaveQueueProvider.overrideWith(
     (ref) => mobileRootQueue(ref.watch(unsentStoreProvider)),
