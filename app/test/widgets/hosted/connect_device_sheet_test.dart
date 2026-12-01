@@ -581,6 +581,87 @@ void main() {
       expect(find.byKey(_kUrlError), findsOneWidget);
       expect(env.clock.pendingTimers, 0);
     });
+
+    testWidgets(
+      'a saved server with an IPv6 url prefills the field with its brackets and shows a code',
+      (tester) async {
+        const saved = 'http://[fd7a:115c:a1e0::1]:7878';
+        final env = await _pumpSheetHost(tester, url: saved);
+        await env.open();
+
+        expect(_fieldText(tester), saved, reason: 'the brackets are kept');
+
+        await env.show();
+        expect(find.byKey(_kUrlError), findsNothing);
+        expect(_shownCode(tester).server, saved);
+        expect(env.saved.url, saved, reason: 'the saved server is kept');
+        expect(env.clock.pendingTimers, 1);
+      },
+    );
+
+    testWidgets(
+      'an IPv6 server url typed into the field shows a code that carries the brackets',
+      (tester) async {
+        final env = await _pumpSheetHost(tester);
+        await env.open();
+
+        for (final (typed, carried) in [
+          ('http://[::1]:7878', 'http://[::1]:7878'),
+          (
+            'http://[fd7a:115c:a1e0::1]:7878/',
+            'http://[fd7a:115c:a1e0::1]:7878',
+          ),
+          (
+            'HTTPS://[FD7A:115C:A1E0::1]:8443',
+            'https://[fd7a:115c:a1e0::1]:8443',
+          ),
+          ('http://[::1]:80', 'http://[::1]'),
+        ]) {
+          await _editUrl(tester, typed);
+          await env.show();
+
+          expect(find.byKey(_kUrlError), findsNothing, reason: typed);
+          expect(_shownCode(tester).server, carried, reason: typed);
+          await tester.tap(find.byKey(_kHide));
+          await _frames(tester, 3);
+        }
+        expect(env.clock.pendingTimers, 0);
+      },
+    );
+
+    testWidgets(
+      'a server url too long for a connect code shows the too long error and no code',
+      (tester) async {
+        final env = await _pumpSheetHost(tester);
+        await env.open();
+
+        await _editUrl(tester, 'http://nas.local:7878/${'a' * 1100}');
+        await tester.tap(find.byKey(_kShow));
+        await _frames(tester, 3);
+
+        const copy = 'this url is too long for a connect code.';
+        expect(_textIn(_kUrlError, copy), findsOneWidget);
+        expect(
+          find.text(_schemeError),
+          findsNothing,
+          reason: 'the copy names the real problem, not the scheme',
+        );
+        expect(
+          tester.widget<Text>(find.byKey(_kUrlError)).style?.color,
+          OmColors.danger,
+          reason: 'danger, as the other url errors',
+        );
+        expect(find.text(_hint), findsNothing);
+        expect(find.byType(QrCodeView), findsNothing);
+        expect(env.clock.pendingTimers, 0);
+
+        // A short url then shows the code, and the error is gone.
+        await _editUrl(tester, _editedUrl);
+        expect(find.byKey(_kUrlError), findsNothing, reason: 'edit clears it');
+        await env.show();
+        expect(_shownCode(tester).server, _editedUrl);
+      },
+    );
   });
 
   group('shown state (AC10)', () {
@@ -736,6 +817,102 @@ void main() {
       }
       fail('the drawn QR matches no error-correction level: $mismatches');
     });
+
+    testWidgets(
+      'the QR sits on a light tile with a four module quiet zone on the dark panel',
+      (tester) async {
+        tester.view.physicalSize = const Size(600, 600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        const data =
+            'openmemex://connect?server=http%3A%2F%2F100.101.102.103%3A7878'
+            '&name=nas&token=$_token';
+        const viewSize = 380.0;
+        const pad = 10;
+        const boundaryKey = Key('wi251-qr-tile-boundary');
+        // The code panel behind the QR is surface1: the modules are the
+        // same colour, so only the tile and its quiet zone make it scan.
+        await tester.pumpWidget(
+          Center(
+            child: RepaintBoundary(
+              key: boundaryKey,
+              child: ColoredBox(
+                color: OmColors.surface1,
+                child: const Padding(
+                  padding: EdgeInsets.all(10),
+                  child: QrCodeView(data: data, size: viewSize),
+                ),
+              ),
+            ),
+          ),
+        );
+        final boundary = tester.renderObject<RenderRepaintBoundary>(
+          find.byKey(boundaryKey),
+        );
+        final image = (await tester.runAsync(() => boundary.toImage()))!;
+        final bytes = (await tester.runAsync(
+          () => image.toByteData(format: ui.ImageByteFormat.rawRgba),
+        ))!;
+        final w = image.width;
+        int channel(int x, int y, int c) => bytes.getUint8((y * w + x) * 4 + c);
+        int want(double v) => (v * 255).round();
+        // The pixel at tile offset (x, y) is [color].
+        bool isColor(int x, int y, Color color) =>
+            (channel(pad + x, pad + y, 0) - want(color.r)).abs() <= 2 &&
+            (channel(pad + x, pad + y, 1) - want(color.g)).abs() <= 2 &&
+            (channel(pad + x, pad + y, 2) - want(color.b)).abs() <= 2;
+
+        final n = QrImage(
+          QrCode.fromData(data: data, errorCorrectLevel: QrErrorCorrectLevel.M),
+        ).moduleCount;
+        final module = viewSize / (n + 8);
+        final quiet = (4 * module).round();
+        expect(quiet, greaterThan(16), reason: 'the zone clears the corners');
+
+        // The tile: bone just inside each edge and through the quiet zone.
+        final mid = (viewSize / 2).floor();
+        final last = viewSize.floor() - 1;
+        for (final (x, y) in [
+          (mid, 1),
+          (mid, last - 1),
+          (1, mid),
+          (last - 1, mid),
+          (quiet ~/ 2, quiet ~/ 2),
+          (last - quiet ~/ 2, last - quiet ~/ 2),
+        ]) {
+          expect(isColor(x, y, OmColors.fg0), isTrue, reason: 'bone at $x,$y');
+        }
+        // Radius 8: the very corner shows the panel, 8 px in is bone.
+        expect(isColor(1, 1, OmColors.surface1), isTrue, reason: 'rounded');
+        expect(isColor(8, 8, OmColors.fg0), isTrue, reason: 'bone at 8,8');
+
+        // The modules (surface1 on bone) start 4 modules in from every
+        // edge. The scan leaves the 8 px corner radius out.
+        var left = last, top = last, right = -1, bottom = -1;
+        for (var y = 8; y < last - 8; y++) {
+          for (var x = 8; x < last - 8; x++) {
+            if (!isColor(x, y, OmColors.surface1)) continue;
+            if (x < left) left = x;
+            if (x > right) right = x;
+            if (y < top) top = y;
+            if (y > bottom) bottom = y;
+          }
+        }
+        expect(right, greaterThan(left), reason: 'the view draws modules');
+        expect(left.toDouble(), closeTo(4 * module, 1.5), reason: 'left');
+        expect(top.toDouble(), closeTo(4 * module, 1.5), reason: 'top');
+        expect(
+          viewSize - (right + 1),
+          closeTo(4 * module, 1.5),
+          reason: 'right',
+        );
+        expect(
+          viewSize - (bottom + 1),
+          closeTo(4 * module, 1.5),
+          reason: 'bottom',
+        );
+      },
+    );
   });
 
   group('hiding (AC11)', () {
@@ -859,6 +1036,44 @@ void main() {
         await env.advance(const Duration(seconds: 13));
         expect(_countdown(tester), '1:47');
         await env.advance(const Duration(seconds: 107));
+        _expectHidden(env);
+      },
+    );
+
+    testWidgets(
+      'pressing show connect code again while the token is being read starts one read and one countdown',
+      (tester) async {
+        final store = _Wi251GatedTokenStore();
+        final env = await _pumpSheetHost(tester, tokenStore: store);
+        await env.open();
+        final before = store.calls.length;
+
+        // The Keychain read takes time: the second press lands while the
+        // first read is still in flight, so no code is shown yet.
+        final gate = store.gate = Completer<void>();
+        await tester.tap(find.byKey(_kShow));
+        await tester.pump();
+        expect(find.byType(QrCodeView), findsNothing, reason: 'read pending');
+        await tester.tap(find.byKey(_kShow), warnIfMissed: false);
+        await tester.pump();
+        gate.complete();
+        store.gate = null;
+        await _frames(tester);
+
+        expect(
+          store.calls.skip(before).where((c) => c.startsWith('read ')),
+          hasLength(1),
+          reason: 'one token read',
+        );
+        expect(find.byType(QrCodeView), findsOneWidget);
+        expect(env.clock.pendingTimers, 1, reason: 'one countdown timer');
+        await env.advance(const Duration(seconds: 13));
+        expect(_countdown(tester), '1:47');
+
+        // A second timer would leak here: nothing is left after hide.
+        await tester.tap(find.byKey(_kHide));
+        await _frames(tester, 3);
+        expect(env.clock.pendingTimers, 0);
         _expectHidden(env);
       },
     );
