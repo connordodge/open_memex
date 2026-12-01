@@ -5,10 +5,14 @@
 // switching live; a resize keeps the open note's editor alive with its
 // unsaved text and caret, and loads nothing. The right column's note change
 // flushes the save first. The sidebar toggle hides and shows the list.
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/mobile/shell/mobile_slots.dart';
+import 'package:open_memex_app/src/mobile/shell/mobile_tab_bar.dart'
+    show MobileTabPill, mobileTabIcon;
 import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
@@ -199,16 +203,14 @@ void main() {
       variant: _ios,
     );
 
-    testWidgets(
-      'on the iPhone the Today root fills the one column width',
-      (tester) async {
-        await pumpMobileShell(tester, overrides: [todayOverride]);
+    testWidgets('on the iPhone the Today root fills the one column width', (
+      tester,
+    ) async {
+      await pumpMobileShell(tester, overrides: [todayOverride]);
 
-        final r = tester.getRect(shown(find.byKey(todayRoot)));
-        expect(r.width, moreOrLessEquals(390, epsilon: 0.5));
-      },
-      variant: _ios,
-    );
+      final r = tester.getRect(shown(find.byKey(todayRoot)));
+      expect(r.width, moreOrLessEquals(390, epsilon: 0.5));
+    }, variant: _ios);
 
     testWidgets(
       'on the iPad Today with a note open shows the back chevron right after the vault chip and it pops',
@@ -373,6 +375,155 @@ void main() {
           findsOneWidget,
         );
         expect(rig.read(selectedNoteIdProvider), shellNoteB);
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC7 a list row replaces the right column note', () {
+    testWidgets(
+      'openFromList replaces the right column note flushing the save before the next GET with no back chevron',
+      (tester) async {
+        final rig = await pumpMobileShell(tester, size: MobileSize.iPad);
+        await rig.tapTab(tester, MobileTab.notes);
+        unawaited(rig.selection.openFromList(shellNoteA));
+        await settleMobile(tester);
+        rig.serveSave(shellNoteA);
+        rig.typeUnsaved('typed in player loop, not saved yet');
+        final mark = rig.requests.length;
+
+        unawaited(rig.selection.openFromList(shellNoteB));
+        await settleMobile(tester);
+
+        final save = rig.saveIndex(shellNoteA, from: mark);
+        final get = rig.getIndex(shellNoteB, from: mark);
+        expect(save, isNot(-1), reason: 'the row tap sent the save');
+        expect(get, isNot(-1), reason: 'the picked note loaded');
+        expect(save, lessThan(get), reason: 'the save went before the GET');
+        expect(
+          find.descendant(
+            of: find.byKey(mobileNoteColumnKey),
+            matching: shown(find.byKey(readStandInKey(shellNoteB))),
+          ),
+          findsOneWidget,
+        );
+        expect(rig.read(selectedNoteIdProvider), shellNoteB);
+        expect(rig.state.stackOf(MobileTab.notes), hasLength(1));
+        expect(
+          find.byKey(mobileNavBackKey),
+          findsNothing,
+          reason: 'a list row never grows a back stack',
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'pushing a link on the iPad grows the stack and shows the back chevron',
+      (tester) async {
+        final rig = await pumpMobileShell(tester, size: MobileSize.iPad);
+        await rig.tapTab(tester, MobileTab.notes);
+        unawaited(rig.selection.openFromList(shellNoteA));
+        await settleMobile(tester);
+        expect(find.byKey(mobileNavBackKey), findsNothing);
+
+        await rig.open(tester, shellNoteB);
+
+        expect(rig.state.stackOf(MobileTab.notes), hasLength(2));
+        expect(shown(find.byKey(mobileNavBackKey)), findsOneWidget);
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC14 the iPad tab pill hit areas', () {
+    testWidgets(
+      'every pill tab is a 44 high tap target around a 36 high drawn tab',
+      (tester) async {
+        await pumpMobileShell(tester, size: MobileSize.iPad);
+
+        for (final tab in MobileTab.values) {
+          final key = shown(find.byKey(mobileTabKey(tab)));
+          expect(key, findsOneWidget, reason: tab.name);
+          final hit = tester.getRect(key);
+          expect(
+            hit.height,
+            moreOrLessEquals(44, epsilon: 0.5),
+            reason: tab.name,
+          );
+          expect(hit.width, greaterThanOrEqualTo(46 - 0.5), reason: tab.name);
+          final drawn = find
+              .ancestor(
+                of: find.descendant(
+                  of: key,
+                  matching: find.byIcon(mobileTabIcon(tab)),
+                ),
+                matching: find.byType(Container),
+              )
+              .first;
+          expect(
+            tester.getSize(drawn).height,
+            moreOrLessEquals(36, epsilon: 0.5),
+            reason: '${tab.name} is drawn 36 high',
+          );
+        }
+        final pill = tester.getRect(find.byType(MobileTabPill));
+        expect(pill.height, moreOrLessEquals(44, epsilon: 0.5));
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'icon-only pill tabs at 200 percent text are 46 wide and 44 high',
+      (tester) async {
+        await pumpMobileShell(tester, size: MobileSize.iPad, textScale: 2.0);
+
+        for (final tab in MobileTab.values) {
+          final hit = tester.getRect(shown(find.byKey(mobileTabKey(tab))));
+          expect(hit.width, greaterThanOrEqualTo(46 - 0.5), reason: tab.name);
+          expect(
+            hit.height,
+            moreOrLessEquals(44, epsilon: 0.5),
+            reason: tab.name,
+          );
+          expect(
+            find.descendant(
+              of: find.byKey(mobileTabKey(tab)),
+              matching: find.text(mobileTabLabels[tab]!),
+            ),
+            findsNothing,
+            reason: 'icon only',
+          );
+        }
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a tap in the pill padding above or beside a drawn tab selects that tab',
+      (tester) async {
+        final rig = await pumpMobileShell(tester, size: MobileSize.iPad);
+        final hit = tester.getRect(
+          shown(find.byKey(mobileTabKey(MobileTab.notes))),
+        );
+
+        await tester.tapAt(hit.topCenter + const Offset(0, 1.5));
+        await settleMobile(tester);
+        expect(rig.state.tab, MobileTab.notes, reason: 'above the drawn tab');
+
+        final days = tester.getRect(
+          shown(find.byKey(mobileTabKey(MobileTab.days))),
+        );
+        await tester.tapAt(days.bottomCenter - const Offset(0, 1.5));
+        await settleMobile(tester);
+        expect(rig.state.tab, MobileTab.days, reason: 'below the drawn tab');
+
+        final tags = tester.getRect(
+          shown(find.byKey(mobileTabKey(MobileTab.tags))),
+        );
+        await tester.tapAt(tags.centerRight - const Offset(1.5, 0));
+        await settleMobile(tester);
+        expect(rig.state.tab, MobileTab.tags, reason: 'beside the drawn tab');
       },
       variant: _ios,
     );
