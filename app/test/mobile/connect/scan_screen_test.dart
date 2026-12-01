@@ -21,6 +21,14 @@ import '../../support/token_store_fakes.dart';
 
 const _notCode = "This isn't an Open Memex connect code.";
 
+/// The native calls minus the launch take of the cold-start link, which the
+/// app makes once after its first frame (#253, D3a): these tests count the
+/// Open Settings calls.
+List<String> _withoutLaunchTake(List<String> methods) => [
+  for (final m in methods)
+    if (m != 'takeInitialLink') m,
+];
+
 /// A links channel whose openSettings calls wait in [pending].
 class _Wi252HeldSettingsChannel extends IosLinksChannel {
   final List<Completer<bool>> pending = [];
@@ -402,7 +410,7 @@ void main() {
           find.byKey(const Key('mobile-scan-open-settings')),
         );
 
-        expect(rig.links.methods, ['openSettings']);
+        expect(_withoutLaunchTake(rig.links.methods), ['openSettings']);
       },
       variant: wi252Ios,
     );
@@ -561,7 +569,10 @@ void main() {
       await wi252Tap(tester, button);
       await wi252Tap(tester, button);
 
-      expect(rig.links.methods, ['openSettings', 'openSettings']);
+      expect(_withoutLaunchTake(rig.links.methods), [
+        'openSettings',
+        'openSettings',
+      ]);
     }, variant: wi252Ios);
   });
 }
