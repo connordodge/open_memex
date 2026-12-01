@@ -93,9 +93,11 @@ Future<EditorRig> pumpAccessoryEditor(
   double? textScale,
   List<Override> overrides = const [],
   bool keyboardUp = true,
+  MobileSize size = MobileSize.iPhone,
 }) async {
   final rig = await pumpEditorApp(
     tester,
+    size: size,
     textScale: textScale,
     overrides: [...wi262Sources(), ...overrides],
   );

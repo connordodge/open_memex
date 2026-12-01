@@ -338,6 +338,67 @@ void main() {
     }
   });
 
+  group('AC8 AC9 a task box ending its line is a task', () {
+    for (final (name, before, after) in [
+      ('checklist removes an unchecked box ending the line', '- [ ]|', '|'),
+      ('checklist removes a checked box ending the line', '- [x]|', '|'),
+      (
+        'checklist removes a box ending the text after a line',
+        'Buy flour\n- [ ]|',
+        'Buy flour\n|',
+      ),
+      (
+        'checklist removes a box ending a line between lines',
+        'Buy flour\n- [x]|\nFeed starter',
+        'Buy flour\n|\nFeed starter',
+      ),
+      (
+        'checklist removes a box ending a line before a carriage return',
+        '- [ ]|\r\nFeed starter',
+        '|\r\nFeed starter',
+      ),
+      ('checklist removes an indented box ending the line', '  - [ ]|', '  |'),
+      ('bullet replaces an unchecked box ending the line', '- [ ]|', '- |'),
+      ('bullet replaces a checked box ending the line', '- [x]|', '- |'),
+      (
+        'bullet replaces a box ending a line between lines',
+        'Buy flour\n- [ ]|\nFeed starter',
+        'Buy flour\n- |\nFeed starter',
+      ),
+      (
+        'checklist reads a box followed by text as a bullet',
+        '- [ ]x|',
+        '- [ ] [ ]x|',
+      ),
+      (
+        'bullet removes a bullet before a box followed by text',
+        '- [ ]x|',
+        '[ ]x|',
+      ),
+    ]) {
+      test(name, () {
+        final edit = name.startsWith('checklist')
+            ? toggleChecklist
+            : toggleBullet;
+        expect(_run(edit, before), after);
+      });
+    }
+
+    test('checklist twice on an empty line removes its marker again', () {
+      final (text, selection) = _parse('|');
+      final first = toggleChecklist(text, selection)!;
+      final added = first.apply(text);
+      expect(added, '- [ ] ');
+      // Backspace once, as a keyboard does, then checklist again.
+      final trimmed = added.substring(0, added.length - 1);
+      final second = toggleChecklist(
+        trimmed,
+        SegmentSelection.collapsed(trimmed.length),
+      )!;
+      expect(second.apply(trimmed), '');
+    });
+  });
+
   group('AC8 AC9 caret and range rules', () {
     for (final (name, edit, before, after) in <(String, _Edit, String, String)>[
       (

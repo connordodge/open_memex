@@ -7,6 +7,8 @@
 // Every edit goes through the field's own controller, so the editor's
 // debounced save sends it. The bar shows only with the keyboard up and
 // scrolls sideways at 200% text.
+import 'dart:math';
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -89,6 +91,20 @@ Future<TextEditingController> _bare(
     textScale: textScale,
   );
   return controller;
+}
+
+/// The tap handler the panel row [of] holds now, kept to run after the field
+/// changes without a frame in between.
+VoidCallback _rowOnTap(WidgetTester tester, Finder of) {
+  final detectors = [
+    ...tester.widgetList<GestureDetector>(
+      find.ancestor(of: of, matching: find.byType(GestureDetector)),
+    ),
+    ...tester.widgetList<GestureDetector>(
+      find.descendant(of: of, matching: find.byType(GestureDetector)),
+    ),
+  ];
+  return detectors.firstWhere((g) => g.onTap != null).onTap!;
 }
 
 FontWeight _weight(TextStyle style) => style.fontWeight ?? FontWeight.w400;
@@ -338,6 +354,29 @@ void main() {
       },
       variant: _ios,
     );
+
+    testWidgets(
+      'a title choice reads the field at the tap not the last build',
+      (tester) async {
+        final rig = await pumpAccessoryEditor(tester);
+        await wi262Type(tester, rig, 'Feed the [[Sou');
+        final row = shown(find.byKey(wi262LinkRowKey(0)));
+        expect(row, findsOneWidget);
+        final stale = _rowOnTap(tester, row);
+
+        // The field changes after the last build and before the tap lands.
+        wi262Controller(tester).value = const TextEditingValue(
+          text: 'Hi [[Sou',
+          selection: TextSelection.collapsed(offset: 8),
+        );
+        stale();
+        await settleMobile(tester);
+
+        expect(wi262Field(tester, rig), 'Hi [[Sourdough starter]]|');
+        expect(tester.takeException(), isNull);
+      },
+      variant: _ios,
+    );
   });
 
   group('AC5 typed trigger', () {
@@ -431,6 +470,27 @@ void main() {
 
       expect(wi262Field(tester, rig), 'Buy flour #errands|');
       expect(_tagPanel(), findsNothing, reason: 'the panel closes');
+    }, variant: _ios);
+
+    testWidgets('a tag choice reads the field at the tap not the last build', (
+      tester,
+    ) async {
+      final rig = await pumpAccessoryEditor(tester);
+      await wi262Type(tester, rig, 'Buy flour #err');
+      final row = shown(_tagRow('errands'));
+      expect(row, findsOneWidget);
+      final stale = _rowOnTap(tester, row);
+
+      // The field changes after the last build and before the tap lands.
+      wi262Controller(tester).value = const TextEditingValue(
+        text: 'Hi #err',
+        selection: TextSelection.collapsed(offset: 7),
+      );
+      stale();
+      await settleMobile(tester);
+
+      expect(wi262Field(tester, rig), 'Hi #errands|');
+      expect(tester.takeException(), isNull);
     }, variant: _ios);
 
     testWidgets('no tag suggestion shows inside a fenced code block', (
@@ -982,6 +1042,118 @@ void main() {
       final panel = tester.getRect(_linkPanel());
       expect(panel.left, closeTo(12, 0.5));
       expect(panel.width, closeTo(366, 0.5));
+    }, variant: _ios);
+
+    for (final (name, size, topic, inColumn) in [
+      (
+        'the link panel sits in the Today column on the iPad',
+        MobileSize.iPad,
+        false,
+        true,
+      ),
+      (
+        'the link panel sits in the note column on the iPad',
+        MobileSize.iPad,
+        true,
+        true,
+      ),
+      (
+        'the link panel sits in the editor row on the iPhone',
+        MobileSize.iPhone,
+        false,
+        false,
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        final rig = await pumpAccessoryEditor(
+          tester,
+          size: size,
+          keyboardUp: !topic,
+        );
+        if (topic) {
+          await rig.editTopic(tester);
+          await rig.keyboardUp(tester);
+        }
+        await wi262Type(tester, rig, 'Feed [[Sou');
+
+        // The keyboard row: the bar's scroll view starts it, Done ends it.
+        final viewport = tester.getRect(
+          find
+              .ancestor(
+                of: find.byType(AccessoryBar),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        final rowLeft = viewport.left;
+        final rowRight = tester.getRect(_done()).right;
+        if (inColumn) {
+          expect(
+            rowLeft,
+            greaterThan(100),
+            reason: 'the editor is in a column, not at the window edge',
+          );
+        } else {
+          expect(rowLeft, closeTo(0, 0.5));
+        }
+        final panel = tester.getRect(shown(_linkPanel()));
+        expect(panel.left, closeTo(rowLeft + 12, 0.5), reason: 'row left + 12');
+        expect(
+          panel.width,
+          closeTo(min(366, rowRight - rowLeft - 24), 0.5),
+          reason: 'at most the row width less 12 each side',
+        );
+        expect(panel.right, lessThanOrEqualTo(rowRight - 12 + 0.5));
+        expect(panel.bottom, closeTo(viewport.top - 10, 0.5), reason: 'above');
+      }, variant: _ios);
+    }
+
+    testWidgets('a field change made while a frame builds shows the panel', (
+      tester,
+    ) async {
+      final controller = TextEditingController(text: 'Feed');
+      addTearDown(controller.dispose);
+      late StateSetter rebuild;
+      var armed = false;
+      await pumpMobileApp(
+        tester,
+        overrides: wi262Sources(),
+        child: MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                Expanded(
+                  child: StatefulBuilder(
+                    builder: (context, setState) {
+                      rebuild = setState;
+                      if (armed) {
+                        armed = false;
+                        // The field changes during this frame's build.
+                        controller.value = const TextEditingValue(
+                          text: 'Feed [[Sou',
+                          selection: TextSelection.collapsed(offset: 10),
+                        );
+                      }
+                      return const SizedBox.expand();
+                    },
+                  ),
+                ),
+                AccessoryBar(controller: controller, onAddPhoto: () {}),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(_linkPanel(), findsNothing);
+
+      armed = true;
+      rebuild(() {});
+      await tester.pump();
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(shown(_linkPanel()), findsOneWidget);
+      expect(wi262LinkRows(tester).first, 'Sourdough starter');
     }, variant: _ios);
 
     testWidgets('the link panel stays between the top safe area and the bar', (
