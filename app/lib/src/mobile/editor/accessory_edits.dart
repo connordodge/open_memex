@@ -6,20 +6,22 @@ import '../../editor/editor_rows.dart';
 import '../../editor/list_indent.dart';
 
 /// A line's leading indentation, then its list marker, if any: a task
-/// (`- [ ] `, `- [x] `), a bullet (`- `, `* `, `+ `) or a numbered marker
-/// (`1. `, `1) `).
+/// (`- [ ] `, `- [x] `, or `- [ ]` ending the line, as `markdown_lines.dart`
+/// reads it), a bullet (`- `, `* `, `+ `) or a numbered marker (`1. `,
+/// `1) `).
 final _lineStart = RegExp(
-  r'([ \t]*)((?:[-*+] \[[ xX]\] )|(?:[-*+] )|(?:\d{1,9}[.)] ))?',
+  r'([ \t]*)((?:[-*+] \[[ xX]\](?: |(?=\r?\n|$)))|(?:[-*+] )|'
+  r'(?:\d{1,9}[.)] ))?',
 );
 
-final _task = RegExp(r'^[-*+] \[[ xX]\] $');
+final _task = RegExp(r'^[-*+] \[[ xX]\] ?$');
 final _bullet = RegExp(r'^[-*+] $');
 
 /// Checklist (`- [ ] `) on the caret's line, or on each line [selection]
 /// touches: a line with no list marker gets `- [ ] ` after its indentation;
-/// a task line (`- [ ] ` or `- [x] `) loses its marker; a bullet or numbered
-/// line has its marker replaced. The caret keeps its offset relative to the
-/// line text.
+/// a task line (`- [ ] ` or `- [x] `, or the box ending the line) loses its
+/// marker; a bullet or numbered line has its marker replaced. The caret
+/// keeps its offset relative to the line text.
 SegmentEdit? toggleChecklist(String text, SegmentSelection selection) =>
     _toggle(text, selection, marker: '- [ ] ', isSame: _task);
 

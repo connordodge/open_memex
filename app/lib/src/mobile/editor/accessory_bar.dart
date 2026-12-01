@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:flutter/rendering.dart' show RenderFlex;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -141,6 +142,26 @@ class _AccessoryBarState extends ConsumerState<AccessoryBar> {
     widget.onAddPhoto();
   }
 
+  /// The horizontal span, in the overlay, of the keyboard row the bar sits
+  /// in: the nearest horizontal [RenderFlex] above the bar (B4's row of the
+  /// bar and "Done", which on an iPad sits in the note column), or the whole
+  /// overlay when there is none. Read in the panel's layout callback, after
+  /// the row's layout.
+  ({double left, double width}) _rowSpan(OverlayChildLayoutInfo info) {
+    final bar = context.findRenderObject();
+    for (var node = bar?.parent; node != null; node = node.parent) {
+      if (node is! RenderFlex || node.direction != Axis.horizontal) continue;
+      final rowToBar = Matrix4.tryInvert(bar!.getTransformTo(node));
+      if (rowToBar == null) break;
+      final left = MatrixUtils.transformPoint(
+        info.childPaintTransform.multiplied(rowToBar),
+        Offset.zero,
+      ).dx;
+      return (left: left, width: node.size.width);
+    }
+    return (left: 0, width: info.overlaySize.width);
+  }
+
   /// The panel the field's value calls for, or null.
   Widget? _panel(List<NoteTitle> titles, List<TagRow> tags) {
     final value = _value;
@@ -150,7 +171,12 @@ class _AccessoryBarState extends ConsumerState<AccessoryBar> {
       return LinkSuggestions(
         matches: link.matches,
         query: link.query.query,
-        onChoose: (note) => _set(chooseLink(_value, link.query, note)),
+        onChoose: (note) {
+          // The field as it is at the tap, not as it was at the last build.
+          final now = _value;
+          final query = linkSuggestionsFor(now, titles)?.query;
+          if (query != null) _set(chooseLink(now, query, note));
+        },
       );
     }
     final selection = value.selection;
@@ -166,7 +192,11 @@ class _AccessoryBarState extends ConsumerState<AccessoryBar> {
       matches: tag.matches,
       query: tag.query.query,
       onChoose: (row) {
-        final chosen = chooseTag(_value, tag.query, row);
+        // The field as it is at the tap, not as it was at the last build.
+        final now = _value;
+        final query = tagSuggestionsFor(now, tags)?.query;
+        if (query == null) return;
+        final chosen = chooseTag(now, query, row);
         _tagChosen = chosen;
         _set(chosen);
       },
@@ -182,17 +212,18 @@ class _AccessoryBarState extends ConsumerState<AccessoryBar> {
     return OverlayPortal.overlayChildLayoutBuilder(
       controller: _portal,
       overlayLocation: OverlayChildLocation.rootOverlay,
-      overlayChildBuilder: (context, info) {
+      overlayChildBuilder: (overlayContext, info) {
         if (panel == null) return const SizedBox.shrink();
         final barTop = MatrixUtils.transformPoint(
           info.childPaintTransform,
           Offset.zero,
         ).dy;
         final above = barTop - 10;
-        final room = above - MediaQuery.paddingOf(context).top;
+        final room = above - MediaQuery.paddingOf(overlayContext).top;
+        final row = _rowSpan(info);
         return Positioned(
-          left: 12,
-          width: min(366, info.overlaySize.width - 24),
+          left: row.left + 12,
+          width: max(0, min(366, row.width - 24)),
           bottom: info.overlaySize.height - above,
           child: ConstrainedBox(
             constraints: BoxConstraints(maxHeight: max(0, room)),
