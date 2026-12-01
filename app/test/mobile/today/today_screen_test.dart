@@ -22,6 +22,7 @@ import 'package:open_memex_app/src/state/vault_state.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 
 import '../../support/fake_clock.dart';
+import '../../support/fake_vault_server.dart' show FakeServerFailure;
 import '../../support/font_fetch_hold.dart';
 import '../../support/mobile_editor_rig.dart';
 import '../../support/mobile_pump.dart';
@@ -530,5 +531,79 @@ void main() {
       expect(rig.indexWhere(_about(wi261Tomorrow)), -1);
       expect(rig.patches(wi261TodayNote), isEmpty, reason: 'nothing to save');
     }, variant: _ios);
+  });
+
+  group('D21 Today offline (Req 46a)', () {
+    testWidgets('an offline cold launch shows a typeable Today editor', (
+      tester,
+    ) async {
+      final rig = await pumpEditorApp(
+        tester,
+        todayNote: false,
+        setup: (r) => r.server.failure = FakeServerFailure.refused,
+      );
+
+      expect(shown(find.byKey(mobileTodayScreenKey)), findsOneWidget);
+      expect(rig.field, findsOneWidget, reason: 'the editor shows offline');
+      expect(
+        rig.read(selectedNoteIdProvider),
+        const VirtualTodayTab(wi261Today).id,
+        reason: 'Today holds the virtual Today note of the open day',
+      );
+      expect(
+        rig.read(editorControllerProvider.notifier).activeNoteId,
+        const VirtualTodayTab(wi261Today).id,
+        reason: 'the controller holds the virtual note, so the field is live',
+      );
+      expect(rig.fieldWidget(tester).readOnly, isFalse);
+      expect(_header(tester), contains('2026-11-30 · TODAY'));
+
+      await rig.type(tester, 'Typed offline');
+      expect(rig.fieldText(tester), 'Typed offline');
+    }, variant: _ios);
+
+    testWidgets('a non-network daily read error still shows the error state', (
+      tester,
+    ) async {
+      final rig = await pumpEditorApp(
+        tester,
+        todayNote: false,
+        setup: (r) => r.server.route(
+          'GET',
+          wi261Path('/daily-notes'),
+          status: 500,
+          json: {
+            'error': {'code': 'internal', 'message': 'database is locked'},
+          },
+        ),
+      );
+
+      expect(find.byKey(mobileTodayScreenKey), findsOneWidget);
+      expect(rig.field, findsNothing, reason: 'no editor on a server error');
+      expect(rig.read(selectedNoteIdProvider), isNull);
+      expect(rig.read(mobileSelectionProvider).todayNoteId, isNull);
+    }, variant: _ios);
+
+    testWidgets(
+      'a read that fails offline after Today loaded keeps the real Daily note',
+      (tester) async {
+        final rig = await pumpEditorApp(tester);
+        expect(rig.fieldText(tester), wi261TodayPerson);
+
+        rig.server.failure = FakeServerFailure.refused;
+        rig.container.invalidate(dailyNotesAsyncProvider);
+        await settleMobile(tester);
+
+        expect(
+          rig.read(todayNoteAsyncProvider).error,
+          isNotNull,
+          reason: 'the refresh failed, the earlier value is kept',
+        );
+        expect(rig.read(selectedNoteIdProvider), wi261TodayNote);
+        expect(rig.fieldText(tester), wi261TodayPerson);
+        expect(rig.fieldWidget(tester).readOnly, isFalse);
+      },
+      variant: _ios,
+    );
   });
 }
