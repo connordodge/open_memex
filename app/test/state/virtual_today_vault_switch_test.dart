@@ -4,6 +4,8 @@
 // vault opens never shows in that vault's Today and never creates a daily
 // note there; it still saves into its own vault. Hosted paths are built
 // from the vault-name constants.
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/pending_saves.dart';
@@ -66,6 +68,24 @@ List<String> _writes(FakeVaultServer server, [int mark = 0]) => [
     if (r.method != 'GET') '${r.method} ${r.url.path}',
 ];
 
+/// The daily note the routed create makes in home.
+const _dailyId = '01M5DQAYZ9D20HOMEDA1LY0001';
+const _more = ' and typed more while it was sent';
+
+/// `GET` of [_dailyId] in home: the daily note holding [content].
+Map<String, Object?> _dailyJson(String content) => {
+  'agent_read_only': false,
+  'content_md': content,
+  'created_at': 1792535788000,
+  'footer_tags': <String>[],
+  'frontmatter': {'role': 'daily'},
+  'note_id': _dailyId,
+  'tags': <String>[],
+  'title': _date,
+  'updated_at': 1792535788000,
+  'version': 1,
+};
+
 void main() {
   test('a first Today edit in flight when team opens shows nothing in team and creates the note in home only', () async {
     final (rig, nas, mark) = await _typeThenSwitch(
@@ -111,5 +131,86 @@ void main() {
       contains(_typed),
       reason: 'home keeps the text to send when it answers',
     );
+  });
+
+  test('text typed while home creates its daily note is saved into home once home opens again after a switch to team', () async {
+    final nas = wi256Nas();
+    final notes = '/vaults/$wi256Home/api/v1/notes';
+    nas.server
+      ..route(
+        'POST',
+        notes,
+        status: 201,
+        json: {
+          'adopted': false,
+          'note_id': _dailyId,
+          'tags': <String>[],
+          'title': _date,
+        },
+      )
+      ..route('GET', '$notes/$_dailyId', json: _dailyJson(_typed));
+    nas.serveSave(wi256Home, _dailyId);
+    final rig = await mobileContainer(
+      servers: [nas, wi256Office()],
+      recents: const [wi256HomeRef],
+      lastVault: wi256HomeRef,
+    );
+    final open = rig.read(vaultOpenControllerProvider);
+    expect(await open.openVault(wi256HomeRef), isA<VaultOpened>());
+    final editor = rig.read(editorControllerProvider.notifier);
+    editor.loadNote(virtualTodayNote(_date));
+    editor.onContentChanged(_typed);
+    nas.server.hold();
+    editor.flushPendingSave();
+    await pumpEventQueue();
+    // The create is in flight: more is typed, then team opens.
+    editor.onContentChanged('$_typed$_more');
+    expect(await open.openVault(wi256TeamRef), isA<VaultOpened>());
+    editor.loadNote(virtualTodayNote(_date));
+    nas.server.release();
+    await pumpEventQueue(times: 200);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    expect(rig.read(editorControllerProvider).contentMd, isEmpty);
+    expect(rig.read(editorControllerProvider).errorMessage, isNull);
+    final office = rig.servers.firstWhere((s) => s.id == wi256OfficeId);
+    expect(_writes(office.server), isEmpty, reason: 'nothing went to team');
+    final parked = rig.read(pendingSaveQueueProvider);
+    expect([for (final q in parked) q.vault], [wi256HomeRef]);
+    expect(
+      [for (final q in parked) q.save.text],
+      ['$_typed$_more'],
+      reason: 'home keeps everything typed until it opens again',
+    );
+
+    // Home again: its create answers with the note it already made, which
+    // takes the text typed since.
+    nas.server.route(
+      'POST',
+      notes,
+      status: 409,
+      json: {
+        'error': {
+          'code': 'daily_note_exists',
+          'date': _date,
+          'existing_id': _dailyId,
+          'message': 'a daily note for $_date already exists: $_dailyId',
+        },
+      },
+    );
+    final mark = nas.server.requests.length;
+    expect(await open.openVault(wi256HomeRef), isA<VaultOpened>());
+    await pumpEventQueue(times: 200);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    final patches = [
+      for (final r in nas.server.requests.skip(mark))
+        if (r.method == 'PATCH' && r.url.path == '$notes/$_dailyId') r,
+    ];
+    expect(patches, hasLength(1));
+    final body = jsonDecode(patches.single.body) as Map<String, Object?>;
+    expect(body['content_md'], '$_typed$_more');
+    expect(rig.read(pendingSaveQueueProvider), isEmpty);
+    expect(_writes(office.server), isEmpty);
   });
 }

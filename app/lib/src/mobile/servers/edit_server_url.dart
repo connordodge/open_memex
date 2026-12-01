@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../state/server_connect.dart';
 import '../../state/settings.dart';
 import '../../state/vault_open_hosted.dart';
+import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../../vault_access/hosted/hosted_client.dart';
@@ -51,7 +52,9 @@ String _laterSentencesCapitalized(String text) => text.replaceAllMapped(
 /// [server]'s URL in a field, and "Was" with the URL saved before the edit.
 /// Save probes the new URL with the server's stored token through A3's
 /// `probeAndUpdateUrl` and, on a connected probe only, saves the URL (the
-/// id, name and token stay) and pops with true. Every other outcome keeps
+/// id, name and token stay), moves the open vault's session onto it when
+/// that vault is on the server, and pops with true. The keyboard's Done
+/// saves too. Every other outcome keeps
 /// the screen with its error and saves nothing. A second Save while the
 /// probe runs does nothing. "Vaults" pops with false, saving nothing.
 class EditServerUrlScreen extends ConsumerStatefulWidget {
@@ -107,6 +110,8 @@ class _EditServerUrlScreenState extends ConsumerState<EditServerUrlScreen> {
     if (!mounted || _closed) return;
     if (outcome is ConnectSaved) {
       _closed = true;
+      await _moveOpenVault(outcome.server);
+      if (!mounted) return;
       Navigator.of(context).pop(true);
       return;
     }
@@ -114,6 +119,17 @@ class _EditServerUrlScreenState extends ConsumerState<EditServerUrlScreen> {
       _busy = false;
       _error = editUrlError(outcome, widget.server, url) ?? _error;
     });
+  }
+
+  /// The open vault is on [saved], whose URL just changed: its session was
+  /// built with the old URL, so it is opened again over [saved]'s new URL
+  /// (as the launch's offline open does, sending nothing). Its polls, reads
+  /// and saves, and the access token they carry, go to the new URL only.
+  Future<void> _moveOpenVault(SavedServer saved) async {
+    final open = ref.read(currentVaultProvider);
+    if (open is! HostedVaultRef || open.serverId != saved.id) return;
+    if (saved.url == widget.server.url) return;
+    await ref.read(hostedOfflineOpenProvider)(open);
   }
 
   void _back() {
@@ -173,7 +189,11 @@ class _EditServerUrlScreenState extends ConsumerState<EditServerUrlScreen> {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    _UrlField(controller: _url, error: error != null),
+                    _UrlField(
+                      controller: _url,
+                      error: error != null,
+                      onSubmitted: _save,
+                    ),
                     const SizedBox(height: 10),
                     Text(editUrlHint, style: _hintStyle),
                     const SizedBox(height: 18),
@@ -194,10 +214,17 @@ final _hintStyle = OmType.sans(size: 14, height: 1.43, color: OmColors.fg2);
 /// The URL field (pack common.md Field): 50 high, mono 16, the `connect`
 /// ring, or a 1.5 px `danger` ring with an [error].
 class _UrlField extends StatelessWidget {
-  const _UrlField({required this.controller, required this.error});
+  const _UrlField({
+    required this.controller,
+    required this.error,
+    required this.onSubmitted,
+  });
 
   final TextEditingController controller;
   final bool error;
+
+  /// The keyboard's Done: Save.
+  final VoidCallback onSubmitted;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -222,6 +249,7 @@ class _UrlField extends StatelessWidget {
         smartQuotesType: SmartQuotesType.disabled,
         keyboardType: TextInputType.url,
         textInputAction: TextInputAction.done,
+        onSubmitted: (_) => onSubmitted(),
         cursorColor: OmColors.accent,
         style: OmType.mono(size: 16, height: 1.2, color: OmColors.fg0),
         decoration: const InputDecoration(

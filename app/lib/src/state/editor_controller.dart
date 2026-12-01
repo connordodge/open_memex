@@ -767,11 +767,11 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// (virtual Today creates and saves of a note the person left), by count.
   final Map<VaultRef?, int> _otherWrites = {};
 
-  /// Runs [write] into the open vault, counted in [_otherWrites] until it
-  /// ends, so [savesSettled] waits for it. [write] starts at once, before
-  /// this first awaits.
-  Future<void> _counted(Future<void> Function() write) async {
-    final vault = _ref.read(currentVaultProvider);
+  /// Runs [write] into [into] (the open vault when null), counted in
+  /// [_otherWrites] until it ends, so [savesSettled] waits for it. [write]
+  /// starts at once, before this first awaits.
+  Future<void> _counted(Future<void> Function() write, [VaultRef? into]) async {
+    final vault = into ?? _ref.read(currentVaultProvider);
     _otherWrites[vault] = (_otherWrites[vault] ?? 0) + 1;
     try {
       await write();
@@ -1829,6 +1829,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// connected every queued save retries. Opening [vault] while its status
   /// already reads connected retries its queued saves once too.
   void _watchServer(VaultRef? vault) {
+    _sendParkedDrafts(vault); // D20.
     _serverSub?.close();
     _serverSub = null;
     if (vault is! HostedVaultRef) return;
@@ -2085,13 +2086,18 @@ class EditorController extends StateNotifier<EditorStateValue> {
   ///
   /// D20: the draft is [vault]'s (the open vault when null is not given);
   /// it is only ever sent to, and resolved in, that vault. A draft whose
-  /// vault is no longer open is queued for it instead ([_parkDraft]), and a
-  /// create that answers after its vault was left resolves there, never in
-  /// the vault open now ([_resolveLeft]).
+  /// vault is no longer open, or whose create succeeds after that vault was
+  /// left, is parked for it ([_parkDraft]): nothing more is read or written
+  /// through the left vault's access (closed with it), and it resolves only
+  /// once that vault is open again. A failure after the switch is kept as
+  /// above for that vault, never shown in the vault open now.
   Future<void> _createDaily(String date, [VaultRef? vault]) {
     final owner = vault ?? _ref.read(currentVaultProvider);
-    return _counted(() => _sendDaily(date, owner));
+    return _counted(() => _sendDaily(date, owner), owner);
   }
+
+  /// D20: [vault] is no longer the open vault.
+  bool _left(VaultRef? vault) => _ref.read(currentVaultProvider) != vault;
 
   /// [_createDaily]'s write.
   Future<void> _sendDaily(String date, VaultRef? vault) async {
@@ -2148,12 +2154,20 @@ class EditorController extends StateNotifier<EditorStateValue> {
       result = DailyCreateResult(noteId: result.noteId, existed: false);
       sent = createdText;
     }
+    if (_left(vault)) {
+      _parkCreated(vault, date, draft, result, sent);
+      return;
+    }
     // Read the note back while the draft still holds the add: text typed
-    // meanwhile stays in the draft and goes with [_resolve].
+    // meanwhile stays in the draft and goes with [_resolve]. The open
+    // vault's access now: a reopen of the same vault (a new server URL)
+    // replaces the one the create went through.
     Note? stored;
     Object? readError;
     try {
-      stored = await access.notes.getNote(result.noteId);
+      stored = await (_ref.read(vaultAccessProvider) ?? access).notes.getNote(
+        result.noteId,
+      );
     } catch (e) {
       readError = e;
     }
@@ -2191,28 +2205,41 @@ class EditorController extends StateNotifier<EditorStateValue> {
         }
       }
     }
-    _drafts.remove(key);
-    if (hosted != null) _queue.remove(hosted, queueId);
-    if (_ref.read(currentVaultProvider) != vault) {
-      // D20: the vault was left while the create ran. It resolves in its
-      // own vault, never in the one open now.
-      await _resolveLeft(
-        hosted,
-        access,
-        result,
-        stored,
-        sent: sent,
-        latest: draft.text,
-      );
+    if (_left(vault)) {
+      _parkCreated(vault, date, draft, result, sent);
       return;
     }
+    _drafts.remove(key);
+    if (hosted != null) _queue.remove(hosted, queueId);
     _resolve(vault, date, result, stored, sent: sent, latest: draft.text);
   }
 
-  /// D20: [vault]'s virtual Today [draft] for [date] can't be sent while
-  /// another vault is open. On a hosted vault it is queued for [vault], so
-  /// it is sent when that vault answers again; otherwise it waits in the
-  /// draft for the vault to open again.
+  /// D20: [vault]'s create for [date] answered [result] (sending [sent])
+  /// after [vault] was left. The draft keeps the note it created, so its
+  /// retry once [vault] is open again resolves as this create (its
+  /// `daily_note_exists` names that note) and saves what was typed since,
+  /// and is parked ([_parkDraft]).
+  void _parkCreated(
+    VaultRef? vault,
+    String date,
+    _VirtualDraft draft,
+    DailyCreateResult result,
+    String sent,
+  ) {
+    if (!result.existed) {
+      draft
+        ..createdId = result.noteId
+        ..createdText = sent;
+    }
+    draft.sent = null;
+    _parkDraft(vault, date, draft);
+  }
+
+  /// D20: [vault]'s virtual Today [draft] for [date] can't be sent or
+  /// resolved while another vault is open. On a hosted vault it is queued
+  /// for [vault], so it is sent with [vault]'s queued saves once [vault] is
+  /// open and its server answers; on a local vault it waits in the draft
+  /// and is sent once [vault] is open again ([_sendParkedDrafts]).
   void _parkDraft(VaultRef? vault, String date, _VirtualDraft draft) {
     if (vault is! HostedVaultRef) return;
     _queue.put(
@@ -2226,47 +2253,23 @@ class EditorController extends StateNotifier<EditorStateValue> {
     );
   }
 
-  /// D20: the daily note a virtual Today create made, or found, in a vault
-  /// left while the create ran ([access] is that vault's): saves into it
-  /// what it does not hold yet ([_resolvedBody]) through [access]. On a
-  /// [hosted] vault a save that fails is queued there instead. Touches
-  /// neither the editor nor the open vault's tabs.
-  Future<void> _resolveLeft(
-    HostedVaultRef? hosted,
-    VaultAccess access,
-    DailyCreateResult result,
-    Note stored, {
-    required String sent,
-    required String latest,
-  }) async {
-    final (content, save) = _resolvedBody(
-      result,
-      stored,
-      sent: sent,
-      latest: latest,
-    );
-    if (!save) return;
-    try {
-      await access.notes.updateNote(
-        noteId: result.noteId,
-        expectedVersion: stored.version,
-        title: stored.title,
-        contentMd: content,
-      );
-    } catch (e) {
-      if (hosted == null) return;
-      _queue.put(
-        vault: hosted,
-        noteId: result.noteId,
-        title: stored.title,
-        text: content,
-        baseVersion: stored.version,
-        now: _ref.read(clockProvider).now(),
-        serverName: _serverNameOf(e, hosted),
-        baseText: stored.contentMd,
-        baseTitle: stored.title,
-      );
-    }
+  /// D20: [vault], a local vault, is open again: its virtual Today drafts
+  /// parked while another vault was open (nothing in flight, no failure
+  /// recorded) are sent now. A hosted vault's go with its queued saves.
+  void _sendParkedDrafts(VaultRef? vault) {
+    if (vault == null || vault is HostedVaultRef) return;
+    final dates = [
+      for (final e in _drafts.entries)
+        if (e.key.$1 == vault && e.value.sent == null && e.value.error == null)
+          e.key.$2,
+    ];
+    if (dates.isEmpty) return;
+    scheduleMicrotask(() {
+      if (!mounted || _left(vault)) return;
+      for (final date in dates) {
+        unawaited(_createDaily(date, vault));
+      }
+    });
   }
 
   /// The hosted virtual Today create for [date] couldn't reach the server
