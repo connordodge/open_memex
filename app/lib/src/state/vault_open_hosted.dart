@@ -226,6 +226,18 @@ Future<VaultOpenOutcome> openHostedVault(
   return outcome;
 }
 
+/// The Mobile app's offline open (Req 46a, Spec #248 TD "Offline open"): a
+/// cold launch whose last vault's server is unreachable opens [vault]
+/// anyway. It becomes current with a [HostedSession] over the saved
+/// server's client, so `vaultAccessProvider` gives a [HostedVaultAccess]
+/// whose reads fail into "not loaded" states while the queue accepts
+/// Today's text. A later probe that connects completes the open with that
+/// same composite. The desktop open path ([openHostedVault]) is unchanged.
+Future<VaultOpenOutcome> openHostedVaultOffline(
+  Ref ref,
+  HostedVaultRef vault,
+) async => const VaultOpenCancelled();
+
 Future<VaultOpenOutcome> _probeAndOpen(
   Ref ref,
   HostedVaultRef vault,

@@ -1,5 +1,8 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'mobile/unsent_store.dart';
 import 'vault_state.dart';
 
 // The server name a `401`'s queued save shows (#101 owns the seam).
@@ -106,8 +109,44 @@ class QueuedSave {
 
 /// Every hosted vault's queued saves, oldest first. Kept across vault
 /// switches; each entry names its vault.
+///
+/// With a [store] (the Mobile app, D10) every state change is written
+/// through to it, [restore] loads it, and photos queue beside the text
+/// entries. With none (desktop) it is memory only, as before.
 class PendingSaveQueue extends StateNotifier<List<QueuedSave>> {
-  PendingSaveQueue() : super(const []);
+  PendingSaveQueue({this.store}) : super(const []);
+
+  /// The durable store this queue writes through to; null on desktop.
+  final UnsentStore? store;
+
+  /// Loads the store's entries, write-ahead drafts (as entries) and photos
+  /// into the queue (D10 (2)): `main()`'s mobile arm awaits it before
+  /// `runApp`. A restored `virtual-today:` entry is retried like any other.
+  /// Nothing without a store.
+  Future<void> restore() async {}
+
+  /// Removes saved server [serverId]'s queued entries, drafts, photo records
+  /// and bytes files (A7's Remove server). Other servers' items stay.
+  Future<void> removeServer(String serverId) async {}
+
+  /// The queued photos, oldest first.
+  List<UnsentPhoto> get photos => const [];
+
+  /// Queues a photo for [vault]: its bytes file and record are written to
+  /// the store before this completes (Req 52).
+  Future<UnsentPhoto> putPhoto({
+    required HostedVaultRef vault,
+    required String name,
+    required String sha256,
+    required Uint8List bytes,
+  }) async =>
+      UnsentPhoto(vault: vault, name: name, sha256: sha256, bytesPath: '');
+
+  /// Drops queued [photo], its record and its bytes file.
+  Future<void> removePhoto(UnsentPhoto photo) async {}
+
+  /// Completes once every store write asked for so far has landed.
+  Future<void> flush() async {}
 
   /// The queued save of [noteId] in [vault], or null.
   QueuedSave? entryFor(VaultRef vault, String noteId) {
@@ -264,6 +303,48 @@ final pendingSaveQueueProvider =
     StateNotifierProvider<PendingSaveQueue, List<QueuedSave>>(
       (ref) => PendingSaveQueue(),
     );
+
+/// The open note's edits the server has not confirmed yet (D10
+/// write-ahead): what `EditorController.unconfirmedSave` reports and the
+/// journal saves as a draft. [noteId] is a virtual Today tab's id for a
+/// first edit of the day ([baseVersion] then null).
+class UnconfirmedSave {
+  const UnconfirmedSave({
+    required this.vault,
+    required this.noteId,
+    required this.title,
+    required this.text,
+    required this.baseVersion,
+    this.baseText,
+    this.baseTitle,
+  });
+
+  final HostedVaultRef vault;
+  final String noteId;
+  final String title;
+  final String text;
+  final int? baseVersion;
+  final String? baseText;
+  final String? baseTitle;
+}
+
+/// A saved server's unsent items: queued text [edits] and queued [photos],
+/// over all its vaults (ruling C4).
+class UnsentCounts {
+  const UnsentCounts({required this.edits, required this.photos});
+
+  final int edits;
+  final int photos;
+
+  /// [edits] plus [photos]: the vault chip's badge.
+  int get total => 0;
+}
+
+/// The unsent items queued for saved server `serverId`, across all its
+/// vaults: held entries count, write-ahead drafts do not.
+final unsentCountsProvider = Provider.family<UnsentCounts, String>(
+  (ref, serverId) => const UnsentCounts(edits: 0, photos: 0),
+);
 
 /// The hosted editor's pending-save queue (#102): every queued note of the
 /// open vault, oldest first. Empty on a local vault.

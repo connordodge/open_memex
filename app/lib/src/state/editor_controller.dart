@@ -260,6 +260,16 @@ class EditorController extends StateNotifier<EditorStateValue> {
   String? _virtualDate;
   final Map<String, _VirtualDraft> _drafts = {};
 
+  // --- A5 (#254) region: write-ahead and virtual Today restore. ---
+
+  /// The open hosted note's edits the server has not confirmed yet (D10):
+  /// its vault, id, title, text, base version and the body and title at
+  /// that version. Null when the editor holds nothing unconfirmed (a clean
+  /// or idle note, no note) and on a local vault.
+  UnconfirmedSave? get unconfirmedSave => null;
+
+  // --- end A5 (#254) region. ---
+
   /// The note the open virtual Today note just became (see [takeResolved]).
   String? _resolvedNoteId;
 
