@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../connect_code.dart';
 import '../editor_controller.dart';
 import '../ios_links_channel.dart';
+import '../pending_saves.dart';
+import 'unsent_journal.dart';
 
 /// A connect link opened from outside the app (WI #253, Spec #248 Req 13,
 /// rulings D3, D3a, D7 (4), Q12), waiting for the Mobile UI to take it.
@@ -41,7 +43,7 @@ final class IncomingInvalidLink extends IncomingLink {
 /// (the provider rebuilt, a handler reset) is subscribed to and asked
 /// again. `takeInitialLink` runs after a frame, never during a build.
 ///
-/// Each link is parsed, the open note's save is flushed and stored
+/// Each link is parsed, the open note's save is flushed and made durable
 /// ([flushOpenNote]), and only then is the link put in [state] for the UI.
 /// The UI takes it at once ([take]), which leaves [state] null: no provider
 /// keeps a parsed code. Nothing here prints, logs or throws a link.
@@ -90,12 +92,19 @@ class IncomingLinks extends Notifier<IncomingLink?> {
     return link;
   }
 
-  /// Sends the open note's unsaved edit now and waits until it is stored
-  /// (or failed): a link arriving mid-edit never shows its confirm over an
-  /// unsaved edit (Req 13, Q12). Does nothing when no editor exists.
+  /// Starts sending the open note's unsaved edit now and waits until the
+  /// edit is durable on the device: the unsent journal's draft and the
+  /// pending-save queue's store writes have landed, as on a lifecycle pause
+  /// (D15). A link arriving mid-edit never shows its confirm or alert over
+  /// an edit the device could lose (Req 13, Q12). Does nothing when no
+  /// editor exists.
   Future<void> flushOpenNote() async {
     if (!ref.exists(editorControllerProvider)) return;
-    await ref.read(editorControllerProvider.notifier).flushPendingSaveAndWait();
+    ref.read(editorControllerProvider.notifier).flushPendingSave();
+    final journal = ref.read(unsentJournalProvider);
+    if (journal == null) return;
+    await journal.flush();
+    await ref.read(pendingSaveQueueProvider.notifier).flush();
   }
 
   /// Starts sending the open note's unsaved edit, without waiting: the
