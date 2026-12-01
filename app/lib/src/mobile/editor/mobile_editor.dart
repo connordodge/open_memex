@@ -16,6 +16,7 @@ import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../shell/mobile_chrome.dart';
+import 'conflict_view.dart';
 
 /// The Key of every "Done" that leaves the editor: the keyboard row's and
 /// the nav bar's (pack 261 "Keys": `mobile-editor-done`).
@@ -62,7 +63,8 @@ final mobileEditorTitleSlotProvider = Provider<MobileEditorNoteSlot?>(
 /// The conflict view slot below the title (B7 fills it, one line, in
 /// place). Null: none.
 final mobileEditorConflictSlotProvider = Provider<MobileEditorNoteSlot?>(
-  (ref) => null,
+  (ref) =>
+      (noteId) => ConflictView(noteId: noteId),
 );
 
 /// The photo strip slot above the keyboard row (B8 fills it, one line, in
