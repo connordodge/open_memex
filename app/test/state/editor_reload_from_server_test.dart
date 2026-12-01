@@ -10,11 +10,13 @@
 // The notes domain is the hosted double (`HostedNotesAccess`) over a
 // FakeVaultDb / FakeMemexCli that writes like `memex update`. Time is a
 // FakeClock.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/db.dart';
+import 'package:open_memex_app/src/memex_cli.dart' show MemexException;
 import 'package:open_memex_app/src/state/clock.dart';
 import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/hosted_connection_state.dart';
@@ -343,6 +345,231 @@ void main() {
       await h.ctrl.reloadFromServer();
       _expectServerCopy(h);
       expect(h.queued(_planId), isNull);
+    });
+  });
+  group('reloadFromServer keeps what it does not discard (AC 4)', () {
+    test(
+      'a reload whose server read fails re-arms the save debounce it cancelled',
+      () async {
+        final h = await _hosted(_gardenVault());
+        await _plainConflict(h);
+        final writes = h.notes.writes.length;
+        // The person keeps typing: a save debounce is armed.
+        const typed = '${_mine}Peas\n';
+        h.ctrl.onContentChanged(typed);
+        h.notes.readError = nasUnreachable();
+
+        await expectLater(h.ctrl.reloadFromServer(), throwsA(isA<Object>()));
+        h.notes.readError = null;
+        expect(h.state.contentMd, typed);
+        await h.fireDebounce();
+
+        // The save the debounce held goes after all.
+        expect(h.notes.writes.sublist(writes), ['updateNote:$_planId@3']);
+      },
+    );
+
+    test(
+      'a reload whose server read fails arms no save when none was waiting',
+      () async {
+        final h = await _hosted(_gardenVault());
+        await _plainConflict(h);
+        final writes = h.notes.writes.length;
+        h.notes.readError = nasUnreachable();
+
+        await expectLater(h.ctrl.reloadFromServer(), throwsA(isA<Object>()));
+        h.notes.readError = null;
+        await h.fireDebounce();
+        h.clock.advance(const Duration(seconds: 5));
+        await pumpEventQueue();
+
+        expect(h.notes.writes, hasLength(writes));
+        expect(h.state.status, SaveStatus.conflict);
+        expect(h.state.contentMd, _mine);
+      },
+    );
+
+    test('a reload that finds no note on the server throws and keeps the text and the conflict', () async {
+      final h = await _hosted(_gardenVault());
+      await _plainConflict(h);
+      h.db.db.execute('DELETE FROM notes WHERE id = ?', [_planId]);
+
+      await expectLater(
+        h.ctrl.reloadFromServer(),
+        throwsA(isA<MemexException>()),
+      );
+
+      expect(h.state.status, SaveStatus.conflict);
+      expect(h.state.contentMd, _mine);
+      expect(h.state.title, 'Garden plan');
+      expect(h.state.conflictServerText, _theirs);
+      expect(h.ctrl.activeNoteId, _planId);
+    });
+
+    test(
+      'a reload with no note open reads nothing and changes nothing',
+      () async {
+        final h = await _hosted(_gardenVault());
+        final before = h.state;
+
+        await h.ctrl.reloadFromServer();
+
+        expect(h.notes.reads, isEmpty);
+        expect(h.state, same(before));
+        expect(h.ctrl.activeNoteId, isNull);
+      },
+    );
+
+    test(
+      'a reload on the virtual Today note reads nothing and keeps its text',
+      () async {
+        final h = await _hosted(_gardenVault());
+        h.ctrl.loadNote(
+          Note(
+            id: const VirtualTodayTab('2026-11-30').id,
+            title: 'Today',
+            contentMd: '',
+            frontmatter: '',
+            version: 0,
+            createdAt: 0,
+            updatedAt: 0,
+            tags: const [],
+          ),
+        );
+        h.ctrl.onContentChanged('Water the beds.\n');
+        final reads = h.notes.reads.length;
+
+        await h.ctrl.reloadFromServer();
+
+        expect(h.notes.reads, hasLength(reads));
+        expect(h.state.contentMd, 'Water the beds.\n');
+        expect(h.state.status, SaveStatus.dirty);
+      },
+    );
+    test(
+      'a reload after a non daily merged save drops the merged text mark',
+      () async {
+        final h = await _hosted(_gardenVault());
+        h.ctrl.loadNote(h.stored(_planId));
+        const merged = 'Beds and basil\nTomatoes\nBeans later\n';
+        _foreignWrite(h.db, _planId, 'Beds\nTomatoes\nBeans later\n', 4);
+        await h.typeAndSave('Beds and basil\nTomatoes\nBeans\n');
+        expect(h.ctrl.mergedText, merged);
+
+        await h.ctrl.reloadFromServer();
+
+        expect(h.ctrl.mergedText, isNull);
+        expect(h.state.contentMd, merged);
+        expect(h.state.status, SaveStatus.clean);
+      },
+    );
+
+    test('a reload after a merged save that conflicted again sends the next save plain on the server version', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      _foreignWrite(h.db, _planId, 'Beds\nTomatoes\nBeans later\n', 4);
+      final gate = Completer<void>();
+      final recorded = h.notes.onOutcome;
+      var armed = true;
+      h.notes.onOutcome = (status) {
+        recorded?.call(status);
+        if (armed) {
+          armed = false;
+          h.notes.writeGate = gate;
+        }
+      };
+      h.ctrl.onContentChanged('Beds and basil\nTomatoes\nBeans\n');
+      await h.fireDebounce();
+      // Another writer saves while the merged save is in flight: it
+      // conflicts, and the next save would go straight to a merge.
+      const newest = 'Beds in pots\nTomatoes\nBeans later\n';
+      _foreignWrite(h.db, _planId, newest, 5);
+      gate.complete();
+      await pumpEventQueue();
+      expect(h.state.status, SaveStatus.conflict);
+
+      await h.ctrl.reloadFromServer();
+      expect(h.state.contentMd, newest);
+      final reads = h.notes.reads.length;
+      await h.typeAndSave('Beds in pots\nTomatoes and basil\nBeans later\n');
+
+      expect(h.notes.writes.last, 'updateNote:$_planId@5');
+      expect(h.notes.reads, hasLength(reads), reason: 'no merge refetch');
+      expect(h.state.status, SaveStatus.clean);
+      expect(
+        h.stored(_planId).contentMd,
+        'Beds in pots\nTomatoes and basil\nBeans later\n',
+      );
+    });
+  });
+
+  group('reloadFromServer supersedes writes of the discarded text (AC 4)', () {
+    test('a save still in flight that then fails to reach the server queues nothing and leaves the server copy', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      final gate = Completer<void>();
+      h.notes.writeGate = gate;
+      h.ctrl.onContentChanged(_mine);
+      await h.fireDebounce();
+      expect(h.notes.writes, ['updateNote:$_planId@3']);
+
+      await h.ctrl.reloadFromServer();
+      expect(h.state.contentMd, _base);
+      expect(h.state.status, SaveStatus.clean);
+      h.serverDown();
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(h.queued(_planId), isNull);
+      expect(h.state.contentMd, _base);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.errorMessage, isNull);
+      expect(h.notes.writes, ['updateNote:$_planId@3']);
+    });
+
+    test('a save held back behind one in flight is dropped by the reload and not sent afterwards', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      final gate = Completer<void>();
+      h.notes.writeGate = gate;
+      h.ctrl.onContentChanged(_mine);
+      await h.fireDebounce();
+      // More typing: that save waits for the first one to land.
+      h.ctrl.onContentChanged('${_mine}Peas\n');
+      await h.fireDebounce();
+      expect(h.notes.writes, ['updateNote:$_planId@3']);
+
+      await h.ctrl.reloadFromServer();
+      gate.complete();
+      await pumpEventQueue();
+      h.clock.advance(const Duration(seconds: 5));
+      await pumpEventQueue();
+
+      expect(h.notes.writes, ['updateNote:$_planId@3']);
+      expect(h.notes.updateBodies, [_mine]);
+    });
+
+    test('a local vault save that failed after the person left the note is not shown again after the reload', () async {
+      final h = await _local(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      _foreignWrite(h.db, _planId, _theirs, 4);
+      h.ctrl.onContentChanged(_mine);
+      h.ctrl.flushPendingSave();
+      h.ctrl.loadNote(h.stored(_otherId));
+      await pumpEventQueue();
+      // Opening the note shows the held text and its conflict.
+      h.ctrl.loadNote(h.stored(_planId));
+      expect(h.state.contentMd, _mine);
+      expect(h.state.status, SaveStatus.conflict);
+
+      await h.ctrl.reloadFromServer();
+      _expectServerCopy(h);
+      h.ctrl.loadNote(h.stored(_otherId));
+      h.ctrl.loadNote(h.stored(_planId));
+
+      expect(h.state.contentMd, _theirs);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.lastSavedVersion, 4);
     });
   });
 }

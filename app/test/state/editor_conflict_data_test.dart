@@ -11,6 +11,7 @@
 // FakeVaultDb / FakeMemexCli that writes like `memex update` (a
 // version_conflict unless the expected version is the stored one), on a
 // local or a hosted vault. Time is a FakeClock.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -194,6 +195,27 @@ EditorStateValue _inConflict() {
     ],
   );
 }
+
+/// Holds the next write that follows a failed (version conflict) write: the
+/// merged save of a conflict, so the person can type while it is in flight.
+/// Returns the completer that lets it go.
+Completer<void> _holdMergedSave(_H h) {
+  final gate = Completer<void>();
+  final recorded = h.notes.onOutcome;
+  var armed = true;
+  h.notes.onOutcome = (status) {
+    recorded?.call(status);
+    if (armed) {
+      armed = false;
+      h.notes.writeGate = gate;
+    }
+  };
+  return gate;
+}
+
+const _foreignLast = 'Beds\nTomatoes\nBeans later\n';
+const _mineFirst = 'Beds and basil\nTomatoes\nBeans\n';
+const _mergedBody = 'Beds and basil\nTomatoes\nBeans later\n';
 
 void _expectNoConflictData(EditorStateValue s) {
   expect(s.conflictServerText, isNull);
@@ -406,6 +428,124 @@ void main() {
       expect(h.state.conflictServerVersion, 4);
       expect(h.state.conflictHunks.map(_view), [_tomatoHunk()]);
       expect(h.stored(_planId).contentMd, _theirs);
+    });
+    test('text typed during a non daily merged save on a line the server changed puts the merged body and its version on the conflict state', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      _foreignWrite(h.db, _planId, _foreignLast, 4);
+      final gate = _holdMergedSave(h);
+      h.ctrl.onContentChanged(_mineFirst);
+      await h.fireDebounce();
+      // The merged save is in flight; the person types over the line the
+      // server changed.
+      const typed = 'Beds and basil\nTomatoes\nBeans mine\n';
+      h.ctrl.onContentChanged(typed);
+
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(h.stored(_planId).contentMd, _mergedBody);
+      expect(h.state.status, SaveStatus.conflict);
+      expect(h.state.contentMd, typed);
+      expect(h.state.conflictServerText, _mergedBody);
+      expect(h.state.conflictServerVersion, 5);
+      expect(h.state.conflictHunks.map(_view), [
+        (
+          localStart: 2,
+          localEnd: 3,
+          serverStart: 2,
+          serverEnd: 3,
+          yours: 'Beans mine\n',
+          theirs: 'Beans later\n',
+        ),
+      ]);
+    });
+
+    test('a save that goes straight to the merge and meets a line changed on both sides puts the newest server text version and hunks on the conflict state', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      _foreignWrite(h.db, _planId, _foreignLast, 4);
+      final gate = _holdMergedSave(h);
+      h.ctrl.onContentChanged(_mineFirst);
+      await h.fireDebounce();
+      // While the merged save is in flight another writer changes the line
+      // the person changed: the merged save conflicts and the next save goes
+      // straight to a merge.
+      const newest = 'Beds in pots\nTomatoes\nBeans later\n';
+      _foreignWrite(h.db, _planId, newest, 5);
+      gate.complete();
+      await pumpEventQueue();
+      expect(h.state.status, SaveStatus.conflict);
+      expect(h.state.conflictServerText, isNull);
+
+      await h.fireDebounce();
+
+      expect(h.state.status, SaveStatus.conflict);
+      expect(h.state.contentMd, _mineFirst);
+      expect(h.state.conflictServerText, newest);
+      expect(h.state.conflictServerVersion, 5);
+      expect(h.state.conflictHunks.map(_view), [
+        (
+          localStart: 0,
+          localEnd: 1,
+          serverStart: 0,
+          serverEnd: 1,
+          yours: 'Beds and basil\n',
+          theirs: 'Beds in pots\n',
+        ),
+      ]);
+      expect(h.stored(_planId).contentMd, newest);
+    });
+
+    test('a queued retry whose merged save meets text typed on a line the server changed puts the merged body and its version on the open conflict state', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      h.serverDown();
+      await h.typeAndSave(_mineFirst);
+      _foreignWrite(h.db, _planId, _foreignLast, 4);
+      final gate = _holdMergedSave(h);
+      h.notes
+        ..writeError = null
+        ..commitBeforeError = false;
+      setHostedStatus(h.c, HostedConnectionStatus.connected);
+      await pumpEventQueue();
+      // The retry's merged save is in flight; the person types over the line
+      // the server changed.
+      const typed = 'Beds and basil\nTomatoes\nBeans mine\n';
+      h.ctrl.onContentChanged(typed);
+
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(h.stored(_planId).contentMd, _mergedBody);
+      expect(h.state.status, SaveStatus.conflict);
+      expect(h.state.contentMd, typed);
+      expect(h.state.conflictServerText, _mergedBody);
+      expect(h.state.conflictServerVersion, 5);
+      expect(h.state.conflictHunks.map(_view), [
+        (
+          localStart: 2,
+          localEnd: 3,
+          serverStart: 2,
+          serverEnd: 3,
+          yours: 'Beans mine\n',
+          theirs: 'Beans later\n',
+        ),
+      ]);
+    });
+
+    test('a queued retry that fails to reach the server again keeps no conflict data', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      h.serverDown();
+      await h.typeAndSave(_mine);
+      expect(h.state.status, isNot(SaveStatus.conflict));
+
+      setHostedStatus(h.c, HostedConnectionStatus.connected);
+      await pumpEventQueue();
+
+      expect(h.state.status, isNot(SaveStatus.conflict));
+      _expectNoConflictData(h.state);
     });
   });
 

@@ -286,6 +286,137 @@ void main() {
     });
   });
 
+  group('hunk ranges stay true past earlier changes (AC 1)', () {
+    const base6 = 'L0\nL1\nL2\nL3\nL4\nL5\n';
+    for (final (name, base, local, server, expected)
+        in <(String, String, String, String, List<_HunkView>)>[
+          (
+            'a line the server inserted above a conflict moves only the server range',
+            'A\nB\nC\n',
+            'A\nB mine\nC\n',
+            'Top\nA\nB theirs\nC\n',
+            [
+              (
+                localStart: 1,
+                localEnd: 2,
+                serverStart: 2,
+                serverEnd: 3,
+                yours: 'B mine\n',
+                theirs: 'B theirs\n',
+              ),
+            ],
+          ),
+          (
+            'a first hunk that grows each side by a different amount moves the ranges of the next hunk by those amounts',
+            'A\nB\nC\nD\nE\nF\n',
+            'A\nB1\nB2\nB3\nC\nD\nE mine\nF\n',
+            'A\nBs1\nBs2\nC\nD\nE theirs\nF\n',
+            [
+              (
+                localStart: 1,
+                localEnd: 4,
+                serverStart: 1,
+                serverEnd: 3,
+                yours: 'B1\nB2\nB3\n',
+                theirs: 'Bs1\nBs2\n',
+              ),
+              (
+                localStart: 6,
+                localEnd: 7,
+                serverStart: 5,
+                serverEnd: 6,
+                yours: 'E mine\n',
+                theirs: 'E theirs\n',
+              ),
+            ],
+          ),
+          (
+            'a later local change inside the lines the server changed extends the hunk over its lines',
+            base6,
+            'L0\nM1\nL2\nM2\nL5\n',
+            'L0\nS\nL4\nL5\n',
+            [
+              (
+                localStart: 1,
+                localEnd: 4,
+                serverStart: 1,
+                serverEnd: 3,
+                yours: 'M1\nL2\nM2\n',
+                theirs: 'S\nL4\n',
+              ),
+            ],
+          ),
+          (
+            'a later server change inside the lines the local text changed extends the hunk over its lines',
+            base6,
+            'L0\nS\nL4\nL5\n',
+            'L0\nM1\nL2\nM2\nL5\n',
+            [
+              (
+                localStart: 1,
+                localEnd: 3,
+                serverStart: 1,
+                serverEnd: 4,
+                yours: 'S\nL4\n',
+                theirs: 'M1\nL2\nM2\n',
+              ),
+            ],
+          ),
+          (
+            'a local change that starts where the server change ends is not part of the hunk',
+            base6,
+            'L0\nM1\nL2\nL3\nM4\nL5\n',
+            'L0\nS\nL4\nL5\n',
+            [
+              (
+                localStart: 1,
+                localEnd: 4,
+                serverStart: 1,
+                serverEnd: 2,
+                yours: 'M1\nL2\nL3\n',
+                theirs: 'S\n',
+              ),
+            ],
+          ),
+          (
+            'a server change that starts where the local change ends is not part of the hunk',
+            base6,
+            'L0\nS\nL4\nL5\n',
+            'L0\nM1\nL2\nL3\nM4\nL5\n',
+            [
+              (
+                localStart: 1,
+                localEnd: 2,
+                serverStart: 1,
+                serverEnd: 4,
+                yours: 'S\n',
+                theirs: 'M1\nL2\nL3\n',
+              ),
+            ],
+          ),
+          (
+            'a change both sides made alike above a conflict moves both ranges',
+            'A\nB\nC\nD\n',
+            'A1\nA2\nB\nC\nD mine\n',
+            'A1\nA2\nB\nC\nD theirs\n',
+            [
+              (
+                localStart: 4,
+                localEnd: 5,
+                serverStart: 4,
+                serverEnd: 5,
+                yours: 'D mine\n',
+                theirs: 'D theirs\n',
+              ),
+            ],
+          ),
+        ]) {
+      test(name, () {
+        expect(_hunks(base, local, server).map(_view), expected);
+      });
+    }
+  });
+
   group('NonDailyOverlap stays source compatible (AC 2)', () {
     test('a const NonDailyOverlap with no arguments has no hunks', () {
       const overlap = NonDailyOverlap();
