@@ -78,10 +78,14 @@ class AddPhotoFlow {
     try {
       await _ref
           .read(photoInsertProvider)
-          .addPhotos(noteId: noteId, controller: controller, picked: picked);
+          .addPhotos(
+            noteId: noteId,
+            controller: controller,
+            picked: picked,
+            check: PhotoInsertCheck.editor(_ref, noteId),
+          );
     } on Object {
-      // A photo the store could not take is not queued and not inserted;
-      // there is nothing more to show (no board).
+      // Nothing is inserted; there is nothing more to show (no board).
     }
   }
 }

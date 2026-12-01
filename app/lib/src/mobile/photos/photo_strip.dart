@@ -17,9 +17,10 @@ Key mobilePhotoItemKey(String name) => Key('mobile-photo-$name');
 /// The status mark of photo [name] in its strip item (pack 255 Keys).
 Key mobilePhotoMarkKey(String name) => Key('mobile-photo-mark-$name');
 
-/// The photos added to note [noteId] of [vault] (queued, plus those
-/// uploaded since the editor opened), each a thumbnail from its local
-/// bytes with its name and upload state ("Waiting for `<server>`",
+/// The photos of note [noteId] of [vault] (`notePhotosOfProvider`: those
+/// added this session, queued or uploaded since, and the queued ones
+/// restored after a relaunch that the note references), each a thumbnail
+/// from its local bytes with its name and upload state ("Waiting for `<server>`",
 /// "Couldn't upload", or none once uploaded). Hidden when the note has
 /// none.
 ///
@@ -34,10 +35,9 @@ class PhotoStrip extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final photos = [
-      for (final p in ref.watch(notePhotosProvider))
-        if (p.of(vault, noteId)) p,
-    ];
+    final photos = ref.watch(
+      notePhotosOfProvider((vault: vault, noteId: noteId)),
+    );
     if (photos.isEmpty) return const SizedBox.shrink();
     final server = ref.watch(savedServerNameProvider(vault.serverId));
     return Container(
@@ -77,6 +77,10 @@ class _StripItem extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final name = photo.photo.name;
     final state = ref.watch(unsentPhotoStateProvider(photo.photo.bytesPath));
+    // A photo restored after a relaunch: its bytes from the store.
+    final bytes =
+        photo.bytes ??
+        ref.watch(queuedPhotoBytesProvider(photo.photo.bytesPath)).valueOrNull;
     final label = photoStatusLabel(state, server);
     final scaled = MediaQuery.textScalerOf(context).scale(12) > 12;
     final color = state == UnsentPhotoState.held
@@ -152,11 +156,13 @@ class _StripItem extends ConsumerWidget {
                   top: 0,
                   bottom: 0,
                   width: 56,
-                  child: Image(
-                    image: MemoryImage(photo.bytes),
-                    fit: BoxFit.cover,
-                    gaplessPlayback: true,
-                  ),
+                  child: bytes == null
+                      ? const SizedBox.shrink()
+                      : Image(
+                          image: MemoryImage(bytes),
+                          fit: BoxFit.cover,
+                          gaplessPlayback: true,
+                        ),
                 ),
               ],
             ),
