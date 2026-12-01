@@ -7,17 +7,22 @@
 // same `virtual-today:<date>` id and never builds `tabsProvider`. On a
 // resume into a new local day the old day's edit is flushed to its note
 // first, then Today shows the new day.
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/state/daily_state.dart';
 import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
 import 'package:open_memex_app/src/state/tabs_state.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 
+import '../../support/fake_clock.dart';
+import '../../support/fake_vault_server.dart' show FakeServerFailure;
 import '../../support/font_fetch_hold.dart';
 import '../../support/mobile_editor_rig.dart';
 import '../../support/mobile_pump.dart';
@@ -57,6 +62,38 @@ bool Function(http.Request r) _about(String date) =>
     (r) =>
         r.url.path.contains(date) ||
         (r.method == 'POST' && r.url.path == wi261Path('/notes'));
+
+/// A FakeClock whose midnight timer never fires, as on a device that slept
+/// through midnight: `after` with a delay of an hour or more is cancelled
+/// at once. Everything else (the 500 ms debounce, the poller) runs.
+class _LateMidnightClock extends FakeClock {
+  _LateMidnightClock(super.start);
+
+  @override
+  Timer after(Duration delay, void Function() callback) {
+    final timer = super.after(delay, callback);
+    if (delay >= const Duration(hours: 1)) timer.cancel();
+    return timer;
+  }
+}
+
+/// What the editor held at the moment Today's note changed.
+typedef _AtSwitch = ({String? todayNoteId, SaveStatus status});
+
+/// Records the editor's save status at every change of Today's note: the
+/// old day's edit must already be on its way (not dirty) when Today moves
+/// to the new day, whatever sent it.
+List<_AtSwitch> _watchTodaySwitch(EditorRig rig) {
+  final seen = <_AtSwitch>[];
+  rig.container.listen(mobileSelectionProvider, (previous, next) {
+    if (next.todayNoteId == previous?.todayNoteId) return;
+    seen.add((
+      todayNoteId: next.todayNoteId,
+      status: rig.read(editorControllerProvider).status,
+    ));
+  });
+  return seen;
+}
 
 /// Sends the app to the background, moves the FakeClock to 00:05 on
 /// [wi261Tomorrow], and brings the app back.
@@ -224,6 +261,7 @@ void main() {
       'an unsent edit left on 2026-11-30 is flushed to that note before Today shows 2026-12-01 after resume',
       (tester) async {
         final rig = await pumpEditorApp(tester);
+        final switches = _watchTodaySwitch(rig);
         final typed = '${wi261TodayPerson}Planted garlic\n';
         await rig.type(tester, typed);
 
@@ -232,15 +270,23 @@ void main() {
         expect(rig.savedBodies(wi261TodayNote), [
           '$typed<!-- memex:topics -->\n[[Garden plan~about]]\n',
         ]);
-        final saved = rig.indexWhere(
-          (r) =>
-              r.method == 'PATCH' &&
-              r.url.path == wi261Path('/notes/$wi261TodayNote'),
+        expect(
+          rig.indexWhere(
+            (r) =>
+                r.method == 'PATCH' &&
+                r.url.path == wi261Path('/notes/$wi261TodayNote'),
+          ),
+          isNonNegative,
+          reason: 'the old day was saved',
         );
-        final newDay = rig.indexWhere(_about(wi261Tomorrow));
-        if (newDay >= 0) {
-          expect(saved, lessThan(newDay), reason: 'old day flushed first');
-        }
+        expect(switches.map((s) => s.todayNoteId), [
+          const VirtualTodayTab(wi261Tomorrow).id,
+        ]);
+        expect(
+          switches.single.status,
+          isNot(SaveStatus.dirty),
+          reason: 'the old day was flushed before Today moved on',
+        );
         expect(_header(tester), contains('2026-12-01 · TODAY'));
         expect(_header(tester), contains('Tuesday, 1 December'));
         expect(_header(tester), isNot(contains('2026-11-30')));
@@ -277,6 +323,7 @@ void main() {
             body: 'Planted garlic',
           ),
         );
+        final switches = _watchTodaySwitch(rig);
         await rig.type(tester, 'Planted garlic');
 
         await _resumeNextDay(tester, rig);
@@ -288,18 +335,182 @@ void main() {
             'content_md': 'Planted garlic',
           },
         ]);
-        final created = rig.indexWhere(
-          (r) => r.method == 'POST' && r.url.path == wi261Path('/notes'),
+        expect(
+          switches.map((s) => s.todayNoteId),
+          contains(const VirtualTodayTab(wi261Tomorrow).id),
         );
-        final newDay = rig.indexWhere(
-          (r) => r.url.path.contains(wi261Tomorrow),
+        final toNewDay = switches.firstWhere(
+          (s) => s.todayNoteId == const VirtualTodayTab(wi261Tomorrow).id,
         );
-        if (newDay >= 0) {
-          expect(created, lessThan(newDay), reason: 'old day created first');
-        }
+        expect(
+          toNewDay.status,
+          isNot(SaveStatus.dirty),
+          reason: 'the old day was created before Today moved on',
+        );
         expect(_header(tester), contains('2026-12-01 · TODAY'));
         expect(_header(tester), contains('Tuesday, 1 December'));
         expect(rig.fieldText(tester), '');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a midnight that passes in the foreground flushes the unsent edit to the old day before Today shows the new day',
+      (tester) async {
+        // 23:59:59.8: the 500 ms debounce is due after midnight, so only the
+        // rollover can send the edit first.
+        final rig = await pumpEditorApp(
+          tester,
+          clock: FakeClock(DateTime(2026, 11, 30, 23, 59, 59, 800)),
+        );
+        final switches = _watchTodaySwitch(rig);
+        final typed = '${wi261TodayPerson}Planted garlic\n';
+        await rig.type(tester, typed);
+        expect(rig.status, SaveStatus.dirty);
+        expect(rig.patches(wi261TodayNote), isEmpty);
+
+        await rig.advance(tester, const Duration(milliseconds: 250));
+
+        expect(rig.read(todayDateProvider), wi261Tomorrow, reason: 'midnight');
+        expect(
+          rig.clock.now().isBefore(DateTime(2026, 12, 1, 0, 0, 0, 300)),
+          isTrue,
+          reason: 'the debounce itself is not yet due',
+        );
+        expect(rig.savedBodies(wi261TodayNote), [
+          '$typed<!-- memex:topics -->\n[[Garden plan~about]]\n',
+        ]);
+        expect(switches.map((s) => s.todayNoteId), [
+          const VirtualTodayTab(wi261Tomorrow).id,
+        ]);
+        expect(
+          switches.single.status,
+          SaveStatus.saving,
+          reason: 'the old day was on its way when Today moved on',
+        );
+        expect(_header(tester), contains('2026-12-01 · TODAY'));
+        expect(_header(tester), contains('Tuesday, 1 December'));
+        expect(rig.fieldText(tester), '');
+        expect(rig.patches(wi261TodayNote), hasLength(1), reason: 'once');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a first edit left at a midnight that passes in the foreground is created for the old day before Today shows the new day',
+      (tester) async {
+        final rig = await pumpEditorApp(
+          tester,
+          todayNote: false,
+          clock: FakeClock(DateTime(2026, 11, 30, 23, 59, 59, 800)),
+          setup: (r) => r.serveCreate(
+            wi261CreatedNote,
+            title: wi261Today,
+            body: 'Planted garlic',
+          ),
+        );
+        final switches = _watchTodaySwitch(rig);
+        await rig.type(tester, 'Planted garlic');
+        expect(rig.creates, isEmpty);
+
+        await rig.advance(tester, const Duration(milliseconds: 250));
+
+        expect(rig.creates, [
+          {
+            'title': wi261Today,
+            'role': 'daily',
+            'content_md': 'Planted garlic',
+          },
+        ]);
+        final toNewDay = switches.firstWhere(
+          (s) => s.todayNoteId == const VirtualTodayTab(wi261Tomorrow).id,
+        );
+        expect(
+          toNewDay.status,
+          SaveStatus.saving,
+          reason: 'the create was on its way when Today moved on',
+        );
+        expect(_header(tester), contains('2026-12-01 · TODAY'));
+        expect(rig.fieldText(tester), '');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'resuming on a new day recomputes Today when the midnight timer never fired',
+      (tester) async {
+        final rig = await pumpEditorApp(
+          tester,
+          clock: _LateMidnightClock(DateTime(2026, 11, 30, 9)),
+        );
+        final switches = _watchTodaySwitch(rig);
+        final typed = '${wi261TodayPerson}Planted garlic\n';
+        await rig.type(tester, typed);
+
+        rig.mobile.lifecycle.pause();
+        await settleMobile(tester);
+        rig.clock.advanceTo(DateTime(2026, 12, 1, 0, 5));
+        await settleMobile(tester);
+        expect(
+          rig.read(todayDateProvider),
+          wi261Today,
+          reason: 'no timer fired: the date is still the old one',
+        );
+        expect(_header(tester), contains('2026-11-30 · TODAY'));
+
+        rig.mobile.lifecycle.resume();
+        await settleMobile(tester);
+
+        expect(rig.read(todayDateProvider), wi261Tomorrow);
+        expect(_header(tester), contains('2026-12-01 · TODAY'));
+        expect(_header(tester), contains('Tuesday, 1 December'));
+        expect(_header(tester), isNot(contains('2026-11-30')));
+        expect(rig.fieldText(tester), '', reason: 'no Daily note yet');
+        expect(rig.savedBodies(wi261TodayNote), [
+          '$typed<!-- memex:topics -->\n[[Garden plan~about]]\n',
+        ]);
+        expect(switches.map((s) => s.todayNoteId), [
+          const VirtualTodayTab(wi261Tomorrow).id,
+        ]);
+        expect(switches.single.status, isNot(SaveStatus.dirty));
+
+        // The date is armed again: the next midnight is a timer once more.
+        rig.serveCreate(
+          _wi261TomorrowCreated,
+          title: wi261Tomorrow,
+          body: 'Fresh start',
+        );
+        await rig.type(tester, 'Fresh start');
+        await rig.advance(tester, _debounce);
+        expect(rig.creates, [
+          {
+            'title': wi261Tomorrow,
+            'role': 'daily',
+            'content_md': 'Fresh start',
+          },
+        ]);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'an inactive app that comes back on the same day does not recompute Today',
+      (tester) async {
+        final rig = await pumpEditorApp(
+          tester,
+          clock: _LateMidnightClock(DateTime(2026, 11, 30, 9)),
+        );
+        final switches = _watchTodaySwitch(rig);
+        rig.mobile.lifecycle.inactive();
+        await settleMobile(tester);
+        rig.clock.advance(const Duration(hours: 3));
+        rig.mobile.lifecycle.resume();
+        await settleMobile(tester);
+
+        expect(rig.read(todayDateProvider), wi261Today);
+        expect(_header(tester), contains('2026-11-30 · TODAY'));
+        expect(switches, isEmpty, reason: 'Today stayed on its note');
+        expect(rig.fieldText(tester), wi261TodayPerson);
       },
       variant: _ios,
     );
@@ -320,5 +531,79 @@ void main() {
       expect(rig.indexWhere(_about(wi261Tomorrow)), -1);
       expect(rig.patches(wi261TodayNote), isEmpty, reason: 'nothing to save');
     }, variant: _ios);
+  });
+
+  group('D21 Today offline (Req 46a)', () {
+    testWidgets('an offline cold launch shows a typeable Today editor', (
+      tester,
+    ) async {
+      final rig = await pumpEditorApp(
+        tester,
+        todayNote: false,
+        setup: (r) => r.server.failure = FakeServerFailure.refused,
+      );
+
+      expect(shown(find.byKey(mobileTodayScreenKey)), findsOneWidget);
+      expect(rig.field, findsOneWidget, reason: 'the editor shows offline');
+      expect(
+        rig.read(selectedNoteIdProvider),
+        const VirtualTodayTab(wi261Today).id,
+        reason: 'Today holds the virtual Today note of the open day',
+      );
+      expect(
+        rig.read(editorControllerProvider.notifier).activeNoteId,
+        const VirtualTodayTab(wi261Today).id,
+        reason: 'the controller holds the virtual note, so the field is live',
+      );
+      expect(rig.fieldWidget(tester).readOnly, isFalse);
+      expect(_header(tester), contains('2026-11-30 · TODAY'));
+
+      await rig.type(tester, 'Typed offline');
+      expect(rig.fieldText(tester), 'Typed offline');
+    }, variant: _ios);
+
+    testWidgets('a non-network daily read error still shows the error state', (
+      tester,
+    ) async {
+      final rig = await pumpEditorApp(
+        tester,
+        todayNote: false,
+        setup: (r) => r.server.route(
+          'GET',
+          wi261Path('/daily-notes'),
+          status: 500,
+          json: {
+            'error': {'code': 'internal', 'message': 'database is locked'},
+          },
+        ),
+      );
+
+      expect(find.byKey(mobileTodayScreenKey), findsOneWidget);
+      expect(rig.field, findsNothing, reason: 'no editor on a server error');
+      expect(rig.read(selectedNoteIdProvider), isNull);
+      expect(rig.read(mobileSelectionProvider).todayNoteId, isNull);
+    }, variant: _ios);
+
+    testWidgets(
+      'a read that fails offline after Today loaded keeps the real Daily note',
+      (tester) async {
+        final rig = await pumpEditorApp(tester);
+        expect(rig.fieldText(tester), wi261TodayPerson);
+
+        rig.server.failure = FakeServerFailure.refused;
+        rig.container.invalidate(dailyNotesAsyncProvider);
+        await settleMobile(tester);
+
+        expect(
+          rig.read(todayNoteAsyncProvider).error,
+          isNotNull,
+          reason: 'the refresh failed, the earlier value is kept',
+        );
+        expect(rig.read(selectedNoteIdProvider), wi261TodayNote);
+        expect(rig.fieldText(tester), wi261TodayPerson);
+        expect(rig.fieldWidget(tester).readOnly, isFalse);
+      },
+      variant: _ios,
+    );
   });
 }

@@ -17,10 +17,6 @@ import 'today/today_screen.dart';
 /// lifecycle).
 final List<Override> mobileRootOverrides = [
   hostedUpdateTokenProvider.overrideWith(mobileUpdateTokenSeam), // #252
-  // A5 (#254, D10): the queue writes through to the durable unsent store.
-  pendingSaveQueueProvider.overrideWith(
-    (ref) => mobileRootQueue(ref.watch(unsentStoreProvider)),
-  ),
   // B4 (#261): Today's root, its nav bar "Done", and the virtual Today seam
   // going to MobileSelection (D9).
   mobileTodayRootSlotProvider.overrideWithValue((_) => const TodayScreen()),
@@ -30,5 +26,9 @@ final List<Override> mobileRootOverrides = [
     (ref) =>
         ({required String date, required String noteId}) =>
             mobileVirtualTodayResolved(ref.read, date: date, noteId: noteId),
+  ),
+  // A5 (#254, D10): the queue writes through to the durable unsent store.
+  pendingSaveQueueProvider.overrideWith(
+    (ref) => mobileRootQueue(ref.watch(unsentStoreProvider)),
   ),
 ];
