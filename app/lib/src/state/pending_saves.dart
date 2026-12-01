@@ -141,9 +141,8 @@ class PendingSaveQueue extends StateNotifier<List<QueuedSave>> {
     final loaded = await s.load();
     if (!mounted) return;
     final next = [...state];
-    bool queued(QueuedSave q) => next.any(
-      (e) => e.vault == q.vault && e.save.noteId == q.save.noteId,
-    );
+    bool queued(QueuedSave q) =>
+        next.any((e) => e.vault == q.vault && e.save.noteId == q.save.noteId);
     for (final e in loaded.entries) {
       if (!queued(e)) next.add(e);
     }
