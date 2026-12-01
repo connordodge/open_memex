@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
 import '../../memex_cli.dart';
+import '../../state/app_platform.dart';
 import '../../state/file_revealer.dart';
 import '../../state/url_opener.dart';
 import '../vault_access.dart';
@@ -30,6 +31,19 @@ final hostedHttpClientProvider = Provider<http.Client>((ref) {
   return client;
 });
 
+/// The bound of a hosted vault's attachment byte cache (D2 (3), Req 36):
+/// 256 MB on desktop ([hostedAttachmentCacheMaxBytes]) and 64 MB on ios.
+/// `vaultAccessProvider` hands it to [HostedVaultAccess].
+final attachmentCacheBytesProvider = Provider<int>(
+  (ref) => switch (ref.watch(appPlatformProvider)) {
+    AppPlatform.ios => iosAttachmentCacheMaxBytes,
+    AppPlatform.desktop => hostedAttachmentCacheMaxBytes,
+  },
+);
+
+/// The iOS bound of a hosted vault's attachment byte cache: 64 MB.
+const iosAttachmentCacheMaxBytes = 64 * 1024 * 1024;
+
 /// The C1 code a vault server answers for a vault it no longer serves.
 const vaultNotFoundCode = 'vault_not_found';
 
@@ -42,6 +56,9 @@ const vaultNotFoundCode = 'vault_not_found';
 /// `vault_not_found` (Req 53a); the error still reaches the caller.
 /// [urlOpener] and [fileRevealer] go to [attachments] (`urlOpenerProvider`
 /// and `fileRevealerProvider` in the app; null: the system ones).
+/// [maxCachedBytes] bounds [attachments]' LRU of downloaded bytes
+/// (`attachmentCacheBytesProvider` in the app; default
+/// [hostedAttachmentCacheMaxBytes], 256 MB).
 class HostedVaultAccess implements VaultAccess {
   HostedVaultAccess({
     required HostedClient client,
@@ -49,11 +66,13 @@ class HostedVaultAccess implements VaultAccess {
     void Function()? onVaultGone,
     UrlOpener? urlOpener,
     FileRevealer? fileRevealer,
+    int maxCachedBytes = hostedAttachmentCacheMaxBytes,
   }) : this._(
          _ComposedClient(client, onVaultGone),
          vaultName,
          urlOpener,
          fileRevealer,
+         maxCachedBytes,
        );
 
   HostedVaultAccess._(
@@ -61,6 +80,7 @@ class HostedVaultAccess implements VaultAccess {
     this.vaultName,
     UrlOpener? urlOpener,
     FileRevealer? fileRevealer,
+    int maxCachedBytes,
   ) : _client = client,
       notes = HostedNotesAccess(client: client, vaultName: vaultName),
       agents = HostedAgentsAccess(client: client, vaultName: vaultName),
@@ -78,6 +98,7 @@ class HostedVaultAccess implements VaultAccess {
         vaultName: vaultName,
         urlOpener: urlOpener,
         fileRevealer: fileRevealer,
+        maxCachedBytes: maxCachedBytes,
       ),
       _revision = HostedRevision(client, vaultName);
 

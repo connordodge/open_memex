@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'dart:ui' show AppExitResponse;
 
 import 'package:material_ui/material_ui.dart';
@@ -5,10 +6,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'src/mobile/mobile_app.dart';
+import 'src/mobile/mobile_overrides.dart';
 import 'src/screens/vault_picker.dart';
 import 'src/screens/workspace.dart';
 import 'src/state/agents_sheet/agents_menu_enablement.dart';
 import 'src/state/app_exit.dart';
+import 'src/state/app_platform.dart';
 import 'src/state/app_support_dir.dart';
 import 'src/state/app_version.dart';
 import 'src/state/backup_controller.dart';
@@ -33,8 +37,12 @@ import 'src/widgets/hosted/leave_confirm_dialog.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // The shell, read once from the host (D1): the iOS and iPadOS Mobile app
+  // or the macOS desktop app.
+  final platform = appPlatformOf(isIOS: Platform.isIOS);
   configureFonts();
-  final settings = await SettingsController.load();
+  // The saved servers' tokens live in this platform's Keychain (D2 (1)).
+  final settings = await SettingsController.load(platform: platform);
   // Hosted vaults keep their UI state here (Req 35, D19).
   final appSupport = await getApplicationSupportDirectory();
   // The app's own version for the picker and sidebar labels (never the
@@ -44,13 +52,19 @@ Future<void> main() async {
   runApp(
     ProviderScope(
       overrides: [
+        appPlatformProvider.overrideWithValue(platform),
         settingsProvider.overrideWith((_) => settings),
         appSupportDirProvider.overrideWithValue(appSupport.path),
         appVersionProvider.overrideWithValue(info.version),
         appBuildNumberProvider.overrideWithValue(info.buildNumber),
-        ...appRootOverrides,
+        if (platform == AppPlatform.ios)
+          ...mobileRootOverrides
+        else
+          ...appRootOverrides,
       ],
-      child: const OpenMemexApp(),
+      // AppRoot shows the Mobile app root on ios and never builds this.
+      // ignore: prefer_const_constructors
+      child: AppRoot(child: const OpenMemexApp()),
     ),
   );
 }
@@ -85,6 +99,29 @@ final List<Override> appRootOverrides = [
   ...palettePassagesOverrides,
   ...paletteShellOverrides,
 ];
+
+/// The root `runApp` shows (D1): the Mobile app root (`MobileApp`) when
+/// `appPlatformProvider` is ios, else [child], the desktop app
+/// ([OpenMemexApp], with its window, exit, updater, menu and backups hosts),
+/// which is then never built on ios.
+///
+/// `main()` passes `child: AppRoot(child: const OpenMemexApp())`:
+/// test/state/app_version_test.dart pins the text
+/// `child: const OpenMemexApp()` in main() (hence an
+/// `// ignore: prefer_const_constructors` on that line).
+class AppRoot extends ConsumerWidget {
+  const AppRoot({super.key, required this.child});
+
+  /// The desktop app.
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) =>
+      switch (ref.watch(appPlatformProvider)) {
+        AppPlatform.ios => const MobileApp(),
+        AppPlatform.desktop => child,
+      };
+}
 
 /// An update-token seam: the picker actions' edit-server dialog for the
 /// server, over the app's navigator.
