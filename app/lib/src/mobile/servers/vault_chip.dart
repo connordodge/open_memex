@@ -17,6 +17,9 @@ const _badgeInk = Color(0xFF1B1608);
 /// (lead ruling 2026-11-30).
 String vaultChipBadgeText(int total) => total > 99 ? '99+' : '$total';
 
+/// The widest the chip draws in a window [windowWidth] wide: half of it.
+double vaultChipMaxWidth(double windowWidth) => windowWidth / 2;
+
 /// The chip's VoiceOver label: the vault, its server and, when any, the
 /// unsent count ("Vault home on nas, 2 not saved").
 String vaultChipLabel(String vault, String server, int unsent) => unsent > 0
@@ -30,6 +33,11 @@ String vaultChipLabel(String vault, String server, int unsent) => unsent > 0
 /// `mobile-vault-chip-badge`) and a chevron. Tapping it opens the server
 /// sheet (A4.6); a second tap while the sheet shows opens nothing. Drawn 32
 /// high inside a 44 high target. Shows nothing with no hosted vault open.
+///
+/// B1's slot is not flexible, so the chip bounds itself: it is at most half
+/// the window wide ([vaultChipMaxWidth]) and the name, cut at 160, gives way
+/// first, so a long name with a "99+" badge still leaves the nav bar's search
+/// and Done on a 390 wide phone.
 class VaultChip extends ConsumerStatefulWidget {
   const VaultChip({super.key});
 
@@ -88,7 +96,10 @@ class _VaultChipState extends ConsumerState<VaultChip> {
           child: Center(
             widthFactor: 1,
             child: Container(
-              constraints: const BoxConstraints(minHeight: 32),
+              constraints: BoxConstraints(
+                minHeight: 32,
+                maxWidth: vaultChipMaxWidth(MediaQuery.sizeOf(context).width),
+              ),
               padding: const EdgeInsets.only(left: 10, right: 8),
               decoration: BoxDecoration(
                 color: OmColors.surface3,
@@ -107,17 +118,19 @@ class _VaultChipState extends ConsumerState<VaultChip> {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 160),
-                    child: Text(
-                      vault.vaultName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: OmType.mono(
-                        size: 14,
-                        height: 1.2,
-                        weight: FontWeight.w500,
-                        color: OmColors.fg0,
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 160),
+                      child: Text(
+                        vault.vaultName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: OmType.mono(
+                          size: 14,
+                          height: 1.2,
+                          weight: FontWeight.w500,
+                          color: OmColors.fg0,
+                        ),
                       ),
                     ),
                   ),
