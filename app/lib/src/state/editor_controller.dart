@@ -893,6 +893,13 @@ class EditorController extends StateNotifier<EditorStateValue> {
           state = state.copyWith(status: SaveStatus.dirty, clearError: true);
           return;
         }
+        if (_waitsForPhoto(hosted, local)) {
+          // A6 (#255): Req 52. The text references a photo not uploaded
+          // yet: it waits in the queue, and the retry driver's pass sends
+          // it once that upload succeeds.
+          state = state.copyWith(status: SaveStatus.dirty, clearError: true);
+          return;
+        }
         _cancelDebounce();
         if (_waitsForOlderWrite(hosted, id)) {
           // An older write of the note is still in flight: the retry goes
@@ -1738,7 +1745,11 @@ class EditorController extends StateNotifier<EditorStateValue> {
       return null;
     }
     // The retry sends the open note's latest text: no second save.
-    if (id == _activeNoteId && _virtualDate == null) _cancelDebounce();
+    if (id == _activeNoteId &&
+        _virtualDate == null &&
+        _ref.read(currentVaultProvider) == vault) {
+      _cancelDebounce();
+    }
     return _retry(vault, access, q);
   }
 
@@ -2125,6 +2136,15 @@ class EditorController extends StateNotifier<EditorStateValue> {
         // The edit can't be sent now: a held create waits for the server
         // again, with its label.
         _queue.release(hosted, queueId);
+        draft.error = null;
+        if (_virtualDate == date) {
+          state = state.copyWith(status: SaveStatus.dirty, clearError: true);
+        }
+        return;
+      }
+      if (_waitsForPhoto(hosted, draft.text)) {
+        // A6 (#255): Req 52. The draft references a photo not uploaded
+        // yet: it waits in the queue for the retry driver's pass.
         draft.error = null;
         if (_virtualDate == date) {
           state = state.copyWith(status: SaveStatus.dirty, clearError: true);
