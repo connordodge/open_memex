@@ -2,9 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../state/editor_controller.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
+import '../editor/mobile_editor.dart';
 import '../shell/mobile_banner.dart';
 import '../shell/mobile_chrome.dart';
 
@@ -26,7 +26,7 @@ final mobileReadViewSlotProvider = Provider<MobileReadViewSlot>(
 /// The note screen's editor slot.
 final mobileEditorSlotProvider = Provider<MobileEditorSlot>(
   (ref) =>
-      (_, _) => const SizedBox.shrink(),
+      (noteId, onDone) => MobileEditor(noteId: noteId, onDone: onDone),
 );
 
 /// One item of the note screen's "…" note menu (ruling Q1).
@@ -81,10 +81,10 @@ class MobileNoteController extends ChangeNotifier {
   }
 }
 
-/// Leaves edit for the read view, flushing the pending save first (Req 41:
-/// text saves on Done).
+/// Leaves edit for the read view, saving at once first (Req 41: text
+/// saves on Done; [mobileSaveNow]).
 void mobileLeaveEdit(WidgetRef ref, MobileNoteController controller) {
-  ref.read(editorControllerProvider.notifier).flushPendingSave();
+  mobileSaveNow(ref);
   controller.done();
 }
 
@@ -236,8 +236,10 @@ class MobileBackButton extends StatelessWidget {
   }
 }
 
-/// "Edit" (read view) or "Done" (editor) for the note [controller] shows.
-/// "Edit" is hidden in the 200% layouts (A7.2); "Done" never is.
+/// "Edit" (read view) or "Done" (editor, Key `mobile-editor-done`) for the
+/// note [controller] shows. "Edit" is hidden in the 200% layouts (A7.2);
+/// "Done" never is, but while the keyboard is up it is the editor's
+/// keyboard row's instead (pack 261).
 class NoteEditButton extends ConsumerWidget {
   const NoteEditButton({super.key, required this.controller});
 
@@ -248,7 +250,11 @@ class NoteEditButton extends ConsumerWidget {
     listenable: controller,
     builder: (context, _) {
       if (controller.editing) {
+        if (MediaQuery.viewInsetsOf(context).bottom > 0) {
+          return const SizedBox.shrink();
+        }
         return MobileNavTextButton(
+          key: mobileDoneKey,
           label: 'Done',
           bold: true,
           onTap: () => mobileLeaveEdit(ref, controller),

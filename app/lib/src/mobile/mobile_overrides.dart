@@ -1,9 +1,25 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../state/editor_controller.dart';
+import '../state/mobile/mobile_selection.dart';
+import 'shell/mobile_slots.dart';
+import 'today/today_screen.dart';
+
 /// The overrides the Mobile app root adds to its `ProviderScope` (D1): the
 /// mobile arm of `main()`'s one `runApp`. Mobile WIs append one line each.
 /// It never overrides what `main()` and the mobile test pump set themselves
 /// (`appPlatformProvider`, `settingsProvider`, the app support dir, the app
 /// version and build number, the token store, the clock and the app
 /// lifecycle).
-final List<Override> mobileRootOverrides = [];
+final List<Override> mobileRootOverrides = [
+  // B4 (#261): Today's root, its nav bar "Done", and the virtual Today seam
+  // going to MobileSelection (D9).
+  mobileTodayRootSlotProvider.overrideWithValue((_) => const TodayScreen()),
+  mobileRootNavActionsSlotProvider(MobileTab.today)
+      .overrideWithValue((_) => const TodayNavDone()),
+  virtualTodayResolvedProvider.overrideWith(
+    (ref) =>
+        ({required String date, required String noteId}) =>
+            mobileVirtualTodayResolved(ref.read, date: date, noteId: noteId),
+  ),
+];

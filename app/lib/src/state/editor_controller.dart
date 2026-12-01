@@ -1898,9 +1898,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
         ),
       );
     }
-    _ref
-        .read(tabsProvider.notifier)
-        .resolveVirtualToday(date: date, noteId: id);
+    _ref.read(virtualTodayResolvedProvider)(date: date, noteId: id);
     _bumpRevision();
   }
 
@@ -2047,12 +2045,15 @@ typedef VirtualTodayResolved = void Function({
   required String noteId,
 });
 
-/// The virtual Today seam (D9, #261): told when the open virtual Today note
-/// resolves onto its daily note. Mobile overrides it to go to
-/// `MobileSelection`.
-// Skeleton (#261 red): a no-op until B4 implements the seam.
+/// The virtual Today seam (D9, #261): told when a virtual Today note
+/// resolved onto its daily note. On the desktop it hands the resolution to
+/// `tabsProvider.notifier.resolveVirtualToday`; the Mobile app overrides it
+/// to go to `MobileSelection` (it never builds `tabsProvider`).
 final virtualTodayResolvedProvider = Provider<VirtualTodayResolved>(
-  (ref) => ({required String date, required String noteId}) {},
+  (ref) =>
+      ({required String date, required String noteId}) => ref
+          .read(tabsProvider.notifier)
+          .resolveVirtualToday(date: date, noteId: noteId),
 );
 
 /// The daily body [body] with [text] appended to its person section

@@ -1,10 +1,31 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../dates.dart';
+import '../../db.dart';
+import '../../editor/segments.dart';
+import '../../state/app_lifecycle.dart';
+import '../../state/clock.dart';
+import '../../state/daily_state.dart';
+import '../../state/editor_controller.dart';
+import '../../state/pending_saves.dart';
+import '../../state/tabs_state.dart' show VirtualTodayTab;
+import '../../state/vault_access_state.dart';
 import '../../state/vault_state.dart';
+import '../../theme/colors.dart';
+import '../../theme/typography.dart';
+import '../shell/mobile_chrome.dart';
 
-// Skeleton (#261 red): the frozen constructor, the slots B5, B6, B7 and B8
-// fill and the person-section helpers, with no behavior yet.
+/// The Key of every "Done" that leaves the editor: the keyboard row's and
+/// the nav bar's (pack 261 "Keys": `mobile-editor-done`).
+const mobileDoneKey = Key('mobile-editor-done');
+
+// The rest of pack 261's Keys.
+const _fieldKey = Key('mobile-editor-field');
+const _titleKey = Key('mobile-editor-title');
+const _dailyHeaderKey = Key('mobile-today-header');
+const _pillKey = Key('mobile-save-pill');
+const _pillErrorKey = Key('mobile-save-pill-error');
 
 /// The keyboard row's leading slot (B5 fills it, one line, in place, with
 /// `AccessoryBar(controller:, onAddPhoto:)`): [controller] is the editor
@@ -61,18 +82,98 @@ final mobileSavePillSuffixProvider = Provider.family<String, String>(
 );
 
 /// The person section of note body [body]: the text the editor field shows
-/// (`split`; the footer is never part of it).
-String mobilePersonText(String body, {required bool isDaily}) => '';
+/// (`split`; the footer is never part of it). Transclusion lines stay in it
+/// as raw text.
+String mobilePersonText(String body, {required bool isDaily}) => join([
+  for (final s in split(body, isDaily: isDaily))
+    if (s is! FooterSegment) s,
+]);
 
 /// [body] with its person section replaced by [person] (`join`): the
-/// footer is kept.
+/// footer is kept, a Note footer byte for byte. A body without a footer
+/// (a virtual Today note's, or a note that has none) saves as [person].
 String mobileBodyWithPerson(
   String body,
   String person, {
   required bool isDaily,
-}) => '';
+}) {
+  final segments = split(body, isDaily: isDaily);
+  final footer = segments.whereType<FooterSegment>().firstOrNull;
+  if (footer == null) return person;
+  // A daily body with no Topics marker yet has no footer to keep.
+  if (isDaily && splitDailyBody(body).person == body) return person;
+  return join([TextSegment(person), footer]);
+}
 
-/// The Mobile app's plain markdown editor of note [noteId] (Req 38).
+/// Saves the open note's text at once (Done, Req 41): sends the pending
+/// save. After a save the server refused (ruling 3: not queued) it sends
+/// one retry of the text, as the next edit does; a retry in flight is not
+/// sent twice.
+void mobileSaveNow(WidgetRef ref) {
+  final editor = ref.read(editorControllerProvider.notifier);
+  final shown = ref.read(editorControllerProvider);
+  if (shown.status == SaveStatus.error && editor.activeNoteId != null) {
+    // The controller retries a refused save on the next edit: the text is
+    // edited and put back, so the flush below sends it once.
+    editor
+      ..onContentChanged('${shown.contentMd} ')
+      ..onContentChanged(shown.contentMd);
+  }
+  editor.flushPendingSave();
+}
+
+/// The server's message of a refused save [message], without the
+/// `'<operation> failed: '` label `MemexException.fromC1` adds.
+String _serverText(String message) =>
+    message.replaceFirst(RegExp(r'^[A-Za-z][A-Za-z _-]* failed: '), '');
+
+/// Note [noteId] as stored, for the editor's header (its role, title and
+/// last update); read again after every save.
+final _mobileEditorNoteProvider = FutureProvider.autoDispose
+    .family<Note?, String>((ref, noteId) async {
+      ref.watch(vaultRevisionProvider);
+      final access = ref.watch(vaultAccessProvider);
+      if (access == null) return null;
+      return access.notes.getNote(noteId);
+    });
+
+/// How the editor splits a note's body.
+enum _Kind { daily, note, guide }
+
+/// "Monday, 30 November" for ISO date [iso], or [iso] when it is not one.
+String _longDate(String iso) {
+  final d = parseIsoDate(iso);
+  if (d == null) return iso;
+  final full = formatDailyHeader(d);
+  return full.substring(0, full.length - ' ${d.year}'.length);
+}
+
+/// "just now", "5 minutes ago", ... since [unixMs].
+String _updatedAgo(int unixMs, DateTime now) {
+  final delta = now.millisecondsSinceEpoch - unixMs;
+  if (delta < 60 * 1000) return 'just now';
+  final m = delta ~/ 60000;
+  if (m < 60) return '$m minute${m == 1 ? '' : 's'} ago';
+  final h = m ~/ 60;
+  if (h < 24) return '$h hour${h == 1 ? '' : 's'} ago';
+  final d = h ~/ 24;
+  return '$d day${d == 1 ? '' : 's'} ago';
+}
+
+/// The Mobile app's plain markdown editor of note [noteId] (Req 38): a
+/// plain multiline field in Inter Tight 17 holding the note's person
+/// section (`split`/`join`: the footer is never shown and never dropped),
+/// tinted but never laid out differently ([buildTextSpan]).
+///
+/// It drives the one shared `EditorController`: typing saves after the
+/// debounce, "Done" saves at once ([mobileSaveNow]) and calls [onDone], and
+/// `inactive` or `paused` flushes the pending save (D15). It mirrors the
+/// controller only while the controller holds [noteId].
+///
+/// Above the field: the header (a Daily note's date and long date, else the
+/// note's meta line and title, or B6's title slot), the save pill (problems
+/// only, C1) and B7's conflict slot. While the keyboard is up, B8's photo
+/// strip and the keyboard row (B5's accessory bar, then "Done") sit on it.
 /// [onDone] leaves it.
 class MobileEditor extends ConsumerStatefulWidget {
   const MobileEditor({super.key, required this.noteId, required this.onDone});
@@ -85,6 +186,536 @@ class MobileEditor extends ConsumerStatefulWidget {
 }
 
 class _MobileEditorState extends ConsumerState<MobileEditor> {
+  final _text = _MarkdownTintController();
+  final _focus = FocusNode(debugLabel: 'mobile-editor');
+
+  /// True while the controller held [MobileEditor.noteId] at the last sync.
+  bool _wasActive = false;
+
+  /// The controller body the field shows the person section of.
+  String? _body;
+
+  /// The split the field uses.
+  _Kind _kind = _Kind.note;
+
+  /// The server's message of the open note's refused save (ruling 3), kept
+  /// until a save succeeds; null when none.
+  String? _refused;
+
+  EditorController get _editor => ref.read(editorControllerProvider.notifier);
+
+  bool get _active => _editor.activeNoteId == widget.noteId;
+
   @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
+  void initState() {
+    super.initState();
+    ref.listenManual(editorControllerProvider, (_, _) => _sync());
+    ref.listenManual(appLifecycleProvider, (_, next) {
+      if (next == AppLifecycleState.inactive ||
+          next == AppLifecycleState.paused) {
+        _editor.flushPendingSave();
+      }
+    });
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(MobileEditor old) {
+    super.didUpdateWidget(old);
+    if (old.noteId != widget.noteId) _sync();
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  String _personOf(String body) => switch (_kind) {
+    _Kind.guide => body,
+    _Kind.daily => mobilePersonText(body, isDaily: true),
+    _Kind.note => mobilePersonText(body, isDaily: false),
+  };
+
+  String _bodyWith(String body, String person) => switch (_kind) {
+    _Kind.guide => person,
+    _Kind.daily => mobileBodyWithPerson(body, person, isDaily: true),
+    _Kind.note => mobileBodyWithPerson(body, person, isDaily: false),
+  };
+
+  /// Brings the field in line with the controller while it holds the note:
+  /// a newly held note fills the field with the caret at the end and takes
+  /// the focus; a body that changed elsewhere (a server write, a merge)
+  /// replaces the text, keeping the selection.
+  void _sync() {
+    if (!mounted) return;
+    if (!_active) {
+      if (_wasActive) {
+        _wasActive = false;
+        _refused = null;
+        // Leaves the focus only when it still does not hold the note once
+        // the frame is built (a virtual Today note becoming its Daily note
+        // moves this editor onto that note in the same frame).
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_active) _focus.unfocus();
+        });
+      }
+      return;
+    }
+    final shown = ref.read(editorControllerProvider);
+    final opened = !_wasActive;
+    _wasActive = true;
+    final refused = switch (shown.status) {
+      SaveStatus.error => _serverText(shown.errorMessage ?? ''),
+      SaveStatus.clean || SaveStatus.idle => null,
+      _ => opened ? null : _refused,
+    };
+    if (refused != _refused) setState(() => _refused = refused);
+    if (!opened && shown.contentMd == _body) return;
+    _body = shown.contentMd;
+    final person = _personOf(shown.contentMd);
+    if (_text.text != person) {
+      final old = _text.selection;
+      _text.value = TextEditingValue(
+        text: person,
+        selection: opened || !old.isValid
+            ? TextSelection.collapsed(offset: person.length)
+            : TextSelection(
+                baseOffset: old.baseOffset.clamp(0, person.length),
+                extentOffset: old.extentOffset.clamp(0, person.length),
+              ),
+      );
+    } else if (opened && !_text.selection.isValid) {
+      _text.selection = TextSelection.collapsed(offset: person.length);
+    }
+    if (opened) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _active) _focus.requestFocus();
+      });
+    }
+  }
+
+  void _onChanged(String person) {
+    if (!_active) return;
+    final body = _bodyWith(
+      ref.read(editorControllerProvider).contentMd,
+      person,
+    );
+    _body = body;
+    _editor.onContentChanged(body);
+  }
+
+  void _done() {
+    mobileSaveNow(ref);
+    _focus.unfocus();
+    widget.onDone();
+  }
+
+  void _addPhoto() =>
+      ref.read(mobileAddPhotoProvider)?.call(widget.noteId, _text);
+
+  @override
+  Widget build(BuildContext context) {
+    final noteId = widget.noteId;
+    final shown = ref.watch(editorControllerProvider);
+    final active = _active;
+    final vault = ref.watch(currentVaultProvider);
+    final todayRow = ref.watch(todayNoteAsyncProvider).valueOrNull?.value;
+    final today = ref.watch(todayDateProvider);
+    final virtualDate = VirtualTodayTab.dateOf(noteId);
+    final isToday = virtualDate != null || todayRow?.noteId == noteId;
+    final stored = isToday
+        ? null
+        : ref.watch(_mobileEditorNoteProvider(noteId)).valueOrNull;
+    final kind = isToday || stored?.role == 'daily'
+        ? _Kind.daily
+        : stored?.role == 'guide'
+        ? _Kind.guide
+        : _Kind.note;
+    if (kind != _kind) {
+      _kind = kind;
+      _body = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
+    }
+
+    final Widget header;
+    if (kind == _Kind.daily) {
+      final date =
+          virtualDate ??
+          (todayRow?.noteId == noteId ? todayRow!.date : null) ??
+          stored?.title ??
+          (active ? shown.title : '');
+      header = _DailyHeader(date: date, today: date == today);
+    } else {
+      final titleSlot = ref.watch(mobileEditorTitleSlotProvider);
+      final role = stored?.role;
+      final now = ref.watch(clockProvider).now();
+      header = _NoteHeader(
+        meta: stored == null
+            ? ''
+            : '${role == null || role == 'note' ? '' : '$role '}note · '
+                  'updated ${_updatedAgo(stored.updatedAt, now)}',
+        title:
+            titleSlot?.call(noteId) ??
+            Text(
+              active ? shown.title : stored?.title ?? '',
+              key: _titleKey,
+              style: _titleStyle(),
+            ),
+      );
+    }
+
+    Widget? pill;
+    if (active) {
+      QueuedSave? queued;
+      if (vault is HostedVaultRef) {
+        for (final q in ref.watch(pendingSaveQueueProvider)) {
+          if (q.vault == vault && q.save.noteId == noteId) queued = q;
+        }
+      }
+      final suffix = ref.watch(mobileSavePillSuffixProvider(noteId));
+      final refused = _refused;
+      if (queued != null && queued.heldStatus == null) {
+        pill = _SavePill.unsent(queued.save.serverName, suffix);
+      } else if (refused != null) {
+        pill = _SavePill.refused(refused);
+      } else if (queued != null) {
+        pill = _SavePill.unsent(queued.save.serverName, suffix);
+      }
+    }
+
+    final conflict = ref.watch(mobileEditorConflictSlotProvider);
+    final insets = MediaQuery.viewInsetsOf(context).bottom;
+    final keyboardUp = insets > 0 && active;
+    final strip = ref.watch(mobilePhotoStripSlotProvider);
+    final accessory = ref.watch(mobileAccessoryBarSlotProvider);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        header,
+        if (pill != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
+            child: Align(alignment: Alignment.centerLeft, child: pill),
+          ),
+        if (conflict != null && active) conflict(noteId),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+            child: TextSelectionTheme(
+              data: TextSelectionThemeData(
+                cursorColor: OmColors.accent,
+                selectionColor: OmColors.selection,
+              ),
+              child: TextField(
+                key: _fieldKey,
+                controller: _text,
+                focusNode: _focus,
+                onChanged: _onChanged,
+                expands: true,
+                maxLines: null,
+                keyboardType: TextInputType.multiline,
+                textAlignVertical: TextAlignVertical.top,
+                smartDashesType: SmartDashesType.disabled,
+                smartQuotesType: SmartQuotesType.disabled,
+                style: mobileBodyStyle(),
+                cursorColor: OmColors.accent,
+                cursorWidth: 2,
+                cursorHeight: 21,
+                decoration: const InputDecoration.collapsed(hintText: null),
+              ),
+            ),
+          ),
+        ),
+        if (strip != null && active && vault is HostedVaultRef)
+          strip(vault, noteId),
+        if (keyboardUp)
+          _KeyboardRow(
+            accessory: accessory?.call(_text, _addPhoto),
+            onDone: _done,
+          ),
+        SizedBox(height: insets),
+      ],
+    );
+  }
+}
+
+/// The editor title: Newsreader 500 30/1.2, ls -0.3, `fg0` (pack 261).
+TextStyle _titleStyle() =>
+    OmType.serif(size: 30, height: 1.2, letterSpacing: -0.3);
+
+/// A Daily note's header (A1.1, Key `mobile-today-header`): the ISO date
+/// eyebrow ("· TODAY" in `accent` on today's), then the long date.
+class _DailyHeader extends StatelessWidget {
+  const _DailyHeader({required this.date, required this.today});
+
+  final String date;
+  final bool today;
+
+  @override
+  Widget build(BuildContext context) {
+    TextStyle eyebrow(Color color) => OmType.mono(
+      size: 12,
+      height: 1.33,
+      weight: FontWeight.w500,
+      letterSpacing: 1,
+      color: color,
+    );
+    return ColoredBox(
+      key: _dailyHeaderKey,
+      color: const Color(0x00000000),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 8,
+              children: [
+                Text(date, style: eyebrow(OmColors.fg2)),
+                if (today) Text('· TODAY', style: eyebrow(OmColors.accent)),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(_longDate(date), style: _titleStyle()),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A note's header (A2.7): the meta line (mono 13/1.38 `fg2`), then
+/// [title].
+class _NoteHeader extends StatelessWidget {
+  const _NoteHeader({required this.meta, required this.title});
+
+  final String meta;
+  final Widget title;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (meta.isNotEmpty)
+          Text(
+            meta,
+            style: OmType.mono(size: 13, height: 1.38, color: OmColors.fg2),
+          ),
+        const SizedBox(height: 2),
+        title,
+      ],
+    ),
+  );
+}
+
+/// The save status pill (A4.3, C1): "Not saved to `<server>` yet" in
+/// `warn` for a save waiting for the server, or "Not saved: `<message>`"
+/// in `danger` for a save the server refused (ruling 3), at most two lines.
+class _SavePill extends StatelessWidget {
+  const _SavePill.unsent(String server, String suffix)
+    : text = 'Not saved to $server yet$suffix',
+      danger = false,
+      super(key: _pillKey);
+
+  const _SavePill.refused(String message)
+    : text = 'Not saved: $message',
+      danger = true,
+      super(key: _pillErrorKey);
+
+  final String text;
+  final bool danger;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = danger ? OmColors.danger : OmColors.warn;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 26, maxWidth: 350),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: danger ? OmColors.dangerBg : OmColors.warnBg,
+          borderRadius: BorderRadius.circular(danger ? 12 : 13),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(color: ink, shape: BoxShape.circle),
+                child: const SizedBox(width: 7, height: 7),
+              ),
+              const SizedBox(width: 7),
+              Flexible(
+                child: Text(
+                  text,
+                  maxLines: danger ? 2 : 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: OmType.mono(
+                    size: 13,
+                    height: 1.2,
+                    weight: FontWeight.w500,
+                    color: ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The keyboard row (A1.1, A2.7) sitting on the keyboard: 44 high,
+/// `surface3` under a hairline; B5's [accessory] bar at its leading end,
+/// "Done" at its trailing end.
+class _KeyboardRow extends StatelessWidget {
+  const _KeyboardRow({required this.accessory, required this.onDone});
+
+  final Widget? accessory;
+  final VoidCallback onDone;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: OmColors.surface3,
+      border: Border(top: BorderSide(color: OmColors.line2)),
+    ),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
+      child: Row(
+        children: [
+          Expanded(child: accessory ?? const SizedBox.shrink()),
+          _DoneButton(onTap: onDone),
+        ],
+      ),
+    ),
+  );
+}
+
+/// "Done" (Key `mobile-editor-done`, VoiceOver "Done"): Inter Tight 600 17
+/// `accent`, padded h14, at least 44x44.
+class _DoneButton extends StatelessWidget {
+  const _DoneButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    key: mobileDoneKey,
+    container: true,
+    button: true,
+    label: 'Done',
+    excludeSemantics: true,
+    onTap: onTap,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Center(
+            widthFactor: 1,
+            child: Text(
+              'Done',
+              maxLines: 1,
+              style: mobileNavTextStyle(bold: true),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Markers (list, task, heading, quote) in `fg2` at a line's start.
+final _marker = RegExp(
+  r'^(?:#{1,6}(?= |$) ?|[ \t]*(?:[-*+] \[[ xX]\] |[-*+] |\d{1,9}[.)] |> ))',
+);
+
+/// Wikilinks (and transclusions) and tags in `accent`. A tag's `#` starts
+/// the text or follows a space or "(".
+final _inline = RegExp(
+  r'!?\[\[[^\[\]\n]+\]\]|(?<![^\s(])#[\p{L}\p{N}_\-/]+',
+  unicode: true,
+);
+
+/// The tinted runs of [text] (pack 261 tint ruling): markers `fg2`,
+/// wikilinks and tags `accent`, the rest unstyled (the field's `fg0`).
+/// Only colours change, so the metrics are the field's.
+List<TextSpan> _tint(String text) {
+  final spans = <TextSpan>[];
+  final run = StringBuffer();
+  Color? runColor;
+  void add(String s, Color? color) {
+    if (s.isEmpty) return;
+    if (color != runColor && run.isNotEmpty) {
+      spans.add(
+        TextSpan(
+          text: run.toString(),
+          style: runColor == null ? null : TextStyle(color: runColor),
+        ),
+      );
+      run.clear();
+    }
+    runColor = color;
+    run.write(s);
+  }
+
+  var start = 0;
+  while (true) {
+    final newline = text.indexOf('\n', start);
+    final end = newline < 0 ? text.length : newline;
+    final line = text.substring(start, end);
+    var at = 0;
+    final marker = _marker.firstMatch(line);
+    if (marker != null && marker.end > 0) {
+      add(marker[0]!, OmColors.fg2);
+      at = marker.end;
+    }
+    for (final m in _inline.allMatches(line, at)) {
+      add(line.substring(at, m.start), null);
+      add(m[0]!, OmColors.accent);
+      at = m.end;
+    }
+    add(line.substring(at), null);
+    if (newline < 0) break;
+    add('\n', null);
+    start = newline + 1;
+  }
+  if (run.isNotEmpty) {
+    spans.add(
+      TextSpan(
+        text: run.toString(),
+        style: runColor == null ? null : TextStyle(color: runColor),
+      ),
+    );
+  }
+  return spans;
+}
+
+/// The field's controller: draws the text tinted ([_tint]) unless the
+/// input method is composing.
+class _MarkdownTintController extends TextEditingController {
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    if (withComposing && value.isComposingRangeValid) {
+      return super.buildTextSpan(
+        context: context,
+        style: style,
+        withComposing: withComposing,
+      );
+    }
+    return TextSpan(style: style, children: _tint(text));
+  }
 }
