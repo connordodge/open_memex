@@ -266,6 +266,54 @@ void main() {
       variant: wi256Ios,
     );
 
+    for (final (name, edits, hasBadge) in [
+      (
+        'a vault name longer than 160 on a 390 bar keeps the chip at half the window with the name cut below 160',
+        0,
+        false,
+      ),
+      (
+        'a 99+ badge on a vault name longer than 160 on a 390 bar keeps the chip at half the window with the name cut further',
+        100,
+        true,
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        const long = HostedVaultRef(
+          wi256NasId,
+          'a-vault-with-a-name-that-runs-well-past-the-cap',
+        );
+        final rig = await pumpWi256App(
+          tester,
+          servers: [
+            wi256Nas(vaults: [wi256Home, long.vaultName]),
+            wi256Office(),
+          ],
+          recents: const [long],
+          lastVault: long,
+        );
+        if (edits > 0) await rig.queueUnsent(tester, long, edits: edits);
+
+        expect(tester.takeException(), isNull);
+        final chip = tester.getRect(wi256Chip());
+        expect(
+          chip.width,
+          closeTo(195, 0.5),
+          reason: 'half of the 390 wide window',
+        );
+        final nameWidth = tester
+            .getSize(
+              find.descendant(
+                of: wi256Chip(),
+                matching: find.text(long.vaultName),
+              ),
+            )
+            .width;
+        expect(nameWidth, lessThan(150), reason: 'the name gave way');
+        expect(find.byKey(wi256BadgeKey).evaluate().isNotEmpty, hasBadge);
+      }, variant: wi256Ios);
+    }
+
     testWidgets(
       'at text scale 2 the nav bar shows no chip and lays out without overflow',
       (tester) async {
