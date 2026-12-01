@@ -1,9 +1,31 @@
+import 'dart:math';
+
+import 'package:flutter/scheduler.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../db.dart' show NoteTitle;
+import '../../db/tags_reads.dart' show TagRow;
+import '../../editor/editor_rows.dart';
+import '../../editor/wikilink_suggestions.dart' show wikilinkQueryAt;
+import '../../state/note_state.dart';
+import '../../state/tags_state.dart';
+import '../../theme/colors.dart';
+import '../../theme/typography.dart';
+import 'accessory_edits.dart';
+import 'link_suggestions.dart';
+import 'tag_suggestions.dart';
 
 /// The keyboard accessory bar (A1.1, pack 262): `[[`, `#`, checklist,
 /// bullet, indent, outdent and add photo, editing the editor field through
 /// [controller]. Add photo calls [onAddPhoto].
-class AccessoryBar extends StatelessWidget {
+///
+/// While the field's caret sits in an unclosed `[[`, the "LINK TO NOTE"
+/// panel floats 10 above the bar; in a `#tag` outside fenced code, the "TAG"
+/// panel. Neither shows when nothing matches. Every edit sets
+/// [controller]'s value, so the editor sees it as typing.
+class AccessoryBar extends ConsumerStatefulWidget {
   const AccessoryBar({
     super.key,
     required this.controller,
@@ -14,5 +36,300 @@ class AccessoryBar extends StatelessWidget {
   final VoidCallback onAddPhoto;
 
   @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
+  ConsumerState<AccessoryBar> createState() => _AccessoryBarState();
+}
+
+class _AccessoryBarState extends ConsumerState<AccessoryBar> {
+  final _portal = OverlayPortalController();
+
+  /// The field value a tag choice left: no tag panel while the field holds
+  /// it (`#name` with the caret after it is still a tag query).
+  TextEditingValue? _tagChosen;
+
+  /// Whether add photo already ran this frame.
+  var _photoThisFrame = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onField);
+    _portal.show();
+  }
+
+  @override
+  void didUpdateWidget(AccessoryBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onField);
+      widget.controller.addListener(_onField);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onField);
+    super.dispose();
+  }
+
+  void _onField() {
+    if (!mounted) return;
+    final binding = SchedulerBinding.instance;
+    if (binding.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      binding.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+    } else {
+      setState(() {});
+    }
+  }
+
+  TextEditingValue get _value => widget.controller.value;
+
+  void _set(TextEditingValue value) => widget.controller.value = value;
+
+  /// [inserted] in place of the field's selection (at its end when it has
+  /// none), the caret after it: as typed.
+  void _insert(String inserted) {
+    final value = _value;
+    final selection = value.selection;
+    final start = selection.isValid ? selection.start : value.text.length;
+    final end = selection.isValid ? selection.end : value.text.length;
+    _set(
+      TextEditingValue(
+        text: value.text.replaceRange(start, end, inserted),
+        selection: TextSelection.collapsed(offset: start + inserted.length),
+      ),
+    );
+  }
+
+  /// [edit] of the field's text and selection, applied when it changes
+  /// anything.
+  void _edit(SegmentEdit? Function(String, SegmentSelection) edit) {
+    final value = _value;
+    final selection = value.selection;
+    if (!selection.isValid) return;
+    final result = edit(
+      value.text,
+      SegmentSelection(
+        baseOffset: selection.baseOffset,
+        extentOffset: selection.extentOffset,
+      ),
+    );
+    if (result == null) return;
+    final after = result.selection;
+    _set(
+      TextEditingValue(
+        text: result.apply(value.text),
+        selection: after == null
+            ? TextSelection.collapsed(offset: result.start)
+            : TextSelection(
+                baseOffset: after.baseOffset,
+                extentOffset: after.extentOffset,
+              ),
+      ),
+    );
+  }
+
+  /// Add photo, at most once a frame (two taps landing in one frame are
+  /// one action).
+  void _addPhoto() {
+    if (_photoThisFrame) return;
+    _photoThisFrame = true;
+    final binding = SchedulerBinding.instance;
+    binding.addPostFrameCallback((_) => _photoThisFrame = false);
+    binding.ensureVisualUpdate();
+    widget.onAddPhoto();
+  }
+
+  /// The panel the field's value calls for, or null.
+  Widget? _panel(List<NoteTitle> titles, List<TagRow> tags) {
+    final value = _value;
+    if (_tagChosen != null && _tagChosen != value) _tagChosen = null;
+    final link = linkSuggestionsFor(value, titles);
+    if (link != null) {
+      return LinkSuggestions(
+        matches: link.matches,
+        query: link.query.query,
+        onChoose: (note) => _set(chooseLink(_value, link.query, note)),
+      );
+    }
+    final selection = value.selection;
+    // An unclosed `[[` holds the caret: a `#` in it is no tag.
+    if (selection.isValid &&
+        wikilinkQueryAt(value.text, selection.baseOffset) != null) {
+      return null;
+    }
+    if (_tagChosen != null) return null;
+    final tag = tagSuggestionsFor(value, tags);
+    if (tag == null) return null;
+    return TagSuggestions(
+      matches: tag.matches,
+      query: tag.query.query,
+      onChoose: (row) {
+        final chosen = chooseTag(_value, tag.query, row);
+        _tagChosen = chosen;
+        _set(chosen);
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final panel = _panel(
+      watchVaultValue(ref, noteTitlesAsyncProvider, const <NoteTitle>[]),
+      watchVaultValue(ref, tagsAsyncProvider, const <TagRow>[]),
+    );
+    return OverlayPortal.overlayChildLayoutBuilder(
+      controller: _portal,
+      overlayLocation: OverlayChildLocation.rootOverlay,
+      overlayChildBuilder: (context, info) {
+        if (panel == null) return const SizedBox.shrink();
+        final barTop = MatrixUtils.transformPoint(
+          info.childPaintTransform,
+          Offset.zero,
+        ).dy;
+        final above = barTop - 10;
+        final room = above - MediaQuery.paddingOf(context).top;
+        return Positioned(
+          left: 12,
+          width: min(366, info.overlaySize.width - 24),
+          bottom: info.overlaySize.height - above,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: max(0, room)),
+            child: TextFieldTapRegion(child: panel),
+          ),
+        );
+      },
+      child: TextFieldTapRegion(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _BarButton(
+                key: const Key('mobile-accessory-link'),
+                label: 'Link to note',
+                glyph: '[[',
+                onTap: () => _insert('[['),
+              ),
+              _BarButton(
+                key: const Key('mobile-accessory-tag'),
+                label: 'Tag',
+                glyph: '#',
+                onTap: () => _insert('#'),
+              ),
+              _BarButton(
+                key: const Key('mobile-accessory-checklist'),
+                label: 'Checklist',
+                icon: LucideIcons.squareCheck,
+                onTap: () => _edit(toggleChecklist),
+              ),
+              _BarButton(
+                key: const Key('mobile-accessory-bullet'),
+                label: 'Bullet list',
+                icon: LucideIcons.list,
+                onTap: () => _edit(toggleBullet),
+              ),
+              _BarButton(
+                key: const Key('mobile-accessory-indent'),
+                label: 'Indent',
+                icon: LucideIcons.listIndentIncrease,
+                onTap: () => _edit(indentLines),
+              ),
+              _BarButton(
+                key: const Key('mobile-accessory-outdent'),
+                label: 'Outdent',
+                icon: LucideIcons.listIndentDecrease,
+                onTap: () =>
+                    _edit((text, sel) => indentLines(text, sel, outdent: true)),
+              ),
+              _BarButton(
+                key: const Key('mobile-accessory-photo'),
+                label: 'Add photo',
+                icon: LucideIcons.image,
+                onTap: _addPhoto,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One 44x44 bar button: a VoiceOver button leaf named [label], drawing
+/// [glyph] (JetBrains Mono 700 16, not scaled with text, like the icons) or
+/// [icon] (22) in `fg0`, over a `surface5` r8 fill while pressed.
+class _BarButton extends StatefulWidget {
+  const _BarButton({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.glyph,
+    this.icon,
+  });
+
+  final String label;
+  final String? glyph;
+  final IconData? icon;
+  final VoidCallback onTap;
+
+  @override
+  State<_BarButton> createState() => _BarButtonState();
+}
+
+class _BarButtonState extends State<_BarButton> {
+  var _pressed = false;
+
+  void _press(bool pressed) {
+    if (_pressed != pressed) setState(() => _pressed = pressed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final glyph = widget.glyph;
+    return Semantics(
+      container: true,
+      button: true,
+      label: widget.label,
+      excludeSemantics: true,
+      onTap: widget.onTap,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => _press(true),
+        onTapUp: (_) => _press(false),
+        onTapCancel: () => _press(false),
+        onTap: widget.onTap,
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: Center(
+            child: Container(
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: _pressed ? OmColors.surface5 : null,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: glyph != null
+                  ? Text(
+                      glyph,
+                      maxLines: 1,
+                      softWrap: false,
+                      textScaler: TextScaler.noScaling,
+                      style: OmType.mono(
+                        size: 16,
+                        weight: FontWeight.w700,
+                        height: 1.2,
+                        color: OmColors.fg0,
+                      ),
+                    )
+                  : Icon(widget.icon, size: 22, color: OmColors.fg0),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
