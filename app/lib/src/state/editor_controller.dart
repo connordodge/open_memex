@@ -369,18 +369,35 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// text counts as possibly created already ([_VirtualDraft.maybeCreated]):
   /// the app may have been killed after the server made the daily note with
   /// it, so a daily note whose person section ends with it resolves as that
-  /// create and the text is not added twice.
+  /// create and the text is not added twice. So does the entry's
+  /// [QueuedSave.baseText], the text an earlier add created the note with or
+  /// may have ([_createdCandidate]).
   void _restoreVirtualDrafts() {
     final hosted = _hostedVault();
     if (hosted == null) return;
     for (final q in _queue.entriesOf(hosted)) {
       final date = VirtualTodayTab.dateOf(q.save.noteId);
       if (date == null || _drafts.containsKey((hosted, date))) continue;
+      final created = q.baseText;
       _drafts[(hosted, date)] = _VirtualDraft()
         ..text = q.save.text
         ..maybeCreated.add(q.save.text);
+      if (created != null && created != q.save.text) {
+        _drafts[(hosted, date)]!.maybeCreated.add(created);
+      }
     }
   }
+
+  /// The text a virtual Today [draft]'s earlier add created its daily note
+  /// with ([_VirtualDraft.createdText]), else the latest one that may have
+  /// ([_VirtualDraft.maybeCreated]); null when none. A queued
+  /// `virtual-today:` entry keeps it as its [QueuedSave.baseText] (it has no
+  /// base otherwise), so a draft restored after the app was killed resolves
+  /// as that create ([_restoreVirtualDrafts]) instead of adding its text to
+  /// the note a second time.
+  String? _createdCandidate(_VirtualDraft draft) =>
+      draft.createdText ??
+      (draft.maybeCreated.isEmpty ? null : draft.maybeCreated.last);
 
   // --- end A5 (#254) region. ---
 
@@ -2260,6 +2277,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
       title: date,
       text: draft.text,
       baseVersion: null,
+      baseText: _createdCandidate(draft),
       now: _ref.read(clockProvider).now(),
       serverName: _ref.read(hostedServerNameProvider(vault.serverId)),
     );
@@ -2303,6 +2321,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
       title: date,
       text: draft.text,
       baseVersion: null,
+      baseText: _createdCandidate(draft),
       now: _ref.read(clockProvider).now(),
       serverName: _serverNameOf(error, vault),
     );
