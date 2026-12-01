@@ -28,6 +28,8 @@ Future<ListsRig> _wi259Notes(
   bool empty = false,
   double? textScale,
   MobileNewNote? onNewNote,
+  // WI #263 (B6) wires the slot by default; true restores the unwired state.
+  bool unwired = false,
 }) async {
   final rig = await pumpListsShell(
     tester,
@@ -36,6 +38,7 @@ Future<ListsRig> _wi259Notes(
     overrides: [
       if (onNewNote != null)
         mobileNewNoteSlotProvider.overrideWithValue(onNewNote),
+      if (unwired) mobileNewNoteSlotProvider.overrideWithValue(null),
     ],
   );
   await rig.tapTab(tester, MobileTab.notes);
@@ -222,7 +225,7 @@ void main() {
     testWidgets('with onNewNote unwired the Notes nav bar has no plus', (
       tester,
     ) async {
-      await _wi259Notes(tester);
+      await _wi259Notes(tester, unwired: true);
 
       expect(find.byKey(listsNotesNewKey), findsNothing);
       expect(

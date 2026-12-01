@@ -8,12 +8,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../editor/mobile_editor.dart';
-import '../read/read_view.dart';
+import 'note_actions.dart';
 import '../shell/mobile_banner.dart';
 import '../shell/mobile_chrome.dart';
 
 /// The read view slot of the note screen. B3 fills it with
-/// `ReadView(noteId:)`, one line, in place.
+/// `ReadView(noteId:)`, one line, in place; B6 wraps that read view
+/// (`MobileActionsReadView`: create from an unresolved Wikilink).
 typedef MobileReadViewSlot = Widget Function(String noteId);
 
 /// The editor slot of the note screen. B4 fills it with
@@ -24,7 +25,7 @@ typedef MobileEditorSlot = Widget Function(String noteId, VoidCallback onDone);
 /// The note screen's read view slot.
 final mobileReadViewSlotProvider = Provider<MobileReadViewSlot>(
   (ref) =>
-      (noteId) => ReadView(noteId: noteId),
+      (noteId) => MobileActionsReadView(noteId: noteId),
 );
 
 /// The note screen's editor slot.
@@ -41,6 +42,10 @@ class MobileNoteMenuItem {
     required this.icon,
     required this.onSelected,
     this.destructive = false,
+    this.enabled = true,
+    this.detail,
+    this.key,
+    this.onSelectedWithContext,
   });
 
   /// The item's sentence-case label.
@@ -50,6 +55,22 @@ class MobileNoteMenuItem {
 
   /// Drawn in `danger` (delete, remove).
   final bool destructive;
+
+  /// False: the row is drawn in `fg2` and a tap does nothing (D22).
+  final bool enabled;
+
+  /// A second line under the label (Inter 13/1.38 `fg2`), e.g. why the
+  /// item is disabled; null: none (D22).
+  final String? detail;
+
+  /// The row's Key (D22).
+  final Key? key;
+
+  /// Called instead of [onSelected], once the menu has closed, with the
+  /// "…" button's context and the note screen's controller (D22). Null:
+  /// [onSelected] is called.
+  final void Function(BuildContext context, MobileNoteController controller)?
+  onSelectedWithContext;
 }
 
 /// The "…" note-menu slot of note [noteId]. B6 fills it, one line, in
@@ -57,7 +78,7 @@ class MobileNoteMenuItem {
 /// included).
 final mobileNoteMenuProvider =
     Provider.family<List<MobileNoteMenuItem>, String>(
-      (ref, noteId) => const [],
+      (ref, noteId) => mobileNoteMenuItems(ref, noteId),
     );
 
 /// Whether a note screen shows its read view or its editor. The shell keeps
@@ -170,6 +191,29 @@ class _NoteScreenState extends ConsumerState<NoteScreen> {
   /// Keeps the slot content's State when the nav bar or banner come and go.
   final _bodyKey = GlobalKey(debugLabel: 'mobile-note-body');
 
+  @override
+  void initState() {
+    super.initState();
+    _liveControllers[widget.noteId] = widget.controller;
+  }
+
+  @override
+  void didUpdateWidget(NoteScreen old) {
+    super.didUpdateWidget(old);
+    if (identical(_liveControllers[old.noteId], old.controller)) {
+      _liveControllers.remove(old.noteId);
+    }
+    _liveControllers[widget.noteId] = widget.controller;
+  }
+
+  @override
+  void dispose() {
+    if (identical(_liveControllers[widget.noteId], widget.controller)) {
+      _liveControllers.remove(widget.noteId);
+    }
+    super.dispose();
+  }
+
   void _leaveEdit() => mobileLeaveEdit(ref, widget.controller);
 
   @override
@@ -234,7 +278,10 @@ class _NoteScreenState extends ConsumerState<NoteScreen> {
                           children: [
                             const MobileSearchButton(),
                             NoteEditButton(controller: widget.controller),
-                            NoteMoreButton(noteId: widget.noteId),
+                            NoteMoreButton(
+                              noteId: widget.noteId,
+                              controller: widget.controller,
+                            ),
                           ],
                         ),
                       ),
@@ -418,13 +465,20 @@ class NoteEditButton extends ConsumerWidget {
   );
 }
 
+/// The controller of the note screen last built for each note id: the
+/// iPad top bar's "…" ([NoteMoreButton] with no controller) uses it (D22).
+final Map<String, MobileNoteController> _liveControllers = {};
+
 /// The "…" button (Key `mobile-nav-more`, VoiceOver "More") of note
 /// [noteId]: absent while the note menu slot has no item for it (Q16),
-/// else it opens the menu listing them.
+/// else it opens the menu listing them. A chosen item's
+/// `onSelectedWithContext` gets [controller] (D22), or, when null, that of
+/// the note screen showing [noteId].
 class NoteMoreButton extends ConsumerStatefulWidget {
-  const NoteMoreButton({super.key, required this.noteId});
+  const NoteMoreButton({super.key, required this.noteId, this.controller});
 
   final String noteId;
+  final MobileNoteController? controller;
 
   @override
   ConsumerState<NoteMoreButton> createState() => _NoteMoreButtonState();
@@ -450,7 +504,14 @@ class _NoteMoreButtonState extends ConsumerState<NoteMoreButton> {
           FadeTransition(opacity: animation, child: child),
     );
     if (mounted) setState(() => _open = false);
-    chosen?.onSelected();
+    if (chosen == null) return;
+    final withContext = chosen.onSelectedWithContext;
+    final controller = widget.controller ?? _liveControllers[widget.noteId];
+    if (withContext != null && controller != null && mounted) {
+      withContext(context, controller);
+    } else {
+      chosen.onSelected();
+    }
   }
 
   @override
@@ -490,6 +551,7 @@ class _NoteMenu extends StatelessWidget {
               maxHeight: window.height - anchor.bottom - 12,
             ),
             child: Material(
+              key: const Key('mobile-note-menu'),
               color: OmColors.surface4,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
@@ -525,12 +587,24 @@ class _NoteMenuRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ink = item.destructive ? OmColors.danger : OmColors.fg0;
-    void choose() => Navigator.of(context).pop(item);
+    final enabled = item.enabled;
+    final ink = !enabled
+        ? OmColors.fg2
+        : item.destructive
+        ? OmColors.danger
+        : OmColors.fg0;
+    final detail = item.detail;
+    final VoidCallback? choose = enabled
+        ? () => Navigator.of(context).pop(item)
+        : null;
     return Semantics(
+      key: item.key,
       container: true,
       button: true,
+      // Only a disabled row carries the flag (D22).
+      enabled: enabled ? null : false,
       label: item.label,
+      hint: detail,
       excludeSemantics: true,
       onTap: choose,
       child: GestureDetector(
@@ -543,9 +617,24 @@ class _NoteMenuRow extends StatelessWidget {
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
-                    item.label,
-                    style: OmType.sans(size: 17, height: 1.29, color: ink),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        item.label,
+                        style: OmType.sans(size: 17, height: 1.29, color: ink),
+                      ),
+                      if (detail != null)
+                        Text(
+                          detail,
+                          style: OmType.sans(
+                            size: 13,
+                            height: 1.38,
+                            color: OmColors.fg2,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 12),
