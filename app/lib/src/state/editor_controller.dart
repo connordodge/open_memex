@@ -200,6 +200,17 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// number.
   final Map<int, int> _sentInLoad = {};
 
+  /// The (vault, note id)s whose text the person is discarding
+  /// ([reloadFromServer]), by the number of reloads reading: while one
+  /// reads, no write of the note merges or is sent again, and its debounced
+  /// save, held-back save and deferred retry wait.
+  final Map<(VaultRef?, String), int> _discarding = {};
+
+  /// The send number [reloadFromServer] took when it last discarded each
+  /// (vault, note id)'s text: every write of the note sent before it is
+  /// discarded ([_discardedBy]).
+  final Map<(VaultRef?, String), int> _discardSeq = {};
+
   /// The plain save of each (vault, note id) held back while an earlier
   /// save of the note typed in the same editor load is in flight: its text
   /// was typed on top of that save's, and a save on the same base would
@@ -500,6 +511,149 @@ class EditorController extends StateNotifier<EditorStateValue> {
     _scheduleSave();
   }
 
+  /// Discards the open note's local text: reads the note from the server
+  /// and shows its text and title on the server's version, clean, with the
+  /// conflict cleared, and removes the note's queued save. Cancels a save
+  /// debounce waiting, so no older text is sent afterwards; writes nothing.
+  /// The server body becomes the merge base of the next save's conflict.
+  ///
+  /// While the read is in flight no write of the note merges or is sent
+  /// again (a conflict it meets stands), and its debounced save, held-back
+  /// save and deferred retry wait. A write of the discarded text still in
+  /// flight afterwards (a save or a queued retry) neither merges, queues,
+  /// holds nor shows its outcome; when the server took it, the editor,
+  /// still clean on an older version, shows what the server holds
+  /// ([_showLanded]), and nothing is written to undo it.
+  ///
+  /// When the read fails (or finds no note) nothing is discarded: the text,
+  /// status and queued save stay, what waited goes again, and the error is
+  /// rethrown. A read that lands after the editor switched notes (or loaded
+  /// the note again) changes nothing. Does nothing for the virtual Today
+  /// note or when no note is open.
+  Future<void> reloadFromServer() async {
+    final id = _activeNoteId;
+    final access = _ref.read(vaultAccessProvider);
+    if (id == null || _virtualDate != null || access == null) return;
+    final vault = _ref.read(currentVaultProvider);
+    final seq = _loadSeq;
+    final key = (vault, id);
+    _discarding[key] = (_discarding[key] ?? 0) + 1;
+    final Note note;
+    try {
+      note =
+          await access.notes.getNote(id) ??
+          (throw MemexException('reload failed: note $id not found'));
+    } on Object {
+      _endDiscard(key, resume: true);
+      rethrow;
+    }
+    if (!mounted ||
+        !_showsLoad(id, seq) ||
+        _ref.read(currentVaultProvider) != vault) {
+      _endDiscard(key, resume: true);
+      return;
+    }
+    _endDiscard(key, resume: false);
+    // Discards every older write of the note still in flight.
+    _discardSeq[key] = _sent(vault, id);
+    if (vault is HostedVaultRef) {
+      _queue.remove(vault, id);
+      _queuedBy.remove((vault, id));
+      _deferred.remove((vault, id));
+    }
+    _deferredSaves.remove(key);
+    _heldLocal.remove(key);
+    _cancelDebounce();
+    // An older save still in flight sees the note as opened again.
+    _loadSeq++;
+    _mergeBase = null;
+    _mergedText = null;
+    state = EditorStateValue(
+      title: note.title,
+      contentMd: note.contentMd,
+      status: SaveStatus.clean,
+      lastSavedVersion: note.version,
+    );
+    _setBase(id, note.version, note.contentMd, note.title);
+    // The held-back save dropped above no longer runs into the vault: a
+    // [savesSettled] call waiting on it completes now.
+    _wakeSettleWaiters();
+  }
+
+  /// True when the person discarded note [id]'s text in [vault]
+  /// ([reloadFromServer]) after write [sendSeq] of it was sent.
+  bool _discardedBy(VaultRef? vault, String id, int sendSeq) =>
+      (_discardSeq[(vault, id)] ?? 0) > sendSeq;
+
+  /// True while write [sendSeq] of note [id] in [vault] must not merge or
+  /// be sent again: the person is discarding its text, or discarded it
+  /// after it was sent.
+  bool _mergeBlocked(VaultRef? vault, String id, int sendSeq) =>
+      _discarding.containsKey((vault, id)) || _discardedBy(vault, id, sendSeq);
+
+  /// A write of note [id] in [vault] whose text the person discarded while
+  /// it was in flight landed: the server took [body] (titled [title], null
+  /// when not known) at [version]. While the editor shows the note clean on
+  /// an older version, it shows that instead, the text the server holds;
+  /// nothing is written to undo it.
+  void _showLanded(
+    VaultRef? vault,
+    String id, {
+    required String body,
+    required int version,
+    required String? title,
+  }) {
+    if (_activeNoteId != id ||
+        _virtualDate != null ||
+        _ref.read(currentVaultProvider) != vault) {
+      return;
+    }
+    final shown = state.lastSavedVersion;
+    if (state.status != SaveStatus.clean || shown == null || shown >= version) {
+      return;
+    }
+    final storedTitle = title ?? state.title;
+    _mergeBase = null;
+    _mergedText = null;
+    state = EditorStateValue(
+      title: storedTitle,
+      contentMd: body,
+      status: SaveStatus.clean,
+      lastSavedVersion: version,
+    );
+    _setBase(id, version, body, storedTitle);
+  }
+
+  /// One [reloadFromServer] of (vault, note id) [key] ended. With [resume]
+  /// (it discarded nothing), once no reload of the note runs, what waited
+  /// for it goes: the held-back save and deferred retry of the note
+  /// ([_runHeldBack]), and the debounced save that came due while the note
+  /// is still open.
+  void _endDiscard((VaultRef?, String) key, {required bool resume}) {
+    final left = _discarding[key]! - 1;
+    if (left > 0) {
+      _discarding[key] = left;
+      return;
+    }
+    _discarding.remove(key);
+    if (!resume || !mounted) return;
+    _runHeldBack(key.$1, key.$2);
+    if (_heldSaveDue &&
+        _saveHolds == 0 &&
+        _activeNoteId == key.$2 &&
+        _virtualDate == null &&
+        _ref.read(currentVaultProvider) == key.$1) {
+      _scheduleSave();
+    }
+  }
+
+  /// True while the person discards the open note's text
+  /// ([reloadFromServer]).
+  bool get _discardingOpen =>
+      _activeNoteId != null &&
+      _virtualDate == null &&
+      _discarding.containsKey((_ref.read(currentVaultProvider), _activeNoteId));
+
   /// Hides the save error (the inline error's dismiss); the status stays.
   void dismissError() {
     state = state.copyWith(clearError: true);
@@ -682,7 +836,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
   void _scheduleSave() {
     _cancelDebounce();
     _debounce = _ref.read(clockProvider).after(saveDebounce, () {
-      if (_saveHolds > 0) {
+      // Due during a hold, or while the open note's text is discarded: the
+      // save is held, and a flush still sends it.
+      if (_saveHolds > 0 || _discardingOpen) {
         _heldSaveDue = true;
         return;
       }
@@ -800,6 +956,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
     if (_activeNoteId == id && _virtualDate == null && _loadSeq == seq) {
       state = state.copyWith(status: SaveStatus.saving, clearError: true);
     }
+    // The refetched note and the conflicting places when a line changed on
+    // both sides (a non-daily overlap): the conflict state's data.
+    ({Note server, List<ConflictHunk> hunks})? overlap;
     try {
       ({NoteUpdateResult result, String body})? saved;
       Note? refetched;
@@ -821,6 +980,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
           final server = refetched = await access.notes.getNote(id);
           // The Vault Guide never merges: its conflicts surface as before.
           if (server == null || server.role == 'guide') rethrow;
+          // The person is discarding this text ([reloadFromServer]):
+          // nothing merges or is sent again, and the conflict stands.
+          if (_mergeBlocked(vault, id, sendSeq)) rethrow;
           if (server.role == 'daily') {
             merging = true;
           } else if (server.contentMd == local &&
@@ -836,17 +998,21 @@ class EditorController extends StateNotifier<EditorStateValue> {
               body: local,
             );
           } else {
-            final body = _nonDailyMerge(
+            final merge = _nonDailyMerge(
               server,
               baseText,
               local,
               title,
               baseTitle,
             );
-            // A line changed on both sides: the conflict stands.
-            if (body == null) rethrow;
+            // A line changed on both sides: the conflict stands, with the
+            // server's text and the conflicting places.
+            if (merge is NonDailyOverlap) {
+              overlap = (server: server, hunks: merge.hunks);
+            }
+            if (merge is! NonDailyMerged) rethrow;
             merging = true;
-            saved = await _saveMerged(access, server, title, body);
+            saved = await _saveMerged(access, server, title, merge.text);
           }
         }
       } else {
@@ -856,17 +1022,29 @@ class EditorController extends StateNotifier<EditorStateValue> {
         if (server == null) {
           throw MemexException('update failed: note $id not found');
         }
+        if (_mergeBlocked(vault, id, sendSeq)) {
+          // The person is discarding this text ([reloadFromServer]):
+          // nothing merges or is sent, and the conflict stands.
+          throw MemexException(
+            couldNotSaveMessage,
+            kind: MemexErrorKind.versionConflict,
+            code: 'version_conflict',
+          );
+        }
         if (server.role != 'daily') {
-          final body = _nonDailyMerge(
+          final merge = _nonDailyMerge(
             server,
             baseText,
             local,
             title,
             baseTitle,
           );
-          if (body == null) {
+          if (merge is! NonDailyMerged) {
             // Nothing merges: a plain conflict, which the next tick does
             // not retry.
+            if (merge is NonDailyOverlap) {
+              overlap = (server: server, hunks: merge.hunks);
+            }
             merging = false;
             throw MemexException(
               _overlapMessage,
@@ -874,7 +1052,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
               code: 'version_conflict',
             );
           }
-          saved = await _saveMerged(access, server, title, body);
+          saved = await _saveMerged(access, server, title, merge.text);
         }
       }
       saved ??= await _mergeAndSave(
@@ -888,6 +1066,18 @@ class EditorController extends StateNotifier<EditorStateValue> {
       final mergedNonDaily = merging && refetched?.role != 'daily';
       // The title the save left on the server (null when not known).
       final storedTitle = title ?? (merging ? refetched?.title : baseTitle);
+      if (_discardedBy(vault, id, sendSeq)) {
+        // The person discarded this text while it was in flight.
+        _showLanded(
+          vault,
+          id,
+          body: saved.body,
+          version: saved.result.version,
+          title: storedTitle,
+        );
+        _bumpRevision();
+        return;
+      }
       final deferred = _deferredSaves[(vault, id)];
       if (deferred != null && deferred.baseVersion == version) {
         // A non-daily merge stored the merged body: the held-back text
@@ -950,23 +1140,26 @@ class EditorController extends StateNotifier<EditorStateValue> {
         // the merged body (its base is the text this save sent) and saves
         // next, on the merged version. Merging it again against the old
         // base would meet the person's own saved change as an overlap.
-        final moved = _carryTyped(local, state.contentMd, saved.body);
-        if (moved == null) {
-          // The typing changed a line the server's changes touch: the
-          // conflict stands, on the old base.
-          state = state.copyWith(
-            status: SaveStatus.conflict,
-            errorMessage: _overlapMessage,
-          );
-        } else {
-          _mergedText = moved;
-          state = state.copyWith(
-            contentMd: moved,
-            status: SaveStatus.dirty,
-            lastSavedVersion: saved.result.version,
-          );
-          _setBase(id, saved.result.version, saved.body, storedTitle);
-          if (_debounce?.isActive != true) _scheduleSave();
+        switch (_carry(local, state.contentMd, saved.body)) {
+          case NonDailyOverlap(:final hunks):
+            // The typing changed a line the server's changes touch: the
+            // conflict stands, on the old base, against the merged body.
+            state = state.copyWith(
+              status: SaveStatus.conflict,
+              errorMessage: _overlapMessage,
+              conflictServerText: saved.body,
+              conflictServerVersion: saved.result.version,
+              conflictHunks: hunks,
+            );
+          case NonDailyMerged(text: final moved):
+            _mergedText = moved;
+            state = state.copyWith(
+              contentMd: moved,
+              status: SaveStatus.dirty,
+              lastSavedVersion: saved.result.version,
+            );
+            _setBase(id, saved.result.version, saved.body, storedTitle);
+            if (_debounce?.isActive != true) _scheduleSave();
         }
       } else if (merging ||
           (state.contentMd == local && state.title == rawTitle)) {
@@ -1006,6 +1199,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
       }
       _bumpRevision();
     } on MemexException catch (e) {
+      // The person discarded this text while it was in flight: its failure
+      // queues, holds and shows nothing.
+      if (_discardedBy(vault, id, sendSeq)) return;
       if (hosted != null && _couldNotReach(e)) {
         return _queueFailedSave(
           hosted,
@@ -1064,6 +1260,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
         state = state.copyWith(
           status: SaveStatus.conflict,
           errorMessage: couldNotSaveMessage,
+          clearConflict: true,
         );
         _scheduleSave();
         return;
@@ -1071,8 +1268,15 @@ class EditorController extends StateNotifier<EditorStateValue> {
       state = state.copyWith(
         status: conflict ? SaveStatus.conflict : SaveStatus.error,
         errorMessage: e.message,
+        conflictServerText: overlap?.server.contentMd,
+        conflictServerVersion: overlap?.server.version,
+        conflictHunks: overlap?.hunks,
+        // A conflict where no merge was tried (or that met no overlap)
+        // carries no data, not an earlier conflict's.
+        clearConflict: overlap == null,
       );
     } catch (e) {
+      if (_discardedBy(vault, id, sendSeq)) return;
       if (hosted != null && _couldNotReach(e)) {
         return _queueFailedSave(
           hosted,
@@ -1254,7 +1458,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
     final base = queued.save.baseVersion;
     final key = (vault, id);
     if (base == null || !_retrying.add(key)) return;
-    _sent(vault, id);
+    final sendSeq = _sent(vault, id);
     final sent = queued.save.text;
     bool isOpen() =>
         _activeNoteId == id &&
@@ -1263,6 +1467,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
     if (isOpen()) {
       state = state.copyWith(status: SaveStatus.saving, clearError: true);
     }
+    // The refetched note and the conflicting places when the queued text
+    // and the server's changed a line both: the open conflict state's data.
+    ({Note server, List<ConflictHunk> hunks})? serverOverlap;
     try {
       var merged = false;
       var mergedNonDaily = false;
@@ -1282,6 +1489,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
       } on MemexException catch (e) {
         if (e.kind != MemexErrorKind.versionConflict) rethrow;
         final server = await access.notes.getNote(id);
+        // The person is discarding this text ([reloadFromServer]): nothing
+        // merges or is sent again.
+        if (_mergeBlocked(vault, id, sendSeq)) rethrow;
         storedTitle = queued.sendTitle ?? server?.title;
         if (server != null && server.contentMd == sent) {
           // L17 self-heal: an earlier attempt committed this text.
@@ -1300,7 +1510,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
           body = saved.body;
           merged = true;
         } else {
-          final text = server == null
+          final merge = server == null
               ? null
               : _nonDailyMerge(
                   server,
@@ -1309,14 +1519,17 @@ class EditorController extends StateNotifier<EditorStateValue> {
                   queued.sendTitle,
                   queued.baseTitle,
                 );
+          if (server != null && merge is NonDailyOverlap) {
+            serverOverlap = (server: server, hunks: merge.hunks);
+          }
           // A line changed on both sides (or the Vault Guide): the
           // conflict is held.
-          if (server == null || text == null) rethrow;
+          if (server == null || merge is! NonDailyMerged) rethrow;
           final saved = await _saveMerged(
             access,
             server,
             queued.sendTitle,
-            text,
+            merge.text,
           );
           version = saved.result.version;
           body = saved.body;
@@ -1324,19 +1537,37 @@ class EditorController extends StateNotifier<EditorStateValue> {
           mergedNonDaily = true;
         }
       }
+      if (_discardedBy(vault, id, sendSeq)) {
+        // The person discarded this text while it was in flight: the
+        // queue's entry of the note, if any, is a later one.
+        _showLanded(
+          vault,
+          id,
+          body: body,
+          version: version,
+          title: storedTitle,
+        );
+        _bumpRevision();
+        return;
+      }
       final latest = _queue.entryFor(vault, id);
       var typed = latest != null && latest.save.text != sent;
       // After a non-daily merge the newest text (the open editor's, which
       // may be newer than the queue's) moves onto the merged body; null
-      // when it changed a line the merge touched.
+      // when it changed a line the merge touched ([overlap] then holds the
+      // conflicting places).
       String? moved;
-      var overlap = false;
+      List<ConflictHunk>? overlap;
       if (mergedNonDaily) {
         final now = isOpen() ? state.contentMd : latest?.save.text;
         if (now != null && now != sent) {
           typed = true;
-          moved = _carryTyped(sent, now, body);
-          overlap = moved == null;
+          switch (_carry(sent, now, body)) {
+            case NonDailyMerged(:final text):
+              moved = text;
+            case NonDailyOverlap(:final hunks):
+              overlap = hunks;
+          }
         }
       }
       if (!typed) {
@@ -1355,7 +1586,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
         _queue
           ..updateText(vault, id, moved)
           ..rebase(vault, id, version, baseText: body, baseTitle: storedTitle);
-      } else if (overlap) {
+      } else if (overlap != null) {
         // The conflict is held, on the old base.
         _queue.hold(vault, id, SaveStatus.conflict, _overlapMessage);
       }
@@ -1371,10 +1602,13 @@ class EditorController extends StateNotifier<EditorStateValue> {
           );
           _setBase(id, version, body, storedTitle);
           if (_debounce?.isActive != true) _scheduleSave();
-        } else if (overlap) {
+        } else if (overlap != null) {
           state = state.copyWith(
             status: SaveStatus.conflict,
             errorMessage: _overlapMessage,
+            conflictServerText: body,
+            conflictServerVersion: version,
+            conflictHunks: overlap,
           );
         } else if (!typed) {
           if (mergedNonDaily) _mergedText = body;
@@ -1396,6 +1630,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
       }
       _bumpRevision();
     } on Object catch (e) {
+      // The person discarded this text while it was in flight: its failure
+      // holds and shows nothing.
+      if (_discardedBy(vault, id, sendSeq)) return;
       if (_couldNotReach(e)) {
         // Still queued (a held save waits for the server again, with its
         // label); the next recovery retries.
@@ -1411,7 +1648,14 @@ class EditorController extends StateNotifier<EditorStateValue> {
       final message = e is MemexException ? e.message : e.toString();
       _queue.hold(vault, id, status, message);
       if (isOpen()) {
-        state = state.copyWith(status: status, errorMessage: message);
+        state = state.copyWith(
+          status: status,
+          errorMessage: message,
+          conflictServerText: serverOverlap?.server.contentMd,
+          conflictServerVersion: serverOverlap?.server.version,
+          conflictHunks: serverOverlap?.hunks,
+          clearConflict: serverOverlap == null,
+        );
       }
     } finally {
       _retrying.remove(key);
@@ -1439,10 +1683,12 @@ class EditorController extends StateNotifier<EditorStateValue> {
 
   /// Retries queued save [q] of [vault] now, or, while an older write of
   /// its note is still in flight, once that write's outcome is applied
-  /// ([_settled]).
+  /// ([_settled]); while the person discards its note's text, once that
+  /// reload ends without discarding ([_endDiscard]).
   void _retryNow(HostedVaultRef vault, VaultAccess access, QueuedSave q) {
     final id = q.save.noteId;
-    if (_waitsForOlderWrite(vault, id)) {
+    if (_waitsForOlderWrite(vault, id) ||
+        _discarding.containsKey((vault, id))) {
       _deferred.add((vault, id));
       return;
     }
@@ -1479,7 +1725,19 @@ class EditorController extends StateNotifier<EditorStateValue> {
       _inFlight.remove(key);
     }
     _sentInLoad.remove(sendSeq);
+    _runHeldBack(vault, id);
+  }
+
+  /// The save of note [id] in [vault] held back behind its own save in
+  /// flight goes now when that save landed ([_sendDeferred]), and, on a
+  /// hosted vault, a deferred retry of the note's entry runs now when no
+  /// older write of the note is in flight and the server's status reads
+  /// connected. Both wait while the person discards the note's text
+  /// ([reloadFromServer]).
+  void _runHeldBack(VaultRef? vault, String id) {
     if (!mounted) return;
+    final key = (vault, id);
+    if (_discarding.containsKey(key)) return;
     final held = _deferredSaves[key];
     if (held != null && !_waitsForOwnSave(vault, id, held.loadSeq)) {
       _sendDeferred(vault, id);
@@ -1685,14 +1943,15 @@ class EditorController extends StateNotifier<EditorStateValue> {
       ? error.serverName
       : _ref.read(hostedServerNameProvider(vault.serverId));
 
-  /// Spec #7 Req 34a: the body that saves non-daily note [server]'s
-  /// conflicted [local] text, merged with [mergeNonDaily] against
-  /// [baseText] (the body [local] was based on). Null when nothing merges:
-  /// a line changed on both sides, the base text is not known, [server]
-  /// is the Vault Guide (never merged), or the save's [title] (null: not
-  /// sent) differs from the server's while the server's differs from
-  /// [baseTitle] (the title at the base version, null when not known).
-  String? _nonDailyMerge(
+  /// Spec #7 Req 34a: non-daily note [server]'s conflicted [local] text,
+  /// merged with [mergeNonDaily] against [baseText] (the body [local] was
+  /// based on): [NonDailyMerged] holds the body that saves it,
+  /// [NonDailyOverlap] the places where a line changed on both sides. Null
+  /// when no merge is tried: the base text is not known, [server] is the
+  /// Vault Guide (never merged), or the save's [title] (null: not sent)
+  /// differs from the server's while the server's differs from [baseTitle]
+  /// (the title at the base version, null when not known).
+  NonDailyMergeResult? _nonDailyMerge(
     Note server,
     String? baseText,
     String local,
@@ -1706,22 +1965,23 @@ class EditorController extends StateNotifier<EditorStateValue> {
     if (title != null && server.title != title && server.title != baseTitle) {
       return null;
     }
-    return switch (mergeNonDaily(
+    return mergeNonDaily(
       base: baseText,
       local: local,
       server: server.contentMd,
-    )) {
-      NonDailyMerged(:final text) => text,
-      NonDailyOverlap() => null,
-    };
+    );
   }
 
   /// Text [typed], edited from [sent] while [sent]'s non-daily merged save
   /// stored [merged], moved onto [merged] ([mergeNonDaily] with [sent] as
-  /// the base). Null when the typing changed a line the server's changes
-  /// touch.
+  /// the base): [NonDailyOverlap] when the typing changed a line the
+  /// server's changes touch.
+  NonDailyMergeResult _carry(String sent, String typed, String merged) =>
+      mergeNonDaily(base: sent, local: typed, server: merged);
+
+  /// The text of [_carry], or null on an overlap.
   String? _carryTyped(String sent, String typed, String merged) =>
-      switch (mergeNonDaily(base: sent, local: typed, server: merged)) {
+      switch (_carry(sent, typed, merged)) {
         NonDailyMerged(:final text) => text,
         NonDailyOverlap() => null,
       };
@@ -2001,9 +2261,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
         ),
       );
     }
-    _ref
-        .read(tabsProvider.notifier)
-        .resolveVirtualToday(date: date, noteId: id);
+    _ref.read(virtualTodayResolvedProvider)(date: date, noteId: id);
     _bumpRevision();
   }
 
@@ -2142,6 +2400,24 @@ final editorControllerProvider =
     StateNotifierProvider<EditorController, EditorStateValue>(
       EditorController.new,
     );
+
+/// What happens once the virtual Today note for [date] became the daily
+/// note [noteId] (D9).
+typedef VirtualTodayResolved = void Function({
+  required String date,
+  required String noteId,
+});
+
+/// The virtual Today seam (D9, #261): told when a virtual Today note
+/// resolved onto its daily note. On the desktop it hands the resolution to
+/// `tabsProvider.notifier.resolveVirtualToday`; the Mobile app overrides it
+/// to go to `MobileSelection` (it never builds `tabsProvider`).
+final virtualTodayResolvedProvider = Provider<VirtualTodayResolved>(
+  (ref) =>
+      ({required String date, required String noteId}) => ref
+          .read(tabsProvider.notifier)
+          .resolveVirtualToday(date: date, noteId: noteId),
+);
 
 /// The daily body [body] with [text] appended to its person section
 /// (C3.1), unchanged when the person section already holds [text].
