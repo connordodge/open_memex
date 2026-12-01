@@ -2040,6 +2040,21 @@ final editorControllerProvider =
       EditorController.new,
     );
 
+/// What happens once the virtual Today note for [date] became the daily
+/// note [noteId] (D9).
+typedef VirtualTodayResolved = void Function({
+  required String date,
+  required String noteId,
+});
+
+/// The virtual Today seam (D9, #261): told when the open virtual Today note
+/// resolves onto its daily note. Mobile overrides it to go to
+/// `MobileSelection`.
+// Skeleton (#261 red): a no-op until B4 implements the seam.
+final virtualTodayResolvedProvider = Provider<VirtualTodayResolved>(
+  (ref) => ({required String date, required String noteId}) {},
+);
+
 /// The daily body [body] with [text] appended to its person section
 /// (C3.1), unchanged when the person section already holds [text].
 String _withAppended(String body, String text) {
