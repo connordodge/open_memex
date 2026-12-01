@@ -199,6 +199,17 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// number.
   final Map<int, int> _sentInLoad = {};
 
+  /// The (vault, note id)s whose text the person is discarding
+  /// ([reloadFromServer]), by the number of reloads reading: while one
+  /// reads, no write of the note merges or is sent again, and its debounced
+  /// save, held-back save and deferred retry wait.
+  final Map<(VaultRef?, String), int> _discarding = {};
+
+  /// The send number [reloadFromServer] took when it last discarded each
+  /// (vault, note id)'s text: every write of the note sent before it is
+  /// discarded ([_discardedBy]).
+  final Map<(VaultRef?, String), int> _discardSeq = {};
+
   /// The plain save of each (vault, note id) held back while an earlier
   /// save of the note typed in the same editor load is in flight: its text
   /// was typed on top of that save's, and a save on the same base would
@@ -405,36 +416,45 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// debounce waiting, so no older text is sent afterwards; writes nothing.
   /// The server body becomes the merge base of the next save's conflict.
   ///
+  /// While the read is in flight no write of the note merges or is sent
+  /// again (a conflict it meets stands), and its debounced save, held-back
+  /// save and deferred retry wait. A write of the discarded text still in
+  /// flight afterwards (a save or a queued retry) neither merges, queues,
+  /// holds nor shows its outcome; when the server took it, the editor,
+  /// still clean on an older version, shows what the server holds
+  /// ([_showLanded]), and nothing is written to undo it.
+  ///
   /// When the read fails (or finds no note) nothing is discarded: the text,
-  /// status and queued save stay, a cancelled debounce is armed again, and
-  /// the error is rethrown. A read that lands after the editor switched
-  /// notes (or loaded the note again) changes nothing. Does nothing for the
-  /// virtual Today note or when no note is open.
+  /// status and queued save stay, what waited goes again, and the error is
+  /// rethrown. A read that lands after the editor switched notes (or loaded
+  /// the note again) changes nothing. Does nothing for the virtual Today
+  /// note or when no note is open.
   Future<void> reloadFromServer() async {
     final id = _activeNoteId;
     final access = _ref.read(vaultAccessProvider);
     if (id == null || _virtualDate != null || access == null) return;
     final vault = _ref.read(currentVaultProvider);
     final seq = _loadSeq;
-    final pending = _savePending;
-    // No save of the text being discarded goes while the read is in flight.
-    _cancelDebounce();
+    final key = (vault, id);
+    _discarding[key] = (_discarding[key] ?? 0) + 1;
     final Note note;
     try {
       note =
           await access.notes.getNote(id) ??
           (throw MemexException('reload failed: note $id not found'));
     } on Object {
-      if (pending && _showsLoad(id, seq) && !_savePending) _scheduleSave();
+      _endDiscard(key, resume: true);
       rethrow;
     }
-    if (!_showsLoad(id, seq) || _ref.read(currentVaultProvider) != vault) {
+    if (!mounted ||
+        !_showsLoad(id, seq) ||
+        _ref.read(currentVaultProvider) != vault) {
+      _endDiscard(key, resume: true);
       return;
     }
-    final key = (vault, id);
-    // Supersedes every older write of the note still in flight: none of
-    // them queues or holds its text when it fails.
-    _sent(vault, id);
+    _endDiscard(key, resume: false);
+    // Discards every older write of the note still in flight.
+    _discardSeq[key] = _sent(vault, id);
     if (vault is HostedVaultRef) {
       _queue.remove(vault, id);
       _queuedBy.remove((vault, id));
@@ -443,7 +463,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
     _deferredSaves.remove(key);
     _heldLocal.remove(key);
     _cancelDebounce();
-    // A save still in flight lands as on a note opened again.
+    // An older save still in flight sees the note as opened again.
     _loadSeq++;
     _mergeBase = null;
     _mergedText = null;
@@ -455,6 +475,80 @@ class EditorController extends StateNotifier<EditorStateValue> {
     );
     _setBase(id, note.version, note.contentMd, note.title);
   }
+
+  /// True when the person discarded note [id]'s text in [vault]
+  /// ([reloadFromServer]) after write [sendSeq] of it was sent.
+  bool _discardedBy(VaultRef? vault, String id, int sendSeq) =>
+      (_discardSeq[(vault, id)] ?? 0) > sendSeq;
+
+  /// True while write [sendSeq] of note [id] in [vault] must not merge or
+  /// be sent again: the person is discarding its text, or discarded it
+  /// after it was sent.
+  bool _mergeBlocked(VaultRef? vault, String id, int sendSeq) =>
+      _discarding.containsKey((vault, id)) || _discardedBy(vault, id, sendSeq);
+
+  /// A write of note [id] in [vault] whose text the person discarded while
+  /// it was in flight landed: the server took [body] (titled [title], null
+  /// when not known) at [version]. While the editor shows the note clean on
+  /// an older version, it shows that instead, the text the server holds;
+  /// nothing is written to undo it.
+  void _showLanded(
+    VaultRef? vault,
+    String id, {
+    required String body,
+    required int version,
+    required String? title,
+  }) {
+    if (_activeNoteId != id ||
+        _virtualDate != null ||
+        _ref.read(currentVaultProvider) != vault) {
+      return;
+    }
+    final shown = state.lastSavedVersion;
+    if (state.status != SaveStatus.clean || shown == null || shown >= version) {
+      return;
+    }
+    final storedTitle = title ?? state.title;
+    _mergeBase = null;
+    _mergedText = null;
+    state = EditorStateValue(
+      title: storedTitle,
+      contentMd: body,
+      status: SaveStatus.clean,
+      lastSavedVersion: version,
+    );
+    _setBase(id, version, body, storedTitle);
+  }
+
+  /// One [reloadFromServer] of (vault, note id) [key] ended. With [resume]
+  /// (it discarded nothing), once no reload of the note runs, what waited
+  /// for it goes: the held-back save and deferred retry of the note
+  /// ([_runHeldBack]), and the debounced save that came due while the note
+  /// is still open.
+  void _endDiscard((VaultRef?, String) key, {required bool resume}) {
+    final left = _discarding[key]! - 1;
+    if (left > 0) {
+      _discarding[key] = left;
+      return;
+    }
+    _discarding.remove(key);
+    if (!resume || !mounted) return;
+    _runHeldBack(key.$1, key.$2);
+    if (_heldSaveDue &&
+        _saveHolds == 0 &&
+        _activeNoteId == key.$2 &&
+        _virtualDate == null &&
+        _ref.read(currentVaultProvider) == key.$1) {
+      _scheduleSave();
+    }
+  }
+
+  /// True while the person discards the open note's text
+  /// ([reloadFromServer]).
+  bool get _discardingOpen =>
+      _activeNoteId != null &&
+      _virtualDate == null &&
+      _discarding.containsKey((_ref.read(currentVaultProvider), _activeNoteId));
 
   /// Hides the save error (the inline error's dismiss); the status stays.
   void dismissError() {
@@ -638,7 +732,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
   void _scheduleSave() {
     _cancelDebounce();
     _debounce = _ref.read(clockProvider).after(saveDebounce, () {
-      if (_saveHolds > 0) {
+      // Due during a hold, or while the open note's text is discarded: the
+      // save is held, and a flush still sends it.
+      if (_saveHolds > 0 || _discardingOpen) {
         _heldSaveDue = true;
         return;
       }
@@ -780,6 +876,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
           final server = refetched = await access.notes.getNote(id);
           // The Vault Guide never merges: its conflicts surface as before.
           if (server == null || server.role == 'guide') rethrow;
+          // The person is discarding this text ([reloadFromServer]):
+          // nothing merges or is sent again, and the conflict stands.
+          if (_mergeBlocked(vault, id, sendSeq)) rethrow;
           if (server.role == 'daily') {
             merging = true;
           } else if (server.contentMd == local &&
@@ -819,6 +918,15 @@ class EditorController extends StateNotifier<EditorStateValue> {
         if (server == null) {
           throw MemexException('update failed: note $id not found');
         }
+        if (_mergeBlocked(vault, id, sendSeq)) {
+          // The person is discarding this text ([reloadFromServer]):
+          // nothing merges or is sent, and the conflict stands.
+          throw MemexException(
+            couldNotSaveMessage,
+            kind: MemexErrorKind.versionConflict,
+            code: 'version_conflict',
+          );
+        }
         if (server.role != 'daily') {
           final merge = _nonDailyMerge(
             server,
@@ -854,6 +962,18 @@ class EditorController extends StateNotifier<EditorStateValue> {
       final mergedNonDaily = merging && refetched?.role != 'daily';
       // The title the save left on the server (null when not known).
       final storedTitle = title ?? (merging ? refetched?.title : baseTitle);
+      if (_discardedBy(vault, id, sendSeq)) {
+        // The person discarded this text while it was in flight.
+        _showLanded(
+          vault,
+          id,
+          body: saved.body,
+          version: saved.result.version,
+          title: storedTitle,
+        );
+        _bumpRevision();
+        return;
+      }
       final deferred = _deferredSaves[(vault, id)];
       if (deferred != null && deferred.baseVersion == version) {
         // A non-daily merge stored the merged body: the held-back text
@@ -975,6 +1095,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
       }
       _bumpRevision();
     } on MemexException catch (e) {
+      // The person discarded this text while it was in flight: its failure
+      // queues, holds and shows nothing.
+      if (_discardedBy(vault, id, sendSeq)) return;
       if (hosted != null && _couldNotReach(e)) {
         return _queueFailedSave(
           hosted,
@@ -1033,6 +1156,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
         state = state.copyWith(
           status: SaveStatus.conflict,
           errorMessage: couldNotSaveMessage,
+          clearConflict: true,
         );
         _scheduleSave();
         return;
@@ -1043,8 +1167,12 @@ class EditorController extends StateNotifier<EditorStateValue> {
         conflictServerText: overlap?.server.contentMd,
         conflictServerVersion: overlap?.server.version,
         conflictHunks: overlap?.hunks,
+        // A conflict where no merge was tried (or that met no overlap)
+        // carries no data, not an earlier conflict's.
+        clearConflict: overlap == null,
       );
     } catch (e) {
+      if (_discardedBy(vault, id, sendSeq)) return;
       if (hosted != null && _couldNotReach(e)) {
         return _queueFailedSave(
           hosted,
@@ -1226,7 +1354,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
     final base = queued.save.baseVersion;
     final key = (vault, id);
     if (base == null || !_retrying.add(key)) return;
-    _sent(vault, id);
+    final sendSeq = _sent(vault, id);
     final sent = queued.save.text;
     bool isOpen() =>
         _activeNoteId == id &&
@@ -1257,6 +1385,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
       } on MemexException catch (e) {
         if (e.kind != MemexErrorKind.versionConflict) rethrow;
         final server = await access.notes.getNote(id);
+        // The person is discarding this text ([reloadFromServer]): nothing
+        // merges or is sent again.
+        if (_mergeBlocked(vault, id, sendSeq)) rethrow;
         storedTitle = queued.sendTitle ?? server?.title;
         if (server != null && server.contentMd == sent) {
           // L17 self-heal: an earlier attempt committed this text.
@@ -1301,6 +1432,19 @@ class EditorController extends StateNotifier<EditorStateValue> {
           merged = true;
           mergedNonDaily = true;
         }
+      }
+      if (_discardedBy(vault, id, sendSeq)) {
+        // The person discarded this text while it was in flight: the
+        // queue's entry of the note, if any, is a later one.
+        _showLanded(
+          vault,
+          id,
+          body: body,
+          version: version,
+          title: storedTitle,
+        );
+        _bumpRevision();
+        return;
       }
       final latest = _queue.entryFor(vault, id);
       var typed = latest != null && latest.save.text != sent;
@@ -1382,6 +1526,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
       }
       _bumpRevision();
     } on Object catch (e) {
+      // The person discarded this text while it was in flight: its failure
+      // holds and shows nothing.
+      if (_discardedBy(vault, id, sendSeq)) return;
       if (_couldNotReach(e)) {
         // Still queued (a held save waits for the server again, with its
         // label); the next recovery retries.
@@ -1403,6 +1550,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
           conflictServerText: serverOverlap?.server.contentMd,
           conflictServerVersion: serverOverlap?.server.version,
           conflictHunks: serverOverlap?.hunks,
+          clearConflict: serverOverlap == null,
         );
       }
     } finally {
@@ -1430,10 +1578,12 @@ class EditorController extends StateNotifier<EditorStateValue> {
 
   /// Retries queued save [q] of [vault] now, or, while an older write of
   /// its note is still in flight, once that write's outcome is applied
-  /// ([_settled]).
+  /// ([_settled]); while the person discards its note's text, once that
+  /// reload ends without discarding ([_endDiscard]).
   void _retryNow(HostedVaultRef vault, VaultAccess access, QueuedSave q) {
     final id = q.save.noteId;
-    if (_waitsForOlderWrite(vault, id)) {
+    if (_waitsForOlderWrite(vault, id) ||
+        _discarding.containsKey((vault, id))) {
       _deferred.add((vault, id));
       return;
     }
@@ -1469,7 +1619,19 @@ class EditorController extends StateNotifier<EditorStateValue> {
       _inFlight.remove(key);
     }
     _sentInLoad.remove(sendSeq);
+    _runHeldBack(vault, id);
+  }
+
+  /// The save of note [id] in [vault] held back behind its own save in
+  /// flight goes now when that save landed ([_sendDeferred]), and, on a
+  /// hosted vault, a deferred retry of the note's entry runs now when no
+  /// older write of the note is in flight and the server's status reads
+  /// connected. Both wait while the person discards the note's text
+  /// ([reloadFromServer]).
+  void _runHeldBack(VaultRef? vault, String id) {
     if (!mounted) return;
+    final key = (vault, id);
+    if (_discarding.containsKey(key)) return;
     final held = _deferredSaves[key];
     if (held != null && !_waitsForOwnSave(vault, id, held.loadSeq)) {
       _sendDeferred(vault, id);

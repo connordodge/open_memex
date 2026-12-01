@@ -187,7 +187,8 @@ class EditorStateValue {
   /// ([conflictServerText], [conflictServerVersion], [conflictHunks]) is
   /// cleared whenever the copy's status is not [SaveStatus.conflict], even
   /// when given in the same call; while the status stays conflict it is
-  /// kept unless replaced.
+  /// kept unless replaced. [clearConflict] clears it whatever the status,
+  /// as [clearError] does the message (a conflict with no merge data).
   EditorStateValue copyWith({
     String? title,
     String? contentMd,
@@ -198,9 +199,10 @@ class EditorStateValue {
     String? conflictServerText,
     int? conflictServerVersion,
     List<ConflictHunk>? conflictHunks,
+    bool clearConflict = false,
   }) {
     final next = status ?? this.status;
-    final inConflict = next == SaveStatus.conflict;
+    final inConflict = next == SaveStatus.conflict && !clearConflict;
     return EditorStateValue(
       title: title ?? this.title,
       contentMd: contentMd ?? this.contentMd,
