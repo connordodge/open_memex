@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../state/mobile/unsent_journal.dart';
 import '../state/settings.dart';
 import '../state/vault_open_controller.dart';
+import '../state/vault_open_hosted.dart';
 import '../state/vault_state.dart';
 import '../theme/app_theme.dart';
 import 'connect/connect_flow.dart';
@@ -30,10 +32,13 @@ class _MobileAppState extends ConsumerState<MobileApp> {
     // The open changes providers, so it starts after the first frame, never
     // during build or initState.
     WidgetsBinding.instance.addPostFrameCallback((_) => _launchOpen());
+    // A5 (#254, D10): the write-ahead journal runs while the app does.
+    ref.listenManual(unsentJournalProvider, (_, _) {});
   }
 
   /// Opens the saved hosted last vault once, at launch. A last vault whose
-  /// server is no longer saved, or a local one, is left closed.
+  /// server is no longer saved, or a local one, is left closed. One whose
+  /// server can't be reached opens offline (Req 46a).
   Future<void> _launchOpen() async {
     if (!mounted) return;
     final settings = ref.read(settingsProvider);
@@ -41,7 +46,10 @@ class _MobileAppState extends ConsumerState<MobileApp> {
     if (last is! HostedVaultRef) return;
     if (!settings.savedServers.any((s) => s.id == last.serverId)) return;
     if (ref.read(currentVaultProvider) != null) return;
-    await ref.read(vaultOpenControllerProvider).openVault(last);
+    final outcome = await ref.read(vaultOpenControllerProvider).openVault(last);
+    if (outcome is! HostedServerUnreachable || !mounted) return;
+    if (ref.read(currentVaultProvider) != null) return;
+    await ref.read(hostedOfflineOpenProvider)(last);
   }
 
   @override

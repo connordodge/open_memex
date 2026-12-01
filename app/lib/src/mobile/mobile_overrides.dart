@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../state/hosted_identity.dart';
+import '../state/mobile/unsent_store.dart';
+import '../state/pending_saves.dart';
 import 'connect/connect_flow.dart';
 
 /// The overrides the Mobile app root adds to its `ProviderScope` (D1): the
@@ -11,4 +13,8 @@ import 'connect/connect_flow.dart';
 /// lifecycle).
 final List<Override> mobileRootOverrides = [
   hostedUpdateTokenProvider.overrideWith(mobileUpdateTokenSeam), // #252
+  // A5 (#254, D10): the queue writes through to the durable unsent store.
+  pendingSaveQueueProvider.overrideWith(
+    (ref) => mobileRootQueue(ref.watch(unsentStoreProvider)),
+  ),
 ];
