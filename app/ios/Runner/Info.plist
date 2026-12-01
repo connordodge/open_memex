@@ -52,6 +52,8 @@
 	<string>Open Memex doesn't use your media library.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Open Memex uses the camera to scan connect codes and to take photos for your notes.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Open Memex doesn't use your location.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Open Memex connects to your vault server on your local network.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

@@ -19,6 +19,10 @@ const _purposeStrings = <String, String>{
   'NSLocalNetworkUsageDescription':
       'Open Memex connects to your vault server on your local network.',
   'NSAppleMusicUsageDescription': "Open Memex doesn't use your media library.",
+  // #288: ITMS-90683. A bundled picker dependency references the location
+  // API, so App Store Connect requires the key though the app never asks.
+  'NSLocationWhenInUseUsageDescription':
+      "Open Memex doesn't use your location.",
 };
 
 const _allOrientations = {
@@ -101,7 +105,7 @@ void main() {
       expect(plist['ITSAppUsesNonExemptEncryption'], same(false));
     });
 
-    test('Info.plist holds exactly the four purpose strings, verbatim', () {
+    test('Info.plist holds exactly the five purpose strings, verbatim', () {
       final plist = readXmlPlist(iosInfoPlistPath);
       final usage = {
         for (final e in plist.entries)
