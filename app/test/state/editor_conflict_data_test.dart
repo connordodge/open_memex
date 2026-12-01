@@ -308,6 +308,32 @@ void main() {
       expect(replaced.errorMessage, 'update failed: version conflict');
     });
 
+    test('a copyWith with clearConflict clears the conflict data while the status stays conflict', () {
+      final conflict = _inConflict();
+
+      final cleared = conflict.copyWith(
+        errorMessage: 'update failed: version conflict',
+        clearConflict: true,
+      );
+      expect(cleared.status, SaveStatus.conflict);
+      expect(cleared.errorMessage, 'update failed: version conflict');
+      expect(cleared.contentMd, _mine);
+      _expectNoConflictData(cleared);
+
+      // Data given along with the flag is not kept either, and leaving the
+      // flag off (its default) keeps the data.
+      final given = conflict.copyWith(
+        conflictServerText: 'Beds\n',
+        conflictServerVersion: 11,
+        clearConflict: true,
+      );
+      _expectNoConflictData(given);
+      final kept = conflict.copyWith(clearConflict: false);
+      expect(kept.conflictServerText, _theirs);
+      expect(kept.conflictServerVersion, 5);
+      expect(kept.conflictHunks.map(_view), [_tomatoHunk()]);
+    });
+
     test(
       'a copyWith that enters conflict takes the conflict data it is given',
       () {
@@ -384,6 +410,28 @@ void main() {
         _tomatoHunk('Tomatoes in pots by the shed\n'),
       ]);
       expect(h.stored(_planId).contentMd, newer);
+    });
+
+    test('a conflict where no merge is tried carries no data from the conflict before it', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      _foreignWrite(h.db, _planId, _theirs, 4);
+      await h.typeAndSave(_mine);
+      expect(h.state.status, SaveStatus.conflict);
+      expect(h.state.conflictServerText, _theirs);
+
+      // The person renames the note while another writer renamed it too:
+      // the conflict stands without a merge.
+      h.ctrl.onTitleChanged('Garden plans');
+      _foreignWrite(h.db, _planId, _theirs, 5);
+      h.db.db.execute('UPDATE notes SET title = ? WHERE id = ?', [
+        'Garden plan 2027',
+        _planId,
+      ]);
+      await h.fireDebounce();
+
+      expect(h.state.status, SaveStatus.conflict);
+      _expectNoConflictData(h.state);
     });
 
     test(

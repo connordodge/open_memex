@@ -572,4 +572,470 @@ void main() {
       expect(h.state.lastSavedVersion, 4);
     });
   });
+
+  group('reloadFromServer discards writes still in flight (AC 4)', () {
+    const foreignLast = 'Beds\nTomatoes\nBeans later\n';
+
+    test('a save in flight that meets a version conflict after the reload sends no merged write and shows the server copy', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      final gate = Completer<void>();
+      h.notes.writeGate = gate;
+      h.ctrl.onContentChanged(_mine);
+      await h.fireDebounce();
+      expect(h.notes.writes, ['updateNote:$_planId@3']);
+      // Another writer changed a line the person did not: a merge would go.
+      _foreignWrite(h.db, _planId, foreignLast, 4);
+
+      await h.ctrl.reloadFromServer();
+      expect(h.state.contentMd, foreignLast);
+      gate.complete();
+      await pumpEventQueue();
+      h.clock.advance(const Duration(seconds: 5));
+      await pumpEventQueue();
+
+      expect(h.notes.writes, ['updateNote:$_planId@3']);
+      expect(h.stored(_planId).contentMd, foreignLast);
+      expect(h.stored(_planId).version, 4);
+      expect(h.state.contentMd, foreignLast);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.lastSavedVersion, 4);
+      expect(h.state.errorMessage, isNull);
+      expect(h.state.conflictServerText, isNull);
+      expect(h.state.conflictHunks, isEmpty);
+      expect(h.queued(_planId), isNull);
+    });
+
+    test('a save in flight that meets a version conflict while the reload is still reading sends no merged write', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      final write = Completer<void>();
+      h.notes.writeGate = write;
+      h.ctrl.onContentChanged(_mine);
+      await h.fireDebounce();
+      _foreignWrite(h.db, _planId, foreignLast, 4);
+      // The write conflicts and its refetch waits at the gate; the reload
+      // starts reading behind it.
+      final read = Completer<void>();
+      h.notes.readGate = read;
+      write.complete();
+      await pumpEventQueue();
+      final reload = h.ctrl.reloadFromServer();
+      await pumpEventQueue();
+      read.complete();
+      await reload;
+      await pumpEventQueue();
+      h.clock.advance(const Duration(seconds: 5));
+      await pumpEventQueue();
+
+      expect(h.notes.writes, ['updateNote:$_planId@3']);
+      expect(h.stored(_planId).contentMd, foreignLast);
+      expect(h.state.contentMd, foreignLast);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.lastSavedVersion, 4);
+      expect(h.state.conflictServerText, isNull);
+      expect(h.queued(_planId), isNull);
+    });
+
+    test('a save in flight that the server took after the reload shows the text the server holds', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      final gate = Completer<void>();
+      h.notes.writeGate = gate;
+      h.ctrl.onContentChanged(_mine);
+      await h.fireDebounce();
+
+      await h.ctrl.reloadFromServer();
+      expect(h.state.contentMd, _base);
+      expect(h.state.lastSavedVersion, 3);
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(h.stored(_planId).contentMd, _mine);
+      expect(h.stored(_planId).version, 4);
+      expect(h.state.contentMd, _mine);
+      expect(h.state.title, 'Garden plan');
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.lastSavedVersion, 4);
+      expect(h.queued(_planId), isNull);
+      // The next save goes on the version the server holds.
+      await h.typeAndSave('${_mine}Peas\n');
+      expect(h.notes.writes.last, 'updateNote:$_planId@4');
+      expect(h.state.status, SaveStatus.clean);
+    });
+
+    test('a save in flight that the server took after the reload leaves text typed since the reload alone', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      final gate = Completer<void>();
+      h.notes.writeGate = gate;
+      h.ctrl.onContentChanged(_mine);
+      await h.fireDebounce();
+      await h.ctrl.reloadFromServer();
+      const typed = 'Beds\nTomatoes\nBeans\nPeas\n';
+      h.ctrl.onContentChanged(typed);
+
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(h.state.contentMd, typed);
+      expect(h.state.status, SaveStatus.dirty);
+      expect(h.state.lastSavedVersion, 3);
+    });
+
+    test('a save in flight that fails with a server error after the reload shows no error and holds nothing', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      final gate = Completer<void>();
+      h.notes.writeGate = gate;
+      h.ctrl.onContentChanged(_mine);
+      await h.fireDebounce();
+
+      await h.ctrl.reloadFromServer();
+      h.notes.writeError = MemexException('Garden plan could not be saved');
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(h.queued(_planId), isNull);
+      expect(h.state.contentMd, _base);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.errorMessage, isNull);
+    });
+
+    test('a save in flight on a local vault that fails after the reload shows no error', () async {
+      final h = await _local(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      final gate = Completer<void>();
+      h.notes.writeGate = gate;
+      h.ctrl.onContentChanged(_mine);
+      await h.fireDebounce();
+
+      await h.ctrl.reloadFromServer();
+      h.notes.writeError = MemexException('Garden plan could not be saved');
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(h.state.contentMd, _base);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.errorMessage, isNull);
+    });
+
+    test('a save in flight that fails with an unexpected error after the reload shows no error and holds nothing', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      final gate = Completer<void>();
+      h.notes.writeGate = gate;
+      h.ctrl.onContentChanged(_mine);
+      await h.fireDebounce();
+
+      await h.ctrl.reloadFromServer();
+      h.notes.writeError = StateError('garden write broke');
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(h.queued(_planId), isNull);
+      expect(h.state.contentMd, _base);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.errorMessage, isNull);
+    });
+
+    test('a queued retry that meets a version conflict after the reload sends no merged write and holds nothing', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      h.serverDown();
+      await h.typeAndSave(_mine);
+      _foreignWrite(h.db, _planId, foreignLast, 4);
+      final gate = await _gateRetry(h);
+      final writes = h.notes.writes.length;
+      expect(h.notes.writes.last, 'updateNote:$_planId@3');
+
+      await h.ctrl.reloadFromServer();
+      expect(h.state.contentMd, foreignLast);
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(h.notes.writes, hasLength(writes));
+      expect(h.stored(_planId).contentMd, foreignLast);
+      expect(h.state.contentMd, foreignLast);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.lastSavedVersion, 4);
+      expect(h.state.errorMessage, isNull);
+      expect(h.state.conflictServerText, isNull);
+      expect(h.state.conflictHunks, isEmpty);
+      expect(h.queued(_planId), isNull);
+    });
+
+    test('a queued retry that meets a line changed on both sides after the reload brings back no conflict data or queued save', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      h.serverDown();
+      await h.typeAndSave(_mine);
+      _foreignWrite(h.db, _planId, _theirs, 4);
+      final gate = await _gateRetry(h);
+
+      await h.ctrl.reloadFromServer();
+      gate.complete();
+      await pumpEventQueue();
+
+      _expectServerCopy(h);
+      expect(h.queued(_planId), isNull);
+      expect(h.c.read(notePendingSaveProvider(_planId)), isFalse);
+    });
+
+    test('a queued retry that the server took after the reload shows the text the server holds and leaves no queued save', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      h.serverDown();
+      await h.typeAndSave(_mine);
+      final gate = await _gateRetry(h);
+
+      await h.ctrl.reloadFromServer();
+      expect(h.state.contentMd, _base);
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(h.stored(_planId).contentMd, _mine);
+      expect(h.state.contentMd, _mine);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.lastSavedVersion, 4);
+      expect(h.queued(_planId), isNull);
+    });
+
+    test('a queued retry that fails after the reload holds nothing and shows no error', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      h.serverDown();
+      await h.typeAndSave(_mine);
+      final gate = await _gateRetry(h);
+
+      await h.ctrl.reloadFromServer();
+      h.notes.writeError = MemexException('Garden plan could not be saved');
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(h.queued(_planId), isNull);
+      expect(h.state.contentMd, _base);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.errorMessage, isNull);
+    });
+  });
+
+  group('reloadFromServer waits and goes stale cleanly (AC 4)', () {
+    test('a save debounce that comes due while the reload reads waits and is dropped when the reload replaces the text', () async {
+      final h = await _hosted(_gardenVault());
+      await _plainConflict(h);
+      final writes = h.notes.writes.length;
+      h.ctrl.onContentChanged('${_mine}Peas\n');
+      final read = Completer<void>();
+      h.notes.readGate = read;
+
+      final reload = h.ctrl.reloadFromServer();
+      await h.fireDebounce();
+      expect(h.notes.writes, hasLength(writes), reason: 'held while reading');
+      read.complete();
+      await reload;
+      h.clock.advance(const Duration(seconds: 5));
+      await pumpEventQueue();
+
+      expect(h.notes.writes, hasLength(writes));
+      _expectServerCopy(h);
+    });
+
+    test('a save debounce that comes due while the reload reads goes again when the read fails', () async {
+      final h = await _hosted(_gardenVault());
+      await _plainConflict(h);
+      final writes = h.notes.writes.length;
+      const typed = '${_mine}Peas\n';
+      h.ctrl.onContentChanged(typed);
+      final read = Completer<void>();
+      h.notes.readGate = read;
+
+      final reload = expectLater(
+        h.ctrl.reloadFromServer(),
+        throwsA(isA<Object>()),
+      );
+      await h.fireDebounce();
+      expect(h.notes.writes, hasLength(writes), reason: 'held while reading');
+      h.notes.readError = nasUnreachable();
+      read.complete();
+      await reload;
+      h.notes.readGate = null;
+      h.notes.readError = null;
+      await h.fireDebounce();
+
+      expect(h.notes.writes.sublist(writes), ['updateNote:$_planId@3']);
+      expect(h.state.contentMd, typed);
+    });
+
+    test('a save held back behind one in flight waits while the reload reads and is dropped when the reload replaces the text', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      final write = Completer<void>();
+      h.notes.writeGate = write;
+      h.ctrl.onContentChanged(_mine);
+      await h.fireDebounce();
+      h.ctrl.onContentChanged('${_mine}Peas\n');
+      await h.fireDebounce();
+      expect(h.notes.writes, ['updateNote:$_planId@3']);
+      final read = Completer<void>();
+      h.notes.readGate = read;
+
+      final reload = h.ctrl.reloadFromServer();
+      write.complete();
+      await pumpEventQueue();
+      expect(h.notes.writes, ['updateNote:$_planId@3'], reason: 'waits');
+      read.complete();
+      await reload;
+      h.clock.advance(const Duration(seconds: 5));
+      await pumpEventQueue();
+
+      expect(h.notes.writes, ['updateNote:$_planId@3']);
+      expect(h.state.contentMd, _mine);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.lastSavedVersion, 4);
+    });
+
+    test(
+      'a save held back behind one in flight goes when the reload read fails',
+      () async {
+        final h = await _hosted(_gardenVault());
+        h.ctrl.loadNote(h.stored(_planId));
+        final write = Completer<void>();
+        h.notes.writeGate = write;
+        h.ctrl.onContentChanged(_mine);
+        await h.fireDebounce();
+        const typed = '${_mine}Peas\n';
+        h.ctrl.onContentChanged(typed);
+        await h.fireDebounce();
+        final read = Completer<void>();
+        h.notes.readGate = read;
+
+        final reload = expectLater(
+          h.ctrl.reloadFromServer(),
+          throwsA(isA<Object>()),
+        );
+        write.complete();
+        await pumpEventQueue();
+        expect(h.notes.writes, ['updateNote:$_planId@3'], reason: 'waits');
+        h.notes.readError = nasUnreachable();
+        read.complete();
+        await reload;
+        h.notes.readGate = null;
+        h.notes.readError = null;
+        await pumpEventQueue();
+        h.clock.advance(const Duration(seconds: 5));
+        await pumpEventQueue();
+
+        expect(h.notes.writes, [
+          'updateNote:$_planId@3',
+          'updateNote:$_planId@4',
+        ]);
+        expect(h.stored(_planId).contentMd, typed);
+      },
+    );
+
+    test('a queued retry due while the reload reads waits and is dropped when the reload replaces the text', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      h.serverDown();
+      await h.typeAndSave(_mine);
+      expect(h.queued(_planId), isNotNull);
+      final writes = h.notes.writes.length;
+      final read = Completer<void>();
+      h.notes.readGate = read;
+
+      final reload = h.ctrl.reloadFromServer();
+      await h.serverAnswers();
+      expect(h.notes.writes, hasLength(writes), reason: 'waits');
+      read.complete();
+      await reload;
+      await pumpEventQueue();
+
+      expect(h.notes.writes, hasLength(writes));
+      expect(h.stored(_planId).contentMd, _base);
+      expect(h.queued(_planId), isNull);
+      expect(h.state.contentMd, _base);
+      expect(h.state.status, SaveStatus.clean);
+    });
+
+    test('a queued retry due while the reload reads goes when the reload read fails', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      h.serverDown();
+      await h.typeAndSave(_mine);
+      final writes = h.notes.writes.length;
+      final read = Completer<void>();
+      h.notes.readGate = read;
+
+      final reload = expectLater(
+        h.ctrl.reloadFromServer(),
+        throwsA(isA<Object>()),
+      );
+      await h.serverAnswers();
+      expect(h.notes.writes, hasLength(writes), reason: 'waits');
+      h.notes.readError = MemexException('Garden plan could not be read');
+      read.complete();
+      await reload;
+      h.notes.readGate = null;
+      h.notes.readError = null;
+      await pumpEventQueue();
+
+      expect(h.notes.writes.sublist(writes), ['updateNote:$_planId@3']);
+      expect(h.stored(_planId).contentMd, _mine);
+      expect(h.queued(_planId), isNull);
+    });
+
+    test('a reload that lands after the editor switched notes keeps the queued save of the note', () async {
+      final h = await _hosted(_gardenVault());
+      await _queuedConflict(h);
+      final read = Completer<void>();
+      h.notes.readGate = read;
+
+      final reload = h.ctrl.reloadFromServer();
+      h.ctrl.loadNote(h.stored(_otherId));
+      read.complete();
+      await reload;
+
+      final kept = h.queued(_planId);
+      expect(kept, isNotNull);
+      expect(kept!.save.text, _mine);
+      expect(kept.save.baseVersion, 3);
+      expect(kept.heldStatus, SaveStatus.conflict);
+      expect(h.c.read(notePendingSaveProvider(_planId)), isTrue);
+      expect(h.state.contentMd, 'Peas\n');
+      expect(h.ctrl.activeNoteId, _otherId);
+    });
+
+    test('a reload that lands after the vault changed keeps the queued save and the editor text', () async {
+      final h = await _hosted(_gardenVault());
+      await _queuedConflict(h);
+      final read = Completer<void>();
+      h.notes.readGate = read;
+      final elsewhere = LocalVaultRef((await _localVaultDir()).path);
+
+      final reload = h.ctrl.reloadFromServer();
+      h.c.read(currentVaultProvider.notifier).state = elsewhere;
+      await pumpEventQueue();
+      read.complete();
+      await reload;
+
+      final kept = h.c
+          .read(pendingSaveQueueProvider)
+          .where((q) => q.save.noteId == _planId)
+          .toList();
+      expect(kept, hasLength(1));
+      expect(kept.single.save.text, _mine);
+      expect(h.state.contentMd, isNot(_theirs));
+      expect(h.state.lastSavedVersion, isNot(4));
+    });
+  });
+}
+
+/// The queued retry of the open note goes out and waits at the write gate:
+/// the server answers again, its write not yet done. Returns the gate.
+Future<Completer<void>> _gateRetry(_H h) async {
+  final gate = Completer<void>();
+  h.notes.writeGate = gate;
+  await h.serverAnswers();
+  return gate;
 }
