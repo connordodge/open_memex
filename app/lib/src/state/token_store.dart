@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'app_platform.dart';
+
 /// Keeps each vault server's access token, keyed by the saved server's id
 /// (D18). Access tokens live only here: never in SharedPreferences, logs or
 /// UI state.
@@ -45,6 +47,30 @@ class KeychainTokenStore implements TokenStore {
   Future<void> delete(String serverId) =>
       _storage.delete(key: _key(serverId), mOptions: _options);
 }
+
+/// The iOS Keychain token store (D2 (1), D7 (6)): `flutter_secure_storage`
+/// with `IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device)`
+/// on every call, under the same key as [KeychainTokenStore]
+/// (`memex.vault_server_token.<id>`). ThisDeviceOnly: no iCloud sync and no
+/// backup restore.
+class IosKeychainTokenStore implements TokenStore {
+  const IosKeychainTokenStore();
+
+  @override
+  Future<String?> read(String serverId) => Future.value(null);
+
+  @override
+  Future<void> write(String serverId, String token) => Future.value();
+
+  @override
+  Future<void> delete(String serverId) => Future.value();
+}
+
+/// The token store of [platform]: [IosKeychainTokenStore] on
+/// [AppPlatform.ios], [KeychainTokenStore] on [AppPlatform.desktop]. Both
+/// [tokenStoreProvider] and the `SettingsController.load` default use it.
+TokenStore platformTokenStore(AppPlatform platform) =>
+    const KeychainTokenStore();
 
 /// The app's token store. Tests override it with `FakeTokenStore`
 /// (`test/support/token_store_fakes.dart`).

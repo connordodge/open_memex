@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../memex_cli.dart';
+import 'app_platform.dart';
 import 'backup_models.dart';
 import 'backup_schedule.dart';
 import 'token_store.dart';
@@ -192,9 +193,11 @@ class SettingsController extends StateNotifier<AppSettings> {
   static const _maxRecents = 8;
 
   /// Loads settings. [tokenStore] keeps the saved servers' access tokens
-  /// (default: the macOS Keychain).
+  /// (default: [platformTokenStore] of [platform], the macOS Keychain on
+  /// desktop and the iOS Keychain on ios).
   static Future<SettingsController> load({
     TokenStore? tokenStore,
+    AppPlatform platform = AppPlatform.desktop,
     String? executablePath,
     bool Function(String path)? exists,
     String? home,

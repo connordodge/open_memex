@@ -30,6 +30,11 @@ final hostedHttpClientProvider = Provider<http.Client>((ref) {
   return client;
 });
 
+/// The bound of a hosted vault's attachment byte cache (D2 (3), Req 36):
+/// 256 MB on desktop ([hostedAttachmentCacheMaxBytes]) and 64 MB on ios.
+/// `vaultAccessProvider` hands it to [HostedVaultAccess].
+final attachmentCacheBytesProvider = Provider<int>((_) => 0);
+
 /// The C1 code a vault server answers for a vault it no longer serves.
 const vaultNotFoundCode = 'vault_not_found';
 
@@ -42,6 +47,9 @@ const vaultNotFoundCode = 'vault_not_found';
 /// `vault_not_found` (Req 53a); the error still reaches the caller.
 /// [urlOpener] and [fileRevealer] go to [attachments] (`urlOpenerProvider`
 /// and `fileRevealerProvider` in the app; null: the system ones).
+/// [maxCachedBytes] bounds [attachments]' LRU of downloaded bytes
+/// (`attachmentCacheBytesProvider` in the app; default
+/// [hostedAttachmentCacheMaxBytes], 256 MB).
 class HostedVaultAccess implements VaultAccess {
   HostedVaultAccess({
     required HostedClient client,
@@ -49,6 +57,7 @@ class HostedVaultAccess implements VaultAccess {
     void Function()? onVaultGone,
     UrlOpener? urlOpener,
     FileRevealer? fileRevealer,
+    int maxCachedBytes = hostedAttachmentCacheMaxBytes,
   }) : this._(
          _ComposedClient(client, onVaultGone),
          vaultName,

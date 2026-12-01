@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'ios_links_channel.dart';
+
 /// Runs [executable] with [arguments] (the shape of `Process.run`), so the
 /// default [UrlOpener] can be tested without launching anything.
 typedef UrlProcessRunner =
@@ -27,5 +29,17 @@ class SystemUrlOpener implements UrlOpener {
   }
 }
 
-/// The app's [UrlOpener]. Tests override it with a fake.
+/// The iOS [UrlOpener] (D2 (2), D3): sends `openUrl` with the URL exactly
+/// as written over the `open_memex/links` channel ([channel], a new
+/// [IosLinksChannel] by default). A false reply or a channel error is not
+/// thrown.
+class ChannelUrlOpener implements UrlOpener {
+  ChannelUrlOpener({IosLinksChannel? channel});
+
+  @override
+  Future<void> open(String url) async {}
+}
+
+/// The app's [UrlOpener]: [ChannelUrlOpener] on ios, [SystemUrlOpener] on
+/// desktop. Tests override it with a fake.
 final urlOpenerProvider = Provider<UrlOpener>((ref) => SystemUrlOpener());

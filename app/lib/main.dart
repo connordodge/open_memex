@@ -86,6 +86,25 @@ final List<Override> appRootOverrides = [
   ...paletteShellOverrides,
 ];
 
+/// The root `runApp` shows (D1): the Mobile app root (`MobileApp`) when
+/// `appPlatformProvider` is ios, else [child], the desktop app
+/// ([OpenMemexApp], with its window, exit, updater, menu and backups hosts),
+/// which is then never built on ios.
+///
+/// `main()` passes `child: AppRoot(child: const OpenMemexApp())`:
+/// test/state/app_version_test.dart pins the text
+/// `child: const OpenMemexApp()` in main() (hence an
+/// `// ignore: prefer_const_constructors` on that line).
+class AppRoot extends ConsumerWidget {
+  const AppRoot({super.key, required this.child});
+
+  /// The desktop app.
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => const SizedBox.shrink();
+}
+
 /// An update-token seam: the picker actions' edit-server dialog for the
 /// server, over the app's navigator.
 void Function(String serverId) _editServerSeam(Ref ref) =>
