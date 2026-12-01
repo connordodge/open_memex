@@ -39,15 +39,15 @@ final List<Override> mobileRootOverrides = [
   pendingSaveQueueProvider.overrideWith(
     (ref) => mobileRootQueue(ref.watch(unsentStoreProvider)),
   ),
-  // B2 (#259, D8): search's titles (notes only, no canvases) and passages
-  // sources, without the desktop's choosers.
-  paletteTitlesSourceProvider.overrideWith(paletteNoteTitlesSource),
-  palettePassagesProvider.overrideWith(PalettePassagesRunner.new),
   // A6 (#255, D11): a successful poll tick runs a retry pass.
   revisionPollSucceededProvider.overrideWith(
     (ref) =>
         (vault) => ref.read(unsentRetryProvider).pollSucceeded(vault),
   ),
+  // B2 (#259, D8): search's titles (notes only, no canvases) and passages
+  // sources, without the desktop's choosers.
+  paletteTitlesSourceProvider.overrideWith(paletteNoteTitlesSource),
+  palettePassagesProvider.overrideWith(PalettePassagesRunner.new),
   // B8 (#265, D4): photos are picked through the image picker platform
   // interface; a queued photo's inline image reads its local bytes.
   photoPickerProvider.overrideWith((ref) => PlatformPhotoPicker()),
