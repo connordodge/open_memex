@@ -143,7 +143,12 @@ void main() {
       final editor = rig.read(editorControllerProvider.notifier);
       editor.loadNote(_pantry());
       server.server.hold();
-      addTearDown(server.server.release);
+      addTearDown(() async {
+        // Teardowns run last in first out: let the released response land
+        // before the container (registered earlier) is disposed.
+        server.server.release();
+        await pumpEventQueue();
+      });
 
       editor.onContentChanged('flour\nsugar');
       rig.clock.advance(saveDebounce);
@@ -261,7 +266,12 @@ void main() {
       final editor = rig.read(editorControllerProvider.notifier);
       editor.loadNote(_pantry());
       server.server.hold();
-      addTearDown(server.server.release);
+      addTearDown(() async {
+        // Teardowns run last in first out: let the released response land
+        // before the container (registered earlier) is disposed.
+        server.server.release();
+        await pumpEventQueue();
+      });
 
       editor.onContentChanged('flour\nyeast');
       rig.clock.advance(saveDebounce);
