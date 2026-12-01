@@ -276,6 +276,54 @@ void main() {
       },
     );
 
+    test('an escaped character merges into the text around it', () {
+      expect(readSpans(r'a\*b'), const [ReadSpan(ReadSpanKind.text, 'a*b')]);
+    });
+
+    test('an escaped character inside emphasis merges into that emphasis', () {
+      expect(readSpans(r'**a\*b**'), const [
+        ReadSpan(ReadSpanKind.bold, 'a*b'),
+      ]);
+      expect(readSpans(r'~~a\*b~~'), const [
+        ReadSpan(ReadSpanKind.strike, 'a*b'),
+      ]);
+    });
+
+    test('adjacent wikilinks to one title stay two spans', () {
+      expect(readSpans('[[Rye ratios]][[Rye ratios]]'), const [
+        ReadSpan(ReadSpanKind.wikilink, 'Rye ratios', target: 'Rye ratios'),
+        ReadSpan(ReadSpanKind.wikilink, 'Rye ratios', target: 'Rye ratios'),
+      ]);
+    });
+
+    test(
+      'an unclosed code fence drops the empty line after its last terminator',
+      () {
+        final blocks = buildReadBlocks(
+          '```\nfeed: 50/50\nrest: 4h\n',
+          isDaily: false,
+        );
+        expect(blocks, hasLength(1));
+        expect(blocks.single.kind, ReadBlockKind.code);
+        expect(blocks.single.text, 'feed: 50/50\nrest: 4h');
+      },
+    );
+
+    test(
+      'an unclosed code fence keeps its own blank lines but not the final one',
+      () {
+        final blocks = buildReadBlocks('```\nfeed\n\nrest\n', isDaily: false);
+        expect(blocks.single.text, 'feed\n\nrest');
+        final trailing = buildReadBlocks('```\nfeed\n\n', isDaily: false);
+        expect(trailing.single.text, 'feed\n');
+      },
+    );
+
+    test('a closed code fence keeps a blank last code line', () {
+      final blocks = buildReadBlocks('```\nfeed\n\n```\nafter', isDaily: false);
+      expect(blocks.map(_describe), ['code:feed\n', 'paragraph:after']);
+    });
+
     test('blank lines give no block', () {
       final blocks = buildReadBlocks('\n\nOnly line\n\n\n', isDaily: false);
       expect(blocks.map(_describe), ['paragraph:Only line']);

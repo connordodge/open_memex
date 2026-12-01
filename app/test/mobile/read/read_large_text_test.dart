@@ -31,6 +31,9 @@ void main() {
         await rig.openNote(tester, readNoteId);
 
         expect(shown(find.byKey(readViewKey)), findsOneWidget);
+        // The 200% body is far taller than the screen in the test font: the
+        // task sits below the first screenful.
+        await rig.reveal(tester, find.byKey(readTaskKey(5)));
         expect(shownRichTextContaining('Order more rye flour'), findsOneWidget);
         expect(tester.takeException(), isNull, reason: 'no overflow');
 

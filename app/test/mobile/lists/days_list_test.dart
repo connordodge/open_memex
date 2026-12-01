@@ -74,6 +74,34 @@ void main() {
     );
 
     testWidgets(
+      'the Today row follows the FakeClock date and the day after it is a dated row',
+      (tester) async {
+        final rig = await pumpListsShell(
+          tester,
+          now: DateTime(2026, 11, 29, 9),
+        );
+        await rig.tapTab(tester, MobileTab.days);
+
+        final today = _wi259Row('2026-11-29');
+        final todayText = listsTextOf(tester, today);
+        expect(todayText, contains('Today'));
+        expect(todayText, contains('2026-11-29'));
+        expect(todayText, contains('Frost forecast, fleece over the leeks'));
+        expect(todayText, isNot(contains('Sunday')));
+        final top = tester.getRect(today).top;
+
+        final next = _wi259Row('2026-11-30');
+        final nextText = listsTextOf(tester, next);
+        expect(nextText, isNot(contains('Today')), reason: 'not today');
+        expect(nextText, contains('Monday'));
+        expect(nextText, contains('Feed the Sourdough starter'));
+        expect(tester.getRect(next).top, greaterThan(top));
+        expect(find.byKey(listsDaysRowKey('2026-11-29')), findsOneWidget);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
       'daily notes follow newest first grouped by month with weekday ISO date and preview',
       (tester) async {
         await _wi259Days(tester);
