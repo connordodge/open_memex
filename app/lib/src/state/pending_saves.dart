@@ -69,9 +69,18 @@ class QueuedSave {
   final HostedVaultRef vault;
   final PendingSave save;
 
-  /// The note's body at [PendingSave.baseVersion]: a non-daily retry that
-  /// meets a `version_conflict` merges against it (Spec #7 Req 34a, D20).
-  /// Null when not known (a virtual Today create, a daily note's save).
+  /// Two uses, by the entry's kind:
+  ///
+  /// - A save of a real note (a held or queued save): the note's body at
+  ///   [PendingSave.baseVersion]. A non-daily retry that meets a
+  ///   `version_conflict` merges against it (Spec #7 Req 34a). Null when not
+  ///   known (a daily note's save).
+  /// - A queued `virtual-today:` create (it has no base version): the text
+  ///   an earlier add of the day created the daily note with, or may have
+  ///   (an add that timed out after it was sent, or a first Today edit
+  ///   created after its vault was left, D20). A retry, also after a
+  ///   restore, whose `daily_note_exists` note ends with it resolves as that
+  ///   add instead of adding the text twice. Null when no add was sent.
   final String? baseText;
 
   /// The note's title at [PendingSave.baseVersion], null when not known. A

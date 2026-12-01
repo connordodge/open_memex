@@ -270,7 +270,19 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// The date of the open virtual Today note; null when a real note (or
   /// none) is open.
   String? _virtualDate;
-  final Map<String, _VirtualDraft> _drafts = {};
+
+  /// The vault the open virtual Today note belongs to (D20).
+  VaultRef? _virtualVault;
+
+  /// The virtual Today drafts by (vault, date) (D20): a vault's unsent or
+  /// in-flight first Today edit never shows in, or is created in, another
+  /// vault opened meanwhile.
+  final Map<(VaultRef?, String), _VirtualDraft> _drafts = {};
+
+  /// True while the editor shows the virtual Today note for [date] of
+  /// [vault].
+  bool _showsVirtual(VaultRef? vault, String date) =>
+      _virtualDate == date && _virtualVault == vault;
 
   // --- A5 (#254) region: write-ahead and virtual Today restore. ---
 
@@ -306,7 +318,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
     final date = VirtualTodayTab.dateOf(noteId);
     if (date != null) {
       return _ref.read(currentVaultProvider) == vault &&
-          _drafts.containsKey(date);
+          _drafts.containsKey((vault, date));
     }
     final key = (vault, noteId);
     return _inFlight.containsKey(key) ||
@@ -357,18 +369,35 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// text counts as possibly created already ([_VirtualDraft.maybeCreated]):
   /// the app may have been killed after the server made the daily note with
   /// it, so a daily note whose person section ends with it resolves as that
-  /// create and the text is not added twice.
+  /// create and the text is not added twice. So does the entry's
+  /// [QueuedSave.baseText], the text an earlier add created the note with or
+  /// may have ([_createdCandidate]).
   void _restoreVirtualDrafts() {
     final hosted = _hostedVault();
     if (hosted == null) return;
     for (final q in _queue.entriesOf(hosted)) {
       final date = VirtualTodayTab.dateOf(q.save.noteId);
-      if (date == null || _drafts.containsKey(date)) continue;
-      _drafts[date] = _VirtualDraft()
+      if (date == null || _drafts.containsKey((hosted, date))) continue;
+      final created = q.baseText;
+      _drafts[(hosted, date)] = _VirtualDraft()
         ..text = q.save.text
         ..maybeCreated.add(q.save.text);
+      if (created != null && created != q.save.text) {
+        _drafts[(hosted, date)]!.maybeCreated.add(created);
+      }
     }
   }
+
+  /// The text a virtual Today [draft]'s earlier add created its daily note
+  /// with ([_VirtualDraft.createdText]), else the latest one that may have
+  /// ([_VirtualDraft.maybeCreated]); null when none. A queued
+  /// `virtual-today:` entry keeps it as its [QueuedSave.baseText] (it has no
+  /// base otherwise), so a draft restored after the app was killed resolves
+  /// as that create ([_restoreVirtualDrafts]) instead of adding its text to
+  /// the note a second time.
+  String? _createdCandidate(_VirtualDraft draft) =>
+      draft.createdText ??
+      (draft.maybeCreated.isEmpty ? null : draft.maybeCreated.last);
 
   // --- end A5 (#254) region. ---
 
@@ -420,15 +449,21 @@ class EditorController extends StateNotifier<EditorStateValue> {
     _mergedText = null;
     _resolvedNoteId = null;
     final leaving = _virtualDate;
+    final leavingVault = _virtualVault;
     _virtualDate = null;
+    _virtualVault = null;
     // Leaving the virtual Today note before its first edit was sent: send
-    // it now so nothing typed is lost.
-    if (leaving != null && pending) unawaited(_createDaily(leaving));
+    // it now so nothing typed is lost (into its own vault, D20).
+    if (leaving != null && pending) {
+      unawaited(_createDaily(leaving, leavingVault));
+    }
     final date = VirtualTodayTab.dateOf(note?.id);
     if (note != null && date != null) {
+      final vault = _ref.read(currentVaultProvider);
       _activeNoteId = note.id;
       _virtualDate = date;
-      final draft = _drafts[date];
+      _virtualVault = vault;
+      final draft = _drafts[(vault, date)];
       final queued = _queuedOf(note.id);
       state = EditorStateValue(
         title: note.title,
@@ -511,9 +546,10 @@ class EditorController extends StateNotifier<EditorStateValue> {
     );
     final date = _virtualDate;
     if (date != null) {
-      final draft = _drafts.putIfAbsent(date, _VirtualDraft.new)
-        ..text = value
-        ..error = null;
+      final draft =
+          _drafts.putIfAbsent((_virtualVault, date), _VirtualDraft.new)
+            ..text = value
+            ..error = null;
       _updateQueued();
       // One add only: while it is in flight the text waits for its note.
       if (draft.sent != null) return;
@@ -760,11 +796,11 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// (virtual Today creates and saves of a note the person left), by count.
   final Map<VaultRef?, int> _otherWrites = {};
 
-  /// Runs [write] into the open vault, counted in [_otherWrites] until it
-  /// ends, so [savesSettled] waits for it. [write] starts at once, before
-  /// this first awaits.
-  Future<void> _counted(Future<void> Function() write) async {
-    final vault = _ref.read(currentVaultProvider);
+  /// Runs [write] into [into] (the open vault when null), counted in
+  /// [_otherWrites] until it ends, so [savesSettled] waits for it. [write]
+  /// starts at once, before this first awaits.
+  Future<void> _counted(Future<void> Function() write, [VaultRef? into]) async {
+    final vault = into ?? _ref.read(currentVaultProvider);
     _otherWrites[vault] = (_otherWrites[vault] ?? 0) + 1;
     try {
       await write();
@@ -862,7 +898,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// the person leaves the note.
   Future<void> _save({bool leaving = false}) async {
     final date = _virtualDate;
-    if (date != null) return _createDaily(date);
+    if (date != null) return _createDaily(date, _virtualVault);
     final id = _activeNoteId;
     if (id == null) return;
     final access = _ref.read(vaultAccessProvider);
@@ -1687,7 +1723,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// retry driver sends another vault's queue through that vault's own
   /// `HostedVaultAccess`. Held saves wait for an edit, and a save whose text
   /// references `objects/<h2>/<sha>/` of a photo still queued waits for its
-  /// upload (Req 52). Completes once every send it started has settled.
+  /// upload (Req 52). A queued virtual Today create goes only while [vault]
+  /// is open, through its draft keyed by `(vault, date)` (D20). Completes
+  /// once every send it started has settled.
   Future<void> retryQueuedFor(HostedVaultRef vault, VaultAccess access) async {
     if (!access.canWrite) return;
     final open = _ref.read(currentVaultProvider) == vault;
@@ -1698,9 +1736,11 @@ class EditorController extends StateNotifier<EditorStateValue> {
       final id = q.save.noteId;
       final date = VirtualTodayTab.dateOf(id);
       if (date != null) {
-        // A virtual Today's create belongs to the open vault's editor.
-        if (open && _openVaultDrafts.containsKey(date)) {
-          sends.add(_createDaily(date));
+        // A virtual Today's create belongs to the open vault's editor, and
+        // only ever goes to the vault its draft was typed in (D20): another
+        // vault's entry stays queued and is created once it is open again.
+        if (open && _drafts.containsKey((vault, date))) {
+          sends.add(_createDaily(date, vault));
         }
         continue;
       }
@@ -1709,12 +1749,6 @@ class EditorController extends StateNotifier<EditorStateValue> {
     }
     await Future.wait(sends);
   }
-
-  /// The open vault's virtual Today drafts, keyed by date. Typed on purpose:
-  /// a change that re-keys [_drafts] (#256 keys it by `(vault, date)`) stops
-  /// compiling here, so [retryQueuedFor]'s lookup cannot silently miss
-  /// (`containsKey` takes any Object) and must be keyed by vault instead.
-  Map<String, _VirtualDraft> get _openVaultDrafts => _drafts;
 
   /// True when [text] references `objects/<h2>/<sha>/` of a photo of
   /// [vault] still queued: its save waits for that upload (Req 52).
@@ -1873,6 +1907,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// connected every queued save retries. Opening [vault] while its status
   /// already reads connected retries its queued saves once too.
   void _watchServer(VaultRef? vault) {
+    _sendParkedDrafts(vault); // D20.
     _serverSub?.close();
     _serverSub = null;
     if (vault is! HostedVaultRef) return;
@@ -2126,16 +2161,36 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// the server answers. A retry that answers `daily_note_exists` for a
   /// note ending with the text of an earlier add that timed out after it
   /// was sent resolves as that add too.
-  Future<void> _createDaily(String date) => _counted(() => _sendDaily(date));
+  ///
+  /// D20: the draft is [vault]'s (the open vault when null is not given);
+  /// it is only ever sent to, and resolved in, that vault. A draft whose
+  /// vault is no longer open, or whose create succeeds after that vault was
+  /// left, is parked for it ([_parkDraft]): nothing more is read or written
+  /// through the left vault's access (closed with it), and it resolves only
+  /// once that vault is open again. A failure after the switch is kept as
+  /// above for that vault, never shown in the vault open now.
+  Future<void> _createDaily(String date, [VaultRef? vault]) {
+    final owner = vault ?? _ref.read(currentVaultProvider);
+    return _counted(() => _sendDaily(date, owner), owner);
+  }
+
+  /// D20: [vault] is no longer the open vault.
+  bool _left(VaultRef? vault) => _ref.read(currentVaultProvider) != vault;
 
   /// [_createDaily]'s write.
-  Future<void> _sendDaily(String date) async {
-    final draft = _drafts[date];
-    final access = _ref.read(vaultAccessProvider);
-    if (draft == null || access == null || !access.canWrite) return;
+  Future<void> _sendDaily(String date, VaultRef? vault) async {
+    final key = (vault, date);
+    final draft = _drafts[key];
+    if (draft == null) return;
     // One add at a time.
     if (draft.sent != null) return;
-    final hosted = _hostedVault();
+    if (_ref.read(currentVaultProvider) != vault) {
+      _parkDraft(vault, date, draft);
+      return;
+    }
+    final access = _ref.read(vaultAccessProvider);
+    if (access == null || !access.canWrite) return;
+    final hosted = vault is HostedVaultRef ? vault : null;
     final queueId = VirtualTodayTab(date).id;
     final queued = hosted == null ? null : _queue.entryFor(hosted, queueId);
     if (hosted != null && queued != null) {
@@ -2145,7 +2200,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
         // again, with its label.
         _queue.release(hosted, queueId);
         draft.error = null;
-        if (_virtualDate == date) {
+        if (_showsVirtual(vault, date)) {
           state = state.copyWith(status: SaveStatus.dirty, clearError: true);
         }
         return;
@@ -2154,14 +2209,16 @@ class EditorController extends StateNotifier<EditorStateValue> {
         // A6 (#255): Req 52. The draft references a photo not uploaded
         // yet: it waits in the queue for the retry driver's pass.
         draft.error = null;
-        if (_virtualDate == date) {
+        if (_showsVirtual(vault, date)) {
           state = state.copyWith(status: SaveStatus.dirty, clearError: true);
         }
         return;
       }
     }
     var sent = draft.sent = draft.text;
-    if (_virtualDate == date) state = state.copyWith(status: SaveStatus.saving);
+    if (_showsVirtual(vault, date)) {
+      state = state.copyWith(status: SaveStatus.saving);
+    }
     DailyCreateResult result;
     try {
       result = await createDailyNote(access.notes, date: date, contentMd: sent);
@@ -2173,7 +2230,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
         _queueDraft(hosted, date, draft, e, retried: queued != null);
         return;
       }
-      _failDraft(date, draft, e);
+      _failDraft(vault, date, draft, e);
       return;
     }
     final createdText = draft.createdText;
@@ -2184,12 +2241,20 @@ class EditorController extends StateNotifier<EditorStateValue> {
       result = DailyCreateResult(noteId: result.noteId, existed: false);
       sent = createdText;
     }
+    if (_left(vault)) {
+      _parkCreated(vault, date, draft, result, sent);
+      return;
+    }
     // Read the note back while the draft still holds the add: text typed
-    // meanwhile stays in the draft and goes with [_resolve].
+    // meanwhile stays in the draft and goes with [_resolve]. The open
+    // vault's access now: a reopen of the same vault (a new server URL)
+    // replaces the one the create went through.
     Note? stored;
     Object? readError;
     try {
-      stored = await access.notes.getNote(result.noteId);
+      stored = await (_ref.read(vaultAccessProvider) ?? access).notes.getNote(
+        result.noteId,
+      );
     } catch (e) {
       readError = e;
     }
@@ -2205,6 +2270,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
         return;
       }
       _failDraft(
+        vault,
         date,
         draft,
         error ?? 'read failed: note ${result.noteId} not found',
@@ -2226,9 +2292,72 @@ class EditorController extends StateNotifier<EditorStateValue> {
         }
       }
     }
-    _drafts.remove(date);
+    if (_left(vault)) {
+      _parkCreated(vault, date, draft, result, sent);
+      return;
+    }
+    _drafts.remove(key);
     if (hosted != null) _queue.remove(hosted, queueId);
-    _resolve(date, result, stored, sent: sent, latest: draft.text);
+    _resolve(vault, date, result, stored, sent: sent, latest: draft.text);
+  }
+
+  /// D20: [vault]'s create for [date] answered [result] (sending [sent])
+  /// after [vault] was left. The draft keeps the note it created, so its
+  /// retry once [vault] is open again resolves as this create (its
+  /// `daily_note_exists` names that note) and saves what was typed since,
+  /// and is parked ([_parkDraft]).
+  void _parkCreated(
+    VaultRef? vault,
+    String date,
+    _VirtualDraft draft,
+    DailyCreateResult result,
+    String sent,
+  ) {
+    if (!result.existed) {
+      draft
+        ..createdId = result.noteId
+        ..createdText = sent;
+    }
+    draft.sent = null;
+    _parkDraft(vault, date, draft);
+  }
+
+  /// D20: [vault]'s virtual Today [draft] for [date] can't be sent or
+  /// resolved while another vault is open. On a hosted vault it is queued
+  /// for [vault], so it is sent with [vault]'s queued saves once [vault] is
+  /// open and its server answers; on a local vault it waits in the draft
+  /// and is sent once [vault] is open again ([_sendParkedDrafts]).
+  void _parkDraft(VaultRef? vault, String date, _VirtualDraft draft) {
+    if (vault is! HostedVaultRef) return;
+    _queue.put(
+      vault: vault,
+      noteId: VirtualTodayTab(date).id,
+      title: date,
+      text: draft.text,
+      baseVersion: null,
+      baseText: _createdCandidate(draft),
+      now: _ref.read(clockProvider).now(),
+      serverName: _ref.read(hostedServerNameProvider(vault.serverId)),
+    );
+  }
+
+  /// D20: [vault], a local vault, is open again: its virtual Today drafts
+  /// parked while another vault was open (nothing in flight, no failure
+  /// recorded) are sent now. A hosted vault's go with its queued saves.
+  void _sendParkedDrafts(VaultRef? vault) {
+    if (vault == null || vault is HostedVaultRef) return;
+    final dates = [
+      for (final e in _drafts.entries)
+        if (e.key.$1 == vault && e.value.sent == null && e.value.error == null)
+          e.key.$2,
+    ];
+    if (dates.isEmpty) return;
+    scheduleMicrotask(() {
+      if (!mounted || _left(vault)) return;
+      for (final date in dates) {
+        unawaited(_createDaily(date, vault));
+      }
+    });
   }
 
   /// The hosted virtual Today create for [date] couldn't reach the server
@@ -2250,10 +2379,11 @@ class EditorController extends StateNotifier<EditorStateValue> {
       title: date,
       text: draft.text,
       baseVersion: null,
+      baseText: _createdCandidate(draft),
       now: _ref.read(clockProvider).now(),
       serverName: _serverNameOf(error, vault),
     );
-    if (_virtualDate == date) {
+    if (_showsVirtual(vault, date)) {
       state = state.copyWith(status: SaveStatus.dirty, clearError: true);
     }
     if (!retried && _connected(vault)) _retryQueued(vault);
@@ -2261,13 +2391,18 @@ class EditorController extends StateNotifier<EditorStateValue> {
 
   /// Records [error] on the virtual Today [draft] for [date]: nothing is in
   /// flight, and the open editor shows the message with [SaveStatus.error].
-  void _failDraft(String date, _VirtualDraft draft, Object error) {
+  void _failDraft(
+    VaultRef? vault,
+    String date,
+    _VirtualDraft draft,
+    Object error,
+  ) {
     draft
       ..sent = null
       ..error = error is MemexException ? error.message : error.toString();
     // A queued create that reached the server and failed stops retrying on
     // its own; the next edit tries again.
-    final hosted = _hostedVault();
+    final hosted = vault is HostedVaultRef ? vault : null;
     if (hosted != null) {
       _queue.hold(
         hosted,
@@ -2276,7 +2411,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
         draft.error!,
       );
     }
-    if (_virtualDate == date) {
+    if (_showsVirtual(vault, date)) {
       state = state.copyWith(
         status: SaveStatus.error,
         errorMessage: draft.error,
@@ -2295,6 +2430,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
   ///
   /// Anything the note does not hold yet is saved through `update`.
   void _resolve(
+    VaultRef? vault,
     String date,
     DailyCreateResult result,
     Note stored, {
@@ -2302,18 +2438,15 @@ class EditorController extends StateNotifier<EditorStateValue> {
     required String latest,
   }) {
     final id = result.noteId;
-    final body = splitDailyBody(stored.contentMd);
-    final created =
-        !result.existed && body.person.trimRight() == sent.trimRight();
-    final base = result.existed
-        ? body.person
-        : _withoutTrailing(body.person, sent);
-    final content = created
-        ? latest
-        : assembleDailyBody(appendToPerson(base, latest), body.chips);
-    final save = result.existed || latest != sent;
-    if (_virtualDate == date) {
+    final (content, save) = _resolvedBody(
+      result,
+      stored,
+      sent: sent,
+      latest: latest,
+    );
+    if (_showsVirtual(vault, date)) {
       _virtualDate = null;
+      _virtualVault = null;
       _activeNoteId = id;
       _resolvedNoteId = id;
       state = EditorStateValue(
@@ -2337,6 +2470,27 @@ class EditorController extends StateNotifier<EditorStateValue> {
     }
     _ref.read(virtualTodayResolvedProvider)(date: date, noteId: id);
     _bumpRevision();
+  }
+
+  /// The body daily note [stored] ([result] of a virtual Today create that
+  /// sent [sent]) takes with the [latest] text typed, and whether it must
+  /// be saved (see [_resolve]).
+  (String, bool) _resolvedBody(
+    DailyCreateResult result,
+    Note stored, {
+    required String sent,
+    required String latest,
+  }) {
+    final body = splitDailyBody(stored.contentMd);
+    final created =
+        !result.existed && body.person.trimRight() == sent.trimRight();
+    final base = result.existed
+        ? body.person
+        : _withoutTrailing(body.person, sent);
+    final content = created
+        ? latest
+        : assembleDailyBody(appendToPerson(base, latest), body.chips);
+    return (content, result.existed || latest != sent);
   }
 
   /// Saves [content] to note [id] through `VaultAccess.notes` after the
