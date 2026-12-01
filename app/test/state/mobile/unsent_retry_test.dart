@@ -36,6 +36,7 @@ import 'package:open_memex_app/src/state/vault_open_hosted.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
 import 'package:open_memex_app/src/vault_access/hosted/hosted_client.dart';
 import 'package:open_memex_app/src/vault_access/hosted/hosted_vault_access.dart';
+import 'package:open_memex_app/src/vault_access/local/local_vault_access.dart';
 import 'package:open_memex_app/src/vault_access/vault_access.dart';
 
 import '../../support/app_lifecycle_fakes.dart';
@@ -58,6 +59,19 @@ const _recipesNote = '01M6A6RCPE0000000000000A62';
 const _recipesSecond = '01M6A6RCP20000000000000A63';
 const _recipesDaily = '01M6A6RDAY0000000000000A64';
 const _recipesTopic = '01M6A6RTPC0000000000000A65';
+const _pantryNote = '01M6A6PNTR0000000000000A66';
+
+/// A second saved server, "pantry", and its one vault "pantry" (invented).
+const _pantryId = 'srv-pantry';
+const _pantryRef = HostedVaultRef(_pantryId, 'pantry');
+
+HostedServerFixture _pantryServer({bool storeToken = true}) => mobileServer(
+  id: _pantryId,
+  name: 'pantry',
+  url: 'http://100.101.102.104:7878',
+  vaultName: 'pantry',
+  storeToken: storeToken,
+);
 
 /// The vault-relative API path of [rest] in [vault].
 String _api(String vault, String rest) => '/vaults/$vault/api/v1$rest';
@@ -192,14 +206,17 @@ class _Wi255Rig {
 /// [offline]: launch's open failed unreachable and the offline open ran).
 /// "recipes" is served too; both vaults serve the attachment routes. The
 /// editor and the retry driver are alive.
-Future<_Wi255Rig> _rig({bool offline = false}) async {
+Future<_Wi255Rig> _rig({
+  bool offline = false,
+  List<HostedServerFixture> extra = const [],
+}) async {
   final nas = mobileServer();
   nas
     ..serveVault(_recipes)
     ..server.serveAttachments(mobileVaultName)
     ..server.serveAttachments(_recipes);
   final mobile = await mobileContainer(
-    servers: [nas],
+    servers: [nas, ...extra],
     recents: const [mobileHomeRef],
     lastVault: mobileHomeRef,
     clock: FakeClock(DateTime(2026, 11, 30, 9)),
@@ -391,6 +408,39 @@ void main() {
       await pumpEventQueue();
       expect(calls, hasLength(3));
       expect(reader.reads, 4);
+    });
+
+    test('a read that lands after the poller is disposed makes no revisionPollSucceededProvider call', () async {
+      const vault = HostedVaultRef('srv-255', 'notes');
+      final reader = ScriptedRevisionReader();
+      final calls = <VaultRef>[];
+      final clock = FakeClock(DateTime(2026, 11, 30, 9));
+      final c = ProviderContainer(
+        overrides: [
+          clockProvider.overrideWithValue(clock),
+          appFocusProvider.overrideWith(() => FakeAppFocus(true)),
+          currentVaultProvider.overrideWith((_) => vault),
+          revisionReaderProvider.overrideWithValue(reader.read),
+          revisionPollSucceededProvider.overrideWithValue(calls.add),
+          vaultDbProvider.overrideWithValue(null),
+          memexCliProvider.overrideWithValue(null),
+        ],
+      );
+      addTearDown(c.dispose);
+      final sub = c.listen(revisionPollerProvider, (_, _) {});
+      await pumpEventQueue();
+      expect(calls, [vault], reason: 'the baseline read succeeded');
+      reader.gated = true;
+      clock.advance(const Duration(seconds: 2));
+      await pumpEventQueue();
+      expect(reader.pending, 1, reason: 'a read is in flight');
+
+      sub.close();
+      await pumpEventQueue();
+      reader.release('rev-255-late');
+      await pumpEventQueue();
+
+      expect(calls, [vault], reason: 'the late read made no second call');
     });
 
     test('a desktop poll tick never reaches the retry driver and never sends another vault entry', () async {
@@ -1031,5 +1081,346 @@ void main() {
       expect(held!.heldStatus, SaveStatus.conflict);
       expect(held.save.text, 'Starter: 60 g rye\n');
     });
+  });
+  // Verify-round pins (#255): contracts the driver documents that no test
+  // above pins.
+  group('AC4 triggers and dedupe, pinned', () {
+    test('a resume re-probes and sends the queue of another saved server through its stored token', () async {
+      final pantry = _pantryServer()
+        ..serveSave('pantry', _pantryNote, version: 5);
+      final rig = await _rig(extra: [pantry]);
+      rig.queue.put(
+        vault: _pantryRef,
+        noteId: _pantryNote,
+        title: 'Pantry',
+        text: 'Flour 2 kg\n',
+        baseVersion: 4,
+        now: rig.clock.now(),
+        serverName: 'pantry',
+      );
+
+      await rig.pauseAndResume();
+
+      final saves = [
+        for (final r in pantry.server.requests)
+          if (r.method == 'PATCH') r,
+      ];
+      expect(saves, hasLength(1));
+      expect(saves.single.url.path, '/vaults/pantry/api/v1/notes/$_pantryNote');
+      expect(saves.single.headers['authorization'], 'Bearer $fakeServerToken');
+      expect(
+        pantry.server.requests.where((r) => r.url.path == '/api/v1/info'),
+        hasLength(1),
+        reason: 'the resume re-probed the other server',
+      );
+      expect(rig.entry(_pantryRef, _pantryNote), isNull);
+    });
+
+    test('a resume with only a photo queued for another saved server still uploads the photo', () async {
+      final pantry = _pantryServer()..server.serveAttachments('pantry');
+      final rig = await _rig(extra: [pantry]);
+      await rig.queue.putPhoto(
+        vault: _pantryRef,
+        name: wi255Photo.name,
+        sha256: wi255Photo.sha256,
+        bytes: wi255Photo.bytes,
+      );
+
+      await rig.pauseAndResume();
+
+      expect(
+        pantry.server.requests.where(
+          (r) => r.method == 'POST' && r.url.path.endsWith('/attachments'),
+        ),
+        hasLength(1),
+      );
+      expect(rig.queue.photos, isEmpty);
+    });
+
+    test('a resume with no stored token for another saved server sends nothing to it and keeps its queue', () async {
+      final pantry = _pantryServer(storeToken: false)
+        ..serveSave('pantry', _pantryNote, version: 5);
+      final rig = await _rig(extra: [pantry]);
+      rig.queue.put(
+        vault: _pantryRef,
+        noteId: _pantryNote,
+        title: 'Pantry',
+        text: 'Flour 2 kg\n',
+        baseVersion: 4,
+        now: rig.clock.now(),
+        serverName: 'pantry',
+      );
+
+      await rig.pauseAndResume();
+
+      expect(pantry.server.requests, isEmpty);
+      expect(rig.entry(_pantryRef, _pantryNote), isNotNull);
+      expect(rig.entry(_pantryRef, _pantryNote)?.heldStatus, isNull);
+    });
+
+    test('a second resume and a poll tick while the re-probe is in flight leave the one pass to the resume', () async {
+      final rig = await _rig();
+      rig.nas.serveSave(_recipes, _recipesNote, version: 5);
+      rig.c.listen(revisionPollerProvider, (_, _) {});
+      await rig.settle();
+      rig.put(_recipesRef, _recipesNote, 'Rye starter 50 g\n');
+      final probe = _Held();
+      rig.server.onRequest = (r) {
+        if (r.method != 'GET' || r.url.path != '/api/v1/info') return null;
+        return probe.answer(
+          r,
+          () => fakeJsonResponse(r, 200, {
+            'api_version': kApiVersion,
+            'server_version': '0.9.0',
+          }),
+        );
+      };
+      final before = rig.driver.passCount;
+
+      await rig.pauseAndResume();
+      await rig.pauseAndResume();
+      rig.clock.advance(const Duration(seconds: 2));
+      await rig.settle();
+
+      expect(probe.calls, 1, reason: 'one re-probe in flight, not two');
+      expect(rig.driver.passCount, before, reason: 'no pass before the answer');
+      expect(rig.allPatches, isEmpty);
+
+      probe.release();
+      await rig.settle();
+
+      expect(rig.driver.passCount - before, 1);
+      expect(rig.patches(_recipes, _recipesNote), hasLength(1));
+    });
+
+    test('a pass stops uploading and sends no text once an upload finds the server unreachable', () async {
+      final rig = await _rig();
+      rig.nas.serveSave(_recipes, _recipesNote, version: 5);
+      await rig.putPhoto(wi255Photo);
+      await rig.putPhoto(wi255SecondPhoto);
+      rig.put(_recipesRef, _recipesNote, 'Plain recipes text\n');
+      rig.server.failure = FakeServerFailure.refused;
+
+      await rig.driver.runPass(fakeServerId);
+      await rig.settle();
+
+      expect(rig.uploads, hasLength(1), reason: 'the second photo waits');
+      expect(rig.allPatches, isEmpty, reason: 'no text this pass');
+      expect(rig.queue.photos, hasLength(2));
+      expect(rig.entry(_recipesRef, _recipesNote), isNotNull);
+    });
+  });
+
+  group('AC10 uploadQueuedPhoto, pinned', () {
+    test(
+      'two calls for one photo while its upload is in flight upload it once',
+      () async {
+        final rig = await _rig();
+        final photo = await rig.putPhoto(wi255Photo);
+        final held = _Held();
+        rig.server.onRequest = (r) {
+          if (r.method != 'POST' || !r.url.path.endsWith('/attachments')) {
+            return null;
+          }
+          return held.answer(
+            r,
+            () => fakeJsonResponse(r, 200, _uploadJson(wi255Photo)),
+          );
+        };
+        final attachments = rig.c.read(vaultAccessProvider)!.attachments;
+
+        final first = rig.driver.uploadQueuedPhoto(photo, attachments);
+        final second = rig.driver.uploadQueuedPhoto(photo, attachments);
+        await rig.settle();
+        held.release();
+
+        expect(await first, PhotoUploadResult.uploaded);
+        expect(await second, PhotoUploadResult.uploaded);
+        expect(held.calls, 1);
+        expect(rig.uploads, hasLength(1));
+        expect(rig.queue.photos, isEmpty);
+      },
+    );
+
+    test('a failure that is not decisive leaves the photo waiting and a too large answer holds it', () async {
+      final rig = await _rig();
+      final photo = await rig.putPhoto(wi255Photo);
+      final attachments = rig.c.read(vaultAccessProvider)!.attachments;
+      final route =
+          '${_api(mobileVaultName, '/attachments')}?name=${wi255Photo.name}';
+      rig.server.route(
+        'POST',
+        route,
+        status: 500,
+        json: {
+          'error': {'code': 'internal', 'message': 'disk busy'},
+        },
+      );
+
+      final other = await rig.driver.uploadQueuedPhoto(photo, attachments);
+
+      expect(other, PhotoUploadResult.waiting);
+      expect(
+        rig.c.read(unsentPhotoStateProvider(photo.bytesPath)),
+        UnsentPhotoState.waiting,
+      );
+      expect(File(photo.bytesPath).existsSync(), isTrue);
+
+      rig.server.route(
+        'POST',
+        route,
+        status: 413,
+        json: {
+          'error': {
+            'code': 'payload_too_large',
+            'message': 'Too large for the vault.',
+          },
+        },
+      );
+
+      final tooLarge = await rig.driver.uploadQueuedPhoto(photo, attachments);
+
+      expect(tooLarge, PhotoUploadResult.held);
+      expect(
+        rig.c.read(unsentPhotoStateProvider(photo.bytesPath)),
+        UnsentPhotoState.held,
+      );
+      expect(File(photo.bytesPath).existsSync(), isTrue);
+      expect(rig.queue.photos, hasLength(1));
+    });
+
+    test('a queued photo whose bytes file is gone is held and never uploaded and its record stays', () async {
+      final rig = await _rig();
+      final photo = await rig.putPhoto(wi255Photo);
+      await rig.queue.flush();
+      File(photo.bytesPath).deleteSync();
+
+      final result = await rig.driver.uploadQueuedPhoto(
+        photo,
+        rig.c.read(vaultAccessProvider)!.attachments,
+      );
+
+      expect(result, PhotoUploadResult.held);
+      expect(rig.uploads, isEmpty);
+      expect(rig.queue.photos.map((p) => p.bytesPath), [photo.bytesPath]);
+      expect(
+        rig.c.read(unsentPhotoStateProvider(photo.bytesPath)),
+        UnsentPhotoState.held,
+      );
+    });
+
+    test(
+      'a held photo that uploads once the server is fixed stops reading held',
+      () async {
+        final rig = await _rig();
+        final route =
+            '${_api(mobileVaultName, '/attachments')}?name=${wi255Photo.name}';
+        rig.server.route(
+          'POST',
+          route,
+          json: _uploadJson(
+            wi255Photo,
+            path: 'objects/00/${'0' * 64}/${wi255Photo.name}',
+          ),
+        );
+        final photo = await rig.putPhoto(wi255Photo);
+        final attachments = rig.c.read(vaultAccessProvider)!.attachments;
+        expect(
+          await rig.driver.uploadQueuedPhoto(photo, attachments),
+          PhotoUploadResult.held,
+        );
+        expect(
+          rig.c.read(unsentPhotoStateProvider(photo.bytesPath)),
+          UnsentPhotoState.held,
+        );
+
+        rig.server.route('POST', route, json: _uploadJson(wi255Photo));
+        expect(
+          await rig.driver.uploadQueuedPhoto(photo, attachments),
+          PhotoUploadResult.uploaded,
+        );
+
+        expect(rig.queue.photos, isEmpty);
+        expect(rig.c.read(unsentPhotoStateProvider(photo.bytesPath)), isNull);
+      },
+    );
+  });
+
+  group('AC9 text that waits for a photo, pinned', () {
+    test('text that references a photo queued for another vault is not held back for it', () async {
+      final rig = await _rig();
+      rig.nas.serveSave(_recipes, _recipesNote, version: 5);
+      await rig.putPhoto(wi255Photo);
+      rig.put(_recipesRef, _recipesNote, _referencing(wi255Photo));
+      rig.put(mobileHomeRef, _notesNote, _referencing(wi255Photo));
+      final client = rig.c.read(hostedSessionProvider)!.client;
+      final VaultAccess recipes = HostedVaultAccess(
+        client: client,
+        vaultName: _recipes,
+      );
+
+      await rig.editor.retryQueuedFor(_recipesRef, recipes);
+      await rig.settle();
+
+      expect(rig.patches(_recipes, _recipesNote), hasLength(1));
+      expect(rig.entry(_recipesRef, _recipesNote), isNull);
+
+      await rig.editor.retryQueuedFor(
+        mobileHomeRef,
+        rig.c.read(vaultAccessProvider)!,
+      );
+      await rig.settle();
+
+      expect(
+        rig.patches(mobileVaultName, _notesNote),
+        isEmpty,
+        reason: 'the photo of this vault is not uploaded yet',
+      );
+      expect(rig.entry(mobileHomeRef, _notesNote), isNotNull);
+    });
+
+    test('a virtual Today entry of another vault is never created through the open vault draft of the same date', () async {
+      final rig = await _rig();
+      const today = 'virtual-today:2026-11-30';
+      rig.put(mobileHomeRef, today, 'Typed in notes\n', baseVersion: null);
+      rig.put(_recipesRef, today, 'Typed in recipes\n', baseVersion: null);
+      await rig.settle();
+      final client = rig.c.read(hostedSessionProvider)!.client;
+      final VaultAccess recipes = HostedVaultAccess(
+        client: client,
+        vaultName: _recipes,
+      );
+      final before = rig.requests.length;
+
+      await rig.editor.retryQueuedFor(_recipesRef, recipes);
+      await rig.settle();
+
+      expect(
+        rig.requests.length,
+        before,
+        reason: 'the create belongs to the open vault editor',
+      );
+      expect(rig.entry(_recipesRef, today), isNotNull);
+    });
+
+    test(
+      'a vault queue is not sent through an access that cannot write',
+      () async {
+        final rig = await _rig();
+        rig.nas.serveSave(_recipes, _recipesNote, version: 5);
+        rig.put(_recipesRef, _recipesNote, 'Rye starter 50 g\n');
+        final VaultAccess readOnly = LocalVaultAccess(vaultPath: '/v-no-cli');
+        expect(readOnly.canWrite, isFalse);
+
+        await rig.editor.retryQueuedFor(_recipesRef, readOnly);
+        await rig.settle();
+
+        final held = rig.entry(_recipesRef, _recipesNote);
+        expect(held, isNotNull);
+        expect(held!.heldStatus, isNull);
+        expect(held.save.text, 'Rye starter 50 g\n');
+        expect(rig.allPatches, isEmpty);
+      },
+    );
   });
 }
