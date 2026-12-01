@@ -185,6 +185,68 @@ void main() {
     );
 
     test(
+      'a denied access names its source so Add photo can offer Settings',
+      () async {
+        final picker = PlatformPhotoPicker(platform: platform);
+        platform.error = PlatformException(code: 'camera_access_denied');
+
+        final camera = await picker.pick(PhotoSource.camera);
+        expect(camera, isA<PhotoAccessDenied>());
+        expect((camera as PhotoAccessDenied).source, PhotoSource.camera);
+        expect(camera, isEmpty);
+
+        platform.error = PlatformException(code: 'photo_access_denied');
+        final library = await picker.pick(PhotoSource.library);
+        expect(library, isA<PhotoAccessDenied>());
+        expect((library as PhotoAccessDenied).source, PhotoSource.library);
+      },
+    );
+
+    test(
+      'any other picker error is an empty pick that is not a denial',
+      () async {
+        final picker = PlatformPhotoPicker(platform: platform);
+        for (final error in <Object>[
+          PlatformException(code: 'invalid_image'),
+          PlatformException(code: 'already_active'),
+          StateError('the picker broke'),
+        ]) {
+          platform.error = error;
+          for (final source in PhotoSource.values) {
+            final picked = await picker.pick(source);
+            expect(picked, isEmpty, reason: '$error $source');
+            expect(picked, isNot(isA<PhotoAccessDenied>()), reason: '$error');
+          }
+        }
+      },
+    );
+
+    test(
+      'a pick that works is not a denial and keeps its bytes in order',
+      () async {
+        final picker = PlatformPhotoPicker(platform: platform);
+        platform
+          ..camera = _file([1, 2], 'a.jpg')
+          ..library = [
+            _file([3], 'b.jpg'),
+            _file([4, 5], 'c.jpg'),
+          ];
+
+        final camera = await picker.pick(PhotoSource.camera);
+        final library = await picker.pick(PhotoSource.library);
+
+        expect(camera, isNot(isA<PhotoAccessDenied>()));
+        expect(camera, [
+          [1, 2],
+        ]);
+        expect(library, [
+          [3],
+          [4, 5],
+        ]);
+      },
+    );
+
+    test(
       'the Mobile app root picks through the image picker platform interface',
       () async {
         final before = ImagePickerPlatform.instance;

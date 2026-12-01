@@ -220,6 +220,33 @@ void main() {
       variant: _ios,
     );
 
+    testWidgets(
+      'a source taken while the photo was queued reads the server once its bytes file is gone',
+      (tester) async {
+        final (rig, _) = await _pump(tester);
+        final held = _HeldUpload(rig.server);
+        rig.server.onRequest = held.hook;
+        await _queue(tester, rig);
+        final source = rig.read(
+          inlineImageSourceProvider((noteId: _note, path: _path)),
+        );
+        expect(source.statusLabel, wi265Waiting);
+
+        held.release();
+        await settleMobile(tester);
+        await settleMobile(tester);
+        expect(rig.read(pendingSaveQueueProvider.notifier).photos, isEmpty);
+
+        // The bytes file went with the upload: the old source falls back to
+        // the server, which has the photo.
+        final loaded = await tester.runAsync(source.load);
+        expect(loaded, isA<AttachmentBytes>());
+        expect((loaded! as AttachmentBytes).bytes, _bytes);
+        expect(rig.attachmentGets(_path), hasLength(1));
+      },
+      variant: _ios,
+    );
+
     testWidgets('a held photo reads Couldnt upload in the read view', (
       tester,
     ) async {

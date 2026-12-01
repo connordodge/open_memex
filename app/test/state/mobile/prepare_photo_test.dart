@@ -143,6 +143,28 @@ void main() {
       },
     );
 
+    test(
+      'an ICC colour profile in the source does not reach the output',
+      () async {
+        // The `image` encoder writes a profile it is given as APP2: the
+        // source here carries one.
+        final frame = img.Image(width: 64, height: 48);
+        img.fill(frame, color: img.ColorRgb8(30, 120, 200));
+        frame.iccProfile = img.IccProfile(
+          'invented',
+          img.IccProfileCompression.none,
+          Uint8List.fromList(List.generate(300, (i) => i % 251)),
+        );
+        final source = img.encodeJpg(frame, quality: 90);
+        expect(wi265JpegMarkers(source), contains(0xFFE2), reason: 'APP2 in');
+
+        final out = await _prepare(source);
+
+        expect(wi265JpegMarkers(out), isNot(contains(0xFFE2)), reason: 'ICC');
+        expect(_decode(out).iccProfile, isNull);
+      },
+    );
+
     test('preparePhoto runs off the calling isolate', () async {
       final source = _fixture(rotatedFixtureName);
       var done = false;
