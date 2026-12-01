@@ -8,7 +8,8 @@ enum AppPlatform { desktop, ios }
 /// [isIOS]: [AppPlatform.ios] when true, else [AppPlatform.desktop].
 /// `main()` reads `Platform.isIOS` once and hands it here; nothing reads
 /// `defaultTargetPlatform` for this, because flutter_test reports android.
-AppPlatform appPlatformOf({required bool isIOS}) => AppPlatform.desktop;
+AppPlatform appPlatformOf({required bool isIOS}) =>
+    isIOS ? AppPlatform.ios : AppPlatform.desktop;
 
 /// The app's platform. Desktop unless `main()` overrides it with the value
 /// it read once at launch. Mobile widget tests override it with

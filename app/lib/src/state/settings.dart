@@ -262,7 +262,7 @@ class SettingsController extends StateNotifier<AppSettings> {
 
     return SettingsController._(
       prefs,
-      tokenStore ?? const KeychainTokenStore(),
+      tokenStore ?? platformTokenStore(platform),
       AppSettings(
         memexBinaryPath: binary,
         recentRefs: refs,

@@ -14,5 +14,21 @@ final appLifecycleProvider = NotifierProvider<AppLifecycle, AppLifecycleState>(
 /// subclass that attaches no binding listener.
 class AppLifecycle extends Notifier<AppLifecycleState> {
   @override
-  AppLifecycleState build() => AppLifecycleState.resumed;
+  AppLifecycleState build() {
+    final binding = WidgetsBinding.instance;
+    final observer = _LifecycleObserver((next) => state = next);
+    binding.addObserver(observer);
+    ref.onDispose(() => binding.removeObserver(observer));
+    return binding.lifecycleState ?? AppLifecycleState.resumed;
+  }
+}
+
+/// Hands every lifecycle change the binding reports to [onChange].
+class _LifecycleObserver with WidgetsBindingObserver {
+  _LifecycleObserver(this.onChange);
+
+  final void Function(AppLifecycleState) onChange;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => onChange(state);
 }

@@ -56,26 +56,43 @@ class KeychainTokenStore implements TokenStore {
 class IosKeychainTokenStore implements TokenStore {
   const IosKeychainTokenStore();
 
-  @override
-  Future<String?> read(String serverId) => Future.value(null);
+  /// Readable after the first unlock since boot, on this device only.
+  static const _options = IOSOptions(
+    accessibility: KeychainAccessibility.first_unlock_this_device,
+  );
+
+  static const _storage = FlutterSecureStorage(iOptions: _options);
+
+  /// The Keychain item key for [serverId], as [KeychainTokenStore]'s:
+  /// derived only from the id, so it never contains the access token.
+  static String _key(String serverId) => 'memex.vault_server_token.$serverId';
 
   @override
-  Future<void> write(String serverId, String token) => Future.value();
+  Future<String?> read(String serverId) =>
+      _storage.read(key: _key(serverId), iOptions: _options);
 
   @override
-  Future<void> delete(String serverId) => Future.value();
+  Future<void> write(String serverId, String token) =>
+      _storage.write(key: _key(serverId), value: token, iOptions: _options);
+
+  @override
+  Future<void> delete(String serverId) =>
+      _storage.delete(key: _key(serverId), iOptions: _options);
 }
 
 /// The token store of [platform]: [IosKeychainTokenStore] on
 /// [AppPlatform.ios], [KeychainTokenStore] on [AppPlatform.desktop]. Both
 /// [tokenStoreProvider] and the `SettingsController.load` default use it.
-TokenStore platformTokenStore(AppPlatform platform) =>
-    const KeychainTokenStore();
+TokenStore platformTokenStore(AppPlatform platform) => switch (platform) {
+  AppPlatform.ios => const IosKeychainTokenStore(),
+  AppPlatform.desktop => const KeychainTokenStore(),
+};
 
-/// The app's token store. Tests override it with `FakeTokenStore`
+/// The app's token store: [platformTokenStore] of `appPlatformProvider`.
+/// Tests override it with `FakeTokenStore`
 /// (`test/support/token_store_fakes.dart`).
 final tokenStoreProvider = Provider<TokenStore>(
-  (_) => const KeychainTokenStore(),
+  (ref) => platformTokenStore(ref.watch(appPlatformProvider)),
 );
 
 /// The token store entry id of [serverId]'s agent token, kept next to its

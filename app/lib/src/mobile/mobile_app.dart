@@ -1,5 +1,10 @@
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../state/settings.dart';
+import '../state/vault_open_controller.dart';
+import '../state/vault_state.dart';
+import '../theme/app_theme.dart';
 
 /// The Mobile app root (D1): a dark `MaterialApp` with launch routing.
 ///
@@ -9,9 +14,63 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 ///   `vaultOpenControllerProvider` and shows the shell placeholder (Key
 ///   `mobile-shell`), which #258 replaces.
 /// - A local last vault is never opened (Req 5).
-class MobileApp extends ConsumerWidget {
+class MobileApp extends ConsumerStatefulWidget {
   const MobileApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => const SizedBox.shrink();
+  ConsumerState<MobileApp> createState() => _MobileAppState();
+}
+
+class _MobileAppState extends ConsumerState<MobileApp> {
+  @override
+  void initState() {
+    super.initState();
+    // The open changes providers, so it starts after the first frame, never
+    // during build or initState.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _launchOpen());
+  }
+
+  /// Opens the saved hosted last vault once, at launch. A last vault whose
+  /// server is no longer saved, or a local one, is left closed.
+  Future<void> _launchOpen() async {
+    if (!mounted) return;
+    final settings = ref.read(settingsProvider);
+    final last = settings.lastVaultRef;
+    if (last is! HostedVaultRef) return;
+    if (!settings.savedServers.any((s) => s.id == last.serverId)) return;
+    if (ref.read(currentVaultProvider) != null) return;
+    await ref.read(vaultOpenControllerProvider).openVault(last);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = buildOmTheme();
+    return MaterialApp(
+      title: 'Open Memex',
+      debugShowCheckedModeBanner: false,
+      themeMode: ThemeMode.dark,
+      theme: theme,
+      darkTheme: theme,
+      home: const _MobileRouter(),
+    );
+  }
+}
+
+/// Launch routing: the first-launch placeholder with no saved server, else
+/// the shell placeholder.
+class _MobileRouter extends ConsumerWidget {
+  const _MobileRouter();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final noServer = ref.watch(
+      settingsProvider.select((s) => s.savedServers.isEmpty),
+    );
+    return Scaffold(
+      key: noServer
+          ? const Key('mobile-first-launch')
+          : const Key('mobile-shell'),
+      body: const SizedBox.expand(),
+    );
+  }
 }

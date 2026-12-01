@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'app_platform.dart';
 import 'ios_links_channel.dart';
 
 /// Runs [executable] with [arguments] (the shape of `Process.run`), so the
@@ -34,12 +35,24 @@ class SystemUrlOpener implements UrlOpener {
 /// [IosLinksChannel] by default). A false reply or a channel error is not
 /// thrown.
 class ChannelUrlOpener implements UrlOpener {
-  ChannelUrlOpener({IosLinksChannel? channel});
+  ChannelUrlOpener({IosLinksChannel? channel})
+    : _channel = channel ?? IosLinksChannel();
+
+  final IosLinksChannel _channel;
 
   @override
-  Future<void> open(String url) async {}
+  Future<void> open(String url) async {
+    await _channel.openUrl(url);
+  }
 }
 
-/// The app's [UrlOpener]: [ChannelUrlOpener] on ios, [SystemUrlOpener] on
-/// desktop. Tests override it with a fake.
-final urlOpenerProvider = Provider<UrlOpener>((ref) => SystemUrlOpener());
+/// The app's [UrlOpener]: [ChannelUrlOpener] over `iosLinksChannelProvider`
+/// on ios, [SystemUrlOpener] on desktop. Tests override it with a fake.
+final urlOpenerProvider = Provider<UrlOpener>(
+  (ref) => switch (ref.watch(appPlatformProvider)) {
+    AppPlatform.ios => ChannelUrlOpener(
+      channel: ref.watch(iosLinksChannelProvider),
+    ),
+    AppPlatform.desktop => SystemUrlOpener(),
+  },
+);

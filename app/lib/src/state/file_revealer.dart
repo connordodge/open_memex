@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'app_platform.dart';
+
 /// Runs [executable] with [arguments] (the shape of `Process.run`), so the
 /// default [FileRevealer] can be tested without launching anything.
 typedef FileProcessRunner =
@@ -26,7 +28,20 @@ class SystemFileRevealer implements FileRevealer {
   }
 }
 
-/// The app's [FileRevealer]. Tests override it with a fake.
+/// The iOS [FileRevealer] (D2 (2)): iOS has no Finder, so it does nothing
+/// and starts no `Process`.
+class NoopFileRevealer implements FileRevealer {
+  const NoopFileRevealer();
+
+  @override
+  Future<void> reveal(String path) async {}
+}
+
+/// The app's [FileRevealer]: [NoopFileRevealer] on ios, [SystemFileRevealer]
+/// on desktop. Tests override it with a fake.
 final fileRevealerProvider = Provider<FileRevealer>(
-  (ref) => SystemFileRevealer(),
+  (ref) => switch (ref.watch(appPlatformProvider)) {
+    AppPlatform.ios => const NoopFileRevealer(),
+    AppPlatform.desktop => SystemFileRevealer(),
+  },
 );
