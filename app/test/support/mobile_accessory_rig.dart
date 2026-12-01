@@ -216,25 +216,36 @@ List<StyledRun> wi262RunsOf(WidgetTester tester, Finder row, String text) {
 }
 
 /// Pumps the bar alone at the bottom of a page over a field on
-/// [controller], under the mobile pump with the titles and tags served.
+/// [controller], under the mobile pump with the titles and tags served. With
+/// [barTop] the bar sits that far down the page instead, the field under it.
 Future<MobileRig> pumpBareBar(
   WidgetTester tester, {
   required TextEditingController controller,
   required VoidCallback onAddPhoto,
-}) => pumpMobileApp(
-  tester,
-  overrides: wi262Sources(),
-  child: MaterialApp(
-    home: Scaffold(
-      body: Column(
-        children: [
-          Expanded(child: TextField(controller: controller, maxLines: null)),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: AccessoryBar(controller: controller, onAddPhoto: onAddPhoto),
-          ),
-        ],
+  MobileSize size = MobileSize.iPhone,
+  double? barTop,
+  double textScale = 1.0,
+}) {
+  final field = Expanded(
+    child: TextField(controller: controller, maxLines: null),
+  );
+  final bar = SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    child: AccessoryBar(controller: controller, onAddPhoto: onAddPhoto),
+  );
+  return pumpMobileApp(
+    tester,
+    size: size,
+    textScale: textScale == 1.0 ? null : textScale,
+    overrides: wi262Sources(),
+    child: MaterialApp(
+      home: Scaffold(
+        body: Column(
+          children: barTop == null
+              ? [field, bar]
+              : [SizedBox(height: barTop), bar, field],
+        ),
       ),
     ),
-  ),
-);
+  );
+}

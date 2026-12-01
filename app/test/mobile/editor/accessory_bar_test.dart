@@ -11,6 +11,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/db.dart' show NoteTitle;
 import 'package:open_memex_app/src/editor/editor_rows.dart';
 import 'package:open_memex_app/src/editor/list_indent.dart';
 import 'package:open_memex_app/src/mobile/editor/accessory_bar.dart';
@@ -51,6 +52,44 @@ Set<String> _tagNames(WidgetTester tester) => {
   for (final name in ['errands', 'baking', 'garden'])
     if (_tagRow(name).evaluate().isNotEmpty) name,
 };
+
+/// The widgets under [of] filled [color] (a Container's decoration or a
+/// ColoredBox).
+Finder _filled(Finder of, Color color) => find.descendant(
+  of: of,
+  matching: find.byWidgetPredicate((w) {
+    if (w is ColoredBox) return w.color == color;
+    if (w is! Container) return false;
+    final decoration = w.decoration;
+    return decoration is BoxDecoration && decoration.color == color;
+  }),
+);
+
+/// A bare bar over [text] with the caret at [caret] (the end when null).
+Future<TextEditingController> _bare(
+  WidgetTester tester,
+  String text, {
+  int? caret,
+  TextSelection? selection,
+  MobileSize size = MobileSize.iPhone,
+  double? barTop,
+  double textScale = 1.0,
+  VoidCallback? onAddPhoto,
+}) async {
+  final controller = TextEditingController(text: text);
+  addTearDown(controller.dispose);
+  controller.selection =
+      selection ?? TextSelection.collapsed(offset: caret ?? text.length);
+  await pumpBareBar(
+    tester,
+    controller: controller,
+    onAddPhoto: onAddPhoto ?? () {},
+    size: size,
+    barTop: barTop,
+    textScale: textScale,
+  );
+  return controller;
+}
 
 FontWeight _weight(TextStyle style) => style.fontWeight ?? FontWeight.w400;
 
@@ -821,6 +860,323 @@ void main() {
       expect(panel.top, greaterThanOrEqualTo(0));
       expect(panel.bottom, lessThanOrEqualTo(_rowTop));
       expect(tester.takeException(), isNull);
+    }, variant: _ios);
+  });
+
+  group('AC1 AC2 AC7 pins of the bar and its panels', () {
+    testWidgets('each link row is one VoiceOver button with its title', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _bare(tester, 'Feed [[Sou');
+      for (final (i, title) in [
+        'Sourdough starter',
+        'Sourdough bake log',
+      ].indexed) {
+        final node = tester.getSemantics(find.byKey(wi262LinkRowKey(i)));
+        expect(
+          node,
+          isSemantics(label: title, isButton: true, hasTapAction: true),
+          reason: title,
+        );
+      }
+      semantics.dispose();
+    }, variant: _ios);
+
+    testWidgets('each tag row is one VoiceOver button with its name', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _bare(tester, 'Buy #');
+      final row = find.ancestor(
+        of: _tagRow('errands'),
+        matching: find.byType(GestureDetector),
+      );
+      final node = tester.getSemantics(row.first);
+      expect(
+        node,
+        isSemantics(label: 'errands', isButton: true, hasTapAction: true),
+      );
+      semantics.dispose();
+    }, variant: _ios);
+
+    testWidgets(
+      'a pressed bar button is filled surface5 until it is released',
+      (tester) async {
+        await _bare(tester, 'Buy flour');
+        final button = find.byKey(wi262PhotoKey);
+        expect(_filled(button, OmColors.surface5), findsNothing);
+
+        final down = await tester.startGesture(tester.getCenter(button));
+        await tester.pump();
+        expect(_filled(button, OmColors.surface5), findsOneWidget);
+        final fill = tester.getRect(_filled(button, OmColors.surface5));
+        expect(fill.width, closeTo(36, 0.5));
+        expect(fill.height, closeTo(36, 0.5));
+        await down.up();
+        await tester.pump();
+        expect(_filled(button, OmColors.surface5), findsNothing, reason: 'up');
+
+        final away = await tester.startGesture(tester.getCenter(button));
+        await tester.pump();
+        expect(_filled(button, OmColors.surface5), findsOneWidget);
+        await away.moveBy(const Offset(0, -300));
+        await away.up();
+        await tester.pump();
+        expect(
+          _filled(button, OmColors.surface5),
+          findsNothing,
+          reason: 'cancel',
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'the first link row and a pressed link row are filled surface5',
+      (tester) async {
+        final controller = await _bare(tester, 'Feed [[Sou');
+        final first = find.byKey(wi262LinkRowKey(0));
+        final second = find.byKey(wi262LinkRowKey(1));
+        expect(_filled(first, OmColors.surface5), findsOneWidget);
+        expect(_filled(second, OmColors.surface5), findsNothing);
+
+        final down = await tester.startGesture(tester.getCenter(second));
+        await tester.pump();
+        expect(_filled(second, OmColors.surface5), findsOneWidget);
+        expect(_filled(first, OmColors.surface5), findsOneWidget);
+        await down.moveBy(const Offset(0, -400));
+        await down.up();
+        await tester.pump();
+        expect(
+          _filled(second, OmColors.surface5),
+          findsNothing,
+          reason: 'cancel',
+        );
+        expect(
+          controller.text,
+          'Feed [[Sou',
+          reason: 'a cancelled press chooses nothing',
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets('the link and tag glyphs do not grow with the text scale', (
+      tester,
+    ) async {
+      await _bare(tester, 'Feed', textScale: 2.0);
+      for (final key in [wi262LinkKey, wi262TagKey]) {
+        final rich = tester.widget<RichText>(
+          find.descendant(of: find.byKey(key), matching: find.byType(RichText)),
+        );
+        expect(rich.textScaler.scale(16), closeTo(16, 0.01), reason: '$key');
+      }
+      expect(tester.takeException(), isNull);
+    }, variant: _ios);
+
+    testWidgets('the link panel is 366 wide on the iPad and 12 from the left', (
+      tester,
+    ) async {
+      await _bare(tester, 'Feed [[Sou', size: MobileSize.iPad);
+      final panel = tester.getRect(_linkPanel());
+      expect(panel.left, closeTo(12, 0.5));
+      expect(panel.width, closeTo(366, 0.5));
+    }, variant: _ios);
+
+    testWidgets('the link panel stays between the top safe area and the bar', (
+      tester,
+    ) async {
+      await _bare(tester, 'Feed [[', barTop: 200);
+      tester.view.padding = const FakeViewPadding(top: 47);
+      addTearDown(tester.view.resetPadding);
+      await tester.pump();
+      await tester.pump();
+
+      final panel = tester.getRect(_linkPanel());
+      expect(panel.bottom, closeTo(190, 0.5), reason: '10 above the bar');
+      expect(panel.top, closeTo(47, 0.5), reason: 'under the safe area');
+      expect(tester.takeException(), isNull, reason: 'its rows scroll');
+    }, variant: _ios);
+
+    testWidgets(
+      'the link panel has no room to show when the bar is at the top',
+      (tester) async {
+        await _bare(tester, 'Feed [[', barTop: 4);
+        expect(tester.takeException(), isNull);
+        final panel = find.byKey(wi262LinkPanelKey);
+        if (panel.evaluate().isNotEmpty) {
+          expect(tester.getSize(panel).height, closeTo(0, 0.5));
+        }
+      },
+      variant: _ios,
+    );
+
+    testWidgets('a hash inside an open bracket opens no tag panel', (
+      tester,
+    ) async {
+      final rig = await pumpAccessoryEditor(tester);
+      await wi262Type(tester, rig, 'Feed [[ #err');
+
+      expect(_linkPanel(), findsNothing, reason: 'no title matches');
+      expect(_tagPanel(), findsNothing, reason: 'a hash in an open link');
+
+      await wi262Type(tester, rig, 'Feed [[x]] #err');
+      expect(shown(_tagPanel()), findsOneWidget, reason: 'a closed link');
+    }, variant: _ios);
+
+    testWidgets('the link panel wins when the text also reads as a tag', (
+      tester,
+    ) async {
+      final rig = await pumpAccessoryEditor(
+        tester,
+        overrides: wi262Sources(
+          titles: [
+            NoteTitle(id: 'wi262-hash', title: '#errands plan', updatedAt: 1),
+          ],
+        ),
+      );
+      await wi262Type(tester, rig, 'Feed [[ #err');
+
+      expect(shown(_linkPanel()), findsOneWidget);
+      expect(_tagPanel(), findsNothing);
+    }, variant: _ios);
+
+    testWidgets(
+      'a range selection shows neither the link panel nor the tag panel',
+      (tester) async {
+        final rig = await pumpAccessoryEditor(tester);
+        await wi262Type(tester, rig, 'Feed [[Sou');
+        expect(shown(_linkPanel()), findsOneWidget);
+        await wi262Select(
+          tester,
+          rig,
+          const TextSelection(baseOffset: 5, extentOffset: 10),
+        );
+        expect(_linkPanel(), findsNothing, reason: 'range');
+        await wi262Select(
+          tester,
+          rig,
+          const TextSelection.collapsed(offset: 10),
+        );
+        expect(shown(_linkPanel()), findsOneWidget, reason: 'caret back');
+
+        await wi262Type(tester, rig, 'Buy flour #err');
+        expect(shown(_tagPanel()), findsOneWidget);
+        await wi262Select(
+          tester,
+          rig,
+          const TextSelection(baseOffset: 10, extentOffset: 14),
+        );
+        expect(_tagPanel(), findsNothing, reason: 'range');
+      },
+      variant: _ios,
+    );
+
+    testWidgets('the tag panel returns once the field changes after a choice', (
+      tester,
+    ) async {
+      final rig = await pumpAccessoryEditor(tester);
+      await wi262Type(tester, rig, 'Buy flour #err');
+      await tester.tap(shown(_tagRow('errands')));
+      await settleMobile(tester);
+      expect(wi262Field(tester, rig), 'Buy flour #errands|');
+      expect(_tagPanel(), findsNothing, reason: 'closed by the choice');
+
+      await wi262Select(tester, rig, const TextSelection.collapsed(offset: 17));
+      expect(shown(_tagPanel()), findsOneWidget, reason: 'the caret moved');
+      expect(_tagNames(tester), {'errands'});
+
+      await wi262Type(tester, rig, 'Buy flour #errand');
+      expect(shown(_tagPanel()), findsOneWidget, reason: 'the text changed');
+    }, variant: _ios);
+
+    testWidgets('a bar insert replaces a selected range', (tester) async {
+      final ranged = await _bare(
+        tester,
+        'Buy flour',
+        selection: const TextSelection(baseOffset: 4, extentOffset: 9),
+      );
+      await wi262Tap(tester, wi262LinkKey);
+      expect(ranged.text, 'Buy [[');
+      expect(ranged.selection, const TextSelection.collapsed(offset: 6));
+      expect(shown(_linkPanel()), findsOneWidget);
+    }, variant: _ios);
+
+    testWidgets('a bar insert with no selection appends at the end', (
+      tester,
+    ) async {
+      final controller = TextEditingController(text: 'Buy flour');
+      addTearDown(controller.dispose);
+      await pumpBareBar(tester, controller: controller, onAddPhoto: () {});
+      expect(controller.selection.isValid, isFalse, reason: 'no selection yet');
+
+      await wi262Tap(tester, wi262TagKey);
+
+      expect(controller.text, 'Buy flour#');
+      expect(controller.selection, const TextSelection.collapsed(offset: 10));
+    }, variant: _ios);
+
+    testWidgets('a list button with no selection changes nothing', (
+      tester,
+    ) async {
+      final controller = TextEditingController(text: '- Buy flour');
+      addTearDown(controller.dispose);
+      await pumpBareBar(tester, controller: controller, onAddPhoto: () {});
+      expect(controller.selection.isValid, isFalse);
+
+      for (final key in [
+        wi262ChecklistKey,
+        wi262BulletKey,
+        wi262IndentKey,
+        wi262OutdentKey,
+      ]) {
+        await wi262Tap(tester, key);
+        expect(controller.text, '- Buy flour', reason: '$key');
+        expect(controller.selection.isValid, isFalse, reason: '$key');
+      }
+    }, variant: _ios);
+
+    testWidgets('the bar follows a new controller after the field is swapped', (
+      tester,
+    ) async {
+      final first = TextEditingController(text: 'Buy flour');
+      final second = TextEditingController(text: 'Feed');
+      addTearDown(first.dispose);
+      addTearDown(second.dispose);
+      final current = ValueNotifier(first);
+      addTearDown(current.dispose);
+      await pumpMobileApp(
+        tester,
+        overrides: wi262Sources(),
+        child: MaterialApp(
+          home: Scaffold(
+            body: ValueListenableBuilder(
+              valueListenable: current,
+              builder: (context, controller, _) => Column(
+                children: [
+                  Expanded(child: TextField(controller: controller)),
+                  AccessoryBar(controller: controller, onAddPhoto: () {}),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      current.value = second;
+      await tester.pump();
+      expect(_linkPanel(), findsNothing);
+
+      second.value = const TextEditingValue(
+        text: 'Feed [[Sou',
+        selection: TextSelection.collapsed(offset: 10),
+      );
+      await tester.pump();
+      expect(shown(_linkPanel()), findsOneWidget, reason: 'the new controller');
+
+      await wi262Tap(tester, wi262BulletKey);
+      expect(second.text, '- Feed [[Sou', reason: 'edits go to the new one');
+      expect(first.text, 'Buy flour');
     }, variant: _ios);
   });
 }

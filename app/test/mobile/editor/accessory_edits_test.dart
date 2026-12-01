@@ -271,4 +271,244 @@ void main() {
       },
     );
   });
+
+  group('AC8 AC9 marker rules a marked line is toggled by', () {
+    for (final (name, before, after) in [
+      ('checklist replaces a star bullet', '* Buy| flour', '- [ ] Buy| flour'),
+      ('checklist replaces a plus bullet', '+ Buy| flour', '- [ ] Buy| flour'),
+      (
+        'checklist replaces a parenthesis numbered marker',
+        '3) Buy| flour',
+        '- [ ] Buy| flour',
+      ),
+      (
+        'checklist replaces a two digit numbered marker',
+        '12. Buy| flour',
+        '- [ ] Buy| flour',
+      ),
+      (
+        'checklist removes an upper case checked task marker',
+        '- [X] Buy| flour',
+        'Buy| flour',
+      ),
+      (
+        'checklist removes a star task marker',
+        '* [ ] Buy| flour',
+        'Buy| flour',
+      ),
+      (
+        'checklist inserts after a tab indentation',
+        '\tBuy| flour',
+        '\t- [ ] Buy| flour',
+      ),
+      (
+        'checklist removes a task marker keeping the indentation',
+        '  - [x] Buy| flour',
+        '  Buy| flour',
+      ),
+      ('bullet removes a star bullet', '* Buy| flour', 'Buy| flour'),
+      ('bullet removes a plus bullet', '+ Buy| flour', 'Buy| flour'),
+      (
+        'bullet replaces a checked task marker',
+        '- [x] Buy| flour',
+        '- Buy| flour',
+      ),
+      (
+        'bullet replaces a parenthesis numbered marker',
+        '3) Buy| flour',
+        '- Buy| flour',
+      ),
+      (
+        'bullet removes a bullet marker keeping the indentation',
+        '    - Buy| flour',
+        '    Buy| flour',
+      ),
+      (
+        'bullet on a line holding a dash in its text adds a marker',
+        'Buy-| flour',
+        '- Buy-| flour',
+      ),
+    ]) {
+      test(name, () {
+        final edit = name.startsWith('checklist')
+            ? toggleChecklist
+            : toggleBullet;
+        expect(_run(edit, before), after);
+      });
+    }
+  });
+
+  group('AC8 AC9 caret and range rules', () {
+    for (final (name, edit, before, after) in <(String, _Edit, String, String)>[
+      (
+        'a caret inside a task marker lands after the new text when it is removed',
+        toggleChecklist,
+        '-| [ ] Buy flour',
+        '|Buy flour',
+      ),
+      (
+        'a caret before a marker lands after the replaced marker',
+        toggleBullet,
+        '|1. Buy flour',
+        '- |Buy flour',
+      ),
+      (
+        'a caret inside a numbered marker lands after the replaced marker',
+        toggleChecklist,
+        '1|. Buy flour',
+        '- [ ] |Buy flour',
+      ),
+      (
+        'a caret before the indentation stays before it',
+        toggleBullet,
+        '|  Buy flour',
+        '|  - Buy flour',
+      ),
+      (
+        'a caret at the end of the line keeps its place after the marker',
+        toggleBullet,
+        'Buy flour|',
+        '- Buy flour|',
+      ),
+      (
+        'a caret at the end of the text after a newline toggles the empty last line',
+        toggleBullet,
+        'Buy flour\n|',
+        'Buy flour\n- |',
+      ),
+      (
+        'a caret on the first line of several is moved by that line only',
+        toggleChecklist,
+        'Buy| flour\nFeed starter',
+        '- [ ] Buy| flour\nFeed starter',
+      ),
+      (
+        'a selection keeps both ends on their lines',
+        toggleBullet,
+        '«Buy flour\nFeed starter»',
+        '- «Buy flour\n- Feed starter»',
+      ),
+      (
+        'a range ending at the start of a line leaves that line alone',
+        toggleBullet,
+        '«Buy flour\nFeed starter\n»Order bulbs',
+        '- «Buy flour\n- Feed starter\n»Order bulbs',
+      ),
+      (
+        'a range inside one line changes only that line',
+        toggleChecklist,
+        'Feed\nBu«y flo»ur\nOrder',
+        'Feed\n- [ ] Bu«y flo»ur\nOrder',
+      ),
+      (
+        'a range starting at the end of a line touches that line',
+        toggleBullet,
+        'Feed«\nBuy» flour\nOrder',
+        '- Feed«\n- Buy» flour\nOrder',
+      ),
+    ]) {
+      test(name, () => expect(_run(edit, before), after));
+    }
+
+    test('a reversed selection changes the same lines as a forward one', () {
+      const text = 'Feed\nBuy flour\nOrder bulbs';
+      final from = text.indexOf('Buy');
+      final to = text.indexOf('Order') + 2;
+      final forward = toggleBullet(
+        text,
+        SegmentSelection(baseOffset: from, extentOffset: to),
+      );
+      final reversed = toggleBullet(
+        text,
+        SegmentSelection(baseOffset: to, extentOffset: from),
+      );
+      expect(forward, isNotNull);
+      expect(reversed, isNotNull);
+      expect(reversed!.apply(text), forward!.apply(text));
+      expect(forward.apply(text), 'Feed\n- Buy flour\n- Order bulbs');
+      expect(reversed.selection!.baseOffset, forward.selection!.extentOffset);
+      expect(reversed.selection!.extentOffset, forward.selection!.baseOffset);
+    });
+
+    test(
+      'a selection from the first character of the text touches line one',
+      () {
+        final (text, selection) = _parse('«Buy flour\nFeed» starter\nOrder');
+        expect(
+          toggleChecklist(text, selection)!.apply(text),
+          '- [ ] Buy flour\n- [ ] Feed starter\nOrder',
+        );
+      },
+    );
+  });
+
+  group('AC8 AC9 mixed lines', () {
+    test(
+      'bullet over a bulleted line and a plain line marks only the plain one',
+      () {
+        final (text, selection) = _parse('«- Buy flour\nFeed starter»');
+        expect(
+          toggleBullet(text, selection)!.apply(text),
+          '- Buy flour\n- Feed starter',
+        );
+      },
+    );
+
+    test(
+      'bullet over a plain line and a bulleted line marks only the plain one',
+      () {
+        final (text, selection) = _parse('«Buy flour\n- Feed starter»');
+        expect(
+          toggleBullet(text, selection)!.apply(text),
+          '- Buy flour\n- Feed starter',
+        );
+      },
+    );
+
+    test(
+      'checklist over a task line and a bullet line replaces only the bullet',
+      () {
+        final (text, selection) = _parse('«- [ ] Buy flour\n- Feed starter»');
+        expect(
+          toggleChecklist(text, selection)!.apply(text),
+          '- [ ] Buy flour\n- [ ] Feed starter',
+        );
+      },
+    );
+
+    test(
+      'checklist over a plain line and a task line marks only the plain one',
+      () {
+        final (text, selection) = _parse('«Buy flour\n- [x] Feed starter»');
+        expect(
+          toggleChecklist(text, selection)!.apply(text),
+          '- [ ] Buy flour\n- [x] Feed starter',
+        );
+      },
+    );
+
+    test(
+      'checklist over an unchecked and a checked line removes both markers',
+      () {
+        final (text, selection) = _parse(
+          '«- [ ] Buy flour\n- [x] Feed starter»',
+        );
+        expect(
+          toggleChecklist(text, selection)!.apply(text),
+          'Buy flour\nFeed starter',
+        );
+      },
+    );
+
+    test(
+      'bullet over two bulleted lines and a blank between marks the blank',
+      () {
+        final (text, selection) = _parse('«- Buy flour\n\n- Feed starter»');
+        expect(
+          toggleBullet(text, selection)!.apply(text),
+          '- Buy flour\n- \n- Feed starter',
+        );
+      },
+    );
+  });
 }
