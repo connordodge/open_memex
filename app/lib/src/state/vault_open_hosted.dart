@@ -5,6 +5,7 @@ import '../memex_cli.dart';
 import '../vault_access/errors.dart';
 import '../vault_access/hosted/hosted_client.dart';
 import '../vault_access/hosted/hosted_vault_access.dart';
+import 'hosted_connection_state.dart';
 import 'hosted_identity.dart';
 import 'settings.dart';
 import 'token_store.dart';
@@ -225,6 +226,74 @@ Future<VaultOpenOutcome> openHostedVault(
   }
   return outcome;
 }
+
+/// The Mobile app's offline open (Req 46a, Spec #248 TD "Offline open"): a
+/// cold launch whose last vault's server is unreachable opens [vault]
+/// anyway. It becomes current with a [HostedSession] over the saved
+/// server's client, so `vaultAccessProvider` gives a [HostedVaultAccess]
+/// whose reads fail into "not loaded" states while the queue accepts
+/// Today's text. A later probe that connects completes the open with that
+/// same composite. The desktop open path ([openHostedVault]) is unchanged.
+///
+/// It reads the saved token and builds the client as the open path does,
+/// but sends nothing: the server's status keeps the failed probe's outcome
+/// (unreachable when none is recorded) until a later request of the client
+/// (a probe, a read, a save) is answered. The last
+/// vault and the recents are left as they are. With no saved server or
+/// token it returns the open path's failure; superseded by a later open it
+/// changes nothing and returns [VaultOpenCancelled].
+Future<VaultOpenOutcome> openHostedVaultOffline(
+  Ref ref,
+  HostedVaultRef vault,
+) async {
+  final ticket = supersedeHostedOpens(ref);
+  SavedServer? server;
+  for (final s in ref.read(settingsProvider).savedServers) {
+    if (s.id == vault.serverId) server = s;
+  }
+  if (server == null) {
+    return const VaultOpenFailure(
+      'this vault server is no longer saved. add it again to open its vaults.',
+    );
+  }
+  final name = server.name;
+  String? token;
+  try {
+    token = await ref.read(tokenStoreProvider).read(server.id);
+  } on Object {
+    token = null;
+  }
+  if (token == null || token.isEmpty) {
+    return HostedTokenRejected(vault, name, hostedTokenRejectedMessage(name));
+  }
+  if (ref.read(_hostedOpenSequenceProvider).latest != ticket) {
+    return const VaultOpenCancelled();
+  }
+  final client = HostedClient(
+    ref,
+    serverId: server.id,
+    serverName: name,
+    serverUrl: server.url,
+    accessToken: token,
+    httpClient: ref.read(hostedHttpClientProvider),
+  );
+  final status = ref.read(hostedConnectionStatusProvider(server.id).notifier);
+  // The launch probe that failed recorded the status; with none recorded
+  // the server is not known to answer.
+  status.state ??= HostedConnectionStatus.unreachable;
+  ref.read(hostedSessionProvider.notifier).state = HostedSession(vault, client);
+  final current = ref.read(currentVaultProvider.notifier);
+  if (current.state != vault) current.state = vault;
+  return VaultOpened(vault);
+}
+
+/// [openHostedVaultOffline] on this container, for a caller that holds no
+/// [Ref] (the Mobile app's launch).
+final hostedOfflineOpenProvider =
+    Provider<Future<VaultOpenOutcome> Function(HostedVaultRef vault)>(
+      (ref) =>
+          (vault) => openHostedVaultOffline(ref, vault),
+    );
 
 Future<VaultOpenOutcome> _probeAndOpen(
   Ref ref,

@@ -1,5 +1,9 @@
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'mobile/unsent_store.dart';
 import 'vault_state.dart';
 
 // The server name a `401`'s queued save shows (#101 owns the seam).
@@ -106,8 +110,191 @@ class QueuedSave {
 
 /// Every hosted vault's queued saves, oldest first. Kept across vault
 /// switches; each entry names its vault.
+///
+/// With a [store] (the Mobile app, D10) every state change is written
+/// through to it, [restore] loads it, and photos queue beside the text
+/// entries. With none (desktop) it is memory only, as before.
 class PendingSaveQueue extends StateNotifier<List<QueuedSave>> {
-  PendingSaveQueue() : super(const []);
+  PendingSaveQueue({this.store}) : super(const []);
+
+  /// The durable store this queue writes through to; null on desktop.
+  final UnsentStore? store;
+
+  /// The store writes asked for and not landed yet (failures swallowed).
+  final Set<Future<void>> _writes = {};
+
+  List<UnsentPhoto> _photos = const [];
+  final Set<void Function()> _photoListeners = {};
+
+  /// Loads the store's entries, write-ahead drafts (as entries) and photos
+  /// into the queue (D10 (2)): `main()`'s mobile arm awaits it before
+  /// `runApp`. A restored `virtual-today:` entry is retried like any other.
+  /// Nothing without a store.
+  ///
+  /// A draft of a note that is queued already (or was restored before)
+  /// adds nothing; the queued entry keeps its text and held state. Every
+  /// draft that became an entry is written as one and dropped from the
+  /// store's drafts. Restoring twice adds nothing the first did not.
+  Future<void> restore() async {
+    final s = store;
+    if (s == null) return;
+    final loaded = await s.load();
+    if (!mounted) return;
+    final next = [...state];
+    bool queued(QueuedSave q) =>
+        next.any((e) => e.vault == q.vault && e.save.noteId == q.save.noteId);
+    for (final e in loaded.entries) {
+      if (!queued(e)) next.add(e);
+    }
+    final fromDrafts = <String>{};
+    for (final d in loaded.drafts) {
+      if (queued(d)) continue;
+      next.add(d);
+      fromDrafts.add(d.vault.serverId);
+    }
+    if (next.length != state.length) {
+      // What the store holds is not written back; only the servers that
+      // gained entries from drafts are.
+      state = next;
+    }
+    for (final serverId in fromDrafts) {
+      _track(s.writeEntries(serverId, _entriesOfServer(next, serverId)));
+    }
+    for (final d in loaded.drafts) {
+      _track(s.removeDraft(d.vault, d.save.noteId));
+    }
+    final photos = [..._photos];
+    for (final ph in loaded.photos) {
+      if (!photos.any((x) => x.bytesPath == ph.bytesPath)) photos.add(ph);
+    }
+    if (photos.length != _photos.length) _setPhotos(photos);
+  }
+
+  /// Removes saved server [serverId]'s queued entries, drafts, photo records
+  /// and bytes files (A7's Remove server). Other servers' items stay.
+  Future<void> removeServer(String serverId) async {
+    final kept = [
+      for (final q in state)
+        if (q.vault.serverId != serverId) q,
+    ];
+    if (kept.length != state.length) state = kept;
+    final photos = [
+      for (final ph in _photos)
+        if (ph.vault.serverId != serverId) ph,
+    ];
+    if (photos.length != _photos.length) _setPhotos(photos);
+    final s = store;
+    if (s == null) return;
+    await _track(s.removeServer(serverId));
+  }
+
+  /// The queued photos, oldest first.
+  List<UnsentPhoto> get photos => _photos;
+
+  /// Calls [listener] whenever [photos] changes; returns its removal.
+  void Function() addPhotosListener(void Function() listener) {
+    _photoListeners.add(listener);
+    return () => _photoListeners.remove(listener);
+  }
+
+  void _setPhotos(List<UnsentPhoto> next) {
+    _photos = List.unmodifiable(next);
+    for (final l in [..._photoListeners]) {
+      l();
+    }
+  }
+
+  /// Queues a photo for [vault]: its bytes file and record are written to
+  /// the store before this completes (Req 52). A queue with no store
+  /// (desktop) holds no photos and throws a [StateError].
+  Future<UnsentPhoto> putPhoto({
+    required HostedVaultRef vault,
+    required String name,
+    required String sha256,
+    required Uint8List bytes,
+  }) async {
+    final s = store;
+    if (s == null) throw StateError('a queue with no store holds no photos');
+    final photo = await s.addPhoto(
+      vault: vault,
+      name: name,
+      sha256: sha256,
+      bytes: bytes,
+    );
+    if (mounted) _setPhotos([..._photos, photo]);
+    return photo;
+  }
+
+  /// Drops queued [photo], its record and its bytes file.
+  Future<void> removePhoto(UnsentPhoto photo) async {
+    final photos = [
+      for (final ph in _photos)
+        if (ph.bytesPath != photo.bytesPath) ph,
+    ];
+    if (photos.length != _photos.length) _setPhotos(photos);
+    final s = store;
+    if (s == null) return;
+    await _track(s.removePhoto(photo));
+  }
+
+  /// Completes once every store write asked for so far has landed.
+  Future<void> flush() async {
+    final s = store;
+    if (s == null) return;
+    await Future.wait([..._writes]);
+    await s.flush();
+  }
+
+  /// Tracks store write [write] for [flush]; the returned future completes
+  /// with its outcome.
+  Future<void> _track(Future<void> write) {
+    final settled = write.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    _writes.add(settled);
+    unawaited(settled.whenComplete(() => _writes.remove(settled)));
+    return write;
+  }
+
+  /// The entries of saved server [serverId] in [entries], in order.
+  static List<QueuedSave> _entriesOfServer(
+    List<QueuedSave> entries,
+    String serverId,
+  ) => [
+    for (final q in entries)
+      if (q.vault.serverId == serverId) q,
+  ];
+
+  /// Makes [next] the queue. With a store, each saved server whose entries
+  /// changed is written through first (one write per server, D10 (1)); a
+  /// write that fails leaves the queue in memory as it is.
+  void _commit(List<QueuedSave> next) {
+    final s = store;
+    if (s != null) {
+      final old = state;
+      final servers = <String>{
+        for (final q in old) q.vault.serverId,
+        for (final q in next) q.vault.serverId,
+      };
+      for (final serverId in servers) {
+        final before = _entriesOfServer(old, serverId);
+        final after = _entriesOfServer(next, serverId);
+        var same = before.length == after.length;
+        for (var i = 0; same && i < before.length; i++) {
+          same = identical(before[i], after[i]);
+        }
+        if (!same) unawaited(_track(s.writeEntries(serverId, after)));
+      }
+    }
+    state = next;
+  }
+
+  @override
+  void dispose() {
+    _photoListeners.clear();
+    super.dispose();
+  }
 
   /// The queued save of [noteId] in [vault], or null.
   QueuedSave? entryFor(VaultRef vault, String noteId) {
@@ -159,7 +346,7 @@ class PendingSaveQueue extends StateNotifier<List<QueuedSave>> {
       );
       return;
     }
-    state = [
+    _commit([
       ...state,
       QueuedSave(
         vault: vault,
@@ -175,7 +362,7 @@ class PendingSaveQueue extends StateNotifier<List<QueuedSave>> {
           serverName: serverName,
         ),
       ),
-    ];
+    ]);
   }
 
   /// Replaces the queued text (and title) of [noteId] in [vault]; nothing
@@ -248,14 +435,14 @@ class PendingSaveQueue extends StateNotifier<List<QueuedSave>> {
   void remove(VaultRef vault, String noteId) {
     final q = entryFor(vault, noteId);
     if (q == null) return;
-    state = [
+    _commit([
       for (final e in state)
         if (!identical(e, q)) e,
-    ];
+    ]);
   }
 
   void _replace(QueuedSave old, QueuedSave next) {
-    state = [for (final e in state) identical(e, old) ? next : e];
+    _commit([for (final e in state) identical(e, old) ? next : e]);
   }
 }
 
@@ -264,6 +451,77 @@ final pendingSaveQueueProvider =
     StateNotifierProvider<PendingSaveQueue, List<QueuedSave>>(
       (ref) => PendingSaveQueue(),
     );
+
+/// The open note's edits the server has not confirmed yet (D10
+/// write-ahead): what `EditorController.unconfirmedSave` reports and the
+/// journal saves as a draft. [noteId] is a virtual Today tab's id for a
+/// first edit of the day ([baseVersion] then null).
+class UnconfirmedSave {
+  const UnconfirmedSave({
+    required this.vault,
+    required this.noteId,
+    required this.title,
+    required this.text,
+    required this.baseVersion,
+    this.baseText,
+    this.baseTitle,
+  });
+
+  final HostedVaultRef vault;
+  final String noteId;
+  final String title;
+  final String text;
+  final int? baseVersion;
+  final String? baseText;
+  final String? baseTitle;
+}
+
+/// A saved server's unsent items: queued text [edits] and queued [photos],
+/// over all its vaults (ruling C4).
+class UnsentCounts {
+  const UnsentCounts({required this.edits, required this.photos});
+
+  final int edits;
+  final int photos;
+
+  /// [edits] plus [photos]: the vault chip's badge.
+  int get total => edits + photos;
+
+  @override
+  bool operator ==(Object other) =>
+      other is UnsentCounts && other.edits == edits && other.photos == photos;
+
+  @override
+  int get hashCode => Object.hash(edits, photos);
+
+  @override
+  String toString() => 'UnsentCounts(edits: $edits, photos: $photos)';
+}
+
+/// The queue's photos ([PendingSaveQueue.photos]), oldest first; follows
+/// every change.
+final unsentPhotosProvider = Provider<List<UnsentPhoto>>((ref) {
+  final queue = ref.watch(pendingSaveQueueProvider.notifier);
+  ref.onDispose(queue.addPhotosListener(ref.invalidateSelf));
+  return queue.photos;
+});
+
+/// The unsent items queued for saved server `serverId`, across all its
+/// vaults: held entries count, write-ahead drafts do not.
+final unsentCountsProvider = Provider.family<UnsentCounts, String>((
+  ref,
+  serverId,
+) {
+  var edits = 0;
+  for (final q in ref.watch(pendingSaveQueueProvider)) {
+    if (q.vault.serverId == serverId) edits++;
+  }
+  var photos = 0;
+  for (final ph in ref.watch(unsentPhotosProvider)) {
+    if (ph.vault.serverId == serverId) photos++;
+  }
+  return UnsentCounts(edits: edits, photos: photos);
+});
 
 /// The hosted editor's pending-save queue (#102): every queued note of the
 /// open vault, oldest first. Empty on a local vault.

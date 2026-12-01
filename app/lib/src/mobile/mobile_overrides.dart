@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../state/editor_controller.dart';
 import '../state/hosted_identity.dart';
 import '../state/mobile/mobile_selection.dart';
+import '../state/mobile/unsent_store.dart';
+import '../state/pending_saves.dart';
 import 'connect/connect_flow.dart';
 import 'shell/mobile_slots.dart';
 import 'today/today_screen.dart';
@@ -24,5 +26,9 @@ final List<Override> mobileRootOverrides = [
     (ref) =>
         ({required String date, required String noteId}) =>
             mobileVirtualTodayResolved(ref.read, date: date, noteId: noteId),
+  ),
+  // A5 (#254, D10): the queue writes through to the durable unsent store.
+  pendingSaveQueueProvider.overrideWith(
+    (ref) => mobileRootQueue(ref.watch(unsentStoreProvider)),
   ),
 ];
