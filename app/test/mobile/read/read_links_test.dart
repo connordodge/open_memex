@@ -135,7 +135,16 @@ void main() {
     testWidgets(
       'with no callback wired Create closes the prompt and does nothing else',
       (tester) async {
-        final rig = await pumpMobileRead(tester);
+        // WI #263 (B6) wires onCreateFromUnresolved in the default slot; this
+        // test keeps the plain read view with no callback.
+        final rig = await pumpMobileRead(
+          tester,
+          overrides: [
+            mobileReadViewSlotProvider.overrideWithValue(
+              (noteId) => ReadView(noteId: noteId),
+            ),
+          ],
+        );
         await rig.openNote(tester, readNoteId);
         final stackBefore = rig.state.stackOf(MobileTab.topics);
 

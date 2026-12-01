@@ -9,6 +9,7 @@ import '../../state/clock.dart';
 import '../../state/daily_state.dart';
 import '../../state/editor_controller.dart';
 import '../../state/mobile/mobile_selection.dart';
+import '../../state/mobile/note_actions_state.dart';
 import '../../state/mobile/photo_insert.dart' show photoPillSuffix;
 import '../../state/pending_saves.dart';
 import '../../state/tabs_state.dart' show VirtualTodayTab;
@@ -21,6 +22,7 @@ import '../photos/photo_strip.dart';
 import '../shell/mobile_chrome.dart';
 import 'accessory_bar.dart';
 import 'conflict_view.dart';
+import 'note_title_field.dart';
 
 /// The Key of every "Done" that leaves the editor: the keyboard row's and
 /// the nav bar's (pack 261 "Keys": `mobile-editor-done`).
@@ -65,7 +67,17 @@ typedef MobileEditorNoteSlot = Widget Function(String noteId);
 /// The title and menu slot above the field (B6 fills it, one line, in
 /// place). Null: the editor's own title.
 final mobileEditorTitleSlotProvider = Provider<MobileEditorNoteSlot?>(
-  (ref) => null,
+  (ref) =>
+      (noteId) => MobileNoteTitle(noteId: noteId),
+);
+
+/// Whether note [noteId] takes no edits even while the controller holds it
+/// (D22): its field takes no typing, its photo strip is hidden and "add
+/// photo" does nothing. B6 fills it, one line, in place (true while the
+/// note deleted elsewhere notice shows). False: the field is read-only
+/// only while the controller does not hold the note.
+final mobileEditorReadOnlyProvider = Provider.family<bool, String>(
+  (ref, noteId) => ref.watch(mobileNoteDeletedProvider(noteId)),
 );
 
 /// The conflict view slot below the title (B7 fills it, one line, in
@@ -344,8 +356,11 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     widget.onDone();
   }
 
-  void _addPhoto() =>
-      ref.read(mobileAddPhotoProvider)?.call(widget.noteId, _text);
+  void _addPhoto() {
+    // A read-only note (D22: deleted elsewhere) takes no photo either.
+    if (ref.read(mobileEditorReadOnlyProvider(widget.noteId))) return;
+    ref.read(mobileAddPhotoProvider)?.call(widget.noteId, _text);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -428,6 +443,7 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     final keyboardUp = insets > 0 && active;
     final strip = ref.watch(mobilePhotoStripSlotProvider);
     final accessory = ref.watch(mobileAccessoryBarSlotProvider);
+    final readOnly = ref.watch(mobileEditorReadOnlyProvider(noteId));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -456,7 +472,7 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
                 // Typing reaches the controller through [_onText]. While
                 // the controller does not hold the note (it is loading) the
                 // field takes no typing, which would be lost.
-                readOnly: !active,
+                readOnly: !active || readOnly,
                 expands: true,
                 maxLines: null,
                 keyboardType: TextInputType.multiline,
@@ -472,7 +488,7 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
             ),
           ),
         ),
-        if (strip != null && active && vault is HostedVaultRef)
+        if (strip != null && active && !readOnly && vault is HostedVaultRef)
           strip(vault, noteId),
         if (keyboardUp)
           _KeyboardRow(

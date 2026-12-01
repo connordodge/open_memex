@@ -512,7 +512,8 @@ void main() {
 
       expect(c.read(mobileNotesSortProvider), MobileNotesSort.recentlyEdited);
       expect(c.read(mobileSelectedTagProvider), isNull);
-      expect(c.read(mobileNewNoteSlotProvider), isNull);
+      // WI #263 (B6) fills the new-note slot, so the Notes nav bar has a plus.
+      expect(c.read(mobileNewNoteSlotProvider), isNotNull);
     });
   });
 
