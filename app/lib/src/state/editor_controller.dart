@@ -288,6 +288,18 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// base to merge against (Req 34a) and shows the conflict state.
   void forgetMergeBase() => _base = null;
 
+  /// The open note's body at the editor's base version
+  /// (`state.lastSavedVersion`) when known, otherwise null: the base a
+  /// non-daily conflict merges against (Req 34a). Read-only; the Mobile
+  /// conflict view merges against it when a conflict carries no merge data
+  /// (lead ruling L-264b-2).
+  String? get baseText {
+    final id = _activeNoteId;
+    final version = state.lastSavedVersion;
+    if (id == null || _virtualDate != null || version == null) return null;
+    return _baseTextOf(id, version);
+  }
+
   /// The editor text that a non-daily merged save (Spec #7 Req 34a) put in
   /// the editor: the merged body, or the person's typing moved onto it. Null
   /// once the editor takes text from anywhere else (a load, a server change,
