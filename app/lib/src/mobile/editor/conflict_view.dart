@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../editor/conflict_merge.dart';
 import '../../state/device_word.dart';
 import '../../state/editor_controller.dart';
+import '../../state/hosted_connection_state.dart';
 import '../../state/pending_saves.dart';
 import '../../state/vault_access_state.dart';
 import '../../state/vault_state.dart';
@@ -32,6 +33,15 @@ Key _hunkKey(int n) => Key('mobile-conflict-hunk-$n');
 /// most (lead ruling L-264b-1): it scrolls inside beyond that, so the field
 /// below stays usable.
 const _heightShare = 0.45;
+
+/// True while the open hosted vault's server answered the last request
+/// (`HostedConnectionStatus.connected`).
+final _serverConnectedProvider = Provider.autoDispose<bool>((ref) {
+  final vault = ref.watch(currentVaultProvider);
+  if (vault is! HostedVaultRef) return false;
+  return ref.watch(hostedConnectionStatusProvider(vault.serverId)) ==
+      HostedConnectionStatus.connected;
+});
 
 /// The Mobile app's version conflict view of note [noteId] (A4.5, Req 45),
 /// shown in the editor's conflict slot (`mobileEditorConflictSlotProvider`)
@@ -87,7 +97,35 @@ class _ConflictViewState extends ConsumerState<ConflictView> {
   void initState() {
     super.initState();
     ref.listenManual(editorControllerProvider, (_, next) => _onState(next));
+    // A no-data conflict's server read is retried when it could now
+    // succeed: vault access appears, or the server answers again (a held
+    // conflict opened while the server was unreachable). A vault revision
+    // bump reads again even after a read that landed, so the places follow
+    // a server note that changed again while the local text did not.
+    ref.listenManual(vaultAccessProvider, (_, next) {
+      if (next != null) _refetch();
+    });
+    ref.listenManual(_serverConnectedProvider, (previous, next) {
+      if (next && previous != true) _refetch();
+    });
+    ref.listenManual(vaultRevisionProvider, (_, _) => _refetch(force: true));
     _onState(ref.read(editorControllerProvider), initial: true);
+  }
+
+  /// Starts the server read of an open no-data conflict again: always when
+  /// [force], otherwise only when no read is in flight or landed for the
+  /// current (text, base version) (the last one failed or never started).
+  void _refetch({bool force = false}) {
+    if (!mounted || !_open) return;
+    final editor = ref.read(editorControllerProvider.notifier);
+    if (editor.activeNoteId != widget.noteId) return;
+    final state = ref.read(editorControllerProvider);
+    if (state.status != SaveStatus.conflict) return;
+    if (state.conflictHunks.isNotEmpty) return;
+    final key = (state.contentMd, state.lastSavedVersion);
+    if (!force && key == _fetchedFor) return;
+    _fetchedFor = key;
+    unawaited(_fetch(state.contentMd, ++_fetchSeq));
   }
 
   void _onState(EditorStateValue next, {bool initial = false}) {
@@ -138,22 +176,36 @@ class _ConflictViewState extends ConsumerState<ConflictView> {
 
   /// Reads the server body of the note and computes the conflicting places
   /// of local text [local] (lead ruling L-264b-2).
+  ///
+  /// When the read cannot start or fails, the banner and buttons stay and
+  /// the read is marked not done, so [_refetch] starts it again once vault
+  /// access appears, the server answers again or the vault revision moves.
   Future<void> _fetch(String local, int seq) async {
     final access = ref.read(vaultAccessProvider);
-    if (access == null) return;
+    if (access == null) {
+      _fetchFailed(seq);
+      return;
+    }
     final base = ref.read(editorControllerProvider.notifier).baseText;
     final String server;
     try {
       final note = await access.notes.getNote(widget.noteId);
-      if (note == null) return;
+      if (note == null) {
+        _fetchFailed(seq);
+        return;
+      }
       server = note.contentMd;
     } on Object {
-      // The banner and buttons stay; the places show with the next
-      // conflict.
+      _fetchFailed(seq);
       return;
     }
     if (!mounted || seq != _fetchSeq) return;
     setState(() => _hunks = _hunksOf(base, local, server));
+  }
+
+  /// Marks read [seq] not done while it is the latest, so it is retried.
+  void _fetchFailed(int seq) {
+    if (mounted && seq == _fetchSeq) _fetchedFor = null;
   }
 
   void _copy() {
