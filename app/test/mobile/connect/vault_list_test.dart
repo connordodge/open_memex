@@ -242,6 +242,13 @@ void main() {
       await wi252Tap(tester, find.byKey(const Key('mobile-vault-row-home')));
       expect(find.text('home is no longer on nas'), findsOneWidget);
       rig.mobile.servers; // the connect server is unsaved in the fixture list
+      // The open vault shows the shell (#258), whose revision poll reads this
+      // route; unrouted it is a 404 vault-gone and closes the vault.
+      rig.server.route(
+        'GET',
+        '/vaults/work/api/v1/revision',
+        json: {'revision': 'r1'},
+      );
       rig.server.route(
         'GET',
         '/vaults/work/api/v1/info',

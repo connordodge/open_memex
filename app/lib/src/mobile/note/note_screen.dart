@@ -1,0 +1,426 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../state/editor_controller.dart';
+import '../../theme/colors.dart';
+import '../../theme/typography.dart';
+import '../shell/mobile_banner.dart';
+import '../shell/mobile_chrome.dart';
+
+/// The read view slot of the note screen. B3 fills it with
+/// `ReadView(noteId:)`, one line, in place.
+typedef MobileReadViewSlot = Widget Function(String noteId);
+
+/// The editor slot of the note screen. B4 fills it with
+/// `MobileEditor(noteId:, onDone:)`, one line, in place. [onDone] leaves
+/// edit for the read view.
+typedef MobileEditorSlot = Widget Function(String noteId, VoidCallback onDone);
+
+/// The note screen's read view slot.
+final mobileReadViewSlotProvider = Provider<MobileReadViewSlot>(
+  (ref) =>
+      (_) => const SizedBox.shrink(),
+);
+
+/// The note screen's editor slot.
+final mobileEditorSlotProvider = Provider<MobileEditorSlot>(
+  (ref) =>
+      (_, _) => const SizedBox.shrink(),
+);
+
+/// One item of the note screen's "…" note menu (ruling Q1).
+@immutable
+class MobileNoteMenuItem {
+  const MobileNoteMenuItem({
+    required this.label,
+    required this.icon,
+    required this.onSelected,
+    this.destructive = false,
+  });
+
+  /// The item's sentence-case label.
+  final String label;
+  final IconData icon;
+  final VoidCallback onSelected;
+
+  /// Drawn in `danger` (delete, remove).
+  final bool destructive;
+}
+
+/// The "…" note-menu slot of note [noteId]. B6 fills it, one line, in
+/// place. Empty: the nav bar has no "…" button (Q16: daily notes, Today
+/// included).
+final mobileNoteMenuProvider =
+    Provider.family<List<MobileNoteMenuItem>, String>(
+      (ref, noteId) => const [],
+    );
+
+/// Whether a note screen shows its read view or its editor. The shell keeps
+/// one per stack entry, so the mode survives the note screen moving
+/// between the iPhone stack and the iPad's right column, whose "Edit" and
+/// "Done" sit in the top bar.
+class MobileNoteController extends ChangeNotifier {
+  bool _editing = false;
+
+  /// True while the editor slot is shown.
+  bool get editing => _editing;
+
+  /// Shows the editor slot.
+  void edit() {
+    if (_editing) return;
+    _editing = true;
+    notifyListeners();
+  }
+
+  /// Shows the read view slot.
+  void done() {
+    if (!_editing) return;
+    _editing = false;
+    notifyListeners();
+  }
+
+  /// The controller of the note screen around [context], or null outside
+  /// one. Slot content enters edit through it: the read view's body tap
+  /// (`mobile-read-body`, tap = Edit, pack 260) calls
+  /// `MobileNoteController.maybeOf(context)?.edit()`, which is also the way
+  /// into the editor in the 200% layouts, where "Edit" is hidden (A7.2).
+  static MobileNoteController? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<_MobileNoteScope>()
+      ?.controller;
+}
+
+/// Gives a note screen's slot content its [MobileNoteController].
+class _MobileNoteScope extends InheritedWidget {
+  const _MobileNoteScope({required this.controller, required super.child});
+
+  final MobileNoteController controller;
+
+  @override
+  bool updateShouldNotify(_MobileNoteScope oldWidget) =>
+      controller != oldWidget.controller;
+}
+
+/// Leaves edit for the read view, flushing the pending save first (Req 41:
+/// text saves on Done).
+void mobileLeaveEdit(WidgetRef ref, MobileNoteController controller) {
+  ref.read(editorControllerProvider.notifier).flushPendingSave();
+  controller.done();
+}
+
+/// A note in a tab's stack (iPhone) or the iPad's right column: the read
+/// view slot for [noteId], or the editor slot while [controller] edits.
+///
+/// With [showNavBar] (one column) it draws its nav bar: back to
+/// [backLabel] when [onBack] is given, search, "Edit" (or "Done" while
+/// editing) and "…" when the note menu slot has items. With [showBanner]
+/// the hosted banner sits under the nav bar. The slot content keeps its
+/// State whichever of these the note screen draws.
+class NoteScreen extends ConsumerStatefulWidget {
+  const NoteScreen({
+    super.key,
+    required this.noteId,
+    required this.controller,
+    this.backLabel,
+    this.onBack,
+    this.showNavBar = true,
+    this.showBanner = true,
+  });
+
+  final String noteId;
+  final MobileNoteController controller;
+
+  /// The back button's label: the previous screen's title.
+  final String? backLabel;
+
+  /// Pops this note; null: no back button.
+  final VoidCallback? onBack;
+  final bool showNavBar;
+  final bool showBanner;
+
+  @override
+  ConsumerState<NoteScreen> createState() => _NoteScreenState();
+}
+
+class _NoteScreenState extends ConsumerState<NoteScreen> {
+  /// Keeps the slot content's State when the nav bar or banner come and go.
+  final _bodyKey = GlobalKey(debugLabel: 'mobile-note-body');
+
+  void _leaveEdit() => mobileLeaveEdit(ref, widget.controller);
+
+  @override
+  Widget build(BuildContext context) {
+    final onBack = widget.onBack;
+    final readView = ref.watch(mobileReadViewSlotProvider);
+    final editor = ref.watch(mobileEditorSlotProvider);
+    final body = KeyedSubtree(
+      key: _bodyKey,
+      child: _MobileNoteScope(
+        controller: widget.controller,
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: DefaultTextStyle(
+              style: mobileBodyStyle(),
+              child: ListenableBuilder(
+                listenable: widget.controller,
+                builder: (context, _) => widget.controller.editing
+                    ? editor(widget.noteId, _leaveEdit)
+                    : readView(widget.noteId),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.showNavBar)
+          MobileNavBar(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: onBack == null
+                      ? const SizedBox.shrink()
+                      : MobileBackButton(
+                          label: widget.backLabel,
+                          onTap: onBack,
+                        ),
+                ),
+              ),
+              const MobileSearchButton(),
+              NoteEditButton(controller: widget.controller),
+              NoteMoreButton(noteId: widget.noteId),
+            ],
+          ),
+        if (widget.showBanner) const MobileHostedBanner(),
+        Expanded(child: body),
+      ],
+    );
+  }
+}
+
+/// The back button (Key `mobile-nav-back`): `chevronLeft` 22 and [label]
+/// in `accent`; the chevron only in the 200% layouts (A7.2) or with no
+/// label. VoiceOver "Back".
+class MobileBackButton extends StatelessWidget {
+  const MobileBackButton({super.key, required this.label, required this.onTap});
+
+  final String? label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final large = mobileLargeText(context);
+    final text = large ? null : label;
+    return Semantics(
+      key: const Key('mobile-nav-back'),
+      container: true,
+      button: true,
+      label: 'Back',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minWidth: mobileNavBarHeight(context),
+            minHeight: mobileNavBarHeight(context),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  LucideIcons.chevronLeft,
+                  size: large ? 28 : 22,
+                  color: OmColors.accent,
+                ),
+                if (text != null)
+                  Flexible(
+                    child: Text(
+                      text,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: mobileNavTextStyle(),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Edit" (read view) or "Done" (editor) for the note [controller] shows.
+/// "Edit" is hidden in the 200% layouts (A7.2), where the read view's body
+/// tap enters edit ([MobileNoteController.maybeOf]); "Done" never is.
+class NoteEditButton extends ConsumerWidget {
+  const NoteEditButton({super.key, required this.controller});
+
+  final MobileNoteController controller;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, _) {
+      if (controller.editing) {
+        return MobileNavTextButton(
+          label: 'Done',
+          bold: true,
+          onTap: () => mobileLeaveEdit(ref, controller),
+        );
+      }
+      if (mobileLargeText(context)) return const SizedBox.shrink();
+      return MobileNavTextButton(label: 'Edit', onTap: controller.edit);
+    },
+  );
+}
+
+/// The "…" button (Key `mobile-nav-more`, VoiceOver "More") of note
+/// [noteId]: absent while the note menu slot has no item for it (Q16),
+/// else it opens the menu listing them.
+class NoteMoreButton extends ConsumerStatefulWidget {
+  const NoteMoreButton({super.key, required this.noteId});
+
+  final String noteId;
+
+  @override
+  ConsumerState<NoteMoreButton> createState() => _NoteMoreButtonState();
+}
+
+class _NoteMoreButtonState extends ConsumerState<NoteMoreButton> {
+  bool _open = false;
+
+  Future<void> _openMenu(List<MobileNoteMenuItem> items) async {
+    if (_open) return;
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final anchor = box.localToGlobal(Offset.zero) & box.size;
+    setState(() => _open = true);
+    final chosen = await showGeneralDialog<MobileNoteMenuItem>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Close menu',
+      barrierColor: const Color(0x59000000),
+      transitionDuration: const Duration(milliseconds: 150),
+      pageBuilder: (context, _, _) => _NoteMenu(anchor: anchor, items: items),
+      transitionBuilder: (_, animation, _, child) =>
+          FadeTransition(opacity: animation, child: child),
+    );
+    if (mounted) setState(() => _open = false);
+    chosen?.onSelected();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = ref.watch(mobileNoteMenuProvider(widget.noteId));
+    if (items.isEmpty) return const SizedBox.shrink();
+    return MobileIconButton(
+      key: const Key('mobile-nav-more'),
+      icon: LucideIcons.ellipsis,
+      label: 'More',
+      background: _open ? OmColors.surface4 : null,
+      onTap: () => _openMenu(items),
+    );
+  }
+}
+
+/// The note menu (A2.3): a `surface4` card under the "…" button, one row
+/// per item. A row closes the menu with its item.
+class _NoteMenu extends StatelessWidget {
+  const _NoteMenu({required this.anchor, required this.items});
+
+  final Rect anchor;
+  final List<MobileNoteMenuItem> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final window = MediaQuery.sizeOf(context);
+    return Stack(
+      children: [
+        Positioned(
+          top: anchor.bottom + 4,
+          right: 8,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minWidth: 220,
+              maxWidth: 280,
+              maxHeight: window.height - anchor.bottom - 12,
+            ),
+            child: Material(
+              color: OmColors.surface4,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(color: OmColors.line3),
+              ),
+              shadowColor: OmColors.menuShadow,
+              elevation: 18,
+              clipBehavior: Clip.antiAlias,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final (i, item) in items.indexed) ...[
+                      if (i > 0) Divider(height: 1, color: OmColors.line1),
+                      _NoteMenuRow(item: item),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _NoteMenuRow extends StatelessWidget {
+  const _NoteMenuRow({required this.item});
+
+  final MobileNoteMenuItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = item.destructive ? OmColors.danger : OmColors.fg0;
+    void choose() => Navigator.of(context).pop(item);
+    return Semantics(
+      container: true,
+      button: true,
+      label: item.label,
+      excludeSemantics: true,
+      onTap: choose,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: choose,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    item.label,
+                    style: OmType.sans(size: 17, height: 1.29, color: ink),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Icon(item.icon, size: 22, color: ink),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
