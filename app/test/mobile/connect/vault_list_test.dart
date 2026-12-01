@@ -259,4 +259,114 @@ void main() {
       expect(find.byKey(const Key('mobile-shell')), findsOneWidget);
     }, variant: wi252Ios);
   });
+
+  group('AC12 list failures (verify round)', () {
+    /// Scans a valid code while the server answers the vault list with
+    /// [status] and [json].
+    Future<Wi252Rig> failingList(
+      WidgetTester tester, {
+      required int status,
+      Object? json,
+    }) async {
+      final rig = await pumpWi252App(tester);
+      rig.server.route('GET', '/api/v1/vaults', status: status, json: json);
+      await wi252OpenScan(tester);
+      await wi252Scan(tester, rig, wi252Code());
+      return rig;
+    }
+
+    testWidgets(
+      'a vault list the server refuses with 401 says nas did not accept the token and Try again loads it',
+      (tester) async {
+        final rig = await failingList(
+          tester,
+          status: 401,
+          json: {
+            'error': {'code': 'unauthorized', 'message': 'bad token'},
+          },
+        );
+
+        expect(find.byKey(const Key('mobile-vault-list')), findsOneWidget);
+        expect(
+          find.text("nas didn't accept this access token"),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('mobile-vault-retry')), findsOneWidget);
+        expect(find.text('Try again'), findsOneWidget);
+        expect(find.byKey(const Key('mobile-vault-row-home')), findsNothing);
+        expect(find.text(_footer), findsNothing);
+        expect(find.text('VAULTS ON NAS'), findsOneWidget);
+
+        rig.server.route(
+          'GET',
+          '/api/v1/vaults',
+          json: {
+            'vaults': [
+              {'name': 'home', 'vault_id': '01M5DK9Z8CWPQGFA893JX9VRZ4'},
+            ],
+          },
+        );
+        await wi252Tap(tester, find.byKey(const Key('mobile-vault-retry')));
+
+        expect(find.byKey(const Key('mobile-vault-retry')), findsNothing);
+        expect(find.byKey(const Key('mobile-vault-row-home')), findsOneWidget);
+        expect(find.text('VAULTS ON NAS · 1'), findsOneWidget);
+        expect(find.text(_footer), findsOneWidget);
+      },
+      variant: wi252Ios,
+    );
+
+    testWidgets(
+      'a vault list that fails with a server error says it cannot list the vaults on nas',
+      (tester) async {
+        await failingList(
+          tester,
+          status: 500,
+          json: {
+            'error': {'code': 'internal', 'message': 'boom'},
+          },
+        );
+
+        expect(find.text("Can't list the vaults on nas"), findsOneWidget);
+        expect(find.byKey(const Key('mobile-vault-retry')), findsOneWidget);
+        expect(find.byKey(const Key('mobile-shell')), findsNothing);
+      },
+      variant: wi252Ios,
+    );
+
+    testWidgets('a server with no vaults shows a zero count and the footer', (
+      tester,
+    ) async {
+      final rig = await pumpWi252App(tester);
+      rig.server.route('GET', '/api/v1/vaults', json: {'vaults': <Object>[]});
+      await wi252OpenScan(tester);
+      await wi252Scan(tester, rig, wi252Code());
+
+      expect(find.text('VAULTS ON NAS · 0'), findsOneWidget);
+      expect(find.text(_footer), findsOneWidget);
+      expect(find.byKey(const Key('mobile-vault-retry')), findsNothing);
+    }, variant: wi252Ios);
+
+    testWidgets('a vault list entry without a string name is skipped', (
+      tester,
+    ) async {
+      final rig = await pumpWi252App(tester);
+      rig.server.route(
+        'GET',
+        '/api/v1/vaults',
+        json: {
+          'vaults': [
+            {'name': 'home'},
+            {'name': 7},
+            'recipes',
+          ],
+        },
+      );
+      await wi252OpenScan(tester);
+      await wi252Scan(tester, rig, wi252Code());
+
+      expect(find.byKey(const Key('mobile-vault-row-home')), findsOneWidget);
+      expect(find.text('VAULTS ON NAS · 1'), findsOneWidget);
+    }, variant: wi252Ios);
+  });
 }

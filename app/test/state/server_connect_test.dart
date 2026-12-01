@@ -9,8 +9,10 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:open_memex_app/src/state/hosted_connection_state.dart';
 import 'package:open_memex_app/src/state/server_connect.dart';
 import 'package:open_memex_app/src/state/settings.dart';
+import 'package:open_memex_app/src/state/token_store.dart';
 import 'package:open_memex_app/src/vault_access/hosted/hosted_client.dart';
 import 'package:path/path.dart' as p;
 
@@ -41,6 +43,14 @@ List<String> _writes(MobileRig rig) =>
     rig.tokens.calls.where((c) => c.startsWith('write')).toList();
 
 ServerConnect _connect(MobileRig rig) => rig.read(serverConnectProvider);
+
+/// A token store whose reads fail (a locked keychain).
+class _Wi252FailingReadTokenStore extends FakeTokenStore {
+  _Wi252FailingReadTokenStore(super.initial);
+
+  @override
+  Future<String?> read(String serverId) async => throw StateError('locked');
+}
 
 void main() {
   group('AC17 httpServerHost', () {
@@ -413,5 +423,150 @@ void main() {
         expect(rig.settings.savedServers.single.url, mobileServerUrl);
       },
     );
+  });
+
+  group('AC15 cancelled and status contracts (verify round)', () {
+    test('probeAndSave cancelled while the probe connects saves nothing and answers cancelled', () async {
+      final (rig, server) = await _firstLaunch();
+
+      final outcome = await _connect(rig).probeAndSave(
+        url: mobileServerUrl,
+        token: fakeServerToken,
+        name: 'nas',
+        cancelled: () => true,
+      );
+
+      expect(outcome, isA<ConnectCancelled>());
+      expect(_infoProbes(server), 1, reason: 'the probe was already sent');
+      expect(rig.settings.savedServers, isEmpty);
+      expect(_writes(rig), isEmpty);
+    });
+
+    test('probeAndSave cancelled while the probe fails answers cancelled not failed', () async {
+      final (rig, server) = await _firstLaunch();
+      server.failure = FakeServerFailure.refused;
+
+      final outcome = await _connect(rig).probeAndSave(
+        url: mobileServerUrl,
+        token: fakeServerToken,
+        name: 'nas',
+        cancelled: () => true,
+      );
+
+      expect(outcome, isA<ConnectCancelled>());
+      expect(rig.settings.savedServers, isEmpty);
+    });
+
+    test('probeAndSave that is not cancelled saves when the callback answers false', () async {
+      final (rig, _) = await _firstLaunch();
+      var asked = 0;
+
+      final outcome = await _connect(rig).probeAndSave(
+        url: mobileServerUrl,
+        token: fakeServerToken,
+        name: 'nas',
+        cancelled: () {
+          asked++;
+          return false;
+        },
+      );
+
+      expect(outcome, isA<ConnectSaved>());
+      expect(asked, greaterThan(0));
+      expect(rig.settings.savedServers, hasLength(1));
+    });
+
+    test(
+      'probeAndSave for a saved URL reports the probe under that server',
+      () async {
+        final rig = await mobileContainer(servers: [mobileServer()]);
+
+        await _connect(rig)
+            .probeAndSave(url: mobileServerUrl, token: _rotated, name: 'nas');
+
+        expect(
+          rig.read(hostedConnectionStatusProvider(fakeServerId)),
+          HostedConnectionStatus.tokenRejected,
+        );
+      },
+    );
+
+    test(
+      'probeAndSave for a new URL leaves no status under the temporary key',
+      () async {
+        final (rig, _) = await _firstLaunch();
+
+        await _connect(rig).probeAndSave(
+          url: mobileServerUrl,
+          token: fakeServerToken,
+          name: 'nas',
+        );
+        final id = rig.settings.savedServers.single.id;
+
+        expect(rig.read(hostedConnectionStatusProvider(id)), isNull);
+        expect(
+          rig.read(hostedConnectionStatusProvider('server-connect')),
+          isNull,
+        );
+      },
+    );
+
+    test(
+      'probeAndUpdateUrl for an id that is not saved throws and sends nothing',
+      () async {
+        final rig = await mobileContainer(servers: [mobileServer()]);
+
+        await expectLater(
+          _connect(rig).probeAndUpdateUrl('srv-missing', url: _otherUrl),
+          throwsStateError,
+        );
+        expect(rig.router.sent, isEmpty);
+        expect(rig.settings.savedServers.single.url, mobileServerUrl);
+      },
+    );
+
+    test('probeAndUpdateUrl leaves the saved server status alone', () async {
+      final rig = await mobileContainer(servers: [mobileServer()]);
+      rig.router.servers.add(mobileServer(url: _otherUrl).server);
+
+      await _connect(rig).probeAndUpdateUrl(fakeServerId, url: _otherUrl);
+
+      expect(rig.read(hostedConnectionStatusProvider(fakeServerId)), isNull);
+    });
+
+    test('probeAndUpdateUrl to the server own URL with a trailing slash probes and saves', () async {
+      final rig = await mobileContainer(servers: [mobileServer()]);
+      final server = rig.servers.single.server;
+
+      final outcome = await _connect(rig)
+          .probeAndUpdateUrl(fakeServerId, url: '$mobileServerUrl/');
+
+      expect(outcome, isA<ConnectSaved>());
+      expect(_infoProbes(server), 1);
+      expect(rig.settings.savedServers, hasLength(1));
+    });
+
+    test('probeAndUpdateUrl with a token store that fails to read probes with an empty token and writes nothing', () async {
+      final rig = await mobileContainer(
+        servers: [mobileServer()],
+        overrides: [
+          tokenStoreProvider.overrideWithValue(
+            _Wi252FailingReadTokenStore({fakeServerId: fakeServerToken}),
+          ),
+        ],
+      );
+      final moved = mobileServer(url: _otherUrl).server;
+      rig.router.servers.add(moved);
+
+      final outcome = await _connect(rig)
+          .probeAndUpdateUrl(fakeServerId, url: _otherUrl);
+
+      expect(
+        (outcome as ConnectProbeFailed).probe.kind,
+        ServerProbeKind.unauthorized,
+      );
+      expect(rig.settings.savedServers.single.url, mobileServerUrl);
+      expect(_writes(rig), isEmpty);
+    });
   });
 }

@@ -8,8 +8,11 @@
 // server.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/mobile/connect/manual_entry.dart'
+    show serverAuthority;
 import 'package:open_memex_app/src/state/device_word.dart';
 import 'package:open_memex_app/src/state/hosted_identity.dart';
+import 'package:open_memex_app/src/theme/colors.dart';
 import 'package:open_memex_app/src/vault_access/hosted/hosted_client.dart';
 
 import '../../support/fake_vault_server.dart';
@@ -105,6 +108,28 @@ void main() {
         find.byKey(const Key('mobile-manual-token-toggle')),
       );
       expect(wi252Field(tester, 'mobile-manual-token').obscureText, isTrue);
+    }, variant: wi252Ios);
+
+    testWidgets('the token toggle reads Hide token while the token is shown', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await pumpWi252App(tester);
+      await wi252OpenManual(tester);
+      final toggle = find.byKey(const Key('mobile-manual-token-toggle'));
+
+      await wi252Tap(tester, toggle);
+
+      expect(
+        tester.getSemantics(toggle),
+        isSemantics(label: 'Hide token', isButton: true, hasTapAction: true),
+      );
+      await wi252Tap(tester, toggle);
+      expect(
+        tester.getSemantics(toggle),
+        isSemantics(label: 'Show token', isButton: true, hasTapAction: true),
+      );
+      semantics.dispose();
     }, variant: wi252Ios);
 
     testWidgets(
@@ -694,5 +719,129 @@ void main() {
       await tester.pump();
       expect(tester.takeException(), isNull);
     }, variant: wi252Ios);
+  });
+
+  group('AC10 field contracts (verify round)', () {
+    /// The boxes around the fields that ring in danger.
+    Finder dangerBox(String fieldKey) => find.ancestor(
+      of: find.byKey(Key(fieldKey)),
+      matching: find.byWidgetPredicate((w) {
+        if (w is! Container) return false;
+        final d = w.decoration;
+        return d is BoxDecoration &&
+            d.border is Border &&
+            (d.border! as Border).top.color == OmColors.danger &&
+            (d.border! as Border).top.width == 1.5;
+      }),
+    );
+
+    testWidgets(
+      'an unreachable server rings the URL field in danger and not the token field',
+      (tester) async {
+        final rig = await pumpWi252App(tester);
+        await wi252OpenManual(tester);
+        expect(dangerBox('mobile-manual-url'), findsNothing);
+        rig.server.failure = FakeServerFailure.refused;
+
+        await wi252Connect(tester);
+
+        expect(dangerBox('mobile-manual-url'), findsOneWidget);
+        expect(dangerBox('mobile-manual-token'), findsNothing);
+      },
+      variant: wi252Ios,
+    );
+
+    testWidgets(
+      'a rejected token rings the token field in danger and not the URL field',
+      (tester) async {
+        await pumpWi252App(tester);
+        await wi252OpenManual(tester);
+
+        await wi252Connect(tester, token: wi252WrongToken);
+
+        expect(dangerBox('mobile-manual-token'), findsOneWidget);
+        expect(dangerBox('mobile-manual-url'), findsNothing);
+      },
+      variant: wi252Ios,
+    );
+
+    testWidgets(
+      'the agent token rings the token field and a URL that is not http rings the URL field',
+      (tester) async {
+        await pumpWi252App(tester);
+        await wi252OpenManual(tester);
+
+        await wi252Connect(tester, token: fakeAgentToken);
+        expect(dangerBox('mobile-manual-token'), findsOneWidget);
+        expect(dangerBox('mobile-manual-url'), findsNothing);
+
+        await wi252Connect(tester, url: 'ftp://100.101.102.103');
+        expect(dangerBox('mobile-manual-url'), findsOneWidget);
+        expect(dangerBox('mobile-manual-token'), findsNothing);
+      },
+      variant: wi252Ios,
+    );
+
+    testWidgets(
+      'the fields use the URL and next keyboard for the URL and the go key for the token',
+      (tester) async {
+        await pumpWi252App(tester);
+        await wi252OpenManual(tester);
+
+        final url = wi252Field(tester, 'mobile-manual-url');
+        final token = wi252Field(tester, 'mobile-manual-token');
+        expect(url.keyboardType, TextInputType.url);
+        expect(url.textInputAction, TextInputAction.next);
+        expect(url.autocorrect, isFalse);
+        expect(url.enableSuggestions, isFalse);
+        expect(token.textInputAction, TextInputAction.go);
+        expect(token.smartDashesType, SmartDashesType.disabled);
+        expect(token.smartQuotesType, SmartQuotesType.disabled);
+        expect(url.smartDashesType, SmartDashesType.disabled);
+        expect(url.smartQuotesType, SmartQuotesType.disabled);
+      },
+      variant: wi252Ios,
+    );
+
+    testWidgets('pressing go on the token keyboard connects', (tester) async {
+      final rig = await pumpWi252App(tester);
+      await wi252OpenManual(tester);
+      await wi252Fill(tester, url: mobileServerUrl, token: wi252Token);
+
+      await tester.tap(find.byKey(const Key('mobile-manual-token')));
+      await tester.testTextInput.receiveAction(TextInputAction.go);
+      await settleMobile(tester);
+
+      expect(rig.infoProbes, 1);
+      expect(find.byKey(const Key('mobile-vault-list')), findsOneWidget);
+    }, variant: wi252Ios);
+
+    testWidgets(
+      'Connect with the token padded by spaces probes with the trimmed token',
+      (tester) async {
+        final rig = await pumpWi252App(tester);
+        await wi252OpenManual(tester);
+
+        await wi252Connect(tester, token: '  $wi252Token  ');
+
+        expect(rig.mobile.tokens.tokens.values.single, wi252Token);
+        expect(find.byKey(const Key('mobile-vault-list')), findsOneWidget);
+      },
+      variant: wi252Ios,
+    );
+  });
+
+  group('serverAuthority', () {
+    for (final (url, shown) in [
+      ('http://100.101.102.103:7878', '100.101.102.103:7878'),
+      ('HTTP://100.101.102.103:7878/', '100.101.102.103:7878'),
+      ('https://nas.example.ts.net', 'nas.example.ts.net'),
+      ('http://nas.local', 'nas.local'),
+      ('  nas.local  ', 'nas.local'),
+    ]) {
+      test('serverAuthority of "$url" reads $shown', () {
+        expect(serverAuthority([url].single), shown);
+      });
+    }
   });
 }

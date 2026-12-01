@@ -4,10 +4,14 @@
 // the vault list; a failed probe opens Enter manually filled in with the
 // error shown; a QR that is not a connect code shows a notice and keeps the
 // camera running; denied camera access offers Settings and Enter manually.
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/state/ios_links_channel.dart';
 import 'package:open_memex_app/src/state/mobile/qr_scanner.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
+import 'package:open_memex_app/src/theme/colors.dart';
 
 import '../../support/fake_vault_server.dart';
 import '../../support/font_fetch_hold.dart';
@@ -16,6 +20,20 @@ import '../../support/mobile_pump.dart';
 import '../../support/token_store_fakes.dart';
 
 const _notCode = "This isn't an Open Memex connect code.";
+
+/// A links channel whose openSettings calls wait in [pending].
+class _Wi252HeldSettingsChannel extends IosLinksChannel {
+  final List<Completer<bool>> pending = [];
+
+  int get asked => pending.length;
+
+  @override
+  Future<bool> openSettings() {
+    final call = Completer<bool>();
+    pending.add(call);
+    return call.future;
+  }
+}
 
 void main() {
   holdFontFetches();
@@ -383,5 +401,132 @@ void main() {
       },
       variant: wi252Ios,
     );
+  });
+
+  group('AC3 busy, background and denied contracts (verify round)', () {
+    testWidgets(
+      'while a scanned code is probed the viewfinder shows a spinner and a second code is ignored',
+      (tester) async {
+        final rig = await pumpWi252App(tester);
+        await wi252OpenScan(tester);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        rig.server.hold();
+
+        await wi252Scan(tester, rig, wi252Code());
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        await wi252Scan(tester, rig, wi252Code(name: 'office'));
+        expect(rig.infoProbes, 1);
+        rig.server.release();
+        await settleMobile(tester);
+
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(rig.mobile.settings.savedServers.single.name, 'nas');
+      },
+      variant: wi252Ios,
+    );
+
+    testWidgets('a code seen while the vault list is open starts no probe', (
+      tester,
+    ) async {
+      final rig = await pumpWi252App(tester);
+      await wi252OpenScan(tester);
+      await wi252Scan(tester, rig, wi252Code());
+      expect(find.byKey(const Key('mobile-vault-list')), findsOneWidget);
+
+      await wi252Scan(tester, rig, wi252Code(name: 'office'));
+      await wi252Scan(tester, rig, 'hello');
+
+      expect(rig.infoProbes, 1);
+      expect(rig.mobile.settings.savedServers, hasLength(1));
+      expect(find.byKey(const Key('mobile-vault-list')), findsOneWidget);
+    }, variant: wi252Ios);
+
+    testWidgets('a valid code clears the not a connect code notice', (
+      tester,
+    ) async {
+      final rig = await pumpWi252App(tester);
+      await wi252OpenScan(tester);
+      await wi252Scan(tester, rig, 'hello');
+      expect(find.text(_notCode), findsOneWidget);
+      rig.server.hold();
+
+      await wi252Scan(tester, rig, wi252Code());
+
+      expect(find.text(_notCode), findsNothing);
+      rig.server.release();
+      await settleMobile(tester);
+    }, variant: wi252Ios);
+
+    testWidgets(
+      'the scan screen is surface2 while the camera runs and surface1 when denied',
+      (tester) async {
+        final rig = await pumpWi252App(tester);
+        await wi252OpenScan(tester);
+        Color? background() => tester
+            .widget<Scaffold>(find.byKey(const Key('mobile-scan-screen')))
+            .backgroundColor;
+        expect(background(), OmColors.surface2);
+
+        rig.scanner.access = QrCameraAccess.denied;
+        await wi252Tap(tester, find.byKey(const Key('mobile-scan-cancel')));
+        await wi252OpenScan(tester);
+
+        expect(background(), OmColors.surface1);
+      },
+      variant: wi252Ios,
+    );
+
+    testWidgets('with camera access denied a detected code starts no probe', (
+      tester,
+    ) async {
+      final rig = await pumpWi252App(tester);
+      rig.scanner.access = QrCameraAccess.denied;
+      await wi252OpenScan(tester);
+
+      await wi252Scan(tester, rig, wi252Code());
+
+      expect(rig.infoProbes, 0);
+      expect(find.text(_notCode), findsNothing);
+      expect(find.byKey(const Key('mobile-vault-list')), findsNothing);
+    }, variant: wi252Ios);
+
+    testWidgets(
+      'a second Open Settings press while native has not answered asks nothing',
+      (tester) async {
+        final held = _Wi252HeldSettingsChannel();
+        final rig = await pumpWi252App(
+          tester,
+          overrides: [iosLinksChannelProvider.overrideWithValue(held)],
+        );
+        rig.scanner.access = QrCameraAccess.denied;
+        await wi252OpenScan(tester);
+        final button = find.byKey(const Key('mobile-scan-open-settings'));
+
+        await tester.tap(button);
+        await tester.tap(button);
+        await tester.pump();
+        expect(held.asked, 1);
+        held.pending.first.complete(true);
+        await settleMobile(tester);
+        await wi252Tap(tester, button);
+
+        expect(held.asked, 2, reason: 'a press after the answer asks again');
+      },
+      variant: wi252Ios,
+    );
+
+    testWidgets('Open Settings can be pressed again after native answered', (
+      tester,
+    ) async {
+      final rig = await pumpWi252App(tester);
+      rig.scanner.access = QrCameraAccess.denied;
+      await wi252OpenScan(tester);
+      final button = find.byKey(const Key('mobile-scan-open-settings'));
+
+      await wi252Tap(tester, button);
+      await wi252Tap(tester, button);
+
+      expect(rig.links.methods, ['openSettings', 'openSettings']);
+    }, variant: wi252Ios);
   });
 }
