@@ -69,8 +69,9 @@ class _MobileRouter extends ConsumerWidget {
     final noServer = ref.watch(
       settingsProvider.select((s) => s.savedServers.isEmpty),
     );
-    return noServer
-        ? const FirstLaunchScreen(key: Key('mobile-first-launch'))
-        : const MobileShell(key: Key('mobile-shell'));
+    if (noServer) {
+      return const FirstLaunchScreen(key: Key('mobile-first-launch'));
+    }
+    return const MobileShell(key: Key('mobile-shell'));
   }
 }
