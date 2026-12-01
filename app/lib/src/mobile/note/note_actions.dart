@@ -237,6 +237,24 @@ Future<void> showMobileRename(BuildContext context, String noteId) async {
   await _showRefusal(container, 'Could not rename note', error);
 }
 
+/// Renames note [noteId] to [title] from the editor's title field (A2.7)
+/// the way the Rename alert does: one direct `updateNote`, never the
+/// debounced text save, so a rename is never queued to send later (Req
+/// 44a, L26). While writes are blocked it sends nothing. A refusal (the
+/// server's, or no connection) shows "Could not rename note: `<message>`"
+/// without waiting for it. Completes with the refusal's text, else null.
+Future<String?> mobileRenameNote(
+  ProviderContainer container,
+  String noteId,
+  String title,
+) async {
+  final error =
+      container.read(mobileWritesBlockedProvider) ??
+      await _rename(container, noteId, title);
+  unawaited(_showRefusal(container, 'Could not rename note', error));
+  return error;
+}
+
 /// Renames note [noteId] to [title]: sends the open note's pending save
 /// first, then one `updateNote` with [title], the note's text and its
 /// current version, renaming the Wikilinks to it (`noRenameLinks` false).
@@ -425,23 +443,36 @@ Future<void> confirmMobileDelete(BuildContext context, String noteId) async {
 /// D19), then one `deleteNote` on the note's current version (the one the
 /// flushed save stored), then shows the tab's list. Completes with the
 /// refusal's text (a stale version included), having deleted nothing and
-/// kept the note open, else null.
+/// kept the note open, else null; once the server deleted the note, an
+/// error after that still closes it.
 Future<String?> _delete(ProviderContainer container, String noteId) async {
   if (!_writing.add(noteId)) return null;
   try {
     final access = container.read(vaultAccessProvider);
     final note = _noteOf(container, noteId);
     if (access == null || note == null) return null;
-    await flushThenWrite(
-      container,
-      note: note,
-      waitForSaves: true,
-      write: () async {
-        final version = _noteOf(container, noteId)?.version ?? note.version;
-        await access.notes.deleteNote(noteId: noteId, expectedVersion: version);
-        return version;
-      },
-    );
+    var deleted = false;
+    try {
+      await flushThenWrite(
+        container,
+        note: note,
+        waitForSaves: true,
+        write: () async {
+          final version = _noteOf(container, noteId)?.version ?? note.version;
+          await access.notes.deleteNote(
+            noteId: noteId,
+            expectedVersion: version,
+          );
+          deleted = true;
+          return version;
+        },
+      );
+    } on Object {
+      // Once the server deleted the note, a failure after it (the read
+      // `flushThenWrite` does after the write) changes nothing: the note
+      // is gone, so it still closes.
+      if (!deleted) rethrow;
+    }
     final vault = container.read(currentVaultProvider);
     if (vault != null) {
       container.read(pendingSaveQueueProvider.notifier).remove(vault, noteId);

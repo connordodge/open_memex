@@ -19,19 +19,27 @@ import '../../state/vault_access_state.dart';
 import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
+import '../note/note_actions.dart' show mobileRenameNote;
 
 const _titleKey = Key('mobile-editor-title');
 const _bannerKey = Key('mobile-deleted-banner');
 const _copyKey = Key('mobile-deleted-copy');
 const _closeKey = Key('mobile-deleted-close');
+const _offlineKey = Key('mobile-editor-title-offline');
 
 /// The editor header's title for note [noteId] (B4's title slot, filled by
 /// B6): an editable title field (Key `mobile-editor-title`, Newsreader 500
-/// 30/1.2) whose edits go to `EditorController.onTitleChanged`, so the
-/// debounced save renames the note and the server renames the Wikilinks to
-/// it. It is read-only while the controller does not hold the note, while
-/// the server is unreachable (renames need a connection, Req 44a) and while
-/// the deleted notice shows.
+/// 30/1.2) that renames the note the way the Rename alert does: one direct
+/// `updateNote` (`mobileRenameNote`, the server renaming the Wikilinks to
+/// it) once typing pauses for the save debounce, on the keyboard's Done,
+/// when the field loses focus and when it goes away. A rename never goes
+/// through the debounced text save, so it is never queued to send later
+/// (Req 44a, L26); a refused one shows "Could not rename note: `<message>`"
+/// and the field shows the note's title again. An empty title renames
+/// nothing. The field is read-only while the controller does not hold the
+/// note, while the server is unreachable (renames need a connection, Req
+/// 44a: "Needs a connection to `<server>`" shows under it) and while the
+/// deleted notice shows.
 ///
 /// It also watches for the note being deleted on the server (Req 44b): a
 /// save or queued retry of the note failing, or the vault revision moving
@@ -52,17 +60,36 @@ class MobileNoteTitle extends ConsumerStatefulWidget {
 
 class _MobileNoteTitleState extends ConsumerState<MobileNoteTitle> {
   final _text = TextEditingController();
+  final _focus = FocusNode();
+
+  /// The app's providers, read where `ref` cannot be ([dispose]).
+  late final ProviderContainer _container;
+
+  /// True while the field holds a title typed and not renamed to yet: the
+  /// field shows it, not the note's title.
+  bool _dirty = false;
+
+  /// The save debounce of the title typed: it renames once it runs out.
+  Timer? _commitTimer;
+
+  /// True while a rename from the field is in flight.
+  bool _committing = false;
 
   /// The number of the latest deleted check: an older one lands nowhere.
   int _check = 0;
 
-  EditorController get _editor => ref.read(editorControllerProvider.notifier);
+  EditorController get _editor =>
+      _container.read(editorControllerProvider.notifier);
 
   bool get _active => _editor.activeNoteId == widget.noteId;
 
   @override
   void initState() {
     super.initState();
+    _container = ProviderScope.containerOf(context, listen: false);
+    _focus.addListener(() {
+      if (!_focus.hasFocus) unawaited(_commit(leaving: true));
+    });
     ref.listenManual(editorControllerProvider, (previous, next) {
       _sync();
       if (_active &&
@@ -84,11 +111,22 @@ class _MobileNoteTitleState extends ConsumerState<MobileNoteTitle> {
   @override
   void didUpdateWidget(MobileNoteTitle old) {
     super.didUpdateWidget(old);
-    if (old.noteId != widget.noteId) _sync();
+    if (old.noteId != widget.noteId) {
+      _commitTimer?.cancel();
+      _dirty = false;
+      _sync();
+    }
   }
 
   @override
   void dispose() {
+    _commitTimer?.cancel();
+    // A title typed and not renamed to yet still renames the note.
+    final title = _text.text.trim();
+    if (_dirty && !_committing && _renames(title)) {
+      unawaited(mobileRenameNote(_container, widget.noteId, title));
+    }
+    _focus.dispose();
     _text.dispose();
     super.dispose();
   }
@@ -97,14 +135,8 @@ class _MobileNoteTitleState extends ConsumerState<MobileNoteTitle> {
   /// the menu, a load), else the title last read; the person's own edits
   /// are already the controller's.
   void _sync() {
-    if (!mounted) return;
-    final title = _active
-        ? ref.read(editorControllerProvider).title
-        : ref
-                  .read(mobileSelectionProvider.notifier)
-                  .lastRead(widget.noteId)
-                  ?.title ??
-              _text.text;
+    if (!mounted || _dirty) return;
+    final title = _noteTitle() ?? _text.text;
     if (title == _text.text) return;
     final old = _text.selection;
     _text.value = TextEditingValue(
@@ -118,9 +150,67 @@ class _MobileNoteTitleState extends ConsumerState<MobileNoteTitle> {
     );
   }
 
+  /// The note's title: the controller's while it holds the note, else the
+  /// title last read.
+  String? _noteTitle() => _active
+      ? _container.read(editorControllerProvider).title
+      : _container
+            .read(mobileSelectionProvider.notifier)
+            .lastRead(widget.noteId)
+            ?.title;
+
+  /// True when [title] (trimmed) renames the note: not empty and not its
+  /// title, while the controller holds the note.
+  bool _renames(String title) =>
+      _active && title.isNotEmpty && title != _noteTitle();
+
   void _onChanged(String value) {
-    if (!_active) return;
-    _editor.onTitleChanged(value);
+    if (!_active ||
+        ref.read(mobileWritesBlockedProvider) != null ||
+        ref.read(mobileNoteDeletedProvider(widget.noteId))) {
+      return;
+    }
+    _dirty = true;
+    _commitTimer?.cancel();
+    _commitTimer = ref
+        .read(clockProvider)
+        .after(saveDebounce, () => unawaited(_commit()));
+  }
+
+  /// Renames the note to the title typed (one direct `updateNote`). While
+  /// typing ([leaving] false) an empty or unchanged title waits; when the
+  /// person leaves the field it shows the note's title again. A refused
+  /// rename shows the note's title again; a title typed during the rename
+  /// renames after the next pause.
+  Future<void> _commit({bool leaving = false}) async {
+    _commitTimer?.cancel();
+    if (!_dirty || _committing || !mounted) return;
+    final title = _text.text.trim();
+    if (!_renames(title)) {
+      if (leaving) {
+        _dirty = false;
+        _sync();
+      }
+      return;
+    }
+    _committing = true;
+    final String? error;
+    try {
+      error = await mobileRenameNote(_container, widget.noteId, title);
+    } finally {
+      _committing = false;
+    }
+    if (!mounted) return;
+    if (error == null && _text.text.trim() != title) {
+      _commitTimer = ref
+          .read(clockProvider)
+          .after(saveDebounce, () => unawaited(_commit()));
+      return;
+    }
+    _dirty = false;
+    _sync();
+    // A rename the server refused as not found: the note may be gone.
+    if (error != null) unawaited(_checkDeleted(failedSave: false));
   }
 
   /// Reads the note once; when the server has no such note, shows the
@@ -219,7 +309,8 @@ class _MobileNoteTitleState extends ConsumerState<MobileNoteTitle> {
   Widget build(BuildContext context) {
     final noteId = widget.noteId;
     final deleted = ref.watch(mobileNoteDeletedProvider(noteId));
-    final blocked = ref.watch(mobileWritesBlockedProvider) != null;
+    final blockedText = ref.watch(mobileWritesBlockedProvider);
+    final blocked = blockedText != null;
     final active = ref.watch(
       editorControllerProvider.select((_) => _editor.activeNoteId == noteId),
     );
@@ -235,8 +326,10 @@ class _MobileNoteTitleState extends ConsumerState<MobileNoteTitle> {
       child: TextField(
         key: _titleKey,
         controller: _text,
+        focusNode: _focus,
         readOnly: !active || deleted || blocked,
         onChanged: _onChanged,
+        onSubmitted: (_) => unawaited(_commit(leaving: true)),
         maxLines: null,
         keyboardType: TextInputType.text,
         textInputAction: TextInputAction.done,
@@ -248,7 +341,29 @@ class _MobileNoteTitleState extends ConsumerState<MobileNoteTitle> {
         decoration: const InputDecoration.collapsed(hintText: null),
       ),
     );
-    if (!deleted) return field;
+    // Renames need a connection (Req 44a): the field says why it takes no
+    // typing (13/1.38 `fg2`, as the menu's disabled rows).
+    final title = blockedText == null
+        ? field
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              field,
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  blockedText,
+                  key: _offlineKey,
+                  style: OmType.sans(
+                    size: 13,
+                    height: 1.38,
+                    color: OmColors.fg2,
+                  ),
+                ),
+              ),
+            ],
+          );
+    if (!deleted) return title;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -282,7 +397,7 @@ class _MobileNoteTitleState extends ConsumerState<MobileNoteTitle> {
             ],
           ),
         ),
-        field,
+        title,
       ],
     );
   }

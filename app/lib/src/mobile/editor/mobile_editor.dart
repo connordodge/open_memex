@@ -66,10 +66,11 @@ final mobileEditorTitleSlotProvider = Provider<MobileEditorNoteSlot?>(
       (noteId) => MobileNoteTitle(noteId: noteId),
 );
 
-/// Whether note [noteId]'s field takes no typing even while the controller
-/// holds it (D22): B6 fills it, one line, in place (true while the note
-/// deleted elsewhere notice shows). False: the field is read-only only
-/// while the controller does not hold the note.
+/// Whether note [noteId] takes no edits even while the controller holds it
+/// (D22): its field takes no typing, its photo strip is hidden and "add
+/// photo" does nothing. B6 fills it, one line, in place (true while the
+/// note deleted elsewhere notice shows). False: the field is read-only
+/// only while the controller does not hold the note.
 final mobileEditorReadOnlyProvider = Provider.family<bool, String>(
   (ref, noteId) => ref.watch(mobileNoteDeletedProvider(noteId)),
 );
@@ -349,8 +350,11 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     widget.onDone();
   }
 
-  void _addPhoto() =>
-      ref.read(mobileAddPhotoProvider)?.call(widget.noteId, _text);
+  void _addPhoto() {
+    // A read-only note (D22: deleted elsewhere) takes no photo either.
+    if (ref.read(mobileEditorReadOnlyProvider(widget.noteId))) return;
+    ref.read(mobileAddPhotoProvider)?.call(widget.noteId, _text);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -445,7 +449,8 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
             child: Align(alignment: Alignment.centerLeft, child: pill),
           ),
         // A Daily note never shows the conflict view (pack 264).
-        if (conflict != null && active && kind != _Kind.daily) conflict(noteId),
+        if (conflict != null && active && kind != _Kind.daily)
+          conflict(noteId),
         Expanded(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
@@ -477,7 +482,7 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
             ),
           ),
         ),
-        if (strip != null && active && vault is HostedVaultRef)
+        if (strip != null && active && !readOnly && vault is HostedVaultRef)
           strip(vault, noteId),
         if (keyboardUp)
           _KeyboardRow(
