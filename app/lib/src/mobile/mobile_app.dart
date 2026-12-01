@@ -9,6 +9,7 @@ import '../state/vault_open_hosted.dart';
 import '../state/vault_state.dart';
 import '../theme/app_theme.dart';
 import 'connect/connect_flow.dart';
+import 'connect/connect_link_confirm.dart';
 import 'connect/first_launch.dart';
 import 'shell/mobile_shell.dart';
 
@@ -67,6 +68,7 @@ class _MobileAppState extends ConsumerState<MobileApp> {
       darkTheme: theme,
       navigatorKey: ref.read(mobileNavigatorKeyProvider),
       home: const _MobileRouter(),
+      builder: connectLinkHostBuilder, // #253 incoming connect links
     );
   }
 }
