@@ -193,6 +193,14 @@ class FakeVaultServer {
 
   final Map<String, Map<String, Uint8List>> _wi140Vaults = {};
 
+  /// WI #255: answers a request before [route]s, fixture rows and the
+  /// attachment routes; returning null lets the fake answer as usual. The
+  /// request is recorded and [failure], [hold], [servesHtml] and the token
+  /// check apply first. A test holds one route's answer with it (return a
+  /// pending future) or answers a route differently on each call
+  /// ([fakeJsonResponse] builds the answer).
+  Future<http.Response>? Function(http.Request request)? onRequest;
+
   final List<FixtureRow> _rows = [];
   final Map<FixtureRow, int> _served = {};
   final Map<String, _Wi77Route> _routes = {};
@@ -307,6 +315,9 @@ class FakeVaultServer {
     if (!isAgent && request.headers['authorization'] != 'Bearer $token') {
       return _response(request, 401, _errorsFile('unauthorized.json'));
     }
+
+    final hooked = onRequest?.call(request);
+    if (hooked != null) return hooked;
 
     final path = _relativePath(request.url);
     final query = request.url.query;
@@ -509,7 +520,8 @@ class FakeVaultServer {
         );
       }
       if (holdAttachmentUploads) return Completer<http.Response>().future;
-      final hash = _wi140Hash(request.bodyBytes);
+      // WI #255: the real content hash (SHA-256), as memex-core stores it.
+      final hash = attachmentContentHash(request.bodyBytes);
       final stored = 'objects/${hash.substring(0, 2)}/$hash/$name';
       store[stored] = Uint8List.fromList(request.bodyBytes);
       return Future.value(
@@ -577,19 +589,6 @@ class FakeVaultServer {
     }),
   );
 
-  /// A fake content hash of [bytes]: 64 lowercase hex characters (FNV-1a
-  /// repeated), the same for the same bytes.
-  static String _wi140Hash(List<int> bytes) {
-    var h = 0xcbf29ce484222325;
-    for (final b in bytes) {
-      h ^= b;
-      h *= 0x100000001b3;
-    }
-    String half(int v) => (v & 0xFFFFFFFF).toRadixString(16).padLeft(8, '0');
-    final hex = half(h >> 32) + half(h);
-    return hex * 4;
-  }
-
   static String _wi140Mime(String name) {
     final dot = name.lastIndexOf('.');
     final ext = dot < 0 ? '' : name.substring(dot + 1).toLowerCase();
@@ -624,6 +623,14 @@ class FakeVaultServer {
     headers: {'content-type': contentType, 'content-length': '${body.length}'},
   );
 }
+
+/// WI #255: a fake vault server answer to [request]: [status] with [json]
+/// encoded, as `application/json` (for [FakeVaultServer.onRequest]).
+http.Response fakeJsonResponse(
+  http.Request request,
+  int status,
+  Object? json,
+) => FakeVaultServer._response(request, status, jsonEncode(json));
 
 /// WI #140: the upload route's body limit (R15), 104,857,600 bytes.
 const wi140UploadLimit = 104857600;
