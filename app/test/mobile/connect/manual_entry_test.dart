@@ -12,6 +12,7 @@ import 'package:open_memex_app/src/mobile/connect/manual_entry.dart'
     show serverAuthority;
 import 'package:open_memex_app/src/state/device_word.dart';
 import 'package:open_memex_app/src/state/hosted_identity.dart';
+import 'package:open_memex_app/src/state/vault_open_controller.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 import 'package:open_memex_app/src/vault_access/hosted/hosted_client.dart';
 
@@ -555,6 +556,37 @@ void main() {
         expect(
           rig.mobile.tokens.tokens[fakeServerId],
           'rotated-access-token-252',
+        );
+      },
+      variant: wi252Ios,
+    );
+
+    testWidgets(
+      'a new token entered from hostedUpdateTokenProvider reaches the open vault session',
+      (tester) async {
+        final rig = await pumpWi252App(
+          tester,
+          servers: [mobileServer()],
+          recents: const [mobileHomeRef],
+          lastVault: mobileHomeRef,
+        );
+        await rig.read(vaultOpenControllerProvider).openVault(mobileHomeRef);
+        final client = rig.read(hostedClientForServerProvider(fakeServerId))!;
+        rig.server.token = 'rotated-access-token-252';
+        rig.read(hostedUpdateTokenProvider)(fakeServerId);
+        await settleMobile(tester);
+
+        await wi252Fill(tester, token: 'rotated-access-token-252');
+        await wi252Tap(tester, find.byKey(const Key('mobile-manual-connect')));
+        final before = rig.server.requests.length;
+        await client.probeServer();
+
+        expect(
+          [
+            for (final r in rig.server.requests.skip(before))
+              r.headers['authorization'],
+          ],
+          ['Bearer rotated-access-token-252'],
         );
       },
       variant: wi252Ios,

@@ -308,7 +308,11 @@ void main() {
           overrides: [
             mobilePhotoStripSlotProvider.overrideWithValue((vault, noteId) {
               log.strips.add((vault, noteId));
-              return const SizedBox(key: _stripKey, height: 72);
+              return const ColoredBox(
+                key: _stripKey,
+                color: Color(0xFF123456),
+                child: SizedBox(height: 72, width: double.infinity),
+              );
             }),
           ],
         );

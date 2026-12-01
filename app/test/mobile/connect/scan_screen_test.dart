@@ -238,6 +238,41 @@ void main() {
       },
       variant: wi252Ios,
     );
+
+    testWidgets(
+      'Try again after a scanned code failed saves the server under the code name',
+      (tester) async {
+        final rig = await pumpWi252App(tester);
+        rig.server.failure = FakeServerFailure.refused;
+        await wi252OpenScan(tester);
+        await wi252Scan(tester, rig, wi252Code());
+        expect(find.byKey(const Key('mobile-manual-retry')), findsOneWidget);
+        expect(rig.mobile.settings.savedServers, isEmpty);
+        rig.server.failure = null;
+
+        await wi252Tap(tester, find.byKey(const Key('mobile-manual-retry')));
+
+        expect(rig.infoProbes, 2);
+        final servers = rig.mobile.settings.savedServers;
+        expect(servers, hasLength(1));
+        expect(
+          servers.single.name,
+          'nas',
+          reason: 'the code name, not the host',
+        );
+        expect(servers.single.url, mobileServerUrl);
+        expect(rig.mobile.tokens.tokens[servers.single.id], wi252Token);
+        expect(find.byKey(const Key('mobile-vault-list')), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('mobile-vault-list')),
+            matching: find.text('nas'),
+          ),
+          findsWidgets,
+        );
+      },
+      variant: wi252Ios,
+    );
   });
 
   group('AC5 not a connect code', () {

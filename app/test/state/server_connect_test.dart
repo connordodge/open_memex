@@ -10,9 +10,11 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/state/hosted_connection_state.dart';
+import 'package:open_memex_app/src/state/hosted_identity.dart';
 import 'package:open_memex_app/src/state/server_connect.dart';
 import 'package:open_memex_app/src/state/settings.dart';
 import 'package:open_memex_app/src/state/token_store.dart';
+import 'package:open_memex_app/src/state/vault_open_controller.dart';
 import 'package:open_memex_app/src/vault_access/hosted/hosted_client.dart';
 import 'package:path/path.dart' as p;
 
@@ -161,7 +163,7 @@ void main() {
       expect(outcome, isA<ConnectSaved>());
       final saved = (outcome as ConnectSaved).server;
       expect(saved.id, fakeServerId);
-      expect(saved.name, 'nas', reason: 'saveServer would rename it');
+      expect(saved.name, 'nas', reason: 'the saved name is kept');
       final servers = rig.settings.savedServers;
       expect(servers, hasLength(1));
       expect(servers.single.id, fakeServerId);
@@ -244,6 +246,85 @@ void main() {
       expect(rig.settings.savedServers.single.name, 'nas');
       expect(rig.tokens.tokens[id], _rotated);
       expect(_infoProbes(server), 2);
+    });
+  });
+
+  group('AC14 probeAndSave contracts (verify round 2)', () {
+    test(
+      'probeAndSave replacing a saved token hands it to the open vault session',
+      () async {
+        final rig = await mobileContainer(servers: [mobileServer()]);
+        final server = rig.servers.single.server;
+        await rig.read(vaultOpenControllerProvider).openVault(mobileHomeRef);
+        final client = rig.read(hostedClientForServerProvider(fakeServerId))!;
+        server.token = _rotated;
+
+        final outcome = await _connect(rig)
+            .probeAndSave(url: mobileServerUrl, token: _rotated, name: 'nas');
+
+        expect(outcome, isA<ConnectSaved>());
+        final before = server.requests.length;
+        await client.probeServer();
+        expect(
+          [
+            for (final r in server.requests.skip(before))
+              r.headers['authorization'],
+          ],
+          ['Bearer $_rotated'],
+          reason: 'the open session sends the new token, not the old one',
+        );
+        expect(
+          rig.read(hostedConnectionStatusProvider(fakeServerId)),
+          HostedConnectionStatus.connected,
+        );
+      },
+    );
+
+    test('probeAndSave for a new URL leaves the open vault session on its own token', () async {
+      final rig = await mobileContainer(servers: [mobileServer()]);
+      final server = rig.servers.single.server;
+      await rig.read(vaultOpenControllerProvider).openVault(mobileHomeRef);
+      final other = mobileServer(url: _otherUrl).server;
+      rig.router.servers.add(other);
+      final before = server.requests.length;
+
+      await _connect(rig)
+          .probeAndSave(url: _otherUrl, token: fakeServerToken, name: 'second');
+
+      expect(rig.settings.savedServers, hasLength(2));
+      expect(server.requests, hasLength(before), reason: 'nas was not touched');
+    });
+
+    test('probeAndSave never calls saveServer for a saved URL, even when it was saved while the probe ran', () async {
+      final (rig, server) = await _firstLaunch();
+      server.hold();
+
+      final pending = _connect(
+        rig,
+      ).probeAndSave(url: mobileServerUrl, token: fakeServerToken, name: 'nas');
+      await Future<void>.delayed(Duration.zero);
+      // Meanwhile another path (an incoming link, say) saved this URL.
+      final office = await rig
+          .read(settingsProvider.notifier)
+          .saveServer(
+            name: 'office',
+            url: mobileServerUrl,
+            token: 'older-access-token-252',
+          );
+      server.release();
+      final outcome = await pending;
+
+      expect(outcome, isA<ConnectSaved>());
+      final servers = rig.settings.savedServers;
+      expect(servers, hasLength(1), reason: 'no duplicate');
+      expect(servers.single.id, office.id);
+      expect(
+        servers.single.name,
+        'office',
+        reason: 'updateServer keeps the name; saveServer would rename it',
+      );
+      expect((outcome as ConnectSaved).server.name, 'office');
+      expect(rig.tokens.tokens[office.id], fakeServerToken);
     });
   });
 
