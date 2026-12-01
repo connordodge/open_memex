@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 /// Whether the scanner may use the camera.
 enum QrCameraAccess {
@@ -28,8 +29,83 @@ abstract class QrScanner {
   Widget buildPreview(BuildContext context);
 }
 
-/// Makes the [QrScanner] a scan screen uses (one per screen).
+/// Makes the [QrScanner] a scan screen uses (one per screen): a
+/// [MobileQrScanner] over the device camera.
 final qrScannerProvider = Provider<QrScanner Function()>(
-  (ref) =>
-      () => throw UnimplementedError(),
+  (ref) => MobileQrScanner.new,
 );
+
+/// The [QrScanner] over `mobile_scanner` (Apple Vision on iOS, ruling D4):
+/// QR codes only, back camera. Its controller lives as long as the preview
+/// [buildPreview] returns stays in the tree; once that preview is gone,
+/// [start] answers [QrCameraAccess.denied] and [stop] does nothing.
+class MobileQrScanner implements QrScanner {
+  MobileQrScanner()
+    : _controller = MobileScannerController(
+        autoStart: false,
+        formats: const [BarcodeFormat.qrCode],
+      );
+
+  final MobileScannerController _controller;
+  bool _disposed = false;
+
+  @override
+  Future<QrCameraAccess> start() async {
+    if (_disposed) return QrCameraAccess.denied;
+    try {
+      await _controller.start();
+      return QrCameraAccess.granted;
+    } on MobileScannerException {
+      // Denied access, or a device the camera can't scan on: either way
+      // the camera is off and the screen offers Settings and Enter manually.
+      return QrCameraAccess.denied;
+    }
+  }
+
+  @override
+  Stream<String> get detections => _controller.barcodes.expand(
+    (capture) => [for (final barcode in capture.barcodes) ?barcode.rawValue],
+  );
+
+  @override
+  Future<void> stop() async {
+    if (_disposed) return;
+    try {
+      await _controller.stop();
+    } on MobileScannerException {
+      // Already stopped or never started: nothing to stop.
+    }
+  }
+
+  @override
+  Widget buildPreview(BuildContext context) => _MobileQrPreview(this);
+
+  void _dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _controller.dispose();
+  }
+}
+
+/// The live preview of a [MobileQrScanner]; disposes its controller when it
+/// leaves the tree.
+class _MobileQrPreview extends StatefulWidget {
+  const _MobileQrPreview(this.scanner);
+
+  final MobileQrScanner scanner;
+
+  @override
+  State<_MobileQrPreview> createState() => _MobileQrPreviewState();
+}
+
+class _MobileQrPreviewState extends State<_MobileQrPreview> {
+  @override
+  void dispose() {
+    widget.scanner._dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      MobileScanner(controller: widget.scanner._controller);
+}

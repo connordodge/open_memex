@@ -1,7 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../vault_access/hosted/hosted_client.dart';
+import '../vault_access/hosted/hosted_vault_access.dart'
+    show hostedHttpClientProvider;
+import 'hosted_connection_state.dart';
 import 'settings.dart';
+import 'token_store.dart';
 
 /// Shared connect logic (ruling D14): the desktop connect dialog, the Mobile
 /// connect screens (#252), incoming connect links (#253) and the URL edit of
@@ -9,13 +13,25 @@ import 'settings.dart';
 
 /// The host of [url] when it is an `http` or `https` URL with a host (the
 /// scheme in any case, surrounding whitespace ignored), else null.
-String? httpServerHost(String url) => null;
+String? httpServerHost(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null || uri.host.isEmpty) return null;
+  final scheme = uri.scheme.toLowerCase();
+  if (scheme != 'http' && scheme != 'https') return null;
+  return uri.host;
+}
 
 /// The saved server in [servers] whose URL matches [url] after
 /// [normalizeServerUrl], or null. When more than one matches, the last one
 /// wins (the desktop dialog's loop).
-SavedServer? savedServerMatching(Iterable<SavedServer> servers, String url) =>
-    null;
+SavedServer? savedServerMatching(Iterable<SavedServer> servers, String url) {
+  final key = normalizeServerUrl(url);
+  SavedServer? match;
+  for (final s in servers) {
+    if (normalizeServerUrl(s.url) == key) match = s;
+  }
+  return match;
+}
 
 /// What [ServerConnect.probeAndSave] or [ServerConnect.probeAndUpdateUrl]
 /// did.
@@ -52,11 +68,21 @@ final class ConnectProbeFailed extends ConnectOutcome {
   final ServerProbe probe;
 }
 
+/// The caller cancelled while the probe ran (`cancelled` answered true once
+/// it answered): nothing was saved, whatever the probe said.
+final class ConnectCancelled extends ConnectOutcome {
+  const ConnectCancelled();
+}
+
+/// The status key a probe reports under when its URL is not a saved
+/// server's (there is no saved-server id to report under). Its status is
+/// dropped once the probe answered.
+const _unsavedProbeId = 'server-connect';
+
 /// Probe-then-save (D14, Spec #248 Req 14).
 class ServerConnect {
   ServerConnect(this._ref);
 
-  // ignore: unused_field
   final Ref _ref;
 
   /// Probes [url] with [token] (`GET /api/v1/info`) and saves only on a
@@ -64,26 +90,118 @@ class ServerConnect {
   /// its token replaced through `updateServer(id, token:)`, keeping its id
   /// and name; any other URL is added once as a new server named [name]
   /// (the URL's host when null or blank). A failed probe writes nothing to
-  /// settings or the token store.
+  /// settings or the token store. When [cancelled] answers true once the
+  /// probe answered, nothing is saved and the outcome is [ConnectCancelled].
   Future<ConnectOutcome> probeAndSave({
     required String url,
     required String token,
     String? name,
-  }) => Future.value(
-    const ConnectProbeFailed(ServerProbe(ServerProbeKind.unreachable)),
-  );
+    bool Function()? cancelled,
+  }) async {
+    final host = httpServerHost(url);
+    if (host == null) return const ConnectBadUrl();
+    final normalized = normalizeServerUrl(url);
+    final match = savedServerMatching(
+      _ref.read(settingsProvider).savedServers,
+      normalized,
+    );
+    final typed = name?.trim() ?? '';
+    final serverName = match?.name ?? (typed.isEmpty ? host : typed);
+
+    final probe = await _probe(
+      serverId: match?.id,
+      serverName: serverName,
+      serverUrl: normalized,
+      token: token,
+    );
+    if (cancelled?.call() ?? false) return const ConnectCancelled();
+    if (probe.kind != ServerProbeKind.connected) {
+      return ConnectProbeFailed(probe);
+    }
+
+    // Read again after the probe: a server saved meanwhile at this URL is
+    // updated, never duplicated.
+    final settings = _ref.read(settingsProvider.notifier);
+    final now = savedServerMatching(
+      _ref.read(settingsProvider).savedServers,
+      normalized,
+    );
+    final saved = now != null
+        ? await settings.updateServer(now.id, token: token)
+        : await settings.saveServer(
+            name: serverName,
+            url: normalized,
+            token: token,
+          );
+    return ConnectSaved(saved);
+  }
 
   /// The URL-edit variant (#256): probes [url] with the saved server
   /// [serverId]'s stored token and, on a connected probe, saves the new URL
   /// through `updateServer(serverId, url:)`, keeping its id, name and
   /// token. A URL saved as another server is [ConnectUrlTaken]; nothing is
-  /// written on any outcome but [ConnectSaved].
+  /// written on any outcome but [ConnectSaved]. Throws a [StateError] when
+  /// no saved server has the id [serverId].
   Future<ConnectOutcome> probeAndUpdateUrl(
     String serverId, {
     required String url,
-  }) => Future.value(
-    const ConnectProbeFailed(ServerProbe(ServerProbeKind.unreachable)),
-  );
+  }) async {
+    final host = httpServerHost(url);
+    if (host == null) return const ConnectBadUrl();
+    final normalized = normalizeServerUrl(url);
+    final servers = _ref.read(settingsProvider).savedServers;
+    final server = servers.firstWhere(
+      (s) => s.id == serverId,
+      orElse: () => throw StateError('no saved vault server $serverId'),
+    );
+    final other = savedServerMatching(servers, normalized);
+    if (other != null && other.id != serverId) return ConnectUrlTaken(other);
+
+    String? token;
+    try {
+      token = await _ref.read(tokenStoreProvider).read(serverId);
+    } on Object {
+      token = null;
+    }
+    // A probe of the new URL says nothing yet about the saved one: it
+    // reports under the unsaved key.
+    final probe = await _probe(
+      serverId: null,
+      serverName: server.name,
+      serverUrl: normalized,
+      token: token ?? '',
+    );
+    if (probe.kind != ServerProbeKind.connected) {
+      return ConnectProbeFailed(probe);
+    }
+    final saved = await _ref
+        .read(settingsProvider.notifier)
+        .updateServer(serverId, url: normalized);
+    return ConnectSaved(saved);
+  }
+
+  /// `GET <serverUrl>/api/v1/info` with [token], reporting under the saved
+  /// server [serverId], or under a temporary key that is cleared after.
+  Future<ServerProbe> _probe({
+    required String? serverId,
+    required String serverName,
+    required String serverUrl,
+    required String token,
+  }) async {
+    final id = serverId ?? _unsavedProbeId;
+    final probe = await HostedClient(
+      _ref,
+      serverId: id,
+      serverName: serverName,
+      serverUrl: serverUrl,
+      accessToken: token,
+      httpClient: _ref.read(hostedHttpClientProvider),
+    ).probeServer();
+    if (serverId == null) {
+      _ref.invalidate(hostedConnectionStatusProvider(_unsavedProbeId));
+    }
+    return probe;
+  }
 }
 
 /// The app's [ServerConnect].
