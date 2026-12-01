@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../state/hosted_connection_state.dart';
+import '../../state/server_connect.dart';
 import '../../state/settings.dart';
 import '../../state/token_store.dart';
 import '../../theme/colors.dart';
@@ -75,15 +76,6 @@ const _connectHint =
     'kept in your keychain.';
 const _editHint = 'saved in your keychain. paste a new one to replace it.';
 
-/// The host of [url] when it is an http(s) URL with a host, else null.
-String? _httpHost(String url) {
-  final uri = Uri.tryParse(url.trim());
-  if (uri == null || uri.host.isEmpty) return null;
-  final scheme = uri.scheme.toLowerCase();
-  if (scheme != 'http' && scheme != 'https') return null;
-  return uri.host;
-}
-
 class _ConnectServerDialog extends ConsumerStatefulWidget {
   const _ConnectServerDialog({this.edit, this.onSetUp});
 
@@ -123,7 +115,7 @@ class _ConnectServerDialogState extends ConsumerState<_ConnectServerDialog>
   void initState() {
     super.initState();
     // The name placeholder follows the url's host.
-    _lastHost = _httpHost(_url.text);
+    _lastHost = httpServerHost(_url.text);
     _url.addListener(_onUrlChanged);
   }
 
@@ -131,7 +123,7 @@ class _ConnectServerDialogState extends ConsumerState<_ConnectServerDialog>
   String? _lastHost;
 
   void _onUrlChanged() {
-    final host = _httpHost(_url.text);
+    final host = httpServerHost(_url.text);
     if (host != _lastHost) setState(() => _lastHost = host);
   }
 
@@ -183,7 +175,7 @@ class _ConnectServerDialogState extends ConsumerState<_ConnectServerDialog>
       _apiError = null;
     });
 
-    final host = _httpHost(_url.text);
+    final host = httpServerHost(_url.text);
     if (host == null) {
       setState(() => _urlError = _schemeError);
       return;
@@ -195,12 +187,12 @@ class _ConnectServerDialogState extends ConsumerState<_ConnectServerDialog>
 
     // A URL that is already saved: connect updates that server (D18); an
     // edit may not take another saved server's URL.
-    SavedServer? match;
-    for (final s in container.read(settingsProvider).savedServers) {
-      if (normalizeServerUrl(s.url) == url) match = s;
-    }
+    final match = savedServerMatching(
+      container.read(settingsProvider).savedServers,
+      url,
+    );
     if (edit != null && match != null && match.id != edit.id) {
-      setState(() => _urlError = '$url is already saved as ${match!.name}');
+      setState(() => _urlError = '$url is already saved as ${match.name}');
       return;
     }
 

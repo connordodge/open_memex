@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../state/editor_controller.dart';
+import '../state/hosted_identity.dart';
 import '../state/mobile/mobile_selection.dart';
+import 'connect/connect_flow.dart';
 import 'shell/mobile_slots.dart';
 import 'today/today_screen.dart';
 
@@ -12,6 +14,7 @@ import 'today/today_screen.dart';
 /// version and build number, the token store, the clock and the app
 /// lifecycle).
 final List<Override> mobileRootOverrides = [
+  hostedUpdateTokenProvider.overrideWith(mobileUpdateTokenSeam), // #252
   // B4 (#261): Today's root, its nav bar "Done", and the virtual Today seam
   // going to MobileSelection (D9).
   mobileTodayRootSlotProvider.overrideWithValue((_) => const TodayScreen()),

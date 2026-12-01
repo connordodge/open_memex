@@ -8,6 +8,7 @@ import '../../state/app_lifecycle.dart';
 import '../../state/clock.dart';
 import '../../state/daily_state.dart';
 import '../../state/editor_controller.dart';
+import '../../state/mobile/mobile_selection.dart';
 import '../../state/pending_saves.dart';
 import '../../state/tabs_state.dart' show VirtualTodayTab;
 import '../../state/vault_access_state.dart';
@@ -167,7 +168,8 @@ String _updatedAgo(int unixMs, DateTime now) {
 /// section (`split`/`join`: the footer is never shown and never dropped),
 /// tinted but never laid out differently ([buildTextSpan]).
 ///
-/// It drives the one shared `EditorController`: typing saves after the
+/// It drives the one shared `EditorController`: any change of the field's
+/// text (typing, or a slot writing to its controller, D19) saves after the
 /// debounce, "Done" saves at once ([mobileSaveNow]) and calls [onDone], and
 /// `inactive` or `paused` flushes the pending save (D15). It mirrors the
 /// controller only while the controller holds [noteId].
@@ -200,6 +202,12 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   /// The split the field uses.
   _Kind _kind = _Kind.note;
 
+  /// The field text the editor last saw or wrote itself (D19): a change of
+  /// the field's controller to any other text is an edit and is saved,
+  /// whoever made it (typing, B5's accessory bar, B8's photo insert); the
+  /// editor's own load and refill writes are not.
+  String _seen = '';
+
   /// The server's message of the open note's refused save (ruling 3), kept
   /// until a save succeeds; null when none.
   String? _refused;
@@ -211,6 +219,7 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   @override
   void initState() {
     super.initState();
+    _text.addListener(_onText);
     ref.listenManual(editorControllerProvider, (_, _) => _sync());
     ref.listenManual(appLifecycleProvider, (_, next) {
       if (next == AppLifecycleState.inactive ||
@@ -249,7 +258,10 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   /// Brings the field in line with the controller while it holds the note:
   /// a newly held note fills the field with the caret at the end and takes
   /// the focus; a body that changed elsewhere (a server write, a merge)
-  /// replaces the text, keeping the selection.
+  /// replaces the text, keeping the selection. A virtual Today note that
+  /// became its Daily note under this editor (D9) is the same note going
+  /// on, not a newly held one: the field keeps its text, selection and
+  /// focus (after "Done" the keyboard stays down).
   void _sync() {
     if (!mounted) return;
     if (!_active) {
@@ -266,7 +278,7 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
       return;
     }
     final shown = ref.read(editorControllerProvider);
-    final opened = !_wasActive;
+    final opened = !_wasActive && !_editor.takeResolved(widget.noteId);
     _wasActive = true;
     final refused = switch (shown.status) {
       SaveStatus.error => _serverText(shown.errorMessage ?? ''),
@@ -279,6 +291,7 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     final person = _personOf(shown.contentMd);
     if (_text.text != person) {
       final old = _text.selection;
+      _seen = person;
       _text.value = TextEditingValue(
         text: person,
         selection: opened || !old.isValid
@@ -296,6 +309,14 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
         if (mounted && _active) _focus.requestFocus();
       });
     }
+  }
+
+  /// The field's controller changed: a text other than [_seen] is an edit.
+  void _onText() {
+    final text = _text.text;
+    if (text == _seen) return;
+    _seen = text;
+    _onChanged(text);
   }
 
   void _onChanged(String person) {
@@ -326,7 +347,13 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     final todayRow = ref.watch(todayNoteAsyncProvider).valueOrNull?.value;
     final today = ref.watch(todayDateProvider);
     final virtualDate = VirtualTodayTab.dateOf(noteId);
-    final isToday = virtualDate != null || todayRow?.noteId == noteId;
+    final todayNoteId = ref.watch(
+      mobileSelectionProvider.select((s) => s.todayNoteId),
+    );
+    final isToday =
+        virtualDate != null ||
+        todayRow?.noteId == noteId ||
+        todayNoteId == noteId;
     final stored = isToday
         ? null
         : ref.watch(_mobileEditorNoteProvider(noteId)).valueOrNull;
@@ -417,7 +444,10 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
                 key: _fieldKey,
                 controller: _text,
                 focusNode: _focus,
-                onChanged: _onChanged,
+                // Typing reaches the controller through [_onText]. While
+                // the controller does not hold the note (it is loading) the
+                // field takes no typing, which would be lost.
+                readOnly: !active,
                 expands: true,
                 maxLines: null,
                 keyboardType: TextInputType.multiline,

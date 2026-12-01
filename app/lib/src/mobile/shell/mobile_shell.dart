@@ -354,13 +354,14 @@ class _ShellListeners extends ConsumerWidget {
           next != AppLifecycleState.resumed) {
         return;
       }
-      final noteId = ref.read(selectedNoteIdProvider);
-      if (noteId != null && VirtualTodayTab.dateOf(noteId) == null) {
-        unawaited(
-          ref.read(editorControllerProvider.notifier).serverChanged(noteId),
-        );
+      try {
+        final noteId = ref.read(selectedNoteIdProvider);
+        if (noteId != null && VirtualTodayTab.dateOf(noteId) == null) {
+          unawaited(_serverChanged(ref, noteId));
+        }
+      } finally {
+        ref.read(vaultRevisionProvider.notifier).state++;
       }
-      ref.read(vaultRevisionProvider.notifier).state++;
     });
     final vault = ref.watch(currentVaultProvider);
     if (vault is HostedVaultRef) {
@@ -375,6 +376,18 @@ class _ShellListeners extends ConsumerWidget {
       });
     }
     return child;
+  }
+
+  /// Rereads the stored note [noteId] on resume. A failed read (the server
+  /// unreachable, which is routine for a LAN-only server) changes nothing:
+  /// the editor keeps the note it shows, and the next poll or resume reads
+  /// again.
+  static Future<void> _serverChanged(WidgetRef ref, String noteId) async {
+    try {
+      await ref.read(editorControllerProvider.notifier).serverChanged(noteId);
+    } catch (_) {
+      // Keep the shown note; the banner reports an unreachable server.
+    }
   }
 }
 
