@@ -139,6 +139,7 @@ void main() {
             .read(fileRevealerProvider);
         // A SystemFileRevealer runs /usr/bin/open; never call it here.
         expect(revealer, isNot(isA<SystemFileRevealer>()));
+        expect(revealer, isA<NoopFileRevealer>());
 
         await revealer.reveal('/private/var/mobile/Containers/a.png');
 
@@ -323,8 +324,16 @@ void main() {
       );
       addTearDown(container.dispose);
       final server = FakeVaultServer(url: mobileServerUrl)
-        ..putAttachment('home', _wi249Path('big.png'), _wi249Bytes(101))
-        ..putAttachment('home', _wi249Path('small.png'), _wi249Bytes(60));
+        ..putAttachment(
+          mobileVaultName,
+          _wi249Path('big.png'),
+          _wi249Bytes(101),
+        )
+        ..putAttachment(
+          mobileVaultName,
+          _wi249Path('small.png'),
+          _wi249Bytes(60),
+        );
       final client = server.connect(container);
       int gets() => server.requests.where((r) => r.method == 'GET').length;
       Future<void> readTwice(HostedVaultAccess a, String name) async {
@@ -337,7 +346,7 @@ void main() {
       // A bound of 100 bytes: 101 bytes are never held, 60 are.
       final bounded = HostedVaultAccess(
         client: client,
-        vaultName: 'home',
+        vaultName: mobileVaultName,
         maxCachedBytes: 100,
       );
       addTearDown(bounded.dispose);
@@ -347,7 +356,10 @@ void main() {
       expect(gets(), 3, reason: 'under the bound: cached');
 
       // Omitted: 256 MB, so 101 bytes are held.
-      final unbounded = HostedVaultAccess(client: client, vaultName: 'home');
+      final unbounded = HostedVaultAccess(
+        client: client,
+        vaultName: mobileVaultName,
+      );
       addTearDown(unbounded.dispose);
       await readTwice(unbounded, 'big.png');
       expect(gets(), 4, reason: 'the default bound holds it');
@@ -426,6 +438,7 @@ void main() {
           AppLifecycleState.inactive,
         );
         await tester.pump();
+        expect(seen, hasLength(5), reason: 'nothing is reported after dispose');
       },
     );
 

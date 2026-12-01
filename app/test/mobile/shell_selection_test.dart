@@ -347,7 +347,7 @@ void main() {
         expect(find.byKey(_firstLaunch), findsNothing);
         expect(
           rig.servers.single.server.requests.map((r) => r.url.path),
-          contains('/vaults/home/api/v1/info'),
+          contains('/vaults/$mobileVaultName/api/v1/info'),
         );
       },
       variant: _ios,

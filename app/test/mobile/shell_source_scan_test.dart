@@ -71,6 +71,29 @@ final _wi249Arms = RegExp(
   r'\.\.\.\s*mobileRootOverrides\s*\belse\s*\.\.\.\s*appRootOverrides\b',
 );
 
+/// The variable `main()` assigns from `appPlatformOf(isIOS: Platform.isIOS)`
+/// (the one platform read), or null.
+String? _wi249PlatformVar(String body) => RegExp(
+  r'\b(?:final|var)\s+(\w+)\s*=\s*appPlatformOf\s*\(\s*isIOS\s*:\s*'
+  r'Platform\s*\.\s*isIOS\s*\)',
+).firstMatch(body)?.group(1);
+
+/// True when [overrides] picks the arms on exactly `<id> == AppPlatform.ios`
+/// (not negated, not constant, not another variable).
+bool _wi249ArmsOnPlatform(String overrides, String id) {
+  final arms = _wi249Arms.firstMatch(overrides);
+  if (arms == null) return false;
+  final cond = arms.namedGroup('cond')!.replaceAll(RegExp(r'\s+'), '');
+  return cond == '$id==AppPlatform.ios';
+}
+
+/// True when [overrides] sets appPlatformProvider to the variable [id].
+bool _wi249OverridesPlatformWith(String overrides, String id) => RegExp(
+  r'\bappPlatformProvider\s*\.\s*overrideWithValue\s*\(\s*'
+  '${RegExp.escape(id)}'
+  r'\s*\)',
+).hasMatch(overrides);
+
 void main() {
   group('AC1 platform read', () {
     test(
@@ -130,6 +153,19 @@ void main() {
         isTrue,
         reason: 'the root scope sets appPlatformProvider from the read',
       );
+      final id = _wi249PlatformVar(body);
+      expect(
+        id,
+        isNotNull,
+        reason: 'the one read is assigned: final x = appPlatformOf(isIOS: ...)',
+      );
+      expect(
+        _wi249OverridesPlatformWith(overrides, id!),
+        isTrue,
+        reason:
+            'appPlatformProvider is overridden with the platform it read, '
+            'not a constant',
+      );
 
       // No other app code reads the host platform for the shell.
       final others = <String>[];
@@ -181,6 +217,66 @@ void main() {
       );
     });
 
+    test(
+      'the arm condition scan accepts only the platform read equal to ios',
+      () {
+        String arms(String cond) =>
+            'if ($cond) ...mobileRootOverrides else ...appRootOverrides';
+        expect(
+          _wi249ArmsOnPlatform(arms('platform == AppPlatform.ios'), 'platform'),
+          isTrue,
+        );
+        expect(
+          _wi249ArmsOnPlatform(arms('platform==AppPlatform.ios'), 'platform'),
+          isTrue,
+        );
+        for (final bad in [
+          'platform != AppPlatform.ios',
+          'true',
+          'false',
+          'other == AppPlatform.ios',
+          'platform == AppPlatform.desktop',
+          'AppPlatform.ios == platform || true',
+        ]) {
+          expect(
+            _wi249ArmsOnPlatform(arms(bad), 'platform'),
+            isFalse,
+            reason:
+                'a condition of "$bad" is not the platform read equal to ios',
+          );
+        }
+        expect(
+          _wi249PlatformVar('final p = appPlatformOf(isIOS: Platform.isIOS);'),
+          'p',
+        );
+        expect(
+          _wi249PlatformVar('final p = appPlatformOf(isIOS: true);'),
+          isNull,
+        );
+        expect(
+          _wi249OverridesPlatformWith(
+            'appPlatformProvider.overrideWithValue(p),',
+            'p',
+          ),
+          isTrue,
+        );
+        expect(
+          _wi249OverridesPlatformWith(
+            'appPlatformProvider.overrideWithValue(AppPlatform.desktop),',
+            'p',
+          ),
+          isFalse,
+        );
+        expect(
+          _wi249OverridesPlatformWith(
+            'appPlatformProvider.overrideWithValue(pp),',
+            'p',
+          ),
+          isFalse,
+        );
+      },
+    );
+
     test('main runs one runApp whose root scope spreads mobileRootOverrides on ios and appRootOverrides otherwise', () {
       final body = _wi249MainBody(_wi249MainSource());
       expect(body, isNotNull, reason: 'main() not found');
@@ -200,6 +296,15 @@ void main() {
             'overrides: [..., if (ios) ...mobileRootOverrides else '
             '...appRootOverrides]',
       );
+      final id = _wi249PlatformVar(body);
+      expect(id, isNotNull, reason: 'main() assigns the one platform read');
+      expect(
+        _wi249ArmsOnPlatform(overrides, id!),
+        isTrue,
+        reason:
+            'the arm is picked by `$id == AppPlatform.ios`: mobile on ios, '
+            'the desktop overrides otherwise (not negated, not constant)',
+      );
       expect(
         RegExp(r'\.\.\.\s*appRootOverrides\b').allMatches(overrides),
         hasLength(1),
@@ -217,8 +322,8 @@ void main() {
         ).hasMatch(args!),
         isTrue,
         reason:
-              'the root scope shows AppRoot over the desktop OpenMemexApp; '
-              'AppRoot picks the shell',
+            'the root scope shows AppRoot over the desktop OpenMemexApp; '
+            'AppRoot picks the shell',
       );
     });
   });
