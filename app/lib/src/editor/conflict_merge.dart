@@ -86,10 +86,46 @@ final class NonDailyMerged extends NonDailyMergeResult {
   final String text;
 }
 
+/// One conflicting place of a [NonDailyOverlap]: the whole lines of the
+/// local text and of the server text that changed on both sides.
+///
+/// Line ranges are 0-based line indices into the local body
+/// ([localStart] to [localEnd], exclusive) and the server body
+/// ([serverStart] to [serverEnd], exclusive). The merge works on the person
+/// section, which starts each body, so the indices are the body's lines; a
+/// hunk never reaches into the Note footer. [yours] is the local lines of
+/// the range joined (each with its `\n`), [theirs] the server lines of the
+/// range joined; a side that deleted the lines has an empty range and text.
+///
+/// A hunk spans every base line either side changed at that place: when
+/// the two sides' changes overlap only in part, each side's text runs over
+/// the whole stretch (diff3's union), so no changed line is cut off. A
+/// change both sides made alike is never a hunk.
+final class ConflictHunk {
+  const ConflictHunk({
+    required this.localStart,
+    required this.localEnd,
+    required this.serverStart,
+    required this.serverEnd,
+    required this.yours,
+    required this.theirs,
+  });
+
+  final int localStart;
+  final int localEnd;
+  final int serverStart;
+  final int serverEnd;
+  final String yours;
+  final String theirs;
+}
+
 /// A line was changed on both sides (or both sides inserted different text
-/// into the same gap of the base): nothing merges.
+/// into the same gap of the base): nothing merges. [hunks] lists every
+/// conflicting place in note order (empty when not known).
 final class NonDailyOverlap extends NonDailyMergeResult {
-  const NonDailyOverlap();
+  const NonDailyOverlap({this.hunks = const []});
+
+  final List<ConflictHunk> hunks;
 }
 
 /// Three-way line merge of a non-daily note's person section after a save
@@ -116,8 +152,8 @@ NonDailyMergeResult mergeNonDaily({
     _linesOf(_aboveFooter(local)),
     _linesOf(serverPerson),
   );
-  if (merged == null) return const NonDailyOverlap();
-  final person = merged.join();
+  if (merged.hunks.isNotEmpty) return NonDailyOverlap(hunks: merged.hunks);
+  final person = merged.lines.join();
   final separator =
       footer.isNotEmpty && person.isNotEmpty && !person.endsWith('\n')
       ? '\n'
@@ -171,6 +207,9 @@ class _Hunk {
 
   bool get isInsertion => start == end;
 
+  /// How many more lines the side has than the base past this hunk.
+  int get shift => lines.length - (end - start);
+
   /// The same change as [other]: the same base lines become the same lines.
   bool sameAs(_Hunk other) =>
       start == other.start &&
@@ -192,9 +231,16 @@ bool _sameLines(List<String> a, List<String> b) {
   return true;
 }
 
-/// The three-way merge of [local] and [server] against [base], as lines;
-/// null on an overlap.
-List<String>? _mergeLines(
+/// The three-way merge of [local] and [server] against [base]. With no
+/// overlap, `hunks` is empty and `lines` is the merge. Otherwise `hunks`
+/// holds every conflicting place in base order (and `lines` is not a
+/// merge).
+///
+/// A conflicting place starts at two overlapping hunks that are not the
+/// same change, and takes in every further hunk of either side that starts
+/// on one of its base lines: it covers every base line either side changed
+/// there.
+({List<String> lines, List<ConflictHunk> hunks}) _mergeLines(
   List<String> base,
   List<String> local,
   List<String> server,
@@ -202,7 +248,11 @@ List<String>? _mergeLines(
   final ours = _hunks(base, local);
   final theirs = _hunks(base, server);
   final out = <String>[];
+  final conflicts = <ConflictHunk>[];
   var at = 0;
+  // How many more lines each side has than the base before [at].
+  var oursShift = 0;
+  var theirsShift = 0;
   void apply(_Hunk hunk) {
     out
       ..addAll(base.sublist(at, hunk.start))
@@ -210,34 +260,81 @@ List<String>? _mergeLines(
     at = hunk.end;
   }
 
+  void applyOurs(_Hunk hunk) {
+    apply(hunk);
+    oursShift += hunk.shift;
+  }
+
+  void applyTheirs(_Hunk hunk) {
+    apply(hunk);
+    theirsShift += hunk.shift;
+  }
+
   var i = 0;
   var j = 0;
   while (i < ours.length || j < theirs.length) {
     if (j == theirs.length) {
-      apply(ours[i++]);
+      applyOurs(ours[i++]);
       continue;
     }
     if (i == ours.length) {
-      apply(theirs[j++]);
+      applyTheirs(theirs[j++]);
       continue;
     }
     final a = ours[i];
     final b = theirs[j];
     if (a.overlaps(b)) {
-      if (!a.sameAs(b)) return null;
-      apply(a);
+      if (a.sameAs(b)) {
+        applyOurs(a);
+        theirsShift += b.shift;
+        i++;
+        j++;
+        continue;
+      }
+      final start = min(a.start, b.start);
+      var end = max(a.end, b.end);
+      var oursGrow = a.shift;
+      var theirsGrow = b.shift;
       i++;
       j++;
+      while (true) {
+        if (i < ours.length && ours[i].start < end) {
+          end = max(end, ours[i].end);
+          oursGrow += ours[i++].shift;
+        } else if (j < theirs.length && theirs[j].start < end) {
+          end = max(end, theirs[j].end);
+          theirsGrow += theirs[j++].shift;
+        } else {
+          break;
+        }
+      }
+      final localStart = start + oursShift;
+      final localEnd = end + oursShift + oursGrow;
+      final serverStart = start + theirsShift;
+      final serverEnd = end + theirsShift + theirsGrow;
+      conflicts.add(
+        ConflictHunk(
+          localStart: localStart,
+          localEnd: localEnd,
+          serverStart: serverStart,
+          serverEnd: serverEnd,
+          yours: local.sublist(localStart, localEnd).join(),
+          theirs: server.sublist(serverStart, serverEnd).join(),
+        ),
+      );
+      oursShift += oursGrow;
+      theirsShift += theirsGrow;
+      at = end;
     } else if (a.start < b.start || (a.start == b.start && a.isInsertion)) {
-      apply(a);
+      applyOurs(a);
       i++;
     } else {
-      apply(b);
+      applyTheirs(b);
       j++;
     }
   }
   out.addAll(base.sublist(at));
-  return out;
+  return (lines: out, hunks: conflicts);
 }
 
 /// The hunks turning [base] into [side], in base order, from a longest
