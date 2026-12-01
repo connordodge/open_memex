@@ -5,10 +5,12 @@
 // can't be reached. Two taps in one frame make one toggle.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/pending_saves.dart';
 
 import '../../support/fake_vault_server.dart';
 import '../../support/font_fetch_hold.dart';
+import '../../support/mobile_conflict_rig.dart' show Wi264Store;
 import '../../support/mobile_pump.dart';
 import '../../support/mobile_read_rig.dart';
 import '../../support/mobile_shell_rig.dart';
@@ -145,5 +147,97 @@ void main() {
         reason: 'on the version the first save stored',
       );
     }, variant: _ios);
+  });
+
+  group('AC6 task toggle meets a version conflict', () {
+    /// The read rig with the topic note held by a versioned store (version
+    /// 7) in front of its server, so a save can conflict.
+    Future<(ReadRig, Wi264Store)> pumpStored(WidgetTester tester) async {
+      final rig = await pumpMobileRead(tester);
+      final store = Wi264Store(rig.server, () => readNow.millisecondsSinceEpoch)
+        ..put(
+          readNoteId,
+          title: readNoteTitle,
+          body: readNoteBody,
+          role: 'topic',
+          version: readNoteVersion,
+        );
+      rig.shell.mobile.router.servers.insert(0, store);
+      return (rig, store);
+    }
+
+    const open = '- [ ] Order more rye flour';
+    const done = '- [x] Order more rye flour';
+
+    testWidgets(
+      'a task toggle that conflicts with a change elsewhere merges and saves again',
+      (tester) async {
+        final (rig, store) = await pumpStored(tester);
+        await rig.openNote(tester, readNoteId);
+        final serverBody = readNoteBody.replaceFirst(
+          'Keep it at 24°C until it peaks.',
+          'Keep it near the oven tonight.',
+        );
+        store.editElsewhere(readNoteId, serverBody);
+
+        await tapShown(tester, find.byKey(readTaskKey(5)));
+
+        final merged = serverBody.replaceFirst(open, done);
+        final patches = store.patches(readNoteId);
+        expect(patches, hasLength(2), reason: 'the conflicted save, the merge');
+        expect(patches[0]['expected_version'], readNoteVersion);
+        expect(patches[0]['content_md'], readNoteBody.replaceFirst(open, done));
+        expect(patches[1]['expected_version'], readNoteVersion + 1);
+        expect(patches[1]['content_md'], merged);
+        expect(store.notes[readNoteId]!.body, merged);
+        expect(rig.contentMd, merged);
+        expect(
+          rig.read(editorControllerProvider).status,
+          isNot(SaveStatus.conflict),
+        );
+        expect(
+          shownRichTextContaining('Keep it near the oven tonight.'),
+          findsOneWidget,
+          reason: 'the read view shows the merged text',
+        );
+        expect(find.textContaining('Keep it at 24'), findsNothing);
+        expect(shown(find.byKey(readViewKey)), findsOneWidget);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a task toggle on a line changed elsewhere stays conflicted and the view shows the local text',
+      (tester) async {
+        final (rig, store) = await pumpStored(tester);
+        await rig.openNote(tester, readNoteId);
+        final serverBody = readNoteBody.replaceFirst(
+          open,
+          '- [ ] Order more rye flour and salt',
+        );
+        store.editElsewhere(readNoteId, serverBody);
+
+        await tapShown(tester, find.byKey(readTaskKey(5)));
+
+        final local = readNoteBody.replaceFirst(open, done);
+        expect(
+          store.patches(readNoteId),
+          hasLength(1),
+          reason: 'nothing merges and no second save is sent',
+        );
+        expect(rig.read(editorControllerProvider).status, SaveStatus.conflict);
+        expect(rig.contentMd, local);
+        expect(store.notes[readNoteId]!.body, serverBody, reason: 'not stored');
+        expect(
+          shownRichTextContaining('Order more rye flour'),
+          findsOneWidget,
+          reason: 'the read view shows the local text while conflicted',
+        );
+        expect(find.textContaining('and salt'), findsNothing);
+        expect(shown(find.byKey(readViewKey)), findsOneWidget);
+        expect(find.byKey(editorStandInKey(readNoteId)), findsNothing);
+      },
+      variant: _ios,
+    );
   });
 }
