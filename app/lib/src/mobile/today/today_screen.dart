@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../dates.dart';
+import '../../state/app_lifecycle.dart';
+import '../../state/clock.dart';
 import '../../state/daily_state.dart';
 import '../../state/mobile/mobile_selection.dart';
 import '../../state/tabs_state.dart' show VirtualTodayTab;
@@ -32,7 +35,9 @@ void mobileVirtualTodayResolved(
 /// day has none (its first edit creates it). It follows
 /// `todayDateProvider`: on a new local day the old day's pending save is
 /// flushed first (`MobileSelection.showToday`), then the new day shows
-/// (Req 39a).
+/// (Req 39a). On each return to the foreground the date is read again from
+/// the clock: the midnight timer alone can fire late (the app was
+/// suspended, the clock or time zone changed).
 class TodayScreen extends ConsumerStatefulWidget {
   const TodayScreen({super.key});
 
@@ -43,6 +48,24 @@ class TodayScreen extends ConsumerStatefulWidget {
 class _TodayScreenState extends ConsumerState<TodayScreen> {
   /// The note this screen last asked Today to show, in its vault.
   (VaultRef, String)? _asked;
+
+  @override
+  void initState() {
+    super.initState();
+    ref.listenManual(appLifecycleProvider, (previous, next) {
+      if (next == AppLifecycleState.resumed &&
+          previous != AppLifecycleState.resumed) {
+        _readDateAgain();
+      }
+    });
+  }
+
+  /// Recomputes Today's date when the clock's local day is no longer the
+  /// one `todayDateProvider` holds (which also arms its timer again).
+  void _readDateAgain() {
+    final now = isoDate(ref.read(clockProvider).now());
+    if (now != ref.read(todayDateProvider)) ref.invalidate(todayDateProvider);
+  }
 
   /// Today's note for [date] in [vault] from [todayNoteAsyncProvider], or
   /// null while it is not known.

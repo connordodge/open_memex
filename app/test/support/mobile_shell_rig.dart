@@ -290,7 +290,7 @@ class ShellRig {
   /// Every request the fake server saw, in order.
   List<http.Request> get requests => server.requests;
 
-  /// The `GET /vaults/home/api/v1/notes/<noteId>` requests so far.
+  /// The `GET /vaults/<vault>/api/v1/notes/<noteId>` requests so far.
   int noteGets(String noteId) => requests
       .where(
         (r) =>
@@ -324,7 +324,7 @@ class ShellRig {
     return -1;
   }
 
-  /// The `GET /vaults/home/api/v1/revision` requests so far.
+  /// The `GET /vaults/<vault>/api/v1/revision` requests so far.
   int get revisionGets => requests
       .where(
         (r) =>
