@@ -337,27 +337,6 @@ void main() {
         r'the note.s menu, the more button in the top bar, has edit, rename and delete…; a daily note has no menu\. delete… asks first \(cancel or delete\) and leaves wikilinks to the note as unresolved links, and rename and delete… are disabled with "needs a connection to <server>" while the server cannot be reached',
         'the note menu has Edit, Rename and Delete…, delete asks first',
       );
-      // The note menu is built by #263 (note/note_actions.dart). Until that
-      // file is in the tree this check cannot run; once it is, the docs
-      // cannot name a menu item or message the app lacks.
-      final actions = File(
-        '${repoRoot()}/app/lib/src/mobile/note/note_actions.dart',
-      );
-      if (actions.existsSync()) {
-        final src = actions.readAsStringSync();
-        for (final label in ["'Edit'", "'Rename'", "'Delete…'"]) {
-          expect(src, contains('label: $label'), reason: 'note menu $label');
-        }
-        expect(src, contains("label: 'Cancel'"));
-        expect(src, contains("label: 'Delete'"));
-        expect(
-          File(
-            '${repoRoot()}/app/lib/src/state/mobile/note_actions_state.dart',
-          ).readAsStringSync(),
-          contains("'Needs a connection to \$server'"),
-        );
-        expect(_mobileFile('note/note_screen.dart'), contains("label: 'More'"));
-      }
       _expectPattern(
         flat,
         r'add photo in the accessory bar takes a photo or picks one from your library, and puts it in the note at the caret',
@@ -371,6 +350,36 @@ void main() {
       expect(_mobileFile('lists/notes_list.dart'), contains("'New note'"));
       expect(_mobileFile('editor/accessory_bar.dart'), contains("'Add photo'"));
     });
+
+    // The note menu is built by #263 (mobile/note/note_actions.dart), which
+    // is not in every tree this WI is built on. Skipped (and reported as
+    // skipped, never a silent pass) until that file exists; once it does the
+    // docs cannot name a menu item or message the app lacks. Not mapped to an
+    // AC row: the docs sentence itself is pinned by the test above.
+    final noteActions = File(
+      '${repoRoot()}/app/lib/src/mobile/note/note_actions.dart',
+    );
+    test(
+      'the note menu labels the docs name exist in the app source',
+      () {
+        final src = noteActions.readAsStringSync();
+        for (final label in ["'Edit'", "'Rename'", "'Delete…'"]) {
+          expect(src, contains('label: $label'), reason: 'note menu $label');
+        }
+        expect(src, contains("label: 'Cancel'"));
+        expect(src, contains("label: 'Delete'"));
+        expect(
+          File(
+            '${repoRoot()}/app/lib/src/state/mobile/note_actions_state.dart',
+          ).readAsStringSync(),
+          contains("'Needs a connection to \$server'"),
+        );
+        expect(_mobileFile('note/note_screen.dart'), contains("label: 'More'"));
+      },
+      skip: noteActions.existsSync()
+          ? false
+          : 'needs #263 (note_actions.dart) in the tree',
+    );
 
     test('the Mobile app section names the unsent queue and conflicts with the labels the app shows', () {
       final flat = _flat(_mobileSection());
