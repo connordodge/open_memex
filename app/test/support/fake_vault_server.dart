@@ -520,7 +520,8 @@ class FakeVaultServer {
         );
       }
       if (holdAttachmentUploads) return Completer<http.Response>().future;
-      final hash = _wi140Hash(request.bodyBytes);
+      // WI #255: the real content hash (SHA-256), as memex-core stores it.
+      final hash = attachmentContentHash(request.bodyBytes);
       final stored = 'objects/${hash.substring(0, 2)}/$hash/$name';
       store[stored] = Uint8List.fromList(request.bodyBytes);
       return Future.value(
@@ -587,19 +588,6 @@ class FakeVaultServer {
       'error': {'code': code, 'message': message},
     }),
   );
-
-  /// A fake content hash of [bytes]: 64 lowercase hex characters (FNV-1a
-  /// repeated), the same for the same bytes.
-  static String _wi140Hash(List<int> bytes) {
-    var h = 0xcbf29ce484222325;
-    for (final b in bytes) {
-      h ^= b;
-      h *= 0x100000001b3;
-    }
-    String half(int v) => (v & 0xFFFFFFFF).toRadixString(16).padLeft(8, '0');
-    final hex = half(h >> 32) + half(h);
-    return hex * 4;
-  }
 
   static String _wi140Mime(String name) {
     final dot = name.lastIndexOf('.');

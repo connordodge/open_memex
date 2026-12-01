@@ -29,6 +29,8 @@ dependencies:
   # Connect code QR encoder (#251, ruling D4): pure Dart, no native code.
   qr: ^3.0.2
   mobile_scanner: ^7.5.0
+  # Attachment content hash (#255, ruling D4): SHA-256, as memex-core.
+  crypto: ^3.0.6
 
 dev_dependencies:
   flutter_test:

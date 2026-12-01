@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../state/mobile/unsent_journal.dart';
+import '../state/mobile/unsent_retry.dart';
 import '../state/settings.dart';
 import '../state/vault_open_controller.dart';
 import '../state/vault_open_hosted.dart';
@@ -35,6 +36,8 @@ class _MobileAppState extends ConsumerState<MobileApp> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _launchOpen());
     // A5 (#254, D10): the write-ahead journal runs while the app does.
     ref.listenManual(unsentJournalProvider, (_, _) {});
+    // A6 (#255, D11): the retry driver's triggers run while the app does.
+    ref.listenManual(unsentRetryProvider, (_, _) {});
   }
 
   /// Opens the saved hosted last vault once, at launch. A last vault whose
