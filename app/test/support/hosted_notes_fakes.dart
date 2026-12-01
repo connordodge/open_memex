@@ -82,6 +82,10 @@ class HostedNotesAccess extends LocalNotesAccess {
   /// When set, every write waits for it before doing anything else.
   Completer<void>? writeGate;
 
+  /// When set, every `getNote` records itself and waits for it before it
+  /// answers (or throws [readError]).
+  Completer<void>? readGate;
+
   /// The response hook: called with each write's connection outcome before
   /// the write returns or throws.
   void Function(HostedConnectionStatus status)? onOutcome;
@@ -89,6 +93,8 @@ class HostedNotesAccess extends LocalNotesAccess {
   @override
   Future<Note?> getNote(String id) async {
     reads.add('getNote:$id');
+    final gate = readGate;
+    if (gate != null) await gate.future;
     final error = readError;
     if (error != null) {
       _record(error);
