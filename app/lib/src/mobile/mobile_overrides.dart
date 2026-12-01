@@ -1,9 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../state/command_palette_state.dart';
 import '../state/editor_controller.dart';
 import '../state/hosted_identity.dart';
 import '../state/mobile/mobile_selection.dart';
 import '../state/mobile/unsent_store.dart';
+import '../state/palette_passages.dart';
+import '../state/palette_titles.dart';
 import '../state/pending_saves.dart';
 import 'connect/connect_flow.dart';
 import 'shell/mobile_slots.dart';
@@ -31,4 +34,8 @@ final List<Override> mobileRootOverrides = [
   pendingSaveQueueProvider.overrideWith(
     (ref) => mobileRootQueue(ref.watch(unsentStoreProvider)),
   ),
+  // B2 (#259, D8): search's titles (notes only, no canvases) and passages
+  // sources, without the desktop's choosers.
+  paletteTitlesSourceProvider.overrideWith(paletteNoteTitlesSource),
+  palettePassagesProvider.overrideWith(PalettePassagesRunner.new),
 ];
