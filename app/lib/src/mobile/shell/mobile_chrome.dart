@@ -251,13 +251,15 @@ class MobileVaultChipSlot extends ConsumerWidget {
 }
 
 /// A list tab's large title (Days, Topics, Notes, Tags): Newsreader 500
-/// 34/1.21, letter spacing -0.4, `fg0`, padded [top, 20, 8, 20]. Its text
-/// grows to 52 at most (the 200% board), never with the full text scale.
+/// 34/1.21, letter spacing -0.4, `fg0` (or [style], a sub-page's),
+/// padded [top, 20, 8, 20]. Its text grows to 52 at most (the 200% board),
+/// never with the full text scale.
 class MobileLargeTitle extends StatelessWidget {
-  const MobileLargeTitle(this.title, {super.key, this.top = 0});
+  const MobileLargeTitle(this.title, {super.key, this.top = 0, this.style});
 
   final String title;
   final double top;
+  final TextStyle? style;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -268,13 +270,15 @@ class MobileLargeTitle extends StatelessWidget {
         title,
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
-        style: OmType.serif(
-          size: 34,
-          height: 1.21,
-          letterSpacing: -0.4,
-          weight: FontWeight.w500,
-          color: OmColors.fg0,
-        ),
+        style:
+            style ??
+            OmType.serif(
+              size: 34,
+              height: 1.21,
+              letterSpacing: -0.4,
+              weight: FontWeight.w500,
+              color: OmColors.fg0,
+            ),
       ),
     ),
   );

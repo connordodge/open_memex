@@ -4,7 +4,7 @@ import 'dart:math' show max;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../db.dart' show NoteTitle;
+import '../db.dart' show CanvasRow, NoteTitle;
 import '../editor/fuzzy_score.dart';
 import '../vault_access/vault_scoped.dart';
 import 'canvas_state.dart';
@@ -45,85 +45,96 @@ final _paletteTitlesReadProvider =
 /// `dailyNotesAsyncProvider` lists, canvases come from
 /// `canvasesAsyncProvider`.
 final Override paletteTitlesOverride = paletteTitlesSourceProvider.overrideWith(
-  (ref) {
-    final vault = ref.watch(currentVaultProvider);
-    final read = ref.watch(_paletteTitlesReadProvider);
-    if (read.hasError) return (_) => const [];
-    final titles = read.hasValue
-        ? currentVaultData(read, vault)?.value ?? const <NoteTitle>[]
-        : vaultFacadeValue(
-            ref,
-            ref.watch(noteTitlesAsyncProvider),
-            const <NoteTitle>[],
-          );
+  (ref) => _titlesSource(ref, canvases: true),
+);
 
-    final dailies = {
-      for (final row in vaultFacadeValue(
-        ref,
-        ref.watch(dailyNotesAsyncProvider),
-        const [],
-      ))
-        row.noteId: row.date,
-    };
-    final canvases = vaultFacadeValue(
+/// The Mobile app search's titles source (#259, D8): the same rows as
+/// [paletteTitlesOverride] with canvases left out before the top-8 cut, so
+/// a canvas never takes a note's slot. It never reads
+/// `canvasesAsyncProvider`.
+PaletteTitlesSource paletteNoteTitlesSource(Ref ref) =>
+    _titlesSource(ref, canvases: false);
+
+/// The titles source over notes and daily notes, plus canvases when
+/// [canvases] is true.
+PaletteTitlesSource _titlesSource(Ref ref, {required bool canvases}) {
+  final vault = ref.watch(currentVaultProvider);
+  final read = ref.watch(_paletteTitlesReadProvider);
+  if (read.hasError) return (_) => const [];
+  final titles = read.hasValue
+      ? currentVaultData(read, vault)?.value ?? const <NoteTitle>[]
+      : vaultFacadeValue(
+          ref,
+          ref.watch(noteTitlesAsyncProvider),
+          const <NoteTitle>[],
+        );
+
+  final dailies = {
+    for (final row in vaultFacadeValue(
       ref,
-      ref.watch(canvasesAsyncProvider),
+      ref.watch(dailyNotesAsyncProvider),
       const [],
-    );
-    final today = ref.watch(todayDateProvider);
-    final now = ref.watch(clockProvider).now().millisecondsSinceEpoch;
+    ))
+      row.noteId: row.date,
+  };
+  final canvasRows = canvases
+      ? vaultFacadeValue(
+          ref,
+          ref.watch(canvasesAsyncProvider),
+          const <CanvasRow>[],
+        )
+      : const <CanvasRow>[];
+  final today = ref.watch(todayDateProvider);
+  final now = ref.watch(clockProvider).now().millisecondsSinceEpoch;
 
-    final notes = [
-      for (final t in titles)
-        _Entry(
-          id: t.id,
-          title: t.title,
-          updatedAt: t.updatedAt,
-          kind: dailies.containsKey(t.id)
-              ? PaletteNoteKind.daily
-              : PaletteNoteKind.note,
-          today: dailies[t.id] == today,
-        ),
-    ]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    final all = [
-      ...notes,
-      for (final c in canvases)
-        _Entry(
-          id: c.canvasId,
-          title: c.title,
-          updatedAt: c.updatedAt,
-          kind: PaletteNoteKind.canvas,
-          today: false,
+  final notes = [
+    for (final t in titles)
+      _Entry(
+        id: t.id,
+        title: t.title,
+        updatedAt: t.updatedAt,
+        kind: dailies.containsKey(t.id)
+            ? PaletteNoteKind.daily
+            : PaletteNoteKind.note,
+        today: dailies[t.id] == today,
+      ),
+  ]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+  final all = [
+    ...notes,
+    for (final c in canvasRows)
+      _Entry(
+        id: c.canvasId,
+        title: c.title,
+        updatedAt: c.updatedAt,
+        kind: PaletteNoteKind.canvas,
+        today: false,
+      ),
+  ];
+
+  return (query) {
+    if (query.isEmpty) {
+      return [for (final e in notes.take(_rowLimit)) e.item(now)];
+    }
+    final needle = query.toLowerCase();
+    final scored = <(int, _Entry)>[
+      for (final e in all)
+        if (fuzzyScore(e.title.toLowerCase(), needle) case final score
+            when score > 0)
+          (score, e),
+    ];
+    scored.sort((a, b) {
+      final byScore = b.$1.compareTo(a.$1);
+      return byScore != 0 ? byScore : b.$2.updatedAt.compareTo(a.$2.updatedAt);
+    });
+    return [
+      for (final (_, e) in scored.take(_rowLimit))
+        e.item(
+          now,
+          matched: fuzzyMatchPositions(e.title.toLowerCase(), needle),
         ),
     ];
-
-    return (query) {
-      if (query.isEmpty) {
-        return [for (final e in notes.take(_rowLimit)) e.item(now)];
-      }
-      final needle = query.toLowerCase();
-      final scored = <(int, _Entry)>[
-        for (final e in all)
-          if (fuzzyScore(e.title.toLowerCase(), needle) case final score
-              when score > 0)
-            (score, e),
-      ];
-      scored.sort((a, b) {
-        final byScore = b.$1.compareTo(a.$1);
-        return byScore != 0
-            ? byScore
-            : b.$2.updatedAt.compareTo(a.$2.updatedAt);
-      });
-      return [
-        for (final (_, e) in scored.take(_rowLimit))
-          e.item(
-            now,
-            matched: fuzzyMatchPositions(e.title.toLowerCase(), needle),
-          ),
-      ];
-    };
-  },
-);
+  };
+}
 
 /// One note, daily note or canvas the source can list.
 class _Entry {
