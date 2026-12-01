@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:math' show min;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -75,6 +76,12 @@ class _ReadViewState extends ConsumerState<ReadView> {
   List<NoteTitle>? _titlesFor;
   NoteTitleLookup _lookup = NoteTitleLookup.unloaded;
 
+  /// The Newsreader title above the body.
+  final _titleKey = GlobalKey(debugLabel: 'mobile-read-title');
+
+  /// The title of the last build.
+  String _title = '';
+
   @override
   void dispose() {
     _disposeRecognizers();
@@ -95,6 +102,26 @@ class _ReadViewState extends ConsumerState<ReadView> {
   }
 
   MobileSelection get _selection => ref.read(mobileSelectionProvider.notifier);
+
+  /// Tells the note screen whether the title has scrolled out of view, so
+  /// its nav bar shows the collapsed title (pack 258, A2.2; ruling Q3).
+  bool _onScroll(ScrollNotification notification) {
+    if (notification.depth == 0 && notification.metrics.axis == Axis.vertical) {
+      _reportTitle(notification.metrics.pixels);
+    }
+    return false;
+  }
+
+  void _reportTitle(double pixels) {
+    final controller = MobileNoteController.maybeOf(context);
+    final title = _titleKey.currentContext?.findRenderObject();
+    if (controller == null || title is! RenderBox || !title.hasSize) return;
+    final viewport = RenderAbstractViewport.maybeOf(title);
+    if (viewport == null) return;
+    // The scroll offset at which the title's bottom edge leaves the top.
+    final out = viewport.getOffsetToReveal(title, 0).offset + title.size.height;
+    controller.showCollapsedTitle(pixels >= out ? _title : null);
+  }
 
   void _edit() => MobileNoteController.maybeOf(context)?.edit();
 
@@ -172,6 +199,7 @@ class _ReadViewState extends ConsumerState<ReadView> {
     final note = _selection.lastRead(widget.noteId);
     final isDaily = note?.role == 'daily';
     final body = shown.contentMd;
+    _title = shown.title;
     final blocks = buildReadBlocks(body, isDaily: isDaily);
     final large = mobileLargeText(context);
     final wide = MediaQuery.sizeOf(context).width >= mobileTwoColumnMinWidth;
@@ -192,6 +220,7 @@ class _ReadViewState extends ConsumerState<ReadView> {
       const SizedBox(height: 2),
       Text(
         shown.title,
+        key: _titleKey,
         style: large
             ? OmType.serif(size: 26, height: 1.12, letterSpacing: -0.3)
             : wide
@@ -210,40 +239,43 @@ class _ReadViewState extends ConsumerState<ReadView> {
 
     return KeyedSubtree(
       key: _readViewKey,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
-        child: DefaultTextStyle.merge(
-          style: style,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Semantics(
-                container: true,
-                explicitChildNodes: true,
-                onTap: _edit,
-                hint: 'Edit',
-                child: GestureDetector(
-                  key: _readBodyKey,
-                  behavior: HitTestBehavior.opaque,
-                  excludeFromSemantics: true,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onScroll,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
+          child: DefaultTextStyle.merge(
+            style: style,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Semantics(
+                  container: true,
+                  explicitChildNodes: true,
                   onTap: _edit,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: children,
+                  hint: 'Edit',
+                  child: GestureDetector(
+                    key: _readBodyKey,
+                    behavior: HitTestBehavior.opaque,
+                    excludeFromSemantics: true,
+                    onTap: _edit,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: children,
+                    ),
                   ),
                 ),
-              ),
-              ReadFooterSection(
-                footer: readFooterOf(body, isDaily: isDaily),
-                onTopic: _openTitle,
-                onTag: _openTag,
-              ),
-              ReadBacklinks(
-                noteId: widget.noteId,
-                title: shown.title,
-                onOpen: (id) => unawaited(_selection.open(id)),
-              ),
-            ],
+                ReadFooterSection(
+                  footer: readFooterOf(body, isDaily: isDaily),
+                  onTopic: _openTitle,
+                  onTag: _openTag,
+                ),
+                ReadBacklinks(
+                  noteId: widget.noteId,
+                  title: shown.title,
+                  onOpen: (id) => unawaited(_selection.open(id)),
+                ),
+              ],
+            ),
           ),
         ),
       ),
