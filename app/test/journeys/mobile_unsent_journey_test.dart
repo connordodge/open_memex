@@ -11,6 +11,9 @@
 // - J4: kill while a save is in flight, relaunch, resume: saved once.
 // - J5: cold launch offline and type in Today while the server's daily note
 //   gains an agent block; the server comes back: the saved note holds both.
+// - AC16: kill while a queued photo's upload is in flight, relaunch, resume:
+//   the photo uploads once and the text that references it saves after it
+//   (only a real iOS kill of an HTTP body needs a device).
 //
 // FakeVaultServers behind mobile_pump's router, FakeClock (debounce and poll
 // ticks), FakeAppLifecycle; widgets found by Key. Invented values only:
@@ -37,6 +40,7 @@ import '../support/hosted_harness.dart';
 import '../support/mobile_editor_rig.dart';
 import '../support/mobile_pump.dart';
 import '../support/mobile_shell_rig.dart' show ReadViewStandIn, SearchStandIn;
+import '../support/wi255_content_address.dart';
 
 final _ios = TargetPlatformVariant.only(TargetPlatform.iOS);
 
@@ -324,6 +328,98 @@ void main() {
         expect(_count(saved, typedLine), 1, reason: saved);
         expect(app.read(pendingSaveQueueProvider), isEmpty);
         expect(find.byKey(mobileSavePillKey), findsNothing);
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC16 kill during a photo upload', () {
+    testWidgets(
+      'a photo upload in flight when the app is killed uploads once after the relaunch and the text that references it saves after it',
+      (tester) async {
+        const other = '01M6A6PHOTO000000000000A67';
+        final store = InMemoryUnsentStore();
+        final nas = mobileServer();
+        _serveToday(nas, FakeClock(_start));
+        nas.server.serveAttachments(mobileVaultName);
+        nas.serveSave(mobileVaultName, other, version: 5);
+        final first = await _launch(tester, nas, store);
+        final typed = '- [ ] Starter at 9am\n${wi255Photo.markdown}\n';
+        final queue = first.read(pendingSaveQueueProvider.notifier);
+        await tester.runAsync(
+          () => queue.putPhoto(
+            vault: mobileHomeRef,
+            name: wi255Photo.name,
+            sha256: wi255Photo.sha256,
+            bytes: wi255Photo.bytes,
+          ),
+        );
+        queue.put(
+          vault: mobileHomeRef,
+          noteId: other,
+          title: 'Starter',
+          text: typed,
+          baseVersion: 4,
+          now: _start,
+          serverName: fakeServerName,
+        );
+
+        // The resume's pass starts the upload and its answer never comes.
+        final held = <http.Request>[];
+        nas.server.onRequest = (r) {
+          if (r.method != 'POST' || !r.url.path.endsWith('/attachments')) {
+            return null;
+          }
+          held.add(r);
+          return Completer<http.Response>().future;
+        };
+        await _pause(tester, first);
+        await _resume(tester, first);
+        expect(held, hasLength(1), reason: 'the upload is in flight');
+        expect(_patchesSince(first, other, 0), isEmpty);
+        await _pause(tester, first);
+
+        // Kill; relaunch while the network is down: the photo and its text
+        // came back from the store.
+        nas.server.onRequest = null;
+        nas.server.failure = FakeServerFailure.refused;
+        final second = await _launch(tester, nas, store);
+        expect(
+          second
+              .read(pendingSaveQueueProvider.notifier)
+              .photos
+              .map((p) => p.sha256),
+          [wi255Photo.sha256],
+        );
+        expect(
+          [for (final q in second.read(pendingSaveQueueProvider)) q.save.text],
+          [typed],
+        );
+        await _pause(tester, second);
+
+        nas.server.failure = null;
+        final from = nas.server.requests.length;
+        await _resume(tester, second);
+
+        final uploads = [
+          for (final r in second.requests.skip(from))
+            if (r.method == 'POST' && r.url.path.endsWith('/attachments')) r,
+        ];
+        final saves = _patchesSince(second, other, from);
+        expect(uploads, hasLength(1), reason: 'uploaded exactly once');
+        expect(saves, hasLength(1));
+        expect(_bodyOf(saves.single), typed);
+        expect(
+          second.requests.indexOf(saves.single),
+          greaterThan(second.requests.indexOf(uploads.single)),
+          reason: 'the text goes after its photo',
+        );
+        expect(
+          nas.server.storedAttachment(mobileVaultName, wi255Photo.path),
+          wi255Photo.bytes,
+        );
+        expect(second.read(pendingSaveQueueProvider.notifier).photos, isEmpty);
+        expect(second.read(pendingSaveQueueProvider), isEmpty);
       },
       variant: _ios,
     );
