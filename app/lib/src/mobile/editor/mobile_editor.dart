@@ -10,12 +10,15 @@ import '../../state/daily_state.dart';
 import '../../state/editor_controller.dart';
 import '../../state/mobile/mobile_selection.dart';
 import '../../state/mobile/note_actions_state.dart';
+import '../../state/mobile/photo_insert.dart' show photoPillSuffix;
 import '../../state/pending_saves.dart';
 import '../../state/tabs_state.dart' show VirtualTodayTab;
 import '../../state/vault_access_state.dart';
 import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
+import '../photos/add_photo_sheet.dart' show addPhotoFlowProvider;
+import '../photos/photo_strip.dart';
 import '../shell/mobile_chrome.dart';
 import 'accessory_bar.dart';
 import 'conflict_view.dart';
@@ -54,7 +57,9 @@ typedef MobileAddPhoto = void Function(
   TextEditingController controller,
 );
 
-final mobileAddPhotoProvider = Provider<MobileAddPhoto?>((ref) => null);
+final mobileAddPhotoProvider = Provider<MobileAddPhoto?>(
+  (ref) => ref.watch(addPhotoFlowProvider).start, // B8 (#265)
+);
 
 /// A slot of the editor that shows something for note [noteId].
 typedef MobileEditorNoteSlot = Widget Function(String noteId);
@@ -90,13 +95,14 @@ typedef MobilePhotoStripSlot = Widget Function(
 );
 
 final mobilePhotoStripSlotProvider = Provider<MobilePhotoStripSlot?>(
-  (ref) => null,
+  (ref) =>
+      (vault, noteId) => PhotoStrip(vault: vault, noteId: noteId), // B8 (#265)
 );
 
 /// The suffix of note [noteId]'s "Not saved to `<server>` yet" pill (B8
 /// fills it, one line, in place: " · 1 photo"). Empty: none.
 final mobileSavePillSuffixProvider = Provider.family<String, String>(
-  (ref, noteId) => '',
+  photoPillSuffix, // B8 (#265)
 );
 
 /// The person section of note body [body]: the text the editor field shows
