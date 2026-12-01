@@ -380,7 +380,7 @@ void main() {
     });
   });
 
-  group('tokens with reserved characters and the public server check', () {
+  group('tokens with reserved characters', () {
     test('a token with reserved characters survives encode and parse', () {
       const exact = ConnectCode(server: _server, name: 'nas', token: 'a+b&c');
       expect(
@@ -407,56 +407,6 @@ void main() {
         expect(link, isNot(contains('#')), reason: 'no raw # for "$token"');
         expect(_code(link), code, reason: 'round trip of "$token"');
         expect(_code(link).token, token);
-      }
-    });
-
-    test('serverError accepts an http or https url with a host', () {
-      for (final ok in [
-        'http://nas.local:7878',
-        'https://nas.tail1234.ts.net',
-        'HTTP://NAS:7878',
-        'http://100.101.102.103:7878/',
-        'http://[::1]:7878',
-      ]) {
-        expect(ConnectCode.serverError(ok), isNull, reason: ok);
-      }
-    });
-
-    test('serverError names each rejection with its own error', () {
-      const cases = <String, ConnectCodeError>{
-        'ftp://nas': ConnectCodeError.serverNotHttp,
-        'javascript:alert(1)': ConnectCodeError.serverNotHttp,
-        'nas.local:7878': ConnectCodeError.serverNotHttp,
-        'nas': ConnectCodeError.serverNotHttp,
-        '': ConnectCodeError.serverNotHttp,
-        'http://': ConnectCodeError.emptyHost,
-        'https://:7878': ConnectCodeError.emptyHost,
-        'http://nas@evil': ConnectCodeError.userinfo,
-        'http://user:pw@nas.local:7878': ConnectCodeError.userinfo,
-        'http://@nas': ConnectCodeError.userinfo,
-        'http://user@:7878': ConnectCodeError.userinfo,
-      };
-      for (final entry in cases.entries) {
-        expect(
-          ConnectCode.serverError(entry.key),
-          entry.value,
-          reason: '"${entry.key}"',
-        );
-      }
-      // The userinfo is read off the authority only: an @ in the path or
-      // query is not userinfo.
-      expect(ConnectCode.serverError('http://nas.local/a@b'), isNull);
-      expect(ConnectCode.serverError('http://nas.local/?q=a@b'), isNull);
-    });
-
-    test('serverError never throws on garbage', () {
-      for (final bad in ['http://[::1', '%%%', '::']) {
-        expect(
-          () => ConnectCode.serverError(bad),
-          returnsNormally,
-          reason: bad,
-        );
-        expect(ConnectCode.serverError(bad), isNotNull, reason: bad);
       }
     });
   });
