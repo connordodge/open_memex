@@ -4,7 +4,7 @@ Open-source, local-first, AI-native knowledge base. The user's notes live on the
 
 **Status: public preview.** Expect rough edges, and back up your vault.
 
-Two ways to use it: a Flutter macOS desktop app for typing/editing notes, and an MCP server for AI agents (e.g. Claude Desktop) to read, search, and write the same vault.
+Two ways to use it: a Flutter app for typing/editing notes, and an MCP server for AI agents (e.g. Claude Desktop) to read, search, and write the same vault. The app runs on macOS, iPhone and iPad: the desktop app on a Mac opens local and hosted vaults, and the Mobile app on iPhone and iPad opens hosted vaults only (see [`docs/hosted-vault.md`](docs/hosted-vault.md)).
 
 ## Install
 
@@ -251,8 +251,8 @@ cd app && flutter analyze && flutter test
 ## What's deferred
 
 - CRDTs (concurrent edits to one note are not merged automatically; a hosted vault is served by one vault server, see [`docs/hosted-vault.md`](docs/hosted-vault.md))
-- Mobile platforms
-- Windows / Linux desktop (Flutter app is macOS-only for now)
+- Android (the mobile app is iPhone and iPad only)
+- Windows / Linux desktop (the desktop app is macOS-only for now)
 - Web / audio / video / image ingestion
 - Structured tables (Notion-style)
 - WYSIWYG markdown editor (current editor is plain `TextField` over markdown)
