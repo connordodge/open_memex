@@ -23,7 +23,9 @@ import 'package:open_memex_app/src/mobile/editor/conflict_view.dart';
 import 'package:open_memex_app/src/mobile/editor/mobile_editor.dart';
 import 'package:open_memex_app/src/state/device_word.dart';
 import 'package:open_memex_app/src/state/editor_controller.dart';
+import 'package:open_memex_app/src/state/hosted_connection_state.dart';
 import 'package:open_memex_app/src/state/hosted_identity.dart';
+import 'package:open_memex_app/src/state/vault_state.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 
 import '../../support/font_fetch_hold.dart';
@@ -119,6 +121,63 @@ class _Wi264CountingEditor extends EditorController {
     reloads++;
     return super.reloadFromServer();
   }
+}
+
+/// The saved server of the open vault.
+String _serverId(ConflictRig rig) =>
+    (rig.editor.read(currentVaultProvider) as HostedVaultRef).serverId;
+
+/// Records [status] as the server's connection status.
+Future<void> _status(
+  WidgetTester tester,
+  ConflictRig rig,
+  HostedConnectionStatus status,
+) async {
+  rig.editor
+          .read(hostedConnectionStatusProvider(_serverId(rig)).notifier)
+          .state =
+      status;
+  await settleMobile(tester);
+}
+
+/// Bumps the vault revision (what the shell does when the server's note
+/// set moved).
+Future<void> _bumpRevision(WidgetTester tester, ConflictRig rig) async {
+  rig.editor.read(vaultRevisionProvider.notifier).state++;
+  await settleMobile(tester);
+}
+
+/// A held conflict (known base) opened with the server unreachable: the
+/// note is read first (the Notes list), then the server goes away before
+/// "Edit" opens the editor on the held text.
+Future<ConflictRig> _heldWhileUnreachable(WidgetTester tester) async {
+  final rig = await pumpConflictApp(tester);
+  rig.store.editElsewhere(wi264NoteId, wi264Body(_potatoes));
+  rig.holdConflict(_mine40, basePerson: wi264BasePerson);
+  await rig.openEditor(tester, beforeEdit: () => rig.store.failReads = true);
+  expect(rig.state.status, SaveStatus.conflict);
+  return rig;
+}
+
+/// Expects the banner shown and no hunk block.
+void _bannerWithoutHunk(WidgetTester tester) {
+  expect(
+    find.descendant(of: _view, matching: find.text(_banner)),
+    findsOneWidget,
+  );
+  expect(_hunk(0), findsNothing, reason: 'no place is known yet');
+  expect(tester.takeException(), isNull);
+}
+
+/// Expects hunk 0 to show the local line and the server line [server].
+void _expectOneHunk(WidgetTester tester, {required String server}) {
+  _inOrder(_hunkText(tester, 0), [
+    'THIS IPHONE',
+    '- Order bulbs: alliums and 40 tulips',
+    'ON NAS',
+    server,
+  ]);
+  expect(_hunk(1), findsNothing);
 }
 
 void main() {
@@ -806,6 +865,179 @@ void main() {
           find.descendant(of: _view, matching: find.text(_banner)),
           findsOneWidget,
         );
+      },
+      variant: _ios,
+    );
+  });
+
+  group('a no data conflict reads the server body again when it can (AC 12, lead ruling L-264b-2)', () {
+    testWidgets(
+      'a held conflict whose first server read fails shows the hunk once the server answers again',
+      (tester) async {
+        final rig = await _heldWhileUnreachable(tester);
+        _bannerWithoutHunk(tester);
+        expect(find.byKey(wi264CopyKey, skipOffstage: false), findsOneWidget);
+        expect(find.byKey(wi264ReloadKey, skipOffstage: false), findsOneWidget);
+        final reads = rig.store.reads(wi264NoteId);
+        expect(reads, greaterThan(0), reason: 'the read was tried');
+
+        // Time alone does not read again: no loop against a dead server.
+        await settleMobile(tester);
+        await rig.editor.advance(tester, const Duration(seconds: 30));
+        expect(rig.store.reads(wi264NoteId), reads);
+        _bannerWithoutHunk(tester);
+
+        // The server answers again: its status goes back to connected.
+        rig.store.failReads = false;
+        await _status(tester, rig, HostedConnectionStatus.unreachable);
+        await _status(tester, rig, HostedConnectionStatus.connected);
+
+        expect(rig.store.reads(wi264NoteId), greaterThan(reads));
+        _expectOneHunk(tester, server: '- Order bulbs and seed potatoes');
+        expect(rig.state.status, SaveStatus.conflict);
+        expect(rig.editor.fieldText(tester), _mine40);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a held conflict whose first server read fails shows the hunk once the vault revision moves',
+      (tester) async {
+        final rig = await _heldWhileUnreachable(tester);
+        _bannerWithoutHunk(tester);
+        final reads = rig.store.reads(wi264NoteId);
+
+        rig.store.failReads = false;
+        await _bumpRevision(tester, rig);
+
+        expect(rig.store.reads(wi264NoteId), greaterThan(reads));
+        _expectOneHunk(tester, server: '- Order bulbs and seed potatoes');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a revision bump while the server still fails keeps the banner and a later bump finds the hunk',
+      (tester) async {
+        final rig = await _heldWhileUnreachable(tester);
+        final reads = rig.store.reads(wi264NoteId);
+
+        await _bumpRevision(tester, rig);
+        expect(
+          rig.store.reads(wi264NoteId),
+          greaterThan(reads),
+          reason: 'tried again',
+        );
+        _bannerWithoutHunk(tester);
+
+        rig.store.failReads = false;
+        await _bumpRevision(tester, rig);
+        _expectOneHunk(tester, server: '- Order bulbs and seed potatoes');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a held conflict whose note is missing on the server shows the banner and reads again when the revision moves',
+      (tester) async {
+        final rig = await pumpConflictApp(tester);
+        rig.holdConflict(_mine40, basePerson: wi264BasePerson);
+        await rig.openEditor(
+          tester,
+          beforeEdit: () => rig.store.notes.remove(wi264NoteId),
+        );
+        _bannerWithoutHunk(tester);
+
+        rig.store.put(
+          wi264NoteId,
+          title: wi264Title,
+          body: wi264Body(_potatoes),
+          version: 2,
+        );
+        await _bumpRevision(tester, rig);
+
+        _expectOneHunk(tester, server: '- Order bulbs and seed potatoes');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a vault revision bump reads the server body again and the hunk follows a note that changed again',
+      (tester) async {
+        final rig = await pumpConflictApp(tester);
+        rig.store.editElsewhere(wi264NoteId, wi264Body(_potatoes));
+        rig.holdConflict(_mine40, basePerson: wi264BasePerson);
+        await rig.openEditor(tester);
+        _expectOneHunk(tester, server: '- Order bulbs and seed potatoes');
+        final reads = rig.store.reads(wi264NoteId);
+
+        // The server note changed again while the local text did not.
+        rig.store.editElsewhere(
+          wi264NoteId,
+          wi264Body(_potatoes.replaceFirst('seed potatoes', 'seed garlic')),
+        );
+        await _bumpRevision(tester, rig);
+
+        expect(rig.store.reads(wi264NoteId), greaterThan(reads));
+        _expectOneHunk(tester, server: '- Order bulbs and seed garlic');
+        expect(_hunkText(tester, 0), isNot(contains('seed potatoes')));
+      },
+      variant: _ios,
+    );
+  });
+
+  group('a Discard whose server read fails (AC 8, AC 9)', () {
+    testWidgets(
+      'a failed reload keeps the text the view and the conflict and the next Discard loads the server text',
+      (tester) async {
+        final counting = <_Wi264CountingEditor>[];
+        final rig = await _inConflict(
+          tester,
+          overrides: [
+            editorControllerProvider.overrideWith((ref) {
+              final c = _Wi264CountingEditor(ref);
+              counting.add(c);
+              return c;
+            }),
+          ],
+        );
+        final hunkBefore = _hunkText(tester, 0);
+        await _tapKey(tester, wi264ReloadKey);
+        rig.store.failReads = true;
+        final reads = rig.store.reads(wi264NoteId);
+
+        await tester.tap(find.byKey(wi264DiscardKey));
+        await settleMobile(tester);
+
+        expect(counting.single.reloads, 1);
+        expect(rig.store.reads(wi264NoteId), reads + 1, reason: 'it tried');
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'the failure is not an uncaught error',
+        );
+        expect(find.byKey(wi264ConfirmKey), findsNothing);
+        expect(rig.editor.fieldText(tester), _mine40);
+        expect(rig.state.status, SaveStatus.conflict);
+        expect(
+          find.descendant(of: _view, matching: find.text(_banner)),
+          findsOneWidget,
+        );
+        expect(_hunkText(tester, 0), hunkBefore);
+        expect(find.byKey(wi264CopyKey, skipOffstage: false), findsOneWidget);
+
+        // The server answers again: Reload works once more.
+        rig.store.failReads = false;
+        await _tapKey(tester, wi264ReloadKey);
+        expect(find.byKey(wi264ConfirmKey), findsOneWidget);
+        await tester.tap(find.byKey(wi264DiscardKey));
+        await settleMobile(tester);
+
+        expect(counting.single.reloads, 2);
+        expect(rig.editor.fieldText(tester), _potatoes);
+        expect(rig.state.status, SaveStatus.clean);
+        expect(_hunk(0), findsNothing);
+        expect(find.text(_banner), findsNothing);
       },
       variant: _ios,
     );

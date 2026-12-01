@@ -86,6 +86,10 @@ class Wi264Store extends FakeVaultServer {
   /// Every request the store answered itself, in order.
   final List<http.Request> answered = [];
 
+  /// While true every `GET` of a stored note fails as if the server could
+  /// not be reached (the request is still counted in [reads]).
+  bool failReads = false;
+
   Completer<void>? _gate;
 
   @override
@@ -145,6 +149,7 @@ class Wi264Store extends FakeVaultServer {
     final gate = _gate;
     if (gate != null) await gate.future;
     if (request.method == 'GET') {
+      if (failReads) throw http.ClientException('server unreachable');
       return _json(
         200,
         wi261NoteJson(
@@ -222,8 +227,12 @@ class ConflictRig {
 
   EditorStateValue get state => editor.read(editorControllerProvider);
 
-  /// Opens Garden plan from the Notes list and taps "Edit".
-  Future<void> openEditor(WidgetTester tester) async {
+  /// Opens Garden plan from the Notes list and taps "Edit". [beforeEdit]
+  /// runs after the note is read and before "Edit" is tapped.
+  Future<void> openEditor(
+    WidgetTester tester, {
+    void Function()? beforeEdit,
+  }) async {
     final selection = editor.read(mobileSelectionProvider.notifier);
     final tab = selection.selectTab(MobileTab.notes);
     await settleMobile(tester);
@@ -232,6 +241,7 @@ class ConflictRig {
     await settleMobile(tester);
     await opened;
     expect(find.byKey(readStandInKey(wi264NoteId)), findsOneWidget);
+    beforeEdit?.call();
     final edit = shown(find.text('Edit'));
     expect(edit, findsOneWidget, reason: 'the note nav bar shows Edit');
     await tester.tap(edit);
