@@ -95,11 +95,18 @@ class ServerConnect {
   /// probe answered, nothing is saved and the outcome is [ConnectCancelled].
   /// A saved server whose token was replaced hands the new token to the open
   /// hosted vault on it (`serverTokenChanged`) before this returns.
+  ///
+  /// [unacceptedToken] (an incoming connect link's token, #253; off by
+  /// default): the probe reports under a temporary key that is dropped once
+  /// it answered, never under the saved server's connection status, so a
+  /// failed or cancelled probe leaves that status as it was. The saved
+  /// server reads as connected only once the token is saved.
   Future<ConnectOutcome> probeAndSave({
     required String url,
     required String token,
     String? name,
     bool Function()? cancelled,
+    bool unacceptedToken = false,
   }) async {
     final host = httpServerHost(url);
     if (host == null) return const ConnectBadUrl();
@@ -112,7 +119,7 @@ class ServerConnect {
     final serverName = match?.name ?? (typed.isEmpty ? host : typed);
 
     final probe = await _probe(
-      serverId: match?.id,
+      serverId: unacceptedToken ? null : match?.id,
       serverName: serverName,
       serverUrl: normalized,
       token: token,
@@ -130,15 +137,16 @@ class ServerConnect {
       normalized,
     );
     if (now == null) {
-      return ConnectSaved(
-        await settings.saveServer(
-          name: serverName,
-          url: normalized,
-          token: token,
-        ),
+      final saved = await settings.saveServer(
+        name: serverName,
+        url: normalized,
+        token: token,
       );
+      if (unacceptedToken) _recordConnected(saved.id);
+      return ConnectSaved(saved);
     }
     final saved = await settings.updateServer(now.id, token: token);
+    if (unacceptedToken) _recordConnected(saved.id);
     // As the desktop edit-server dialog does: the open hosted vault on this
     // server sends its later requests with the new token.
     await _ref.read(vaultOpenControllerProvider).serverTokenChanged(now.id);
@@ -188,6 +196,12 @@ class ServerConnect {
         .updateServer(serverId, url: normalized);
     return ConnectSaved(saved);
   }
+
+  /// The saved server [serverId] reads as connected: its token was just
+  /// saved after a probe under the temporary key connected with it.
+  void _recordConnected(String serverId) =>
+      _ref.read(hostedConnectionStatusProvider(serverId).notifier).state =
+          HostedConnectionStatus.connected;
 
   /// `GET <serverUrl>/api/v1/info` with [token], reporting under the saved
   /// server [serverId], or under a temporary key that is cleared after.
