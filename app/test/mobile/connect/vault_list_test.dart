@@ -16,6 +16,9 @@ import '../../support/mobile_pump.dart';
 const _footer = 'Create or delete vaults from the desktop app.';
 const _schemaText = 'schema version unsupported: db=7, app=5';
 
+/// The info route of the vault "home" on the connect server.
+final _homeInfo = '/vaults/${wi252Vaults.first}/api/v1/info';
+
 /// Scans a valid code on a first launch and lands on the vault list.
 Future<Wi252Rig> _connected(WidgetTester tester) async {
   final rig = await pumpWi252App(tester);
@@ -103,9 +106,7 @@ void main() {
         expect(find.byKey(const Key('mobile-vault-list')), findsNothing);
         expect(find.byKey(const Key('mobile-scan-screen')), findsNothing);
         expect(
-          rig.server.requests.where(
-            (r) => r.url.path == '/vaults/home/api/v1/info',
-          ),
+          rig.server.requests.where((r) => r.url.path == _homeInfo),
           isNotEmpty,
         );
       },
@@ -123,9 +124,7 @@ void main() {
       await settleMobile(tester);
 
       expect(
-        rig.server.requests
-            .where((r) => r.url.path == '/vaults/home/api/v1/info')
-            .length,
+        rig.server.requests.where((r) => r.url.path == _homeInfo).length,
         1,
       );
       expect(find.byKey(const Key('mobile-shell')), findsOneWidget);
@@ -216,7 +215,7 @@ void main() {
         final rig = await _connected(tester);
         rig.server.route(
           'GET',
-          '/vaults/home/api/v1/info',
+          _homeInfo,
           status: 500,
           json: {
             'error': {'code': 'internal', 'message': _schemaText},

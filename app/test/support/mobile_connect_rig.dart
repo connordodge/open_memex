@@ -153,7 +153,7 @@ Future<Wi252Rig> pumpWi252App(
     if (s.saved.url == mobileServerUrl) server = s.server;
   }
   if (server == null) {
-    server = mobileServer().server;
+    server = mobileServer(vaultName: wi252Vaults.first).server;
     mobile.router.servers.add(server);
   }
   server.route(
