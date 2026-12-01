@@ -329,4 +329,72 @@ void main() {
       variant: _ios,
     );
   });
+  group(
+    'AC5 AC6 AC7 AC8 virtual Today becomes its Daily note during the add',
+    () {
+      testWidgets(
+        'typing on virtual Today and adding a photo whose pick lands after the create keeps the line in the Daily note and shows the photo in its strip and pill',
+        (tester) async {
+          final store = _Wi265GatedStore(gated: true);
+          final typed = 'Starter at 9am:';
+          final rig = await pumpPhotoEditor(
+            tester,
+            todayNote: false,
+            overrides: [unsentStoreProvider.overrideWithValue(store)],
+            setup: (r) => r
+              ..serveCreate(wi261CreatedNote, title: wi261Today, body: typed)
+              ..serveSave(wi261CreatedNote),
+          );
+          await rig.editor.type(tester, typed);
+          expect(
+            rig.editor.selection.state.todayNoteId,
+            isNot(wi261CreatedNote),
+            reason: 'the create is not sent yet',
+          );
+          rig.picker.answers[PhotoSource.library] = [wi265Jpeg(shade: 1)];
+          rig.server.holdAttachmentUploads = true;
+
+          // The press is on virtual Today; the photo waits in the store.
+          await rig.tapAddPhoto(tester);
+          await tester.tap(shown(find.byKey(wi265LibraryKey)));
+          await rig.settleUntil(tester, () => store.entered);
+          expect(store.entered, isTrue, reason: 'the photo is being queued');
+
+          // The first edit's create lands meanwhile.
+          await rig.editor.advance(tester, const Duration(milliseconds: 600));
+          await rig.settleUntil(
+            tester,
+            () => rig.editor.selection.state.todayNoteId == wi261CreatedNote,
+          );
+          expect(rig.editor.selection.state.todayNoteId, wi261CreatedNote);
+          store.gate.complete();
+          await rig.settleUntil(tester, () => rig.uploads.isNotEmpty);
+          await rig.settleUntil(tester, null, 10);
+
+          expect(rig.uploads.single.url.queryParameters['name'], wi265Name1);
+          final line = '![$wi265Name1](';
+          expect(rig.editor.fieldText(tester), contains(typed));
+          expect(rig.editor.fieldText(tester), contains(line));
+          expect(shown(find.byKey(wi265ItemKey(wi265Name1))), findsOneWidget);
+          expect(_inItem(wi265Name1, wi265Name1), findsOneWidget);
+          expect(
+            rig.read(mobileSavePillSuffixProvider(wi261CreatedNote)),
+            ' · 1 photo',
+          );
+          expect(
+            [for (final p in rig.read(notePhotosProvider)) p.noteId],
+            [wi261CreatedNote],
+          );
+          // The line is saved to the Daily note.
+          await rig.editor.advance(tester, const Duration(milliseconds: 600));
+          await rig.settleUntil(
+            tester,
+            () => rig.editor.savedBodies(wi261CreatedNote).isNotEmpty,
+          );
+          expect(rig.editor.savedBodies(wi261CreatedNote).last, contains(line));
+        },
+        variant: _ios,
+      );
+    },
+  );
 }
