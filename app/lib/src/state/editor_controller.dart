@@ -1699,7 +1699,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
       final date = VirtualTodayTab.dateOf(id);
       if (date != null) {
         // A virtual Today's create belongs to the open vault's editor.
-        if (open && _drafts.containsKey(date)) sends.add(_createDaily(date));
+        if (open && _openVaultDrafts.containsKey(date)) {
+          sends.add(_createDaily(date));
+        }
         continue;
       }
       final send = _retryNow(vault, access, q);
@@ -1707,6 +1709,12 @@ class EditorController extends StateNotifier<EditorStateValue> {
     }
     await Future.wait(sends);
   }
+
+  /// The open vault's virtual Today drafts, keyed by date. Typed on purpose:
+  /// a change that re-keys [_drafts] (#256 keys it by `(vault, date)`) stops
+  /// compiling here, so [retryQueuedFor]'s lookup cannot silently miss
+  /// (`containsKey` takes any Object) and must be keyed by vault instead.
+  Map<String, _VirtualDraft> get _openVaultDrafts => _drafts;
 
   /// True when [text] references `objects/<h2>/<sha>/` of a photo of
   /// [vault] still queued: its save waits for that upload (Req 52).
