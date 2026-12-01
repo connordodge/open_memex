@@ -108,7 +108,10 @@ Route<void> _invalidRoute() => RawDialogRoute<void>(
 /// a probe connected; a failed probe saves nothing and shows its error
 /// under the URL, Connect becoming Retry. Cancel, a tap outside or any
 /// other dismissal (also during a probe, whose answer is then ignored)
-/// drops the code.
+/// drops the code. Once a probe answered and the confirm was still up,
+/// [ServerConnect.probeAndSave] saves on a connected answer: from then
+/// until its outcome, Cancel and a tap outside do nothing, so a Cancel
+/// never closes the confirm while the server is being saved.
 class ConnectLinkConfirm extends ConsumerStatefulWidget {
   const ConnectLinkConfirm({super.key, required this.code});
 
@@ -126,6 +129,10 @@ class _ConnectLinkConfirmState extends ConsumerState<ConnectLinkConfirm> {
 
   /// Cancelled or connected: nothing more happens.
   bool _closed = false;
+
+  /// The probe answered while the confirm was up: a connected answer is
+  /// being saved, so Cancel and a tap outside do nothing until the outcome.
+  bool _committing = false;
 
   /// The last probe's failure, shown under the URL.
   String? _error;
@@ -171,14 +178,26 @@ class _ConnectLinkConfirmState extends ConsumerState<ConnectLinkConfirm> {
       _frozen = saved;
       _isFrozen = true;
     });
-    final outcome = await ref
-        .read(serverConnectProvider)
-        .probeAndSave(
-          url: code.server,
-          token: code.token,
-          name: code.name,
-          cancelled: () => _gone,
-        );
+    final ConnectOutcome outcome;
+    try {
+      outcome = await ref
+          .read(serverConnectProvider)
+          .probeAndSave(
+            url: code.server,
+            token: code.token,
+            name: code.name,
+            cancelled: _probeAnswered,
+          );
+    } on Object {
+      if (!_gone) {
+        setState(() {
+          _probing = false;
+          _committing = false;
+          _isFrozen = false;
+        });
+      }
+      rethrow;
+    }
     if (_gone) return;
     switch (outcome) {
       case ConnectSaved(:final server):
@@ -186,6 +205,7 @@ class _ConnectLinkConfirmState extends ConsumerState<ConnectLinkConfirm> {
       case ConnectProbeFailed(:final probe):
         setState(() {
           _probing = false;
+          _committing = false;
           _isFrozen = false;
           _error = connectLinkErrorText(
             probe,
@@ -196,19 +216,31 @@ class _ConnectLinkConfirmState extends ConsumerState<ConnectLinkConfirm> {
       case ConnectBadUrl():
         setState(() {
           _probing = false;
+          _committing = false;
           _isFrozen = false;
           _error = urlRuleText;
         });
       case ConnectUrlTaken() || ConnectCancelled():
         setState(() {
           _probing = false;
+          _committing = false;
           _isFrozen = false;
         });
     }
   }
 
+  /// [ServerConnect.probeAndSave]'s `cancelled`, asked once the probe
+  /// answered: true when the confirm is gone (nothing is saved). Otherwise
+  /// a connected answer is saved from here on, so the confirm stops
+  /// closing on Cancel or a tap outside until the outcome.
+  bool _probeAnswered() {
+    if (_gone) return true;
+    setState(() => _committing = true);
+    return false;
+  }
+
   void _cancel() {
-    if (_gone) return;
+    if (_gone || _committing) return;
     // The open note's save goes first (Q12), then the confirm closes.
     ref.read(incomingLinksProvider.notifier).flushOpenNoteNow();
     _close(null);
@@ -239,6 +271,13 @@ class _ConnectLinkConfirmState extends ConsumerState<ConnectLinkConfirm> {
               '${normalizeServerUrl(widget.code.server)}?';
     final detail = saved?.url;
     final error = _error;
+    return PopScope<Object?>(
+      canPop: !_committing,
+      child: _alert(title, detail, error),
+    );
+  }
+
+  Widget _alert(String title, String? detail, String? error) {
     return _IosAlert(
       alertKey: const Key('mobile-link-confirm'),
       width: 300,
@@ -277,6 +316,7 @@ class _ConnectLinkConfirmState extends ConsumerState<ConnectLinkConfirm> {
           key: const Key('mobile-link-cancel'),
           label: 'Cancel',
           weight: FontWeight.w400,
+          enabled: !_committing,
           onTap: _cancel,
         ),
         if (error == null)
@@ -476,7 +516,8 @@ class _AlertPlacement extends SingleChildLayoutDelegate {
 
 /// One alert button (pack common.md): at least 46 high, [label] Inter
 /// Tight 17 `accent` at [weight], one VoiceOver button. While [busy] it
-/// shows a 16 px spinner and ignores taps.
+/// shows a 16 px spinner and ignores taps; while not [enabled] it keeps
+/// its label and ignores taps.
 class _AlertButton extends StatelessWidget {
   const _AlertButton({
     super.key,
@@ -484,19 +525,22 @@ class _AlertButton extends StatelessWidget {
     required this.onTap,
     this.weight = FontWeight.w600,
     this.busy = false,
+    this.enabled = true,
   });
 
   final String label;
   final VoidCallback onTap;
   final FontWeight weight;
   final bool busy;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
-    final onTap = busy ? null : this.onTap;
+    final active = enabled && !busy;
+    final onTap = active ? this.onTap : null;
     return Semantics(
       button: true,
-      enabled: !busy,
+      enabled: active,
       label: label,
       onTap: onTap,
       excludeSemantics: true,
