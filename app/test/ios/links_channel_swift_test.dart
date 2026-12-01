@@ -86,6 +86,24 @@ String _case(String src, String method) {
   return src.substring(start, next.isEmpty ? src.length : next.first);
 }
 
+/// The brace-balanced body of the first declaration whose text starts with
+/// [header] (for example `func receive`), without the outer braces.
+String _body(String src, String header) {
+  final start = src.indexOf(header);
+  expect(start, isNonNegative, reason: 'a declaration starts with $header');
+  final open = src.indexOf('{', start);
+  expect(open, isNonNegative, reason: '$header has a body');
+  var depth = 0;
+  for (var i = open; i < src.length; i++) {
+    if (src[i] == '{') depth++;
+    if (src[i] == '}') {
+      depth--;
+      if (depth == 0) return src.substring(open + 1, i);
+    }
+  }
+  fail('$header has an unbalanced body');
+}
+
 int _count(String src, Pattern p) => p.allMatches(src).length;
 
 void main() {
@@ -158,6 +176,95 @@ void main() {
         expect(src, matches(RegExp(r'invokeMethod\s*\(\s*"link"\s*,')));
       },
     );
+  });
+
+  group('the buffer and the forwarding (AC8, D3)', () {
+    test('takeInitialLink tells the channel that Dart now listens', () {
+      final body = _case(_swift(), 'takeInitialLink');
+      expect(body, matches(RegExp(r'dartListens\s*=\s*true\b')));
+    });
+
+    test('takeInitialLink clears the buffer before it replies', () {
+      final body = _case(_swift(), 'takeInitialLink');
+      final clear = RegExp(r'pendingLink\s*=\s*nil\b').firstMatch(body);
+      expect(clear, isNotNull);
+      expect(
+        clear!.start,
+        lessThan(body.indexOf('result(')),
+        reason: 'the link is taken before the reply is sent',
+      );
+    });
+
+    test('a new engine starts with Dart not listening', () {
+      final body = _body(_swift(), 'func attach');
+      expect(body, matches(RegExp(r'dartListens\s*=\s*false\b')));
+    });
+
+    test('a link goes to Dart once it listens and is buffered before', () {
+      final body = _body(_swift(), 'func receive');
+      expect(body, matches(RegExp(r'if\s+dartListens\b')));
+      final send = RegExp(r'invokeMethod\s*\(\s*"link"\s*,\s*arguments:\s*link')
+          .firstMatch(body);
+      expect(send, isNotNull, reason: 'the listening branch sends the link');
+      final buffer = RegExp(r'pendingLink\s*=\s*link\b').firstMatch(body);
+      expect(buffer, isNotNull, reason: 'the other branch buffers the link');
+      expect(send!.start, lessThan(buffer!.start));
+      expect(body, matches(RegExp(r'\}\s*else\s*\{')));
+    });
+
+    test('a link is sent as its absolute string', () {
+      final body = _body(_swift(), 'func receive');
+      expect(body, contains('url.absoluteString'));
+    });
+
+    test('openUrl and openSettings reply with whether the URL opened', () {
+      for (final m in ['openUrl', 'openSettings']) {
+        final body = _case(_swift(), m);
+        expect(
+          body,
+          matches(RegExp(r'\{\s*opened\s+in\s+result\s*\(\s*opened\s*\)')),
+          reason: '$m replies with the open result',
+        );
+        expect(
+          body,
+          matches(RegExp(r'result\s*\(\s*false\s*\)')),
+          reason: '$m replies false when there is no URL to open',
+        );
+      }
+    });
+
+    test('openUrl replies false for an argument that is not a URL string', () {
+      final body = _case(_swift(), 'openUrl');
+      expect(body, contains('call.arguments as? String'));
+      expect(body, matches(RegExp(r'URL\s*\(\s*string:\s*text\s*\)')));
+    });
+
+    test('the scene delegate forwards the cold-start and later links', () {
+      final scene = _stripComments(
+        _swiftFiles()['$_runnerDir/SceneDelegate.swift']!,
+      );
+      final forward = RegExp(
+        r'LinksChannel\.shared\.receive\s*\(\s*context\.url\s*\)',
+      );
+      final connect = _body(scene, 'willConnectTo session');
+      final reopen = _body(scene, 'openURLContexts URLContexts');
+      expect(connect, matches(forward));
+      expect(connect, contains('for context in connectionOptions.urlContexts'));
+      expect(reopen, matches(forward));
+      expect(reopen, contains('for context in URLContexts'));
+      expect(connect, contains('super.scene('));
+      expect(reopen, contains('super.scene('));
+    });
+
+    test('the app delegate attaches the channel to the implicit engine', () {
+      final app = _stripComments(
+        _swiftFiles()['$_runnerDir/AppDelegate.swift']!,
+      );
+      final body = _body(app, 'func didInitializeImplicitFlutterEngine');
+      expect(body, contains('LinksChannel.shared.attach('));
+      expect(body, contains('applicationRegistrar.messenger()'));
+      expect(body, contains('GeneratedPluginRegistrant.register('));
+    });
   });
 
   group('no logging (AC9, D3)', () {
