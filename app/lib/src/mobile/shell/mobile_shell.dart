@@ -5,9 +5,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/app_lifecycle.dart';
+import '../../state/editor_controller.dart';
 import '../../state/hosted_connection_state.dart';
 import '../../state/mobile/mobile_selection.dart';
 import '../../state/revision_poller.dart';
+import '../../state/tabs_state.dart' show VirtualTodayTab;
 import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
 import '../note/note_screen.dart';
@@ -32,8 +34,8 @@ const mobileTopBarHeight = 54.0;
 ///   the tab pill, search and the note's "Edit" and "…"), the selected
 ///   tab's root in the list column (Key `mobile-list-column`, 360 wide) and
 ///   the top of its stack in the note column (Key `mobile-note-column`).
-///   Today has no list: its root, or the top of its stack, fills the note
-///   column.
+///   Today has no list: its root (centred at 640 wide), or the top of its
+///   stack, fills the note column.
 ///
 /// The layouts switch live. Every root and note screen keeps its State
 /// across a switch (GlobalKeys), so an open editor keeps its text and
@@ -198,7 +200,15 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     if (top != null) {
       note = _noteScreen(selection, top, twoColumns: true);
     } else if (today) {
-      note = _rootContent(MobileTab.today);
+      // Q1 ruling: Today's root fills the note column, its content block
+      // centred at the note column's 640 width like a note screen's body.
+      note = Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: _rootContent(MobileTab.today),
+        ),
+      );
     } else {
       note = const SizedBox.expand();
     }
@@ -320,6 +330,13 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 /// Watches the revision poller while the app is resumed (D15), and bumps
 /// the vault revision once when the open hosted vault's server comes back
 /// (as the desktop banner does), so views that could not load read again.
+///
+/// The poller restarts on resume with a fresh baseline, so it never sees
+/// what changed while the app was away. On each return to resumed the shell
+/// therefore does what a changed revision does: it hands the selected
+/// stored note to `EditorController.serverChanged` and bumps the vault
+/// revision once, so the visible screen reloads (Spec TD "Resume re-polls
+/// ... and reloads the visible screen").
 class _ShellListeners extends ConsumerWidget {
   const _ShellListeners({required this.child});
 
@@ -331,6 +348,20 @@ class _ShellListeners extends ConsumerWidget {
       appLifecycleProvider.select((s) => s == AppLifecycleState.resumed),
     );
     if (resumed) ref.watch(revisionPollerProvider);
+    ref.listen<AppLifecycleState>(appLifecycleProvider, (previous, next) {
+      if (previous == null ||
+          previous == AppLifecycleState.resumed ||
+          next != AppLifecycleState.resumed) {
+        return;
+      }
+      final noteId = ref.read(selectedNoteIdProvider);
+      if (noteId != null && VirtualTodayTab.dateOf(noteId) == null) {
+        unawaited(
+          ref.read(editorControllerProvider.notifier).serverChanged(noteId),
+        );
+      }
+      ref.read(vaultRevisionProvider.notifier).state++;
+    });
     final vault = ref.watch(currentVaultProvider);
     if (vault is HostedVaultRef) {
       ref.listen(hostedConnectionStatusProvider(vault.serverId), (

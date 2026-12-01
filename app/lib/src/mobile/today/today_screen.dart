@@ -10,38 +10,21 @@ import '../../state/vault_state.dart';
 import '../editor/mobile_editor.dart';
 import '../shell/mobile_chrome.dart';
 
-/// The note the Today root shows, with the vault it belongs to
-/// ([showMobileToday]); null before Today named one.
-final mobileTodayNoteProvider = StateProvider<(VaultRef, String)?>(
-  (ref) => null,
-);
-
 /// Reads a provider (a `Ref`'s or a `WidgetRef`'s `read`).
 typedef MobileRead = T Function<T>(ProviderListenable<T> provider);
 
-/// Makes note [noteId] the one the Today root shows: the day's Daily note,
-/// or `virtual-today:<date>` while the day has none (D9). Its editor edits
-/// it, and `MobileSelection` loads it once Today is visible (after
-/// flushing the pending save). Completes once it is loaded.
-Future<void> showMobileToday(MobileRead read, String noteId) {
-  final vault = read(currentVaultProvider);
-  if (vault != null) {
-    read(mobileTodayNoteProvider.notifier).state = (vault, noteId);
-  }
-  return read(mobileSelectionProvider.notifier).showToday(noteId);
-}
-
 /// The virtual Today seam's mobile arm (D9): the virtual Today note of
-/// [date] became the Daily note [noteId]. While [date] is still today,
-/// Today shows that note ([showMobileToday], the same `virtual-today:<date>`
-/// id resolving); a past day's note leaves Today as it is.
+/// [date] (`virtual-today:<date>`) became the Daily note [noteId]. While
+/// [date] is still today, Today's note becomes [noteId]
+/// (`MobileSelection.showToday`; the editor already holds it, so nothing
+/// loads); a past day's note leaves Today on the day it shows.
 void mobileVirtualTodayResolved(
   MobileRead read, {
   required String date,
   required String noteId,
 }) {
   if (date != read(todayDateProvider)) return;
-  unawaited(showMobileToday(read, noteId));
+  unawaited(read(mobileSelectionProvider.notifier).showToday(noteId));
 }
 
 /// The Today tab's root (A1.1, Req 39; Key `mobile-today-screen`): the
@@ -82,11 +65,13 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
     if (vault != null && id != null && _asked != (vault, id)) {
       _asked = (vault, id);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(showMobileToday(ref.read, id));
+        if (!mounted) return;
+        unawaited(ref.read(mobileSelectionProvider.notifier).showToday(id));
       });
     }
-    final shown = ref.watch(mobileTodayNoteProvider);
-    final noteId = shown != null && shown.$1 == vault ? shown.$2 : null;
+    final noteId = ref.watch(
+      mobileSelectionProvider.select((s) => s.todayNoteId),
+    );
     return SizedBox.expand(
       key: const Key('mobile-today-screen'),
       child: noteId == null

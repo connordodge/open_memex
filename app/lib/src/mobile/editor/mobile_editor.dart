@@ -400,7 +400,9 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
             child: Align(alignment: Alignment.centerLeft, child: pill),
           ),
-        if (conflict != null && active) conflict(noteId),
+        // A Daily note never shows the conflict view (pack 264).
+        if (conflict != null && active && kind != _Kind.daily)
+          conflict(noteId),
         Expanded(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
@@ -572,8 +574,8 @@ class _SavePill extends StatelessWidget {
 }
 
 /// The keyboard row (A1.1, A2.7) sitting on the keyboard: 44 high,
-/// `surface3` under a hairline; B5's [accessory] bar at its leading end,
-/// "Done" at its trailing end.
+/// `surface3` under a hairline; B5's [accessory] bar at its leading end
+/// (null: none), "Done" at its trailing end.
 class _KeyboardRow extends StatelessWidget {
   const _KeyboardRow({required this.accessory, required this.onDone});
 
@@ -590,7 +592,14 @@ class _KeyboardRow extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: 44),
       child: Row(
         children: [
-          Expanded(child: accessory ?? const SizedBox.shrink()),
+          // B5's bar scrolls sideways when it does not fit beside "Done"
+          // (large text).
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: accessory,
+            ),
+          ),
           _DoneButton(onTap: onDone),
         ],
       ),

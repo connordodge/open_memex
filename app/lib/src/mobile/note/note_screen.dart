@@ -79,6 +79,26 @@ class MobileNoteController extends ChangeNotifier {
     _editing = false;
     notifyListeners();
   }
+
+  /// The controller of the note screen around [context], or null outside
+  /// one. Slot content enters edit through it: the read view's body tap
+  /// (`mobile-read-body`, tap = Edit, pack 260) calls
+  /// `MobileNoteController.maybeOf(context)?.edit()`, which is also the way
+  /// into the editor in the 200% layouts, where "Edit" is hidden (A7.2).
+  static MobileNoteController? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<_MobileNoteScope>()
+      ?.controller;
+}
+
+/// Gives a note screen's slot content its [MobileNoteController].
+class _MobileNoteScope extends InheritedWidget {
+  const _MobileNoteScope({required this.controller, required super.child});
+
+  final MobileNoteController controller;
+
+  @override
+  bool updateShouldNotify(_MobileNoteScope oldWidget) =>
+      controller != oldWidget.controller;
 }
 
 /// Leaves edit for the read view, saving at once first (Req 41: text
@@ -135,17 +155,20 @@ class _NoteScreenState extends ConsumerState<NoteScreen> {
     final editor = ref.watch(mobileEditorSlotProvider);
     final body = KeyedSubtree(
       key: _bodyKey,
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640),
-          child: DefaultTextStyle(
-            style: mobileBodyStyle(),
-            child: ListenableBuilder(
-              listenable: widget.controller,
-              builder: (context, _) => widget.controller.editing
-                  ? editor(widget.noteId, _leaveEdit)
-                  : readView(widget.noteId),
+      child: _MobileNoteScope(
+        controller: widget.controller,
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: DefaultTextStyle(
+              style: mobileBodyStyle(),
+              child: ListenableBuilder(
+                listenable: widget.controller,
+                builder: (context, _) => widget.controller.editing
+                    ? editor(widget.noteId, _leaveEdit)
+                    : readView(widget.noteId),
+              ),
             ),
           ),
         ),
@@ -237,9 +260,10 @@ class MobileBackButton extends StatelessWidget {
 }
 
 /// "Edit" (read view) or "Done" (editor, Key `mobile-editor-done`) for the
-/// note [controller] shows. "Edit" is hidden in the 200% layouts (A7.2);
-/// "Done" never is, but while the keyboard is up it is the editor's
-/// keyboard row's instead (pack 261).
+/// note [controller] shows. "Edit" is hidden in the 200% layouts (A7.2),
+/// where the read view's body tap enters edit
+/// ([MobileNoteController.maybeOf]); "Done" never is, but while the
+/// keyboard is up it is the editor's keyboard row's instead (pack 261).
 class NoteEditButton extends ConsumerWidget {
   const NoteEditButton({super.key, required this.controller});
 

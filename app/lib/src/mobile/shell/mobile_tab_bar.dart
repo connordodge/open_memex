@@ -133,11 +133,14 @@ class _TabBarItem extends StatelessWidget {
   }
 }
 
-/// The iPad's floating tab pill (A5.1): `surface3`, r22, ringed `line2`,
-/// padded 4, five tabs 36 high padded h16 with a 6 pt gap: icon 16 and the
-/// label (Inter Tight 500 15/1.2), `fg1`, the selected one on `surface5` in
-/// `accent`. Where the full pill doesn't fit (or in the 200% layouts) the
-/// tabs show their icons only, each still labelled for VoiceOver.
+/// The iPad's floating tab pill (A5.1): 44 high, `surface3`, r22, ringed
+/// `line2`, padded 4, five tabs 36 high padded h16 with a 6 pt gap: icon 16
+/// and the label (Inter Tight 500 15/1.2), `fg1`, the selected one on
+/// `surface5` in `accent`. Where the full pill doesn't fit (or in the 200%
+/// layouts) the tabs show their icons only, each still labelled for
+/// VoiceOver. Each tab's tap target takes in the pill's padding and half of
+/// each gap, so it is the pill's full 44 high and at least 46 wide (Req 56)
+/// while the tab draws as the board does.
 class MobileTabPill extends ConsumerWidget {
   const MobileTabPill({super.key});
 
@@ -146,7 +149,7 @@ class MobileTabPill extends ConsumerWidget {
 
   /// The full pill's width at [context]'s text scale.
   static double _fullWidth(BuildContext context) {
-    var width = 8.0 + 2 + 6.0 * (MobileTab.values.length - 1);
+    var width = 8.0 + 6.0 * (MobileTab.values.length - 1);
     for (final tab in MobileTab.values) {
       width +=
           32 +
@@ -169,27 +172,34 @@ class MobileTabPill extends ConsumerWidget {
         final iconOnly =
             mobileLargeText(context) ||
             constraints.maxWidth < _fullWidth(context);
-        return Container(
+        final last = MobileTab.values.length - 1;
+        // The ring is painted inside the pill and takes no layout space.
+        return SizedBox(
           height: 44,
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: OmColors.surface3,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: OmColors.line2),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final (i, tab) in MobileTab.values.indexed) ...[
-                if (i > 0) const SizedBox(width: 6),
-                _PillTab(
-                  tab: tab,
-                  selected: tab == selected,
-                  iconOnly: iconOnly,
-                  onTap: () => _select(ref, tab),
-                ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: OmColors.surface3,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: OmColors.line2),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final (i, tab) in MobileTab.values.indexed)
+                  _PillTab(
+                    tab: tab,
+                    selected: tab == selected,
+                    iconOnly: iconOnly,
+                    hitPadding: EdgeInsets.fromLTRB(
+                      i == 0 ? 4 : 3,
+                      4,
+                      i == last ? 4 : 3,
+                      4,
+                    ),
+                    onTap: () => _select(ref, tab),
+                  ),
               ],
-            ],
+            ),
           ),
         );
       },
@@ -202,12 +212,17 @@ class _PillTab extends StatelessWidget {
     required this.tab,
     required this.selected,
     required this.iconOnly,
+    required this.hitPadding,
     required this.onTap,
   });
 
   final MobileTab tab;
   final bool selected;
   final bool iconOnly;
+
+  /// The tap target's room around the drawn tab: the pill's padding and
+  /// half of each gap.
+  final EdgeInsets hitPadding;
   final VoidCallback onTap;
 
   @override
@@ -225,27 +240,30 @@ class _PillTab extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: Container(
-          height: 36,
-          padding: EdgeInsets.symmetric(horizontal: iconOnly ? 12 : 16),
-          decoration: BoxDecoration(
-            color: selected ? OmColors.surface5 : null,
-            borderRadius: BorderRadius.circular(18),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(mobileTabIcon(tab), size: 16, color: ink),
-              if (!iconOnly) ...[
-                const SizedBox(width: 6),
-                Text(
-                  label,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: MobileTabPill._labelStyle(ink),
-                ),
+        child: Padding(
+          padding: hitPadding,
+          child: Container(
+            height: 36,
+            padding: EdgeInsets.symmetric(horizontal: iconOnly ? 12 : 16),
+            decoration: BoxDecoration(
+              color: selected ? OmColors.surface5 : null,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(mobileTabIcon(tab), size: 16, color: ink),
+                if (!iconOnly) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: MobileTabPill._labelStyle(ink),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
