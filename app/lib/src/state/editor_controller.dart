@@ -290,7 +290,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// answered is still in the editor's hands: a save, retry or save
   /// elsewhere in flight or held back behind one, or, for a virtual Today
   /// tab's id in the open vault, the day's unsent text. The journal keeps a
-  /// note's draft while this holds after the person left the note.
+  /// note's draft while this holds, shown or not.
   bool hasUnconfirmedWrite(HostedVaultRef vault, String noteId) {
     final date = VirtualTodayTab.dateOf(noteId);
     if (date != null) {

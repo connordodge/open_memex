@@ -36,9 +36,9 @@ typedef _DraftValues = (
 ///   is not written again.
 /// - A note the queue holds already writes no draft (the queue writes its
 ///   text through on every edit).
-/// - A draft goes once the server confirmed the note: the editor shows it
-///   with nothing unconfirmed, or, after the person left it, no write of it
-///   is left in the editor's hands (it landed, or failed into the queue);
+/// - A draft goes once the server confirmed the note: no write of it is
+///   left in the editor's hands (it landed, or failed into the queue) and,
+///   while the editor shows it, the editor holds nothing unconfirmed;
 ///   checked again each time a write settles
 ///   (`EditorController.onWriteSettled`).
 /// - Each write carries the server's name and never a token.
@@ -156,9 +156,11 @@ class UnsentJournal {
     for (final key in [..._drafted.keys]) {
       final (draftVault, noteId) = key;
       final shown = draftVault == vault && noteId == open;
-      final keep = shown
-          ? unconfirmed != null
-          : editor.hasUnconfirmedWrite(draftVault, noteId);
+      // A shown note opened again while its save is in flight loads clean:
+      // its draft stays until that write settles too.
+      final keep =
+          (shown && unconfirmed != null) ||
+          editor.hasUnconfirmedWrite(draftVault, noteId);
       if (keep) continue;
       _drafted.remove(key);
       _track(_store.removeDraft(draftVault, noteId));
