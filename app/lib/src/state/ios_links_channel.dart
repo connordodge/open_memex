@@ -22,6 +22,12 @@ const iosLinksChannelName = 'open_memex/links';
 /// null, never thrown. Links carry the access token, so nothing here prints,
 /// logs or throws a link, and no `toString` holds one.
 ///
+/// Ordering (D3a): consumers subscribe to [links] BEFORE awaiting
+/// [takeInitialLink], and call [takeInitialLink] again after any handler
+/// reset (hot restart, channel re-created). The native side buffers a link
+/// Dart did not take and hands it over only on the next [takeInitialLink];
+/// later links keep being forwarded through `link`.
+///
 /// The channel answers native calls from the first read of [links] until
 /// [dispose]: a `link` call with a String argument is put on [links] and
 /// answered with null; a `link` call with any other argument is dropped and
@@ -44,13 +50,15 @@ class IosLinksChannel {
   Future<bool> openSettings() async => await _invoke('openSettings') == true;
 
   /// The link native buffered at a cold start, or null (also on any error).
+  /// Subscribe to [links] first, and call again after a handler reset.
   Future<String?> takeInitialLink() async {
     final link = await _invoke('takeInitialLink');
     return link is String ? link : null;
   }
 
   /// Every native `link(String)` call's link, as a broadcast stream. The
-  /// first read starts answering native calls.
+  /// first read starts answering native calls; subscribe before awaiting
+  /// [takeInitialLink].
   Stream<String> get links {
     var controller = _links;
     if (controller == null) {

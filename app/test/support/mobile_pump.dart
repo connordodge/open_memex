@@ -69,13 +69,13 @@ enum MobileSize {
 const mobileServerUrl = 'http://100.101.102.103:7878';
 
 /// The vault mobile tests open on the saved server.
-const mobileVaultName = 'home';
+const mobileVaultName = 'notes';
 
 /// The hosted ref of [mobileVaultName] on the default mobile server.
 const mobileHomeRef = HostedVaultRef(fakeServerId, mobileVaultName);
 
 /// A saved server "nas" at [mobileServerUrl] whose fake serves every
-/// fixture domain for [vaultName] ("home" by default), with its access
+/// fixture domain for [vaultName] ("notes" by default), with its access
 /// token saved unless [storeToken] is false.
 HostedServerFixture mobileServer({
   String id = fakeServerId,
