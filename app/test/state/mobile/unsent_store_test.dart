@@ -98,6 +98,27 @@ void _overwriteQueue(UnsentTempDir tmp, String serverId, Object body) {
 
 void main() {
   group('AC2 serialized atomic writes', () {
+    test(
+      'a write creates a queue directory whose parents do not exist yet',
+      () async {
+        final tmp = UnsentTempDir.create();
+        final nested = Directory(p.join(tmp.dir.path, 'a', 'b', 'c'));
+        expect(Directory(p.join(tmp.dir.path, 'a')).existsSync(), isFalse);
+        final store = FileUnsentStore(nested.path);
+        tmp.track(store);
+
+        await store.writeEntries(_nasId, [
+          wi254Entry(vault: _home, noteId: _noteA, text: 'first launch'),
+        ]);
+        await store.flush();
+
+        expect(nested.existsSync(), isTrue);
+        expect(File(_queuePathOf(nested, _nasId)).existsSync(), isTrue);
+        final loaded = await FileUnsentStore(nested.path).load();
+        expect(_texts(loaded.entries), ['first launch']);
+      },
+    );
+
     test('a server queue written by the file store loads back in order after a relaunch', () async {
       final tmp = UnsentTempDir.create();
       final store = tmp.open();

@@ -300,4 +300,44 @@ void main() {
       expect(find.byKey(wi265SheetKey), findsOneWidget);
     }, variant: _ios);
   });
+
+  group('AC1 sheet semantics (mutation kill)', () {
+    testWidgets(
+      'each sheet row is a Semantics container button that names only its label',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final rig = await pumpPhotoEditor(tester);
+
+        await rig.openSheet(tester);
+
+        for (final (key, label) in [
+          (wi265CameraKey, wi265TakePhoto),
+          (wi265LibraryKey, wi265ChooseLibrary),
+          (wi265CancelKey, wi265Cancel),
+        ]) {
+          // The row's own Semantics is a container, so it is a node of its
+          // own whatever sits around it (today a sibling conflict forms the
+          // node anyway; the flag keeps it so when a row stands alone).
+          final row = tester.widget<Semantics>(
+            find.descendant(
+              of: find.byKey(key),
+              matching: find.byWidgetPredicate(
+                (w) => w is Semantics && w.properties.label == label,
+              ),
+            ),
+          );
+          expect(row.container, isTrue, reason: label);
+          expect(row.excludeSemantics, isTrue, reason: label);
+          expect(row.properties.button, isTrue, reason: label);
+          expect(
+            tester.getSemantics(find.byKey(key)),
+            isSemantics(label: label, isButton: true, hasTapAction: true),
+            reason: label,
+          );
+        }
+        semantics.dispose();
+      },
+      variant: _ios,
+    );
+  });
 }

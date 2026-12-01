@@ -232,6 +232,23 @@ void main() {
     );
 
     testWidgets(
+      'a button is one leaf semantics node holding only its own label',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        await tester.pumpWidget(
+          _host(ConnectButton(label: 'Connect', icon: Icons.add, onTap: () {})),
+        );
+
+        final node = tester.getSemantics(find.byType(ConnectButton));
+        expect(node.label, 'Connect');
+        // excludeSemantics: the label Text and the icon are not nodes of
+        // their own.
+        expect(node.childrenCount, 0);
+        semantics.dispose();
+      },
+    );
+
+    testWidgets(
       'a button with no handler ignores taps and offers no tap action',
       (tester) async {
         final semantics = tester.ensureSemantics();

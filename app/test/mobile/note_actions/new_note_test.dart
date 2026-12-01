@@ -262,6 +262,37 @@ void main() {
     );
   });
 
+  group('AC10 a refused create can be retried', () {
+    testWidgets(
+      'after a refused create a second Create press sends a second create',
+      (tester) async {
+        final rig = await _wi263NewNote(
+          tester,
+          setup: (server) => server.refuseCreate = (
+            status: 409,
+            code: 'already_exists',
+            message: 'a note titled Rye bread already exists',
+          ),
+        );
+        await tester.enterText(_titleField(), wi263RyeTitle);
+        await tester.pump();
+        await tapShown(tester, find.text('Create'));
+        expect(rig.creates, hasLength(1));
+        await tapShown(tester, find.byKey(wi263WriteErrorOkKey));
+        expect(find.byKey(wi263WriteErrorKey), findsNothing);
+
+        await tapShown(tester, find.text('Create'));
+
+        expect(rig.creates, hasLength(2), reason: 'the screen is usable again');
+        expect(
+          rig.writeError(tester),
+          'Could not create note: a note titled Rye bread already exists',
+        );
+      },
+      variant: _ios,
+    );
+  });
+
   group('AC12 offline', () {
     testWidgets(
       'with the server unreachable the Notes plus is disabled with Needs a connection to nas and opens nothing',

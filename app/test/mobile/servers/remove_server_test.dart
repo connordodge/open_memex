@@ -550,6 +550,38 @@ void main() {
       semantics.dispose();
     }, variant: wi256Ios);
 
+    testWidgets(
+      'each confirm button is a Semantics container button that names only its label',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final rig = await pumpWi256App(tester);
+        await rig.queueUnsent(tester, wi256HomeRef, edits: 2, photos: 1);
+        await wi256OpenRemove(tester, wi256NasId);
+
+        for (final (key, label) in [
+          (wi256ConfirmCancelKey, 'Cancel'),
+          (wi256ConfirmRemoveKey, 'Remove'),
+        ]) {
+          // The button's own Semantics is a container, so it is a node of
+          // its own whatever sits around it.
+          final button = tester.widget<Semantics>(
+            find.descendant(
+              of: find.byKey(key),
+              matching: find.byWidgetPredicate(
+                (w) => w is Semantics && w.properties.label == label,
+              ),
+            ),
+          );
+          expect(button.container, isTrue, reason: label);
+          expect(button.excludeSemantics, isTrue, reason: label);
+          expect(button.properties.button, isTrue, reason: label);
+          expect(tester.getSemantics(find.byKey(key)).childrenCount, 0);
+        }
+        semantics.dispose();
+      },
+      variant: wi256Ios,
+    );
+
     testWidgets('at text scale 2 the confirm lays out without overflow', (
       tester,
     ) async {
