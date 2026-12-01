@@ -8,9 +8,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../db.dart' show NoteListItem;
 import '../../state/mobile/mobile_selection.dart';
+import '../../state/mobile/note_actions_state.dart';
 import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
+import '../note/new_note_screen.dart';
 import '../shell/mobile_chrome.dart';
 import 'list_parts.dart';
 
@@ -20,24 +22,58 @@ typedef MobileNewNote = void Function(BuildContext context);
 
 /// The Notes list's `onNewNote` slot (ruling Q1). Null (unwired): the Notes
 /// nav bar has no "+".
-final mobileNewNoteSlotProvider = Provider<MobileNewNote?>((ref) => null);
+final mobileNewNoteSlotProvider = Provider<MobileNewNote?>(
+  (ref) => openMobileNewNote,
+);
 
 /// The Notes tab's nav bar actions (`mobileRootNavActionsSlotProvider`):
 /// the "+" while [mobileNewNoteSlotProvider] is wired, else none.
 WidgetBuilder? mobileNotesNavActions(Ref ref) =>
     ref.watch(mobileNewNoteSlotProvider) == null
     ? null
-    : (_) => const MobileNewNoteButton();
+    : (_) => MobileNewNoteButton(
+        disabledHint: ref.watch(mobileWritesBlockedProvider),
+      );
 
 /// The Notes nav bar's "+" (Key `mobile-notes-new`): `plus` 22 `accent`,
 /// 44x44, VoiceOver "New note". One tap calls the `onNewNote` slot once.
+/// With [disabledHint] (D22) it is disabled: `plus` in `fg2`, a tap does
+/// nothing, and VoiceOver reads the hint ("Needs a connection to nas").
 class MobileNewNoteButton extends ConsumerWidget {
-  const MobileNewNoteButton({super.key});
+  const MobileNewNoteButton({super.key, this.disabledHint});
+
+  /// Why the "+" is disabled; null: enabled.
+  final String? disabledHint;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final onNewNote = ref.watch(mobileNewNoteSlotProvider);
     if (onNewNote == null) return const SizedBox.shrink();
+    final hint = disabledHint;
+    if (hint != null) {
+      final large = mobileLargeText(context);
+      final side = large ? 52.0 : 44.0;
+      return Semantics(
+        key: const Key('mobile-notes-new'),
+        container: true,
+        button: true,
+        enabled: false,
+        label: 'New note',
+        hint: hint,
+        excludeSemantics: true,
+        child: SizedBox(
+          width: side,
+          height: side,
+          child: Center(
+            child: Icon(
+              LucideIcons.plus,
+              size: large ? 28 : 22,
+              color: OmColors.fg2,
+            ),
+          ),
+        ),
+      );
+    }
     return MobileIconButton(
       key: const Key('mobile-notes-new'),
       icon: LucideIcons.plus,

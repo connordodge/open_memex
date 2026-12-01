@@ -53,10 +53,19 @@ class ReadView extends ConsumerStatefulWidget {
     super.key,
     required this.noteId,
     this.onCreateFromUnresolved,
+    this.createEnabled = true,
+    this.createDisabledHint,
   });
 
   final String noteId;
   final void Function(String title)? onCreateFromUnresolved;
+
+  /// False: the unresolved Wikilink prompt's "Create" is disabled, showing
+  /// [createDisabledHint] under "Create it?" (D22, Req 44a).
+  final bool createEnabled;
+
+  /// Why "Create" is disabled ("Needs a connection to nas"); null: none.
+  final String? createDisabledHint;
 
   @override
   ConsumerState<ReadView> createState() => _ReadViewState();
@@ -140,7 +149,12 @@ class _ReadViewState extends ConsumerState<ReadView> {
   Future<void> _promptCreate(String title) async {
     if (_prompting) return;
     _prompting = true;
-    final create = await showUnresolvedLinkAlert(context, title: title);
+    final create = await showUnresolvedLinkAlert(
+      context,
+      title: title,
+      createEnabled: widget.createEnabled,
+      disabledHint: widget.createDisabledHint,
+    );
     _prompting = false;
     if (create && mounted) widget.onCreateFromUnresolved?.call(title);
   }
