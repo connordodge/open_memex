@@ -63,7 +63,10 @@ void main() {
           identical(rig.read(hostedHttpClientProvider), rig.router),
           isTrue,
         );
-        expect(rig.read(appLifecycleProvider.notifier), isA<FakeAppLifecycle>());
+        expect(
+          rig.read(appLifecycleProvider.notifier),
+          isA<FakeAppLifecycle>(),
+        );
         expect(rig.read(appLifecycleProvider), AppLifecycleState.resumed);
         expect(rig.settings.savedServers, isEmpty);
         expect(rig.servers, isEmpty);
@@ -139,8 +142,8 @@ void main() {
     );
   });
 
-  // Not mapped to an AC: the mobile server fixture itself serves "home".
-  test('the mobile server fixture serves the home vault', () async {
+  // Not mapped to an AC: the mobile server fixture serves the notes vault.
+  test('the mobile server fixture serves the notes vault', () async {
     final h = await hostedContainer(servers: [mobileServer()]);
     final outcome = await h.controller.openVault(mobileHomeRef);
     expect(outcome, isA<VaultOpened>());
