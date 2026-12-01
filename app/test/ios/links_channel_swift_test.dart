@@ -127,7 +127,9 @@ void main() {
       }
       expect(
         src,
-        contains('FlutterMethodNotImplemented'),
+        matches(
+          RegExp(r'default\s*:\s*result\(\s*FlutterMethodNotImplemented\s*\)'),
+        ),
         reason: 'an unknown method is not implemented',
       );
     });
@@ -156,6 +158,21 @@ void main() {
         body,
         matches(RegExp(r'=\s*nil\b')),
         reason: 'the buffered link is cleared once it is taken',
+      );
+      // The reply is the value read from the buffer before the clear.
+      final read = RegExp(r'(?:let|var)\s+(\w+)\s*=\s*pendingLink\b')
+          .firstMatch(body);
+      expect(read, isNotNull, reason: 'the buffer is read into a local');
+      final local = read!.group(1)!;
+      final clear = RegExp(r'pendingLink\s*=\s*nil\b').firstMatch(body)!;
+      final reply = RegExp('result\\(\\s*$local\\s*\\)').firstMatch(body);
+      expect(reply, isNotNull, reason: 'it replies with the value it read');
+      expect(read.start, lessThan(clear.start));
+      expect(clear.start, lessThan(reply!.start));
+      expect(
+        body,
+        isNot(matches(RegExp(r'result\s*\(\s*(?:nil|pendingLink)\s*\)'))),
+        reason: 'never replies nil or the already cleared buffer',
       );
     });
 
@@ -210,6 +227,36 @@ void main() {
       expect(buffer, isNotNull, reason: 'the other branch buffers the link');
       expect(send!.start, lessThan(buffer!.start));
       expect(body, matches(RegExp(r'\}\s*else\s*\{')));
+    });
+
+    test('a link Dart did not take goes back into the buffer', () {
+      final receive = _body(_swift(), 'func receive');
+      expect(
+        receive,
+        matches(
+          RegExp(
+            r'invokeMethod\s*\(\s*"link"\s*,\s*arguments:\s*link\s*\)\s*\{'
+            r'[^}]*linkSent\s*\(\s*link\s*,\s*reply:\s*reply\s*\)',
+          ),
+        ),
+        reason: 'the reply to the link call is checked',
+      );
+      final body = _body(_swift(), 'func linkSent');
+      expect(
+        body,
+        matches(RegExp(r'===\s*FlutterMethodNotImplemented')),
+        reason: 'a not-implemented reply means Dart had no handler',
+      );
+      expect(body, matches(RegExp(r'reply\s+is\s+FlutterError')));
+      expect(body, matches(RegExp(r'\|\|')), reason: 'either miss re-buffers');
+      expect(body, matches(RegExp(r'if\s+missed\b')));
+      expect(body, matches(RegExp(r'pendingLink\s*=\s*link\b')));
+      expect(body, matches(RegExp(r'dartListens\s*=\s*false\b')));
+      expect(
+        body,
+        isNot(matches(RegExp(r'dartListens\s*=\s*true\b'))),
+        reason: 'a missed link never marks Dart as listening',
+      );
     });
 
     test('a link is sent as its absolute string', () {

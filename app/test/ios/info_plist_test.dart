@@ -131,6 +131,29 @@ void main() {
     });
   });
 
+  group('scene manifest (AC8, D3)', () {
+    test('the window scene is created by the custom SceneDelegate', () {
+      final plist = readXmlPlist(iosInfoPlistPath);
+      final manifest = plist['UIApplicationSceneManifest'];
+      expect(manifest, isA<Map<String, Object?>>());
+      final m = manifest! as Map<String, Object?>;
+      expect(m['UIApplicationSupportsMultipleScenes'], same(false));
+      final configs = m['UISceneConfigurations'];
+      expect(configs, isA<Map<String, Object?>>());
+      final roles = configs! as Map<String, Object?>;
+      final window = roles['UIWindowSceneSessionRoleApplication'];
+      expect(window, isA<List<Object?>>());
+      final list = window! as List<Object?>;
+      expect(list, hasLength(1));
+      final entry = list.single! as Map<String, Object?>;
+      expect(
+        entry['UISceneDelegateClassName'],
+        r'$(PRODUCT_MODULE_NAME).SceneDelegate',
+      );
+      expect(entry['UISceneClassName'], 'UIWindowScene');
+    });
+  });
+
   group('version (AC6, Req 2)', () {
     test('the bundle version strings come from the pubspec version', () {
       final plist = readXmlPlist(iosInfoPlistPath);
