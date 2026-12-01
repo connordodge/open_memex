@@ -395,6 +395,54 @@ void main() {
             ],
           ),
           (
+            'a server change that starts first and a local change that starts inside it form one hunk from the earlier start',
+            'Alpha\nBravo\nCharlie\nDelta\nEcho\n',
+            'Alpha\nBravo\nCharlie mine\nDelta mine\nEcho\n',
+            'Alpha\nBravo theirs\nCharlie theirs\nDelta\nEcho\n',
+            [
+              (
+                localStart: 1,
+                localEnd: 4,
+                serverStart: 1,
+                serverEnd: 4,
+                yours: 'Bravo\nCharlie mine\nDelta mine\n',
+                theirs: 'Bravo theirs\nCharlie theirs\nDelta\n',
+              ),
+            ],
+          ),
+          (
+            'a second local change wholly inside a server change keeps the hunk as long as the server change',
+            base6,
+            'L0\nM1\nL2\nM3\nL4\nL5\n',
+            'L0\nS\nL5\n',
+            [
+              (
+                localStart: 1,
+                localEnd: 5,
+                serverStart: 1,
+                serverEnd: 2,
+                yours: 'M1\nL2\nM3\nL4\n',
+                theirs: 'S\n',
+              ),
+            ],
+          ),
+          (
+            'a second server change wholly inside a local change keeps the hunk as long as the local change',
+            base6,
+            'L0\nS\nL5\n',
+            'L0\nM1\nL2\nM3\nL4\nL5\n',
+            [
+              (
+                localStart: 1,
+                localEnd: 2,
+                serverStart: 1,
+                serverEnd: 5,
+                yours: 'S\n',
+                theirs: 'M1\nL2\nM3\nL4\n',
+              ),
+            ],
+          ),
+          (
             'a change both sides made alike above a conflict moves both ranges',
             'A\nB\nC\nD\n',
             'A1\nA2\nB\nC\nD mine\n',

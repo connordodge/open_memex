@@ -637,6 +637,92 @@ void main() {
       expect(h.queued(_planId), isNull);
     });
 
+    test('a save that goes straight to a merge while the reload is still reading sends no merged write and leaves the server body', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      _foreignWrite(h.db, _planId, foreignLast, 4);
+      final gate = Completer<void>();
+      final recorded = h.notes.onOutcome;
+      var armed = true;
+      h.notes.onOutcome = (status) {
+        recorded?.call(status);
+        if (armed) {
+          armed = false;
+          h.notes.writeGate = gate;
+        }
+      };
+      h.ctrl.onContentChanged('Beds and basil\nTomatoes\nBeans\n');
+      await h.fireDebounce();
+      // Another writer saves while the merged save is in flight: it
+      // conflicts, and the next save goes straight to a merge.
+      const newest = 'Beds in pots\nTomatoes\nBeans later\n';
+      _foreignWrite(h.db, _planId, newest, 5);
+      gate.complete();
+      await pumpEventQueue();
+      expect(h.state.status, SaveStatus.conflict);
+      final writes = h.notes.writes.length;
+      // Typed on, the save would merge cleanly onto the newest server text:
+      // the person changed a line the other writers left alone.
+      h.ctrl.onContentChanged('Beds\nTomatoes and basil\nBeans\n');
+      final read = Completer<void>();
+      h.notes.readGate = read;
+      await h.fireDebounce();
+      final reload = h.ctrl.reloadFromServer();
+      await pumpEventQueue();
+      expect(h.notes.writes, hasLength(writes), reason: 'waits for the read');
+      read.complete();
+      await reload;
+      await pumpEventQueue();
+      h.notes.readGate = null;
+      h.clock.advance(const Duration(seconds: 5));
+      await pumpEventQueue();
+
+      expect(h.notes.writes, hasLength(writes));
+      expect(h.stored(_planId).contentMd, newest);
+      expect(h.stored(_planId).version, 5);
+      expect(h.state.contentMd, newest);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.lastSavedVersion, 5);
+      expect(h.state.conflictServerText, isNull);
+      expect(h.queued(_planId), isNull);
+    });
+
+    test('a queued retry that meets a version conflict while the reload is still reading sends no merged write and leaves the server body', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      h.serverDown();
+      await h.typeAndSave(_mine);
+      _foreignWrite(h.db, _planId, foreignLast, 4);
+      final gate = await _gateRetry(h);
+      final writes = h.notes.writes.length;
+      expect(h.notes.writes.last, 'updateNote:$_planId@3');
+      // The retry conflicts and its refetch waits at the read gate; the
+      // reload starts reading behind it.
+      final read = Completer<void>();
+      h.notes.readGate = read;
+      gate.complete();
+      await pumpEventQueue();
+      final reload = h.ctrl.reloadFromServer();
+      await pumpEventQueue();
+      expect(h.notes.writes, hasLength(writes), reason: 'waits for the read');
+      read.complete();
+      await reload;
+      await pumpEventQueue();
+      h.notes.readGate = null;
+      h.clock.advance(const Duration(seconds: 5));
+      await pumpEventQueue();
+
+      expect(h.notes.writes, hasLength(writes));
+      expect(h.stored(_planId).contentMd, foreignLast);
+      expect(h.stored(_planId).version, 4);
+      expect(h.state.contentMd, foreignLast);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.lastSavedVersion, 4);
+      expect(h.state.errorMessage, isNull);
+      expect(h.state.conflictServerText, isNull);
+      expect(h.queued(_planId), isNull);
+    });
+
     test('a save in flight that the server took after the reload shows the text the server holds', () async {
       final h = await _hosted(_gardenVault());
       h.ctrl.loadNote(h.stored(_planId));
@@ -893,6 +979,36 @@ void main() {
       expect(h.state.contentMd, _mine);
       expect(h.state.status, SaveStatus.clean);
       expect(h.state.lastSavedVersion, 4);
+    });
+
+    test('savesSettled called while a reload read waits on a held back save completes once the reload replaces the text', () async {
+      final h = await _hosted(_gardenVault());
+      h.ctrl.loadNote(h.stored(_planId));
+      final write = Completer<void>();
+      h.notes.writeGate = write;
+      h.ctrl.onContentChanged(_mine);
+      await h.fireDebounce();
+      h.ctrl.onContentChanged('${_mine}Peas\n');
+      await h.fireDebounce();
+      final read = Completer<void>();
+      h.notes.readGate = read;
+      final reload = h.ctrl.reloadFromServer();
+      var settled = false;
+      unawaited(
+        h.ctrl.savesSettled(hostedPlanVault).then((_) => settled = true),
+      );
+      await pumpEventQueue();
+      expect(settled, isFalse, reason: 'a save is in flight');
+
+      write.complete();
+      await pumpEventQueue();
+      expect(settled, isFalse, reason: 'the held back save still waits');
+      read.complete();
+      await reload;
+      await pumpEventQueue();
+
+      expect(settled, isTrue);
+      expect(h.notes.writes, ['updateNote:$_planId@3']);
     });
 
     test(
