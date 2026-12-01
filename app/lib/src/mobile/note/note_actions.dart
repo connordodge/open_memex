@@ -593,6 +593,10 @@ Future<void> _showRefusal(
   String? error,
 ) async {
   if (error == null) return;
+  // A refusal can come while the tree is locked (the title field renames
+  // from its dispose, and a blocked write refuses at once); push the alert
+  // after the current frame's synchronous work.
+  await Future<void>.value();
   final at = _alertContext(container);
   if (at != null && at.mounted) await showMobileWriteError(at, '$what: $error');
 }
