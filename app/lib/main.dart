@@ -18,6 +18,7 @@ import 'src/state/app_version.dart';
 import 'src/state/backup_controller.dart';
 import 'src/state/find_menu_enablement.dart';
 import 'src/state/hosted_identity.dart';
+import 'src/state/mobile/unsent_store.dart';
 import 'src/state/palette_passages.dart';
 import 'src/state/picker_actions.dart';
 import 'src/state/settings.dart';
@@ -45,6 +46,11 @@ Future<void> main() async {
   final settings = await SettingsController.load(platform: platform);
   // Hosted vaults keep their UI state here (Req 35, D19).
   final appSupport = await getApplicationSupportDirectory();
+  // The unsent queue loads before the first vault opens or any note loads
+  // (D10 (2), Req 47).
+  if (platform == AppPlatform.ios) {
+    await mobileLaunchQueue(appSupport.path).restore();
+  }
   // The app's own version for the picker and sidebar labels (never the
   // build number), and the build number for the update decision's
   // tie-break (D16).

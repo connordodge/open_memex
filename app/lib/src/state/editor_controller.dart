@@ -144,6 +144,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
       (_, vault) => _watchServer(vault),
       fireImmediately: true,
     );
+    _followRestoredDrafts(); // A5 (#254): virtual Today restore.
   }
 
   final Ref _ref;
@@ -266,7 +267,72 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// its vault, id, title, text, base version and the body and title at
   /// that version. Null when the editor holds nothing unconfirmed (a clean
   /// or idle note, no note) and on a local vault.
-  UnconfirmedSave? get unconfirmedSave => null;
+  UnconfirmedSave? get unconfirmedSave {
+    final id = _activeNoteId;
+    final vault = _hostedVault();
+    if (id == null || vault == null) return null;
+    if (state.status == SaveStatus.idle || state.status == SaveStatus.clean) {
+      return null;
+    }
+    final version = _virtualDate == null ? state.lastSavedVersion : null;
+    return UnconfirmedSave(
+      vault: vault,
+      noteId: id,
+      title: state.title,
+      text: state.contentMd,
+      baseVersion: version,
+      baseText: version == null ? null : _baseTextOf(id, version),
+      baseTitle: version == null ? null : _baseTitleOf(id, version),
+    );
+  }
+
+  /// True while a write of note [noteId] in [vault] the server has not
+  /// answered is still in the editor's hands: a save, retry or save
+  /// elsewhere in flight or held back behind one, or, for a virtual Today
+  /// tab's id in the open vault, the day's unsent text. The journal keeps a
+  /// note's draft while this holds after the person left the note.
+  bool hasUnconfirmedWrite(HostedVaultRef vault, String noteId) {
+    final date = VirtualTodayTab.dateOf(noteId);
+    if (date != null) {
+      return _ref.read(currentVaultProvider) == vault &&
+          _drafts.containsKey(date);
+    }
+    final key = (vault, noteId);
+    return _inFlight.containsKey(key) ||
+        _deferredSaves.containsKey(key) ||
+        _retrying.contains(key) ||
+        _deferred.contains(key);
+  }
+
+  /// Follows the queue and the open vault so a `virtual-today:` entry that
+  /// [PendingSaveQueue.restore] brought back (before or after this editor
+  /// was built) gets its [_VirtualDraft] again: without one [_retryQueued]
+  /// never retries it. Only for a queue with a store (the Mobile app); the
+  /// desktop queue never restores.
+  void _followRestoredDrafts() {
+    if (_queue.store == null) return;
+    _ref.listen<List<QueuedSave>>(
+      pendingSaveQueueProvider,
+      (_, _) => _restoreVirtualDrafts(),
+      fireImmediately: true,
+    );
+    _ref.listen<VaultRef?>(
+      currentVaultProvider,
+      (_, _) => _restoreVirtualDrafts(),
+    );
+  }
+
+  /// Gives every queued `virtual-today:` entry of the open hosted vault
+  /// with no [_VirtualDraft] for its date one holding the queued text.
+  void _restoreVirtualDrafts() {
+    final hosted = _hostedVault();
+    if (hosted == null) return;
+    for (final q in _queue.entriesOf(hosted)) {
+      final date = VirtualTodayTab.dateOf(q.save.noteId);
+      if (date == null || _drafts.containsKey(date)) continue;
+      _drafts[date] = _VirtualDraft()..text = q.save.text;
+    }
+  }
 
   // --- end A5 (#254) region. ---
 
