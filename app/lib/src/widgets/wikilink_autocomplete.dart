@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../db.dart';
-import '../editor/fuzzy_score.dart';
+import '../editor/wikilink_suggestions.dart';
 import '../memex_cli.dart';
 import '../state/topic_actions.dart';
 import '../state/vault_access_state.dart';
@@ -101,24 +101,13 @@ class WikilinkAutocompleteState extends ConsumerState<WikilinkAutocomplete> {
   void _onChange() {
     final text = widget.controller.text;
     final caret = widget.controller.selection.baseOffset;
-    if (caret < 0) {
+    final found = wikilinkQueryAt(text, caret);
+    if (found == null) {
       _close();
       return;
     }
-    final newTrigger = _findUnclosedTrigger(text, caret);
-    if (newTrigger == null) {
-      _close();
-      return;
-    }
-    final newQuery = text.substring(newTrigger + 2, caret);
-    if (newQuery.contains('\n') ||
-        newQuery.contains(']') ||
-        newQuery.contains('[')) {
-      _close();
-      return;
-    }
-    _triggerOffset = newTrigger;
-    _query = newQuery;
+    _triggerOffset = found.start;
+    _query = found.query;
     _refreshMatches();
     if (_entry == null) {
       _open();
@@ -127,34 +116,13 @@ class WikilinkAutocompleteState extends ConsumerState<WikilinkAutocomplete> {
     }
   }
 
-  static int? _findUnclosedTrigger(String text, int caret) {
-    final scanFrom = (caret - 64).clamp(0, text.length);
-    final window = text.substring(scanFrom, caret);
-    final lastOpen = window.lastIndexOf('[[');
-    if (lastOpen < 0) return null;
-    final between = window.substring(lastOpen + 2);
-    if (between.contains(']]') || between.contains('\n')) return null;
-    return scanFrom + lastOpen;
-  }
-
   void _refreshMatches() {
     final all = readVaultValue(
       ref,
       noteTitlesAsyncProvider,
       const <NoteTitle>[],
     );
-    final q = _query.trim().toLowerCase();
-    if (q.isEmpty) {
-      _matches = all.take(8).toList();
-    } else {
-      final scored = <_Scored>[];
-      for (final n in all) {
-        final score = fuzzyScore(n.title.toLowerCase(), q);
-        if (score > 0) scored.add(_Scored(n, score));
-      }
-      scored.sort((a, b) => b.score.compareTo(a.score));
-      _matches = scored.take(8).map((s) => s.note).toList();
-    }
+    _matches = wikilinkMatches(all, _query);
     _selectedIndex = 0;
   }
 
@@ -184,9 +152,7 @@ class WikilinkAutocompleteState extends ConsumerState<WikilinkAutocomplete> {
       return KeyEventResult.handled;
     }
 
-    final showCreate =
-        _query.trim().isNotEmpty &&
-        !_matches.any((m) => m.title == _query.trim());
+    final showCreate = wikilinkShowCreate(_query, _matches);
     final itemCount = _matches.length + (showCreate ? 1 : 0);
 
     if (event.logicalKey == LogicalKeyboardKey.escape) {
@@ -229,9 +195,7 @@ class WikilinkAutocompleteState extends ConsumerState<WikilinkAutocomplete> {
   }
 
   Widget _buildPopover(BuildContext context) {
-    final showCreate =
-        _query.trim().isNotEmpty &&
-        !_matches.any((m) => m.title == _query.trim());
+    final showCreate = wikilinkShowCreate(_query, _matches);
     final itemCount = _matches.length + (showCreate ? 1 : 0);
 
     return AutocompletePopover(
@@ -383,12 +347,6 @@ class WikilinkAutocompleteState extends ConsumerState<WikilinkAutocomplete> {
     });
     return const SizedBox.shrink();
   }
-}
-
-class _Scored {
-  _Scored(this.note, this.score);
-  final NoteTitle note;
-  final int score;
 }
 
 /// The box of a caret-anchored autocomplete popover (`[[` and `#`): a click
