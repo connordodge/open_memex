@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../cli/settings_cli.dart';
 import '../db.dart';
+import '../editor/conflict_merge.dart' show ConflictHunk;
 import '../memex_cli.dart';
 import 'settings.dart';
 import 'vault_ref.dart';
@@ -160,6 +161,9 @@ class EditorStateValue {
     required this.status,
     this.errorMessage,
     this.lastSavedVersion,
+    this.conflictServerText,
+    this.conflictServerVersion,
+    this.conflictHunks = const [],
   });
   final String title;
   final String contentMd;
@@ -167,6 +171,24 @@ class EditorStateValue {
   final String? errorMessage;
   final int? lastSavedVersion;
 
+  /// In a non-daily conflict (a line changed on both sides): the server's
+  /// body the merge met. Null whenever [status] is not
+  /// [SaveStatus.conflict].
+  final String? conflictServerText;
+
+  /// The server version of [conflictServerText].
+  final int? conflictServerVersion;
+
+  /// The conflicting places of that merge, in note order. Empty whenever
+  /// [status] is not [SaveStatus.conflict].
+  final List<ConflictHunk> conflictHunks;
+
+  /// A copy with the given fields replaced. The conflict data
+  /// ([conflictServerText], [conflictServerVersion], [conflictHunks]) is
+  /// cleared whenever the copy's status is not [SaveStatus.conflict], even
+  /// when given in the same call; while the status stays conflict it is
+  /// kept unless replaced. [clearConflict] clears it whatever the status,
+  /// as [clearError] does the message (a conflict with no merge data).
   EditorStateValue copyWith({
     String? title,
     String? contentMd,
@@ -174,11 +196,28 @@ class EditorStateValue {
     String? errorMessage,
     bool clearError = false,
     int? lastSavedVersion,
-  }) => EditorStateValue(
-    title: title ?? this.title,
-    contentMd: contentMd ?? this.contentMd,
-    status: status ?? this.status,
-    errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
-    lastSavedVersion: lastSavedVersion ?? this.lastSavedVersion,
-  );
+    String? conflictServerText,
+    int? conflictServerVersion,
+    List<ConflictHunk>? conflictHunks,
+    bool clearConflict = false,
+  }) {
+    final next = status ?? this.status;
+    final inConflict = next == SaveStatus.conflict && !clearConflict;
+    return EditorStateValue(
+      title: title ?? this.title,
+      contentMd: contentMd ?? this.contentMd,
+      status: next,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      lastSavedVersion: lastSavedVersion ?? this.lastSavedVersion,
+      conflictServerText: inConflict
+          ? conflictServerText ?? this.conflictServerText
+          : null,
+      conflictServerVersion: inConflict
+          ? conflictServerVersion ?? this.conflictServerVersion
+          : null,
+      conflictHunks: inConflict
+          ? conflictHunks ?? this.conflictHunks
+          : const [],
+    );
+  }
 }
