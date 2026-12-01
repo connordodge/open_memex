@@ -75,11 +75,18 @@ void main() {
   });
 
   test('wikilink autocomplete has no private scorer left', () {
+    // WI #262 (Q8): the popover's ranking moved into the shared suggestion
+    // model, which scores with the shared fuzzyScore.
     final source = File(
       'lib/src/widgets/wikilink_autocomplete.dart',
     ).readAsStringSync();
     expect(source.contains('_fuzzyScore'), isFalse);
-    expect(source.contains('fuzzyScore('), isTrue);
-    expect(source.contains('editor/fuzzy_score.dart'), isTrue);
+    expect(source.contains('wikilinkMatches('), isTrue);
+    final model = File(
+      'lib/src/editor/wikilink_suggestions.dart',
+    ).readAsStringSync();
+    expect(model.contains('_fuzzyScore'), isFalse);
+    expect(model.contains('fuzzyScore('), isTrue);
+    expect(model.contains("'fuzzy_score.dart'"), isTrue);
   });
 }
