@@ -17,6 +17,7 @@ import '../clock.dart';
 import '../editor_controller.dart';
 import '../pending_saves.dart';
 import '../settings.dart';
+import '../tabs_state.dart' show VirtualTodayTab;
 import '../vault_access_state.dart';
 import '../vault_state.dart';
 import 'prepare_photo.dart';
@@ -223,17 +224,37 @@ class PhotoInsertCheck {
   const PhotoInsertCheck({required this.holds, required this.took});
 
   /// The Mobile editor's check for note [noteId]: the editor still holds
-  /// [noteId], and after the write its note text has every line (the
+  /// the note, and after the write its note text has every line (the
   /// field's listener passes a write on at once, D19; a write to a field
   /// that went reaches no note).
-  factory PhotoInsertCheck.editor(Ref ref, String noteId) => PhotoInsertCheck(
-    holds: () =>
-        ref.read(editorControllerProvider.notifier).activeNoteId == noteId,
-    took: (lines) {
-      final text = ref.read(editorControllerProvider).contentMd;
-      return lines.every(text.contains);
-    },
-  );
+  ///
+  /// A virtual Today note ([VirtualTodayTab]) that became its Daily note
+  /// under the editor meanwhile (D9: its first edit's create resolved) is
+  /// the same note going on in the same field (review r2 F3): from then on
+  /// the check holds that Daily note, and the photos are that note's.
+  factory PhotoInsertCheck.editor(Ref ref, String noteId) {
+    final held = _HeldNote(noteId);
+    bool holds() {
+      final active = ref.read(editorControllerProvider.notifier).activeNoteId;
+      if (active == null) return false;
+      if (active == held.id) return true;
+      final date = VirtualTodayTab.dateOf(held.id);
+      if (date == null || VirtualTodayTab.dateOf(active) != null) return false;
+      // A Daily note's title is its date.
+      if (ref.read(editorControllerProvider).title != date) return false;
+      held.id = active;
+      return true;
+    }
+
+    return _EditorCheck(
+      held,
+      holds: holds,
+      took: (lines) {
+        final text = ref.read(editorControllerProvider).contentMd;
+        return lines.every(text.contains);
+      },
+    );
+  }
 
   /// Whether the editor still holds the note: asked before the photos are
   /// queued and again before the write.
@@ -241,6 +262,22 @@ class PhotoInsertCheck {
 
   /// Whether the note took [lines]: asked after the write.
   final bool Function(List<String> lines) took;
+}
+
+/// The note a [PhotoInsertCheck.editor] holds: the note the add started
+/// for, or the Daily note a virtual Today note became.
+class _HeldNote {
+  _HeldNote(this.id);
+
+  String id;
+}
+
+/// [PhotoInsertCheck.editor]: also names the note it holds ([held]).
+@immutable
+class _EditorCheck extends PhotoInsertCheck {
+  const _EditorCheck(this.held, {required super.holds, required super.took});
+
+  final _HeldNote held;
 }
 
 /// Adds picked photos to a note of the open hosted vault.
@@ -296,7 +333,7 @@ class PhotoInsert {
     if (prepared.isEmpty || !holds()) return const [];
 
     final namer = ref.read(photoNamerProvider);
-    final added = <NotePhoto>[];
+    final added = <(UnsentPhoto, Uint8List)>[];
     for (final bytes in prepared) {
       final UnsentPhoto photo;
       try {
@@ -311,12 +348,10 @@ class PhotoInsert {
         // photos after it are not queued; those queued before it go in.
         break;
       }
-      added.add(
-        NotePhoto(vault: vault, noteId: noteId, photo: photo, bytes: bytes),
-      );
+      added.add((photo, bytes));
     }
     if (added.isEmpty) return const [];
-    final photos = [for (final p in added) p.photo];
+    final photos = [for (final (photo, _) in added) photo];
     final lines = [
       for (final p in photos) attachmentMarkdown(p.name, p.sha256),
     ];
@@ -329,9 +364,18 @@ class PhotoInsert {
       }
       return const [];
     }
+    // The note the lines went into: a virtual Today note may have become
+    // its Daily note meanwhile ([PhotoInsertCheck.editor]).
+    final into = check is _EditorCheck ? check.held.id : noteId;
     ref
         .read(notePhotosProvider.notifier)
-        .add(added, queued: {for (final p in queue.photos) p.bytesPath});
+        .add(
+          [
+            for (final (photo, bytes) in added)
+              NotePhoto(vault: vault, noteId: into, photo: photo, bytes: bytes),
+          ],
+          queued: {for (final p in queue.photos) p.bytesPath},
+        );
 
     final access = ref.read(vaultAccessProvider);
     if (access != null) {
