@@ -243,14 +243,27 @@ Future<void> showMobileRename(BuildContext context, String noteId) async {
 /// 44a, L26). While writes are blocked it sends nothing. A refusal (the
 /// server's, or no connection) shows "Could not rename note: `<message>`"
 /// without waiting for it. Completes with the refusal's text, else null.
+///
+/// It also renames a note the person has left (the editor no longer holds
+/// it: a title typed, then Back before the debounce ran out). It waits for
+/// the save the leaving flushed, then renames the server's copy of the
+/// note (one read, then the update), so the text and version are the ones
+/// that save left. A left note whose save did not land (it is queued) is
+/// not renamed: the refusal says the save failed first. With [vault] (the
+/// vault the title was typed in) set, it sends nothing once another vault
+/// is open.
 Future<String?> mobileRenameNote(
   ProviderContainer container,
   String noteId,
-  String title,
-) async {
+  String title, {
+  VaultRef? vault,
+}) async {
+  if (vault != null && container.read(currentVaultProvider) != vault) {
+    return null;
+  }
   final error =
       container.read(mobileWritesBlockedProvider) ??
-      await _rename(container, noteId, title);
+      await _rename(container, noteId, title, readIfLeft: true);
   unawaited(_showRefusal(container, 'Could not rename note', error));
   return error;
 }
@@ -260,11 +273,16 @@ Future<String?> mobileRenameNote(
 /// current version, renaming the Wikilinks to it (`noRenameLinks` false).
 /// The editor then holds the renamed version. Completes with the refusal's
 /// text (a stale version included), having changed nothing, else null.
+///
+/// [readIfLeft]: when the editor does not hold the note, wait for the
+/// editor's saves into the vault to settle and rename the server's copy
+/// (one read) instead of the copy last read; see [mobileRenameNote].
 Future<String?> _rename(
   ProviderContainer container,
   String noteId,
-  String title,
-) async {
+  String title, {
+  bool readIfLeft = false,
+}) async {
   if (!_writing.add(noteId)) return null;
   try {
     final access = container.read(vaultAccessProvider);
@@ -281,7 +299,24 @@ Future<String?> _rename(
         return saveFirstFailedMessage;
       }
     }
-    final note = _noteOf(container, noteId);
+    final Note? note;
+    if (readIfLeft && editor.activeNoteId != noteId) {
+      // A note the person left: rename the server's copy once the save
+      // the leaving flushed has landed, not the copy last read (its text
+      // and version are older than that save's).
+      if (vault != null) await editor.savesSettled(vault);
+      if (container.read(currentVaultProvider) != vault) return null;
+      if (vault is HostedVaultRef &&
+          container
+                  .read(pendingSaveQueueProvider.notifier)
+                  .entryFor(vault, noteId) !=
+              null) {
+        return saveFirstFailedMessage;
+      }
+      note = await access.notes.getNote(noteId);
+    } else {
+      note = _noteOf(container, noteId);
+    }
     if (note == null) return null;
     final result = await access.notes.updateNote(
       noteId: noteId,
@@ -291,7 +326,7 @@ Future<String?> _rename(
     );
     if (editor.activeNoteId == noteId) {
       // Text typed while the rename was in flight stays, on top of the
-      // renamed version.
+      // renamed version (the person may be back on a note left).
       final typed = container.read(editorControllerProvider).contentMd;
       editor.loadNote(
         Note(

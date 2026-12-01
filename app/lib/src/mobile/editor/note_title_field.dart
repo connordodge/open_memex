@@ -32,7 +32,9 @@ const _offlineKey = Key('mobile-editor-title-offline');
 /// 30/1.2) that renames the note the way the Rename alert does: one direct
 /// `updateNote` (`mobileRenameNote`, the server renaming the Wikilinks to
 /// it) once typing pauses for the save debounce, on the keyboard's Done,
-/// when the field loses focus and when it goes away. A rename never goes
+/// when the field loses focus and when it goes away or shows another note,
+/// also once the person has left the note (Back before the debounce ran
+/// out: the note's server copy is renamed). A rename never goes
 /// through the debounced text save, so it is never queued to send later
 /// (Req 44a, L26); a refused one shows "Could not rename note: `<message>`"
 /// and the field shows the note's title again. An empty title renames
@@ -72,8 +74,19 @@ class _MobileNoteTitleState extends ConsumerState<MobileNoteTitle> {
   /// The save debounce of the title typed: it renames once it runs out.
   Timer? _commitTimer;
 
-  /// True while a rename from the field is in flight.
-  bool _committing = false;
+  /// The rename from the field in flight, and the title it renames to.
+  Future<String?>? _inFlight;
+  String? _inFlightTitle;
+
+  /// The note's title as last known: the controller's while it held the
+  /// note, a rename's from the field, else the title last read. A title
+  /// typed renames the note when it differs, the note held or not (the
+  /// person may have left it before the debounce ran out).
+  String? _known;
+
+  /// The vault the title was typed in: a rename sends nothing once another
+  /// vault is open.
+  VaultRef? _vault;
 
   /// The number of the latest deleted check: an older one lands nowhere.
   int _check = 0;
@@ -113,7 +126,9 @@ class _MobileNoteTitleState extends ConsumerState<MobileNoteTitle> {
     super.didUpdateWidget(old);
     if (old.noteId != widget.noteId) {
       _commitTimer?.cancel();
-      _dirty = false;
+      // A title typed for the note shown before still renames it.
+      _leave(old.noteId);
+      _known = null;
       _sync();
     }
   }
@@ -121,21 +136,55 @@ class _MobileNoteTitleState extends ConsumerState<MobileNoteTitle> {
   @override
   void dispose() {
     _commitTimer?.cancel();
-    // A title typed and not renamed to yet still renames the note.
-    final title = _text.text.trim();
-    if (_dirty && !_committing && _renames(title)) {
-      unawaited(mobileRenameNote(_container, widget.noteId, title));
-    }
+    // A title typed and not renamed to yet still renames the note, whether
+    // or not the editor still holds it (Back, an iPad note switch: the
+    // selection drops the note before this goes away).
+    _leave(widget.noteId);
     _focus.dispose();
     _text.dispose();
     super.dispose();
   }
 
+  /// Renames note [noteId] to the title typed and not renamed to yet, if
+  /// any, without waiting: the field is going (or showing another note).
+  /// A rename in flight to another title renames again once it ends.
+  void _leave(String noteId) {
+    if (!_dirty) return;
+    _dirty = false;
+    final title = _text.text.trim();
+    if (title.isEmpty) return;
+    final vault = _vault;
+    final pending = _inFlight;
+    if (pending != null) {
+      if (title == _inFlightTitle) return;
+      unawaited(
+        pending.then(
+          (_) => mobileRenameNote(_container, noteId, title, vault: vault),
+        ),
+      );
+      return;
+    }
+    if (title == _titleOf(noteId)) return;
+    unawaited(mobileRenameNote(_container, noteId, title, vault: vault));
+  }
+
+  /// Note [noteId]'s title: the controller's while it holds the note, else
+  /// the title last known.
+  String? _titleOf(String noteId) => _editor.activeNoteId == noteId
+      ? _container.read(editorControllerProvider).title
+      : _known;
+
   /// Shows the controller's title while it holds the note (a rename from
   /// the menu, a load), else the title last read; the person's own edits
   /// are already the controller's.
   void _sync() {
-    if (!mounted || _dirty) return;
+    if (!mounted) return;
+    if (_active) {
+      _known = _container.read(editorControllerProvider).title;
+    } else {
+      _known ??= _noteTitle();
+    }
+    if (_dirty) return;
     final title = _noteTitle() ?? _text.text;
     if (title == _text.text) return;
     final old = _text.selection;
@@ -160,9 +209,9 @@ class _MobileNoteTitleState extends ConsumerState<MobileNoteTitle> {
             ?.title;
 
   /// True when [title] (trimmed) renames the note: not empty and not its
-  /// title, while the controller holds the note.
+  /// title, the controller holding the note or not.
   bool _renames(String title) =>
-      _active && title.isNotEmpty && title != _noteTitle();
+      title.isNotEmpty && title != _titleOf(widget.noteId);
 
   void _onChanged(String value) {
     if (!_active ||
@@ -171,6 +220,7 @@ class _MobileNoteTitleState extends ConsumerState<MobileNoteTitle> {
       return;
     }
     _dirty = true;
+    _vault = ref.read(currentVaultProvider);
     _commitTimer?.cancel();
     _commitTimer = ref
         .read(clockProvider)
@@ -184,7 +234,8 @@ class _MobileNoteTitleState extends ConsumerState<MobileNoteTitle> {
   /// renames after the next pause.
   Future<void> _commit({bool leaving = false}) async {
     _commitTimer?.cancel();
-    if (!_dirty || _committing || !mounted) return;
+    if (!_dirty || _inFlight != null || !mounted) return;
+    final noteId = widget.noteId;
     final title = _text.text.trim();
     if (!_renames(title)) {
       if (leaving) {
@@ -193,14 +244,19 @@ class _MobileNoteTitleState extends ConsumerState<MobileNoteTitle> {
       }
       return;
     }
-    _committing = true;
+    final rename = mobileRenameNote(_container, noteId, title, vault: _vault);
+    _inFlight = rename;
+    _inFlightTitle = title;
     final String? error;
     try {
-      error = await mobileRenameNote(_container, widget.noteId, title);
+      error = await rename;
     } finally {
-      _committing = false;
+      _inFlight = null;
+      _inFlightTitle = null;
     }
-    if (!mounted) return;
+    // Gone, or showing another note: [_leave] renamed what was typed since.
+    if (!mounted || widget.noteId != noteId) return;
+    if (error == null) _known = title;
     if (error == null && _text.text.trim() != title) {
       _commitTimer = ref
           .read(clockProvider)
