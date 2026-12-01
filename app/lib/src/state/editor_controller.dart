@@ -893,6 +893,13 @@ class EditorController extends StateNotifier<EditorStateValue> {
           state = state.copyWith(status: SaveStatus.dirty, clearError: true);
           return;
         }
+        if (_waitsForPhoto(hosted, local)) {
+          // A6 (#255): Req 52. The text references a photo not uploaded
+          // yet: it waits in the queue, and the retry driver's pass sends
+          // it once that upload succeeds.
+          state = state.copyWith(status: SaveStatus.dirty, clearError: true);
+          return;
+        }
         _cancelDebounce();
         if (_waitsForOlderWrite(hosted, id)) {
           // An older write of the note is still in flight: the retry goes
@@ -1675,38 +1682,83 @@ class EditorController extends StateNotifier<EditorStateValue> {
     }
   }
 
+  /// A6 (#255, D11): every queued save of [vault] retries once through
+  /// [access], whether or not [vault] is the open vault: the Mobile app's
+  /// retry driver sends another vault's queue through that vault's own
+  /// `HostedVaultAccess`. Held saves wait for an edit, and a save whose text
+  /// references `objects/<h2>/<sha>/` of a photo still queued waits for its
+  /// upload (Req 52). Completes once every send it started has settled.
+  Future<void> retryQueuedFor(HostedVaultRef vault, VaultAccess access) async {
+    if (!access.canWrite) return;
+    final open = _ref.read(currentVaultProvider) == vault;
+    final sends = <Future<void>>[];
+    for (final q in _queue.entriesOf(vault)) {
+      if (q.heldStatus != null) continue;
+      if (_waitsForPhoto(vault, q.save.text)) continue;
+      final id = q.save.noteId;
+      final date = VirtualTodayTab.dateOf(id);
+      if (date != null) {
+        // A virtual Today's create belongs to the open vault's editor.
+        if (open && _openVaultDrafts.containsKey(date)) {
+          sends.add(_createDaily(date));
+        }
+        continue;
+      }
+      final send = _retryNow(vault, access, q);
+      if (send != null) sends.add(send);
+    }
+    await Future.wait(sends);
+  }
+
+  /// The open vault's virtual Today drafts, keyed by date. Typed on purpose:
+  /// a change that re-keys [_drafts] (#256 keys it by `(vault, date)`) stops
+  /// compiling here, so [retryQueuedFor]'s lookup cannot silently miss
+  /// (`containsKey` takes any Object) and must be keyed by vault instead.
+  Map<String, _VirtualDraft> get _openVaultDrafts => _drafts;
+
+  /// True when [text] references `objects/<h2>/<sha>/` of a photo of
+  /// [vault] still queued: its save waits for that upload (Req 52).
+  bool _waitsForPhoto(HostedVaultRef vault, String text) {
+    for (final ph in _queue.photos) {
+      if (ph.vault != vault) continue;
+      final sha = ph.sha256;
+      if (text.contains('objects/${sha.substring(0, 2)}/$sha/')) return true;
+    }
+    return false;
+  }
+
   /// Every queued save of [vault] (the open vault) retries once: the server
   /// answers again (D17). Held saves wait for an edit.
   void _retryQueued(HostedVaultRef vault) {
     if (_ref.read(currentVaultProvider) != vault) return;
     final access = _ref.read(vaultAccessProvider);
     if (access == null || !access.canWrite) return;
-    for (final q in _queue.entriesOf(vault)) {
-      if (q.heldStatus != null) continue;
-      final id = q.save.noteId;
-      final date = VirtualTodayTab.dateOf(id);
-      if (date != null) {
-        if (_drafts.containsKey(date)) unawaited(_createDaily(date));
-        continue;
-      }
-      _retryNow(vault, access, q);
-    }
+    unawaited(retryQueuedFor(vault, access));
   }
 
   /// Retries queued save [q] of [vault] now, or, while an older write of
   /// its note is still in flight, once that write's outcome is applied
   /// ([_settled]); while the person discards its note's text, once that
-  /// reload ends without discarding ([_endDiscard]).
-  void _retryNow(HostedVaultRef vault, VaultAccess access, QueuedSave q) {
+  /// reload ends without discarding ([_endDiscard]). Returns the retry, or
+  /// null when it waits.
+  Future<void>? _retryNow(
+    HostedVaultRef vault,
+    VaultAccess access,
+    QueuedSave q,
+  ) {
     final id = q.save.noteId;
     if (_waitsForOlderWrite(vault, id) ||
         _discarding.containsKey((vault, id))) {
       _deferred.add((vault, id));
-      return;
+      return null;
     }
     // The retry sends the open note's latest text: no second save.
-    if (id == _activeNoteId && _virtualDate == null) _cancelDebounce();
-    unawaited(_retry(vault, access, q));
+    if (id == _activeNoteId &&
+        _virtualDate == null &&
+        _ref.read(currentVaultProvider) == vault) {
+      _cancelDebounce();
+    }
+    return _retry(vault, access, q);
   }
 
   /// True while a write of note [id] in [vault] sent before the write that
@@ -1759,6 +1811,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
     if (!_deferred.remove(key)) return;
     final q = _queue.entryFor(vault, id);
     if (q == null || !_connected(vault)) return;
+    if (_waitsForPhoto(vault, q.save.text)) return; // A6 (#255): Req 52.
     if (_ref.read(currentVaultProvider) != vault) return;
     final access = _ref.read(vaultAccessProvider);
     if (access == null || !access.canWrite) return;
@@ -2091,6 +2144,15 @@ class EditorController extends StateNotifier<EditorStateValue> {
         // The edit can't be sent now: a held create waits for the server
         // again, with its label.
         _queue.release(hosted, queueId);
+        draft.error = null;
+        if (_virtualDate == date) {
+          state = state.copyWith(status: SaveStatus.dirty, clearError: true);
+        }
+        return;
+      }
+      if (_waitsForPhoto(hosted, draft.text)) {
+        // A6 (#255): Req 52. The draft references a photo not uploaded
+        // yet: it waits in the queue for the retry driver's pass.
         draft.error = null;
         if (_virtualDate == date) {
           state = state.copyWith(status: SaveStatus.dirty, clearError: true);
