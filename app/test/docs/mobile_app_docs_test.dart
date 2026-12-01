@@ -351,35 +351,26 @@ void main() {
       expect(_mobileFile('editor/accessory_bar.dart'), contains("'Add photo'"));
     });
 
-    // The note menu is built by #263 (mobile/note/note_actions.dart), which
-    // is not in every tree this WI is built on. Skipped (and reported as
-    // skipped, never a silent pass) until that file exists; once it does the
-    // docs cannot name a menu item or message the app lacks. Not mapped to an
-    // AC row: the docs sentence itself is pinned by the test above.
-    final noteActions = File(
-      '${repoRoot()}/app/lib/src/mobile/note/note_actions.dart',
-    );
-    test(
-      'the note menu labels the docs name exist in the app source',
-      () {
-        final src = noteActions.readAsStringSync();
-        for (final label in ["'Edit'", "'Rename'", "'Delete…'"]) {
-          expect(src, contains('label: $label'), reason: 'note menu $label');
-        }
-        expect(src, contains("label: 'Cancel'"));
-        expect(src, contains("label: 'Delete'"));
-        expect(
-          File(
-            '${repoRoot()}/app/lib/src/state/mobile/note_actions_state.dart',
-          ).readAsStringSync(),
-          contains("'Needs a connection to \$server'"),
-        );
-        expect(_mobileFile('note/note_screen.dart'), contains("label: 'More'"));
-      },
-      skip: noteActions.existsSync()
-          ? false
-          : 'needs #263 (note_actions.dart) in the tree',
-    );
+    // The docs cannot name a menu item or message the app lacks: the shipped
+    // labels are read from #263's mobile/note/note_actions.dart, always (no
+    // existence guard, no skip). Not mapped to an AC row: the docs sentence
+    // itself is pinned by the test above.
+    test('the note menu labels the docs name exist in the app source', () {
+      final src = File(
+        '${repoRoot()}/app/lib/src/mobile/note/note_actions.dart',
+      ).readAsStringSync();
+      for (final label in ["'Edit'", "'Rename'", "'Delete…'"]) {
+        expect(src, contains('label: $label'), reason: 'note menu $label');
+      }
+      expect(src, contains("label: 'Cancel'"));
+      expect(src, contains("label: 'Delete'"));
+      expect(
+        File('${repoRoot()}/app/lib/src/state/mobile/note_actions_state.dart')
+            .readAsStringSync(),
+        contains("'Needs a connection to \$server'"),
+      );
+      expect(_mobileFile('note/note_screen.dart'), contains("label: 'More'"));
+    });
 
     test('the Mobile app section names the unsent queue and conflicts with the labels the app shows', () {
       final flat = _flat(_mobileSection());
