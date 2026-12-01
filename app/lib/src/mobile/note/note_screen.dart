@@ -1,3 +1,6 @@
+import 'dart:math' show max, min;
+
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../editor/mobile_editor.dart';
+import '../read/read_view.dart';
 import '../shell/mobile_banner.dart';
 import '../shell/mobile_chrome.dart';
 
@@ -20,7 +24,7 @@ typedef MobileEditorSlot = Widget Function(String noteId, VoidCallback onDone);
 /// The note screen's read view slot.
 final mobileReadViewSlotProvider = Provider<MobileReadViewSlot>(
   (ref) =>
-      (_) => const SizedBox.shrink(),
+      (noteId) => ReadView(noteId: noteId),
 );
 
 /// The note screen's editor slot.
@@ -62,14 +66,28 @@ final mobileNoteMenuProvider =
 /// "Done" sit in the top bar.
 class MobileNoteController extends ChangeNotifier {
   bool _editing = false;
+  final _collapsedTitle = ValueNotifier<String?>(null);
 
   /// True while the editor slot is shown.
   bool get editing => _editing;
+
+  /// The note title the one-column nav bar shows centred (pack 258
+  /// "Collapsed title", A2.2) while the read view's own title has scrolled
+  /// out of view; null while it is in view and while editing.
+  ValueListenable<String?> get collapsedTitle => _collapsedTitle;
+
+  /// The read view reports [title] once its title has scrolled out of
+  /// view, null once it is back. Ignored while editing.
+  void showCollapsedTitle(String? title) {
+    if (_editing) return;
+    _collapsedTitle.value = title;
+  }
 
   /// Shows the editor slot.
   void edit() {
     if (_editing) return;
     _editing = true;
+    _collapsedTitle.value = null;
     notifyListeners();
   }
 
@@ -78,6 +96,12 @@ class MobileNoteController extends ChangeNotifier {
     if (!_editing) return;
     _editing = false;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _collapsedTitle.dispose();
+    super.dispose();
   }
 
   /// The controller of the note screen around [context], or null outside
@@ -181,19 +205,43 @@ class _NoteScreenState extends ConsumerState<NoteScreen> {
           MobileNavBar(
             children: [
               Expanded(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: onBack == null
-                      ? const SizedBox.shrink()
-                      : MobileBackButton(
-                          label: widget.backLabel,
-                          onTap: onBack,
+                child: ValueListenableBuilder<String?>(
+                  valueListenable: widget.controller.collapsedTitle,
+                  builder: (context, title, _) => CustomMultiChildLayout(
+                    delegate: _NoteNavLayout(),
+                    children: [
+                      LayoutId(
+                        id: _NoteNavSlot.back,
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: onBack == null
+                              ? const SizedBox.shrink()
+                              : MobileBackButton(
+                                  label: widget.backLabel,
+                                  onTap: onBack,
+                                ),
                         ),
+                      ),
+                      if (title != null)
+                        LayoutId(
+                          id: _NoteNavSlot.title,
+                          child: NoteNavTitle(title: title),
+                        ),
+                      LayoutId(
+                        id: _NoteNavSlot.actions,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const MobileSearchButton(),
+                            NoteEditButton(controller: widget.controller),
+                            NoteMoreButton(noteId: widget.noteId),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              const MobileSearchButton(),
-              NoteEditButton(controller: widget.controller),
-              NoteMoreButton(noteId: widget.noteId),
             ],
           ),
         if (widget.showBanner) const MobileHostedBanner(),
@@ -201,6 +249,86 @@ class _NoteScreenState extends ConsumerState<NoteScreen> {
       ],
     );
   }
+}
+
+enum _NoteNavSlot { back, title, actions }
+
+/// Lays out a note screen's nav bar: the actions (search, "Edit", "…") at
+/// the right, the collapsed title (when shown) centred, or as near the
+/// centre as the actions leave room for, and the back button in the space
+/// left of it. With no title the back button gets all the space left of
+/// the actions.
+class _NoteNavLayout extends MultiChildLayoutDelegate {
+  /// The space between the title and the controls beside it.
+  static const _gap = 8.0;
+
+  @override
+  void performLayout(Size size) {
+    final actions = layoutChild(
+      _NoteNavSlot.actions,
+      BoxConstraints.loose(size),
+    );
+    final actionsLeft = max(0.0, size.width - actions.width);
+    positionChild(
+      _NoteNavSlot.actions,
+      Offset(actionsLeft, (size.height - actions.height) / 2),
+    );
+    var backWidth = actionsLeft;
+    if (hasChild(_NoteNavSlot.title)) {
+      // The back button keeps at least its square chevron target.
+      final minBack = size.height + _gap;
+      final title = layoutChild(
+        _NoteNavSlot.title,
+        BoxConstraints(
+          maxWidth: max(0.0, actionsLeft - _gap - minBack),
+          maxHeight: size.height,
+        ),
+      );
+      final left = min(
+        max((size.width - title.width) / 2, minBack),
+        max(minBack, actionsLeft - _gap - title.width),
+      );
+      positionChild(
+        _NoteNavSlot.title,
+        Offset(left, (size.height - title.height) / 2),
+      );
+      backWidth = max(0.0, left - _gap);
+    }
+    layoutChild(
+      _NoteNavSlot.back,
+      BoxConstraints.tightFor(width: backWidth, height: size.height),
+    );
+    positionChild(_NoteNavSlot.back, Offset.zero);
+  }
+
+  @override
+  bool shouldRelayout(_NoteNavLayout oldDelegate) => false;
+}
+
+/// The collapsed title of a scrolled note (Key `mobile-nav-title`, pack
+/// 258): [title] in Inter Tight 600 17 `fg0`, one line, ellipsized.
+class NoteNavTitle extends StatelessWidget {
+  const NoteNavTitle({super.key, required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    key: const Key('mobile-nav-title'),
+    header: true,
+    child: Text(
+      title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      style: OmType.sans(
+        size: 17,
+        height: 1.2,
+        weight: FontWeight.w600,
+        color: OmColors.fg0,
+      ),
+    ),
+  );
 }
 
 /// The back button (Key `mobile-nav-back`): `chevronLeft` 22 and [label]
