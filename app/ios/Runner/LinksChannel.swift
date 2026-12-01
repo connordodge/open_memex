@@ -17,7 +17,8 @@ import UIKit
 /// Native → Dart: `link(String)` for each link that arrives after
 /// `takeInitialLink`. If Dart has no handler for it (its `links` stream is not
 /// read yet, was disposed, or the app hot restarted), the link goes back into
-/// the buffer for the next `takeInitialLink`.
+/// the buffer for the next `takeInitialLink`. Later links are still sent, so
+/// one missed link never stops delivery.
 ///
 /// The scene delegate hands over the cold-start link (the scene's connection
 /// options) and later ones (`scene(_:openURLContexts:)`). Until Dart takes the
@@ -66,14 +67,14 @@ final class LinksChannel {
   }
 
   /// Dart's answer to a `link` call. When no Dart handler took it (not
-  /// implemented, or an error), the link is buffered again and Dart counts as
-  /// not listening, so the next `takeInitialLink` returns it instead of the
-  /// link being lost.
+  /// implemented, or an error), the link is buffered again, so the next
+  /// `takeInitialLink` returns it instead of the link being lost. Dart still
+  /// counts as listening: Dart may set its handler without calling
+  /// `takeInitialLink` again, and later links must still reach it.
   private func linkSent(_ link: String, reply: Any?) {
     let missed = (reply as AnyObject?) === FlutterMethodNotImplemented || reply is FlutterError
     if missed {
       pendingLink = link
-      dartListens = false
     }
   }
 
