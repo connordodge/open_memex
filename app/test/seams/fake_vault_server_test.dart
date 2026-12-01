@@ -20,6 +20,7 @@ import 'package:path/path.dart' as p;
 import '../support/api_fixtures.dart';
 import '../support/fake_clock.dart';
 import '../support/fake_vault_server.dart';
+import '../support/wi255_content_address.dart';
 
 /// Every `api_v1/<domain>` folder that has an `index.json`.
 List<String> _wi77Domains() => [
@@ -100,9 +101,9 @@ void main() {
         expect(wrong.statusCode, 401);
         expect(
           _json(wrong),
-          loadFixtureRows(
-            '$apiV1FixturesDir/errors',
-          ).firstWhere((r) => r.status == 401).readResponseJson(),
+          loadFixtureRows('$apiV1FixturesDir/errors')
+              .firstWhere((r) => r.status == 401)
+              .readResponseJson(),
         );
         final missing = http.Request(
           'GET',
@@ -121,9 +122,9 @@ void main() {
         final server = FakeVaultServer()..serveDomain('server');
         final agent = server.agentToken;
         expect(agent, fakeAgentToken);
-        final forbidden = loadFixtureRows(
-          '$apiV1FixturesDir/errors',
-        ).firstWhere((r) => r.status == 403).readResponseJson();
+        final forbidden = loadFixtureRows('$apiV1FixturesDir/errors')
+            .firstWhere((r) => r.status == 403)
+            .readResponseJson();
         final info = await _send(
           server,
           'GET',
@@ -152,32 +153,29 @@ void main() {
       },
     );
 
-    test(
-      'the fake vault server answers a removed or unknown vault with vault_not_found',
-      () async {
-        final server = FakeVaultServer()..serveDomain('server');
-        expect(
-          (await _send(server, 'GET', '/vaults/seed/api/v1/info')).statusCode,
-          200,
-        );
-        server.removeVault('seed');
-        final gone = await _send(server, 'GET', '/vaults/seed/api/v1/info');
-        expect(gone.statusCode, 404);
-        expect((_json(gone)! as Map)['error'], {
-          'code': 'vault_not_found',
-          'message': 'no vault named seed',
-        });
-        final unknown = await _send(server, 'GET', '/vaults/other/api/v1/info');
-        expect(unknown.statusCode, 404);
-        expect(
-          ((_json(unknown)! as Map)['error'] as Map)['code'],
-          'vault_not_found',
-        );
-        final noRoute = await _send(server, 'GET', '/api/v1/nope');
-        expect(noRoute.statusCode, 404);
-        expect(((_json(noRoute)! as Map)['error'] as Map)['code'], 'not_found');
-      },
-    );
+    test('the fake vault server answers a removed or unknown vault with vault_not_found', () async {
+      final server = FakeVaultServer()..serveDomain('server');
+      expect(
+        (await _send(server, 'GET', '/vaults/seed/api/v1/info')).statusCode,
+        200,
+      );
+      server.removeVault('seed');
+      final gone = await _send(server, 'GET', '/vaults/seed/api/v1/info');
+      expect(gone.statusCode, 404);
+      expect((_json(gone)! as Map)['error'], {
+        'code': 'vault_not_found',
+        'message': 'no vault named seed',
+      });
+      final unknown = await _send(server, 'GET', '/vaults/other/api/v1/info');
+      expect(unknown.statusCode, 404);
+      expect(
+        ((_json(unknown)! as Map)['error'] as Map)['code'],
+        'vault_not_found',
+      );
+      final noRoute = await _send(server, 'GET', '/api/v1/nope');
+      expect(noRoute.statusCode, 404);
+      expect(((_json(noRoute)! as Map)['error'] as Map)['code'], 'not_found');
+    });
 
     test(
       'the fake vault server can pretend to be a non-memex server',
@@ -214,9 +212,8 @@ void main() {
         server.failure = FakeServerFailure.timeout;
         var done = false;
         unawaited(
-          _outcome(
-            _send(server, 'GET', '/api/v1/info'),
-          ).whenComplete(() => done = true),
+          _outcome(_send(server, 'GET', '/api/v1/info'))
+              .whenComplete(() => done = true),
         );
         await pumpEventQueue();
         expect(done, isFalse, reason: 'a timed-out request never answers');
@@ -236,129 +233,209 @@ void main() {
       expect(response?.statusCode, 200);
     });
 
-    test(
-      'the fake vault server picks rows by their headers and serves custom routes first',
-      () async {
-        final dir = '$apiV1FixturesDir/server';
-        final server = FakeVaultServer()
-          ..serveRows([
-            FixtureRow(
-              domainDir: dir,
-              method: 'GET',
-              path: '/vaults/seed/api/v1/today',
-              request: null,
-              response: 'info.json',
-              status: 200,
-              headers: {'X-Memex-UTC-Offset': '-00:30'},
-              dartOnly: true,
-            ),
-            FixtureRow(
-              domainDir: dir,
-              method: 'GET',
-              path: '/vaults/seed/api/v1/today',
-              request: null,
-              response: 'vault_info.json',
-              status: 200,
-              headers: {'X-Memex-UTC-Offset': '+14:00'},
-              dartOnly: true,
-            ),
-          ]);
-        final west = await _send(
-          server,
-          'GET',
-          '/vaults/seed/api/v1/today',
-          headers: {'X-Memex-UTC-Offset': '-00:30'},
-        );
-        expect((_json(west)! as Map)['api_version'], 1);
-        final east = await _send(
-          server,
-          'GET',
-          '/vaults/seed/api/v1/today',
-          headers: {'X-Memex-UTC-Offset': '+14:00'},
-        );
-        expect((_json(east)! as Map)['name'], 'seed');
+    test('the fake vault server picks rows by their headers and serves custom routes first', () async {
+      final dir = '$apiV1FixturesDir/server';
+      final server = FakeVaultServer()
+        ..serveRows([
+          FixtureRow(
+            domainDir: dir,
+            method: 'GET',
+            path: '/vaults/seed/api/v1/today',
+            request: null,
+            response: 'info.json',
+            status: 200,
+            headers: {'X-Memex-UTC-Offset': '-00:30'},
+            dartOnly: true,
+          ),
+          FixtureRow(
+            domainDir: dir,
+            method: 'GET',
+            path: '/vaults/seed/api/v1/today',
+            request: null,
+            response: 'vault_info.json',
+            status: 200,
+            headers: {'X-Memex-UTC-Offset': '+14:00'},
+            dartOnly: true,
+          ),
+        ]);
+      final west = await _send(
+        server,
+        'GET',
+        '/vaults/seed/api/v1/today',
+        headers: {'X-Memex-UTC-Offset': '-00:30'},
+      );
+      expect((_json(west)! as Map)['api_version'], 1);
+      final east = await _send(
+        server,
+        'GET',
+        '/vaults/seed/api/v1/today',
+        headers: {'X-Memex-UTC-Offset': '+14:00'},
+      );
+      expect((_json(east)! as Map)['name'], 'seed');
 
-        server.route('GET', '/vaults/seed/api/v1/today', status: 418, json: {});
-        final custom = await _send(server, 'GET', '/vaults/seed/api/v1/today');
-        expect(custom.statusCode, 418);
-      },
-    );
+      server.route('GET', '/vaults/seed/api/v1/today', status: 418, json: {});
+      final custom = await _send(server, 'GET', '/vaults/seed/api/v1/today');
+      expect(custom.statusCode, 418);
+    });
   });
 
   group('through HostedClient', () {
+    test('HostedClient over the fake vault server reads rows and maps every simulated failure', () async {
+      final clock = FakeClock();
+      final container = ProviderContainer(
+        overrides: [
+          clockProvider.overrideWithValue(clock),
+          utcOffsetProvider.overrideWithValue(() => Duration.zero),
+        ],
+      );
+      addTearDown(container.dispose);
+      final server = FakeVaultServer()..serveDomain('server');
+      final client = server.connect(container);
+      HostedConnectionStatus? status() =>
+          container.read(hostedConnectionStatusProvider(fakeServerId));
+
+      expect((await client.probeServer()).kind, ServerProbeKind.connected);
+      final info = await client.vaultRequest(
+        'GET',
+        'seed',
+        '/info',
+        operation: 'info',
+      );
+      expect(info['name'], 'seed');
+      expect(status(), HostedConnectionStatus.connected);
+
+      for (final (failure, committed) in [
+        (FakeServerFailure.refused, false),
+        (FakeServerFailure.hostLookup, false),
+        (FakeServerFailure.networkUnreachable, false),
+        (FakeServerFailure.drop, true),
+      ]) {
+        server.failure = failure;
+        final e = await _outcome(
+          client.serverRequest('GET', '/vaults', operation: 'l'),
+        );
+        expect(e, isA<VaultUnreachableException>(), reason: '$failure');
+        expect((e! as VaultUnreachableException).mayHaveCommitted, committed);
+        expect(status(), HostedConnectionStatus.unreachable);
+      }
+
+      server.failure = FakeServerFailure.timeout;
+      final pending = _outcome(
+        client.serverRequest('GET', '/vaults', operation: 'l'),
+      );
+      await pumpEventQueue();
+      clock.advance(const Duration(seconds: 10));
+      final timedOut = await pending;
+      expect((timedOut! as VaultUnreachableException).mayHaveCommitted, isTrue);
+      server.failure = null;
+
+      server.token = 'rotated';
+      final rejected = await _outcome(
+        client.serverRequest('GET', '/vaults', operation: 'l'),
+      );
+      expect((rejected! as MemexException).code, 'unauthorized');
+      expect(status(), HostedConnectionStatus.tokenRejected);
+      server.token = fakeServerToken;
+
+      server.removeVault('seed');
+      final gone = await _outcome(
+        client.vaultRequest('GET', 'seed', '/info', operation: 'info'),
+      );
+      expect((gone! as MemexException).code, 'vault_not_found');
+      expect(status(), HostedConnectionStatus.connected);
+
+      server.servesHtml = true;
+      expect((await client.probeServer()).kind, ServerProbeKind.notMemex);
+      expect(status(), HostedConnectionStatus.incompatible);
+    });
+  });
+
+  group('WI 255 AC3 the upload answers the SHA-256 content path', () {
+    test('a POST attachments of every fixture row answers and stores at its SHA-256 content path', () async {
+      final server = FakeVaultServer()..serveAttachments('recipes');
+      for (final row in wi255ContentAddressRows()) {
+        final name = Uri.encodeQueryComponent(row.name);
+        final r = await _send(
+          server,
+          'POST',
+          '/vaults/recipes/api/v1/attachments?name=$name',
+          body: row.bytes,
+        );
+        expect(r.statusCode, 200, reason: row.name);
+        final json = _json(r)! as Map<String, Object?>;
+        expect(json['path'], row.path, reason: row.name);
+        expect(json['markdown'], row.markdown, reason: row.name);
+        expect(json['size'], row.bytes.length, reason: row.name);
+        expect(
+          server.storedAttachment('recipes', row.path),
+          row.bytes,
+          reason: row.name,
+        );
+      }
+    });
+
     test(
-      'HostedClient over the fake vault server reads rows and maps every simulated failure',
+      'the same bytes under two names share one SHA-256 hash in their paths',
       () async {
-        final clock = FakeClock();
-        final container = ProviderContainer(
-          overrides: [
-            clockProvider.overrideWithValue(clock),
-            utcOffsetProvider.overrideWithValue(() => Duration.zero),
-          ],
-        );
-        addTearDown(container.dispose);
-        final server = FakeVaultServer()..serveDomain('server');
-        final client = server.connect(container);
-        HostedConnectionStatus? status() =>
-            container.read(hostedConnectionStatusProvider(fakeServerId));
-
-        expect((await client.probeServer()).kind, ServerProbeKind.connected);
-        final info = await client.vaultRequest(
-          'GET',
-          'seed',
-          '/info',
-          operation: 'info',
-        );
-        expect(info['name'], 'seed');
-        expect(status(), HostedConnectionStatus.connected);
-
-        for (final (failure, committed) in [
-          (FakeServerFailure.refused, false),
-          (FakeServerFailure.hostLookup, false),
-          (FakeServerFailure.networkUnreachable, false),
-          (FakeServerFailure.drop, true),
-        ]) {
-          server.failure = failure;
-          final e = await _outcome(
-            client.serverRequest('GET', '/vaults', operation: 'l'),
+        final server = FakeVaultServer()..serveAttachments('recipes');
+        final row = wi255Photo;
+        Future<String> upload(String name) async {
+          final r = await _send(
+            server,
+            'POST',
+            '/vaults/recipes/api/v1/attachments?name=$name',
+            body: row.bytes,
           );
-          expect(e, isA<VaultUnreachableException>(), reason: '$failure');
-          expect((e! as VaultUnreachableException).mayHaveCommitted, committed);
-          expect(status(), HostedConnectionStatus.unreachable);
+          return (_json(r)! as Map<String, Object?>)['path']! as String;
         }
 
-        server.failure = FakeServerFailure.timeout;
-        final pending = _outcome(
-          client.serverRequest('GET', '/vaults', operation: 'l'),
-        );
-        await pumpEventQueue();
-        clock.advance(const Duration(seconds: 10));
-        final timedOut = await pending;
         expect(
-          (timedOut! as VaultUnreachableException).mayHaveCommitted,
-          isTrue,
+          await upload('IMG-20261130-091501.jpg'),
+          'objects/${row.sha256.substring(0, 2)}/${row.sha256}/'
+          'IMG-20261130-091501.jpg',
         );
-        server.failure = null;
-
-        server.token = 'rotated';
-        final rejected = await _outcome(
-          client.serverRequest('GET', '/vaults', operation: 'l'),
+        expect(
+          await upload('IMG-20261130-091502.jpg'),
+          'objects/${row.sha256.substring(0, 2)}/${row.sha256}/'
+          'IMG-20261130-091502.jpg',
         );
-        expect((rejected! as MemexException).code, 'unauthorized');
-        expect(status(), HostedConnectionStatus.tokenRejected);
-        server.token = fakeServerToken;
-
-        server.removeVault('seed');
-        final gone = await _outcome(
-          client.vaultRequest('GET', 'seed', '/info', operation: 'info'),
-        );
-        expect((gone! as MemexException).code, 'vault_not_found');
-        expect(status(), HostedConnectionStatus.connected);
-
-        server.servesHtml = true;
-        expect((await client.probeServer()).kind, ServerProbeKind.notMemex);
-        expect(status(), HostedConnectionStatus.incompatible);
       },
     );
+
+    test('the fake vault server no longer has the wi140 fake hash', () {
+      final source = File(p.join('test', 'support', 'fake_vault_server.dart'))
+          .readAsStringSync();
+      expect(source, isNot(contains('_wi140Hash')));
+      expect(source, isNot(contains('0xcbf29ce484222325')));
+    });
+  });
+
+  group('WI 255 onRequest hook', () {
+    test('onRequest answers before routes and a null answer falls through to the fake', () async {
+      final server = FakeVaultServer()
+        ..route('GET', '/vaults/recipes/api/v1/info', json: {'name': 'r'});
+      var calls = 0;
+      server.onRequest = (request) {
+        calls++;
+        if (request.url.path.endsWith('/notes/one')) {
+          return Future.value(fakeJsonResponse(request, 409, {'n': calls}));
+        }
+        return null;
+      };
+
+      final hooked = await _send(
+        server,
+        'GET',
+        '/vaults/recipes/api/v1/notes/one',
+      );
+      final routed = await _send(server, 'GET', '/vaults/recipes/api/v1/info');
+
+      expect(hooked.statusCode, 409);
+      expect(_json(hooked), {'n': 1});
+      expect(routed.statusCode, 200);
+      expect(_json(routed), {'name': 'r'});
+      expect(calls, 2);
+      expect(server.requests, hasLength(2));
+    });
   });
 }

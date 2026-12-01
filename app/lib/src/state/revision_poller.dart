@@ -21,6 +21,14 @@ final revisionReaderProvider = Provider<RevisionReader?>(
   (ref) => ref.watch(vaultAccessProvider)?.revision,
 );
 
+/// Called with the polled vault after each successful revision read (D11,
+/// Spec #248 Req 47): the Mobile app's retry driver runs a pass for that
+/// vault's server. The default does nothing, so the Desktop app's poll
+/// ticks never reach the driver. Never called for a failed read.
+final revisionPollSucceededProvider = Provider<void Function(VaultRef vault)>(
+  (ref) => (vault) {},
+);
+
 /// How often the revision is read while the window is focused (Req 23).
 const _focusedInterval = Duration(seconds: 2);
 
@@ -52,7 +60,7 @@ final revisionPollerProvider = Provider.autoDispose<void>((ref) {
   final vault = ref.watch(currentVaultProvider);
   final reader = ref.watch(revisionReaderProvider);
   if (vault == null || reader == null) return;
-  final poller = _RevisionPoller(ref, reader);
+  final poller = _RevisionPoller(ref, reader, vault);
   ref.onDispose(poller._dispose);
   ref.listen<bool>(appFocusProvider, (_, focused) {
     poller._focusChanged(focused);
@@ -72,10 +80,13 @@ final revisionPollerProvider = Provider.autoDispose<void>((ref) {
 enum _Stop { unauthorized, vaultNotFound }
 
 class _RevisionPoller {
-  _RevisionPoller(this._ref, this._reader);
+  _RevisionPoller(this._ref, this._reader, this._vault);
 
   final Ref _ref;
   final RevisionReader _reader;
+
+  /// The polled vault ([revisionPollSucceededProvider]'s argument).
+  final VaultRef _vault;
 
   Timer? _timer;
   bool _focused = true;
@@ -140,7 +151,13 @@ class _RevisionPoller {
     _inFlight = true;
     try {
       final revision = await _reader();
-      if (!_disposed) _changed(revision);
+      if (_disposed) return;
+      try {
+        _changed(revision);
+      } finally {
+        // A6 (#255, D11): a successful read is a retry trigger on mobile.
+        _ref.read(revisionPollSucceededProvider)(_vault);
+      }
     } on MemexException catch (e) {
       if (_disposed) return;
       switch (e.code) {

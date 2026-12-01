@@ -4,10 +4,12 @@ import '../state/command_palette_state.dart';
 import '../state/editor_controller.dart';
 import '../state/hosted_identity.dart';
 import '../state/mobile/mobile_selection.dart';
+import '../state/mobile/unsent_retry.dart';
 import '../state/mobile/unsent_store.dart';
 import '../state/palette_passages.dart';
 import '../state/palette_titles.dart';
 import '../state/pending_saves.dart';
+import '../state/revision_poller.dart';
 import 'connect/connect_flow.dart';
 import 'shell/mobile_slots.dart';
 import 'today/today_screen.dart';
@@ -38,4 +40,9 @@ final List<Override> mobileRootOverrides = [
   // desktop's choosers.
   paletteTitlesOverride,
   palettePassagesProvider.overrideWith(PalettePassagesRunner.new),
+  // A6 (#255, D11): a successful poll tick runs a retry pass.
+  revisionPollSucceededProvider.overrideWith(
+    (ref) =>
+        (vault) => ref.read(unsentRetryProvider).pollSucceeded(vault),
+  ),
 ];

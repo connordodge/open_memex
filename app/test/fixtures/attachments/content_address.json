@@ -1,0 +1,29 @@
+{
+  "_comment": "WI #255 (Spec #248 Req 51, D11): the content address of an attachment. Each row's bytes (hex) hash to sha256 (lowercase hex SHA-256); the stored path is objects/<first 2 hex>/<sha256>/<name> and the reference markdown is attachmentMarkdown(name, sha256). The app (attachment_content_hash_test.dart, FakeVaultServer's upload) and memex-core (tests/attachments_content_address.rs, store_bytes) both check every row, so the two can't drift.",
+  "rows": [
+    {
+      "name": "IMG-20261130-091500.jpg",
+      "note": "A JPEG-shaped invented photo, as the Mobile app names a pick.",
+      "bytes_hex": "ffd8ffe000104a46494600010100000100010000ffdb0043000b30557a9fc4e90e33587da2c7ec11365b80a5caef14395e83a8cdf2173c6186abd0f51a3f6489aed3f81d42678cb1d6fb20456a8fb4d9fe23486d92b7dc01264b7095badf04294e7398bde2072c51769bc0e50a2f54799ec3e80d32577ca1c6ffd9",
+      "sha256": "46dc187dc222a5d6bd473cd1a62167978c376456988761456436e4af6f3428fb",
+      "path": "objects/46/46dc187dc222a5d6bd473cd1a62167978c376456988761456436e4af6f3428fb/IMG-20261130-091500.jpg",
+      "markdown": "![IMG-20261130-091500.jpg](objects/46/46dc187dc222a5d6bd473cd1a62167978c376456988761456436e4af6f3428fb/IMG-20261130-091500.jpg)"
+    },
+    {
+      "name": "Garden plan 2.png",
+      "note": "Every byte value once; the name has a space, so the URL encodes it.",
+      "bytes_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+      "sha256": "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "path": "objects/40/40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880/Garden plan 2.png",
+      "markdown": "![Garden plan 2.png](objects/40/40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880/Garden%20plan%202.png)"
+    },
+    {
+      "name": "notes.txt",
+      "note": "The FIPS 180-2 example: SHA-256 of abc. Not an image, so a link.",
+      "bytes_hex": "616263",
+      "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "path": "objects/ba/ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad/notes.txt",
+      "markdown": "[notes.txt](objects/ba/ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad/notes.txt)"
+    }
+  ]
+}
