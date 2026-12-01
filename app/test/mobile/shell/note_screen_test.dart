@@ -9,6 +9,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/mobile/note/note_screen.dart';
 import 'package:open_memex_app/src/mobile/shell/mobile_slots.dart';
+import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
 
 import '../../support/font_fetch_hold.dart';
@@ -104,6 +105,146 @@ void main() {
         findsNothing,
       );
     }, variant: _ios);
+  });
+
+  group('AC15 Done saves first (Req 41)', () {
+    testWidgets(
+      'the nav bar Done sends the pending save before it leaves edit',
+      (tester) async {
+        final rig = await pumpMobileShell(tester);
+        await rig.tapTab(tester, MobileTab.notes);
+        await rig.open(tester, shellNoteA);
+        rig.serveSave(shellNoteA);
+        await tapShown(tester, find.text('Edit'));
+        await tester.enterText(
+          find.byKey(editorFieldKey(shellNoteA)),
+          'typed in the editor before Done',
+        );
+        await settleMobile(tester);
+        expect(
+          rig.saveIndex(shellNoteA),
+          -1,
+          reason: 'the debounce has not run',
+        );
+        expect(rig.read(editorControllerProvider).status, SaveStatus.dirty);
+
+        await tapShown(tester, find.text('Done'));
+
+        expect(rig.saveIndex(shellNoteA), isNot(-1), reason: 'Done saved');
+        expect(
+          rig.read(editorControllerProvider).status,
+          isNot(SaveStatus.dirty),
+        );
+        expect(shown(find.byKey(readStandInKey(shellNoteA))), findsOneWidget);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'the editor slot onDone sends the pending save before it leaves edit',
+      (tester) async {
+        final rig = await pumpMobileShell(tester);
+        await rig.tapTab(tester, MobileTab.notes);
+        await rig.open(tester, shellNoteB);
+        rig.serveSave(shellNoteB);
+        await tapShown(tester, find.text('Edit'));
+        await tester.enterText(
+          find.byKey(editorFieldKey(shellNoteB)),
+          'typed in the editor before its own Done',
+        );
+        await settleMobile(tester);
+        expect(rig.saveIndex(shellNoteB), -1);
+
+        rig.log.onDone[shellNoteB]!();
+        await settleMobile(tester);
+
+        expect(rig.saveIndex(shellNoteB), isNot(-1), reason: 'onDone saved');
+        expect(
+          rig.read(editorControllerProvider).status,
+          isNot(SaveStatus.dirty),
+        );
+        expect(shown(find.byKey(readStandInKey(shellNoteB))), findsOneWidget);
+        expect(find.byKey(editorStandInKey(shellNoteB)), findsNothing);
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC15 MobileNoteController.maybeOf', () {
+    testWidgets(
+      'at text scale 1.75 Edit is hidden and a tap on the read view body enters edit through maybeOf',
+      (tester) async {
+        final rig = await pumpMobileShell(
+          tester,
+          textScale: 1.75,
+          overrides: [
+            mobileReadViewSlotProvider.overrideWithValue(
+              (noteId) => Builder(
+                builder: (context) => GestureDetector(
+                  key: readStandInKey(noteId),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => MobileNoteController.maybeOf(context)?.edit(),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+          ],
+        );
+        await rig.tapTab(tester, MobileTab.notes);
+        await rig.open(tester, shellNoteA);
+        expect(shown(find.text('Edit')), findsNothing, reason: 'A7.2');
+        expect(find.byKey(editorStandInKey(shellNoteA)), findsNothing);
+
+        await tapShown(tester, find.byKey(readStandInKey(shellNoteA)));
+
+        expect(shown(find.byKey(editorStandInKey(shellNoteA))), findsOneWidget);
+        expect(shown(find.byKey(readStandInKey(shellNoteA))), findsNothing);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'maybeOf gives each note screen its own controller and none outside one',
+      (tester) async {
+        final seen = <String, MobileNoteController?>{};
+        final rig = await pumpMobileShell(
+          tester,
+          overrides: [
+            mobileReadViewSlotProvider.overrideWithValue(
+              (noteId) => Builder(
+                builder: (context) {
+                  seen[noteId] = MobileNoteController.maybeOf(context);
+                  return ReadViewStandIn(noteId: noteId);
+                },
+              ),
+            ),
+          ],
+        );
+        await rig.tapTab(tester, MobileTab.notes);
+        await rig.open(tester, shellNoteA);
+        await rig.open(tester, shellNoteB);
+
+        expect(seen[shellNoteA], isNotNull);
+        expect(seen[shellNoteB], isNotNull);
+        expect(seen[shellNoteA], isNot(same(seen[shellNoteB])));
+        expect(seen[shellNoteB]!.editing, isFalse);
+        seen[shellNoteB]!.edit();
+        await settleMobile(tester);
+        expect(shown(find.byKey(editorStandInKey(shellNoteB))), findsOneWidget);
+
+        MobileNoteController? outside = seen[shellNoteA];
+        await tester.pumpWidget(
+          Builder(
+            builder: (context) {
+              outside = MobileNoteController.maybeOf(context);
+              return const SizedBox.shrink();
+            },
+          ),
+        );
+        expect(outside, isNull);
+      },
+      variant: _ios,
+    );
   });
 
   group('AC16 note menu slot', () {

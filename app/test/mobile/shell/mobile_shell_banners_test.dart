@@ -8,9 +8,11 @@
 // labels and 4.5:1 contrast.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/hosted_connection_state.dart';
 import 'package:open_memex_app/src/state/hosted_identity.dart';
 import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
+import 'package:open_memex_app/src/state/vault_state.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 
 import '../../support/fake_vault_server.dart';
@@ -129,6 +131,142 @@ void main() {
 
       expect(rig.serverProbes, probes + 1);
     }, variant: _ios);
+  });
+
+  group('AC9 unreachable banner details', () {
+    testWidgets('two Retry presses in the same frame start one probe', (
+      tester,
+    ) async {
+      final rig = await _wi258WithNote(tester);
+      await _wi258Status(tester, rig, HostedConnectionStatus.unreachable);
+      final probes = rig.serverProbes;
+      final retry = shown(find.byKey(mobileBannerRetryKey));
+      expect(retry, findsOneWidget);
+
+      await tester.tap(retry);
+      await tester.tap(retry);
+      await settleMobile(tester);
+
+      expect(rig.serverProbes, probes + 1);
+    }, variant: _ios);
+
+    testWidgets('Retry presses after the probe finished each start a probe', (
+      tester,
+    ) async {
+      final rig = await _wi258WithNote(tester);
+      await _wi258Status(tester, rig, HostedConnectionStatus.unreachable);
+      final probes = rig.serverProbes;
+
+      await tapShown(tester, find.byKey(mobileBannerRetryKey));
+      await _wi258Status(tester, rig, HostedConnectionStatus.unreachable);
+      await tapShown(tester, find.byKey(mobileBannerRetryKey));
+
+      expect(rig.serverProbes, probes + 2);
+    }, variant: _ios);
+
+    testWidgets(
+      'at 1180x820 one banner sits directly under the top bar with the note still shown',
+      (tester) async {
+        final rig = await pumpMobileShell(tester, size: MobileSize.iPad);
+        await rig.tapTab(tester, MobileTab.notes);
+        await rig.open(tester, shellNoteA);
+        expect(find.byKey(mobileBannerUnreachableKey), findsNothing);
+
+        await _wi258Status(tester, rig, HostedConnectionStatus.unreachable);
+
+        final banner = find.byKey(mobileBannerUnreachableKey);
+        expect(banner, findsOneWidget, reason: 'exactly one banner on iPad');
+        expect(find.text(_wi258Unreachable), findsOneWidget);
+        expect(find.byKey(mobileBannerRetryKey), findsOneWidget);
+        final bar = tester.getRect(find.byKey(const Key('mobile-top-bar')));
+        final b = tester.getRect(banner);
+        expect(
+          b.top,
+          moreOrLessEquals(bar.bottom, epsilon: 0.5),
+          reason: 'directly under the top bar',
+        );
+        expect(
+          tester.getRect(find.byKey(mobileListColumnKey)).top,
+          greaterThanOrEqualTo(b.bottom - 0.5),
+          reason: 'the banner pushes both columns down',
+        );
+        expect(
+          tester.getRect(find.byKey(mobileNoteColumnKey)).top,
+          greaterThanOrEqualTo(b.bottom - 0.5),
+        );
+        expect(
+          shown(find.byKey(readStandInKey(shellNoteA))),
+          findsOneWidget,
+          reason: 'loaded content stays visible',
+        );
+        expect(tester.takeException(), isNull);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'at 1180x820 a rejected token shows one banner with Update token',
+      (tester) async {
+        final rig = await pumpMobileShell(tester, size: MobileSize.iPad);
+        await rig.tapTab(tester, MobileTab.notes);
+        await rig.open(tester, shellNoteA);
+
+        await _wi258Status(tester, rig, HostedConnectionStatus.tokenRejected);
+
+        expect(find.byKey(mobileBannerUnauthorizedKey), findsOneWidget);
+        expect(find.text(_wi258Rejected), findsOneWidget);
+        expect(find.byKey(mobileBannerUpdateTokenKey), findsOneWidget);
+        expect(find.byKey(mobileBannerUnreachableKey), findsNothing);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'the server coming back after unreachable bumps the vault revision once',
+      (tester) async {
+        final rig = await _wi258WithNote(tester);
+        final start = rig.read(vaultRevisionProvider);
+
+        await _wi258Status(tester, rig, HostedConnectionStatus.unreachable);
+        expect(rig.read(vaultRevisionProvider), start, reason: 'a drop');
+
+        await _wi258Status(tester, rig, HostedConnectionStatus.connected);
+        expect(rig.read(vaultRevisionProvider), start + 1);
+
+        await _wi258Status(tester, rig, HostedConnectionStatus.tokenRejected);
+        await _wi258Status(tester, rig, HostedConnectionStatus.connected);
+        expect(
+          rig.read(vaultRevisionProvider),
+          start + 1,
+          reason: 'only unreachable then connected bumps',
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'the note shown while unreachable reads again once the server is back',
+      (tester) async {
+        final rig = await _wi258WithNote(tester);
+        await rig.selectTab(tester, MobileTab.topics);
+        rig.server.failure = FakeServerFailure.refused;
+        await rig.selectTab(tester, MobileTab.notes);
+        expect(
+          shown(find.byKey(readStandInKey(shellNoteA))),
+          findsOneWidget,
+          reason: 'the note stays on screen while the server is down',
+        );
+        final gets = rig.noteGets(shellNoteA);
+
+        rig.server.failure = null;
+        await _wi258Status(tester, rig, HostedConnectionStatus.unreachable);
+        await _wi258Status(tester, rig, HostedConnectionStatus.connected);
+
+        expect(rig.noteGets(shellNoteA), gets + 1);
+        expect(rig.read(editorControllerProvider).title, shellNoteATitle);
+      },
+      variant: _ios,
+    );
   });
 
   group('AC10 token rejected banner', () {
