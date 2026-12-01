@@ -153,7 +153,7 @@ void main() {
         for (final r in server.server.requests)
           if (r.method == 'PATCH') r.url.path,
       ];
-      expect(patch, ['/vaults/home/api/v1/notes/$_pantryId']);
+      expect(patch, ['/vaults/$mobileVaultName/api/v1/notes/$_pantryId']);
       expect(store.callsOf('writeDraft'), hasLength(1));
       final draft = store.draftsWritten.single;
       expect(draft.vault, mobileHomeRef);
