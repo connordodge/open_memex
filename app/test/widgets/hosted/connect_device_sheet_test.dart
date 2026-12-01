@@ -19,10 +19,12 @@
 // connect-device-countdown, plus (this test author) the progress bar track
 // `connect-device-progress` and its fill `connect-device-progress-fill`.
 // Invented values only.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -34,6 +36,7 @@ import 'package:open_memex_app/src/state/clock.dart';
 import 'package:open_memex_app/src/state/settings.dart';
 import 'package:open_memex_app/src/state/token_store.dart';
 import 'package:open_memex_app/src/theme/app_theme.dart';
+import 'package:open_memex_app/src/theme/colors.dart';
 import 'package:open_memex_app/src/vault_access/hosted/hosted_vault_access.dart';
 import 'package:open_memex_app/src/widgets/hosted/connect_device_sheet.dart';
 import 'package:open_memex_app/src/widgets/hosted/connect_server_dialog.dart';
@@ -61,6 +64,7 @@ const _kQr = Key('connect-device-qr');
 const _kCountdown = Key('connect-device-countdown');
 const _kProgress = Key('connect-device-progress');
 const _kProgressFill = Key('connect-device-progress-fill');
+const _kTokenError = Key('connect-device-token-error');
 const _kMenuConnect = 'vault-menu-connect-device';
 const _openKey = Key('wi251-open');
 
@@ -130,6 +134,8 @@ Future<_Wi251Env> _pumpSheetHost(
   String url = _savedUrl,
   String name = 'nas',
   String token = _token,
+  FakeClock? clock,
+  FakeTokenStore? tokenStore,
 }) async {
   tester.view.physicalSize = const Size(1200, 900);
   tester.view.devicePixelRatio = 1.0;
@@ -141,12 +147,13 @@ Future<_Wi251Env> _pumpSheetHost(
       jsonEncode({'id': _savedId, 'name': name, 'url': url}),
     ],
   });
-  final tokens = FakeTokenStore({_savedId: token});
+  final tokens = tokenStore ?? FakeTokenStore({_savedId: token});
+  if (tokenStore != null) tokens.tokens[_savedId] = token;
   final settings = (await tester.runAsync(
     () => loadSettingsKeepingPickedBinary(tokenStore: tokens),
   ))!;
   final server = FakeVaultServer(token: token, url: url);
-  final env = _Wi251Env(tester, settings, tokens, FakeClock(), server);
+  final env = _Wi251Env(tester, settings, tokens, clock ?? FakeClock(), server);
   final container = ProviderContainer(
     overrides: [
       settingsProvider.overrideWith((_) => settings),
@@ -317,6 +324,134 @@ final class _Wi251FileRecorder extends IOOverrides {
     paths.add(path);
     return super.createDirectory(path);
   }
+}
+
+/// A token store whose reads wait on [gate] once it is set.
+final class _Wi251GatedTokenStore extends FakeTokenStore {
+  Completer<void>? gate;
+
+  @override
+  Future<String?> read(String serverId) async {
+    final g = gate;
+    if (g != null) await g.future;
+    return super.read(serverId);
+  }
+}
+
+/// A FakeClock whose wall time (`now()`) can jump without a timer tick:
+/// NTP or a manual change (back) or the Mac waking from sleep (forward).
+final class _Wi251SkewClock extends FakeClock {
+  Duration skew = Duration.zero;
+
+  @override
+  DateTime now() => super.now().add(skew);
+}
+
+/// Whether the primary focus sits at or inside the widget keyed [key].
+bool _wi251FocusIn(Key key) {
+  final context = FocusManager.instance.primaryFocus?.context;
+  if (context == null) return false;
+  var found = false;
+  context.visitAncestorElements((e) {
+    if (e.widget.key == key) found = true;
+    return !found;
+  });
+  return found;
+}
+
+/// Presses Tab until the focus reaches the widget keyed [key].
+Future<void> _wi251TabTo(WidgetTester tester, Key key) async {
+  for (var i = 0; i < 14 && !_wi251FocusIn(key); i++) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+  expect(_wi251FocusIn(key), isTrue, reason: 'Tab reached $key');
+}
+
+/// The fill and border the button keyed [key] draws.
+BoxDecoration _wi251Decoration(WidgetTester tester, Key key) {
+  final box = find.descendant(
+    of: find.byKey(key),
+    matching: find.byWidgetPredicate(
+      (w) => w is Container && w.decoration is BoxDecoration,
+    ),
+  );
+  return tester.widget<Container>(box.first).decoration! as BoxDecoration;
+}
+
+/// A mouse pointer parked away from the sheet, with the desktop highlight
+/// mode on.
+Future<TestGesture> _wi251Mouse(WidgetTester tester) async {
+  // The desktop highlight mode: a tap earlier in the test left the mode on
+  // touch, which hides hover fills.
+  FocusManager.instance.highlightStrategy =
+      FocusHighlightStrategy.alwaysTraditional;
+  addTearDown(
+    () => FocusManager.instance.highlightStrategy =
+        FocusHighlightStrategy.automatic,
+  );
+  final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+  await gesture.addPointer(location: const Offset(5, 5));
+  addTearDown(gesture.removePointer);
+  await tester.pump();
+  return gesture;
+}
+
+/// Moves [mouse] over the centre of the widget keyed [key].
+Future<void> _wi251Hover(
+  WidgetTester tester,
+  TestGesture mouse,
+  Key key,
+) async {
+  await mouse.moveTo(tester.getCenter(find.byKey(key)));
+  await tester.pump(const Duration(milliseconds: 50));
+}
+
+/// The one semantics node labelled [label] that can be tapped.
+SemanticsNode _wi251ButtonNode(WidgetTester tester, String label) {
+  final nodes = _nodesLabelled(
+    tester,
+    label,
+  ).where((n) => n.getSemanticsData().hasAction(SemanticsAction.tap));
+  expect(nodes, hasLength(1), reason: 'one button labelled $label');
+  return nodes.single;
+}
+
+/// The vault menu items now shown, top to bottom (this WI's item first).
+const _wi251MenuKeys = [
+  _kMenuConnect,
+  'vault-menu-finder',
+  'vault-menu-remove',
+  'vault-menu-delete',
+  'vault-menu-manage',
+];
+
+List<String> _wi251MenuShown(WidgetTester tester) {
+  final shown = [
+    for (final k in _wi251MenuKeys)
+      if (find.byKey(Key(k)).evaluate().isNotEmpty) k,
+  ];
+  shown.sort(
+    (a, b) => tester
+        .getRect(find.byKey(Key(a)))
+        .top
+        .compareTo(tester.getRect(find.byKey(Key(b))).top),
+  );
+  return shown;
+}
+
+/// The dividers drawn between the top of the first and the bottom of the
+/// last menu item, as their top edges.
+List<double> _wi251DividerTops(WidgetTester tester, List<String> items) {
+  final first = tester.getRect(find.byKey(Key(items.first)));
+  final last = tester.getRect(find.byKey(Key(items.last)));
+  return [
+    for (final e in find.byType(Divider).evaluate())
+      if (e.renderObject case final RenderBox box)
+        if ((box.localToGlobal(Offset.zero) & box.size) case final r
+            when r.top >= first.top && r.bottom <= last.bottom)
+          r.top,
+  ]..sort();
 }
 
 void main() {
@@ -1020,5 +1155,389 @@ void main() {
         await wi362Settle(tester);
       }
     });
+
+    testWidgets(
+      'a hosted pill menu keeps the ruled order with one divider under connect and one above manage',
+      (tester) async {
+        await wi362PumpHosted(tester);
+        final studio = wi362Studio();
+
+        // A hosted pill that is not open: connect, divider, remove from
+        // recents, divider, manage.
+        await wi363SecondaryClick(
+          tester,
+          wi363HostedPill(studio.saved.id, 'work'),
+        );
+        var shown = _wi251MenuShown(tester);
+        expect(shown, [
+          _kMenuConnect,
+          'vault-menu-remove',
+          'vault-menu-manage',
+        ]);
+        var dividers = _wi251DividerTops(tester, shown);
+        expect(dividers, hasLength(2));
+        double top(String key) => tester.getRect(find.byKey(Key(key))).top;
+        double bottom(String key) =>
+            tester.getRect(find.byKey(Key(key))).bottom;
+        expect(dividers[0], greaterThanOrEqualTo(bottom(_kMenuConnect) - 0.5));
+        expect(dividers[0], lessThanOrEqualTo(top('vault-menu-remove') + 0.5));
+        expect(
+          dividers[1],
+          greaterThanOrEqualTo(bottom('vault-menu-remove') - 0.5),
+        );
+        expect(dividers[1], lessThanOrEqualTo(top('vault-menu-manage') + 0.5));
+        // Every item is as wide as the connect label needs (pack 251).
+        for (final k in shown) {
+          expect(
+            tester.getSize(find.byKey(Key(k))).width,
+            closeTo(266, 0.5),
+            reason: k,
+          );
+        }
+        // The keyboard focus starts on connect, and only there.
+        final connect = tester.widget<MenuItemButton>(
+          find.byKey(const Key(_kMenuConnect)),
+        );
+        expect(connect.focusNode?.hasPrimaryFocus, isTrue);
+        for (final k in ['vault-menu-remove', 'vault-menu-manage']) {
+          final item = tester.widget<MenuItemButton>(find.byKey(Key(k)));
+          expect(item.focusNode, isNull, reason: k);
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await wi362Settle(tester);
+
+        // The open hosted pill: connect, one divider, manage.
+        await wi363SecondaryClick(
+          tester,
+          wi363HostedPill(fakeServerId, seedVaultName),
+        );
+        shown = _wi251MenuShown(tester);
+        expect(shown, [_kMenuConnect, 'vault-menu-manage']);
+        dividers = _wi251DividerTops(tester, shown);
+        expect(dividers, hasLength(1));
+        expect(dividers[0], greaterThanOrEqualTo(bottom(_kMenuConnect) - 0.5));
+        expect(dividers[0], lessThanOrEqualTo(top('vault-menu-manage') + 0.5));
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await wi362Settle(tester);
+      },
+    );
+
+    testWidgets('enter on the focused connect menu item opens the sheet', (
+      tester,
+    ) async {
+      await wi362PumpHosted(tester);
+      final studio = wi362Studio();
+      await wi363SecondaryClick(
+        tester,
+        wi363HostedPill(studio.saved.id, 'work'),
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await wi362Settle(tester);
+
+      expect(find.byKey(_kSheet), findsOneWidget);
+      expect(find.text('CONNECT A PHONE OR IPAD… · STUDIO'), findsOneWidget);
+    });
+  });
+
+  group('missing token and wall clock (verify round)', () {
+    for (final (name, stored) in <(String, String?)>[
+      (
+        'showing the code with no saved token shows the token error and no code',
+        null,
+      ),
+      (
+        'showing the code with an empty saved token shows the token error and no code',
+        '',
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        final env = await _pumpSheetHost(tester);
+        if (stored == null) {
+          env.tokens.tokens.remove(_savedId);
+        } else {
+          env.tokens.tokens[_savedId] = stored;
+        }
+        await env.open();
+        final reads = env.tokens.calls.length;
+
+        await env.show();
+
+        const copy =
+            'no access token is saved for nas. edit the server to add it.';
+        expect(_textIn(_kTokenError, copy), findsOneWidget);
+        expect(
+          tester.widget<Text>(find.byKey(_kTokenError)).style?.color,
+          OmColors.danger,
+          reason: 'danger, as the url error',
+        );
+        expect(find.byKey(_kUrlError), findsNothing);
+        expect(find.text(_hint), findsNothing, reason: 'the error is the hint');
+        expect(find.byType(QrCodeView), findsNothing);
+        expect(find.byKey(_kCountdown), findsNothing);
+        expect(find.byKey(_kShow), findsOneWidget);
+        expect(env.clock.pendingTimers, 0);
+        expect(env.server.requests, isEmpty, reason: 'no HTTP request');
+        expect(env.tokens.calls.length - reads, 1, reason: 'one token read');
+
+        // The token is saved elsewhere: the next press works.
+        env.tokens.tokens[_savedId] = _token;
+        await env.show();
+        expect(_shownCode(tester).token, _token);
+        expect(find.byKey(_kTokenError), findsNothing);
+        expect(find.text(_hint), findsOneWidget);
+
+        // Missing again after hide: the error returns; editing the url
+        // clears it.
+        env.tokens.tokens.remove(_savedId);
+        await tester.tap(find.byKey(_kHide));
+        await _frames(tester, 3);
+        await env.show();
+        expect(find.byKey(_kTokenError), findsOneWidget);
+        await _editUrl(tester, _editedUrl);
+        expect(find.byKey(_kTokenError), findsNothing);
+        expect(find.text(_hint), findsOneWidget);
+      });
+    }
+
+    testWidgets(
+      'an invalid url shows the url error in danger and never reads the token',
+      (tester) async {
+        final env = await _pumpSheetHost(tester);
+        await env.open();
+        final reads = env.tokens.calls.length;
+
+        await _editUrl(tester, 'ftp://nas.local');
+        await tester.tap(find.byKey(_kShow));
+        await _frames(tester, 3);
+
+        expect(_textIn(_kUrlError, _schemeError), findsOneWidget);
+        expect(
+          tester.widget<Text>(find.byKey(_kUrlError)).style?.color,
+          OmColors.danger,
+        );
+        expect(find.byKey(_kTokenError), findsNothing);
+        expect(env.tokens.calls.length, reads, reason: 'token not read');
+      },
+    );
+
+    testWidgets(
+      'a wall clock that jumps ahead hides the code sooner and one that goes back adds no time',
+      (tester) async {
+        final clock = _Wi251SkewClock();
+        final env = await _pumpSheetHost(tester, clock: clock);
+        await env.open();
+        await env.show();
+        await env.advance(const Duration(seconds: 13));
+        expect(_countdown(tester), '1:47');
+
+        // Back an hour: the next tick still takes one second off.
+        clock.skew = const Duration(hours: -1);
+        await env.advance(const Duration(seconds: 1));
+        expect(_countdown(tester), '1:46');
+        expect(
+          tester.getSize(find.byKey(_kProgressFill)).width,
+          closeTo(256 * 106 / 120, 0.5),
+        );
+
+        // Ahead 30 s on the wall: the wall says 44 s are gone.
+        clock.skew = const Duration(seconds: 30);
+        await env.advance(const Duration(seconds: 1));
+        expect(_countdown(tester), '1:15');
+
+        // Ahead past 2:00 on the wall: the code hides at the next tick.
+        clock.skew = const Duration(minutes: 10);
+        await env.advance(const Duration(seconds: 1));
+        _expectHidden(env);
+        expect(find.byKey(_kSheet), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'editing the url while the token is being read drops that read and shows no code',
+      (tester) async {
+        final store = _Wi251GatedTokenStore();
+        final env = await _pumpSheetHost(tester, tokenStore: store);
+        await env.open();
+
+        final gate = store.gate = Completer<void>();
+        await tester.tap(find.byKey(_kShow));
+        await tester.pump();
+        await _editUrl(tester, _editedUrl);
+        gate.complete();
+        store.gate = null;
+        await _frames(tester);
+
+        _expectHidden(env);
+        expect(find.byKey(_kTokenError), findsNothing);
+        expect(_fieldText(tester), _editedUrl);
+
+        // The next press is not blocked by the dropped read.
+        await env.show();
+        expect(_shownCode(tester).server, _editedUrl);
+        expect(env.clock.pendingTimers, 1, reason: 'one countdown');
+      },
+    );
+
+    testWidgets(
+      'closing the sheet while the token is being read leaves no code and no timer',
+      (tester) async {
+        final store = _Wi251GatedTokenStore();
+        final env = await _pumpSheetHost(tester, tokenStore: store);
+        await env.open();
+
+        final gate = store.gate = Completer<void>();
+        await tester.tap(find.byKey(_kShow));
+        await tester.pump();
+        await tester.tap(find.byKey(_kDone));
+        await _frames(tester);
+        expect(find.byKey(_kSheet), findsNothing);
+        gate.complete();
+        store.gate = null;
+        await _frames(tester);
+        await env.advance(const Duration(minutes: 3));
+
+        expect(env.clock.pendingTimers, 0);
+        expect(find.byType(QrCodeView), findsNothing);
+        expect(tester.takeException(), isNull);
+        await env.open();
+        _expectHidden(env);
+      },
+    );
+
+    testWidgets('pressing done twice from the keyboard closes the sheet once', (
+      tester,
+    ) async {
+      final env = await _pumpSheetHost(tester);
+      await env.open();
+      await _wi251TabTo(tester, _kDone);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      await _frames(tester);
+
+      expect(find.byKey(_kSheet), findsNothing);
+      expect(env.closed, 1);
+      expect(find.byKey(_openKey), findsOneWidget, reason: 'the host stays');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('closing twice in one frame closes the sheet once', (
+      tester,
+    ) async {
+      final env = await _pumpSheetHost(tester);
+      await env.open();
+      await env.show();
+
+      await tester.tap(find.byKey(_kDone));
+      await tester.tap(find.byKey(_kDone), warnIfMissed: false);
+      await _frames(tester);
+
+      expect(find.byKey(_kSheet), findsNothing);
+      expect(env.closed, 1);
+      expect(find.byKey(_openKey), findsOneWidget, reason: 'the host stays');
+      expect(tester.takeException(), isNull);
+      expect(env.clock.pendingTimers, 0);
+    });
+  });
+
+  group('sheet buttons (verify round)', () {
+    testWidgets(
+      'enter space and numpad enter press the sheet buttons once per key press',
+      (tester) async {
+        final env = await _pumpSheetHost(tester);
+        await env.open();
+
+        await _wi251TabTo(tester, _kShow);
+        expect(
+          _wi251Decoration(tester, _kShow).border,
+          isNotNull,
+          reason: 'the focused button shows its ring',
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await _frames(tester, 3);
+        expect(find.byType(QrCodeView), findsOneWidget, reason: 'enter shows');
+
+        await _wi251TabTo(tester, _kHide);
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await _frames(tester, 3);
+        _expectHidden(env);
+
+        await _wi251TabTo(tester, _kShow);
+        await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter);
+        await _frames(tester, 3);
+        expect(find.byType(QrCodeView), findsOneWidget, reason: 'numpad enter');
+
+        await _wi251TabTo(tester, _kClose);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await _frames(tester);
+        expect(find.byKey(_kSheet), findsNothing);
+        expect(env.closed, 1);
+
+        await env.open();
+        await _wi251TabTo(tester, _kDone);
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await _frames(tester);
+        expect(find.byKey(_kSheet), findsNothing);
+        expect(env.closed, 2);
+      },
+    );
+
+    testWidgets(
+      'the sheet buttons read as labelled buttons and hovering them changes their fill',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        final env = await _pumpSheetHost(tester);
+        await env.open();
+
+        for (final label in ['show connect code', 'done', 'close']) {
+          expect(
+            _wi251ButtonNode(tester, label),
+            isSemantics(label: label, isButton: true, hasTapAction: true),
+            reason: label,
+          );
+        }
+
+        // Not hovered, not focused: the resting fills.
+        expect(_wi251Decoration(tester, _kShow).color, OmColors.accent);
+        expect(_wi251Decoration(tester, _kDone).color, isNull);
+        expect(_wi251Decoration(tester, _kClose).color, isNull);
+        expect(_wi251Decoration(tester, _kShow).border, isNull);
+        expect(_wi251Decoration(tester, _kDone).border, isNull);
+        expect(_wi251Decoration(tester, _kClose).border, isNull);
+
+        final mouse = await _wi251Mouse(tester);
+        await _wi251Hover(tester, mouse, _kShow);
+        expect(
+          _wi251Decoration(tester, _kShow).color,
+          const Color(0xFF94FFC1),
+          reason: 'show hovered',
+        );
+        await mouse.moveTo(const Offset(5, 5));
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(_wi251Decoration(tester, _kShow).color, OmColors.accent);
+
+        await _wi251Hover(tester, mouse, _kDone);
+        expect(_wi251Decoration(tester, _kDone).color, OmColors.surface3);
+        await mouse.moveTo(const Offset(5, 5));
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(_wi251Decoration(tester, _kDone).color, isNull);
+
+        await _wi251Hover(tester, mouse, _kClose);
+        expect(_wi251Decoration(tester, _kClose).color, OmColors.surface4);
+        await mouse.moveTo(const Offset(5, 5));
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(_wi251Decoration(tester, _kClose).color, isNull);
+
+        await env.show();
+        expect(
+          _wi251ButtonNode(tester, 'hide'),
+          isSemantics(label: 'hide', isButton: true, hasTapAction: true),
+        );
+        handle.dispose();
+      },
+    );
   });
 }
