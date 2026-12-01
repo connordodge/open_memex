@@ -5,6 +5,7 @@
 // poller itself (revision_poller.dart) is unchanged.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/mobile/shell/mobile_slots.dart';
 import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
@@ -287,7 +288,16 @@ void main() {
     testWidgets(
       'resuming with no note selected bumps the vault revision once and reads no note',
       (tester) async {
-        final rig = await pumpMobileShell(tester);
+        // The real Today root (B4) selects today's note on mount; a stand-in
+        // keeps this test to the shell's own resume reload with no selection.
+        final rig = await pumpMobileShell(
+          tester,
+          overrides: [
+            mobileTodayRootSlotProvider.overrideWithValue(
+              (_) => const SizedBox.shrink(),
+            ),
+          ],
+        );
         expect(rig.read(selectedNoteIdProvider), isNull);
         final launch = rig.read(vaultRevisionProvider);
         final before = rig.requests.length;

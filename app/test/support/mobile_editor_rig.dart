@@ -320,6 +320,12 @@ class EditorRig extends Wi261Routes {
     await opened;
     expect(find.byKey(readStandInKey(wi261TopicNote)), findsOneWidget);
     final edit = shown(find.text('Edit'));
+    final scale = MediaQuery.textScalerOf(
+      tester.element(find.byKey(readStandInKey(wi261TopicNote))),
+    ).scale(1);
+    if (scale < 2) {
+      expect(edit, findsOneWidget, reason: 'Edit is shown below 200% text');
+    }
     if (edit.evaluate().isEmpty) {
       // B1 hides the Edit button at 200% text (A7.2); the read view's own
       // body tap goes into edit through the same controller.
