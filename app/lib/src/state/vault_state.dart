@@ -179,9 +179,15 @@ class EditorStateValue {
   /// The server version of [conflictServerText].
   final int? conflictServerVersion;
 
-  /// The conflicting places of that merge, in note order.
+  /// The conflicting places of that merge, in note order. Empty whenever
+  /// [status] is not [SaveStatus.conflict].
   final List<ConflictHunk> conflictHunks;
 
+  /// A copy with the given fields replaced. The conflict data
+  /// ([conflictServerText], [conflictServerVersion], [conflictHunks]) is
+  /// cleared whenever the copy's status is not [SaveStatus.conflict], even
+  /// when given in the same call; while the status stays conflict it is
+  /// kept unless replaced.
   EditorStateValue copyWith({
     String? title,
     String? contentMd,
@@ -192,11 +198,24 @@ class EditorStateValue {
     String? conflictServerText,
     int? conflictServerVersion,
     List<ConflictHunk>? conflictHunks,
-  }) => EditorStateValue(
-    title: title ?? this.title,
-    contentMd: contentMd ?? this.contentMd,
-    status: status ?? this.status,
-    errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
-    lastSavedVersion: lastSavedVersion ?? this.lastSavedVersion,
-  );
+  }) {
+    final next = status ?? this.status;
+    final inConflict = next == SaveStatus.conflict;
+    return EditorStateValue(
+      title: title ?? this.title,
+      contentMd: contentMd ?? this.contentMd,
+      status: next,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      lastSavedVersion: lastSavedVersion ?? this.lastSavedVersion,
+      conflictServerText: inConflict
+          ? conflictServerText ?? this.conflictServerText
+          : null,
+      conflictServerVersion: inConflict
+          ? conflictServerVersion ?? this.conflictServerVersion
+          : null,
+      conflictHunks: inConflict
+          ? conflictHunks ?? this.conflictHunks
+          : const [],
+    );
+  }
 }
