@@ -54,6 +54,8 @@
 	<string>Open Memex uses the camera to scan connect codes and to take photos for your notes.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Open Memex connects to your vault server on your local network.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Open Memex doesn't use your location.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Open Memex adds the photos you choose to your notes.</string>
 	<key>UIApplicationSceneManifest</key>
