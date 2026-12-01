@@ -20,8 +20,8 @@ final List<Override> mobileRootOverrides = [
   pendingSaveQueueProvider.overrideWith(
     (ref) => mobileRootQueue(ref.watch(unsentStoreProvider)),
   ),
-  // B2 (#259, D8): search's titles and passages sources, without the
-  // desktop's choosers.
-  paletteTitlesOverride,
+  // B2 (#259, D8): search's titles (notes only, no canvases) and passages
+  // sources, without the desktop's choosers.
+  paletteTitlesSourceProvider.overrideWith(paletteNoteTitlesSource),
   palettePassagesProvider.overrideWith(PalettePassagesRunner.new),
 ];

@@ -22,11 +22,13 @@ import '../shell/mobile_chrome.dart';
 /// query rules (D8):
 ///
 /// - an empty query shows nothing; any query lists TITLES
-///   (`paletteTitlesSourceProvider`, canvases left out); from
+///   (`paletteTitlesSourceProvider` over `paletteNoteTitlesSource`, which
+///   leaves canvases out before ranking); from
 ///   [passagesMinQuery] characters PASSAGES (`palettePassagesProvider`)
 ///   follow, debounced and run by that source. Titles show whatever
 ///   passages answer (unavailable included);
-/// - no titles and no passages: `No results for “<query>”` (Q7);
+/// - no titles and no passages: `No results for “<query>”` (Q7), also
+///   when passages are unavailable or failed;
 /// - while the open vault's server is unreachable:
 ///   `Search needs a connection to <server>.` and no search request; when
 ///   it answers again
@@ -111,10 +113,7 @@ class _MobileSearchScreenState extends ConsumerState<MobileSearchScreen> {
     } else {
       body = _Results(
         query: _query,
-        titles: [
-          for (final item in titles(_query))
-            if (item.kind != PaletteNoteKind.canvas) item,
-        ],
+        titles: titles(_query),
         passages: passages,
         onOpen: _open,
       );
@@ -152,7 +151,10 @@ class _MobileSearchScreenState extends ConsumerState<MobileSearchScreen> {
 
 /// The search field (Key `mobile-search-field`): at least 36 high, r10,
 /// `surface3`, padded h10: `search` 16 `fg2`, the input (Inter Tight
-/// 17/1.2 `fg0`, `accent` caret) and, with text, the `x` clear button.
+/// 17/1.2 `fg0`, `accent` caret) and, with text, the `x` 16 `fg2` clear
+/// button (Key `mobile-search-clear`). The field sits centred in a band at
+/// least 44 high; the clear button's target is [_clearWidth] x 44 (Req 56),
+/// laid over the field's right end and reaching past its 36 high box.
 class _SearchField extends StatelessWidget {
   const _SearchField({
     required this.controller,
@@ -164,56 +166,90 @@ class _SearchField extends StatelessWidget {
   final ValueChanged<String> onChanged;
   final VoidCallback onClear;
 
+  /// The clear target's width: it keeps the `x` glyph's centre 24 from the
+  /// field's right edge, where the board draws it (pad 10, gap 8, slot 28).
+  static const _clearWidth = 48.0;
+
+  /// The field's right padding.
+  static const _padding = 10.0;
+
   @override
-  Widget build(BuildContext context) => Container(
-    key: const Key('mobile-search-field'),
-    constraints: const BoxConstraints(minHeight: 36),
-    padding: const EdgeInsets.symmetric(horizontal: 10),
-    decoration: BoxDecoration(
-      color: OmColors.surface3,
-      borderRadius: BorderRadius.circular(10),
-    ),
-    child: Row(
-      children: [
-        const Icon(LucideIcons.search, size: 16, color: OmColors.fg2),
-        const SizedBox(width: 8),
-        Expanded(
-          child: TextField(
-            controller: controller,
-            autofocus: true,
-            onChanged: onChanged,
-            textInputAction: TextInputAction.search,
-            cursorColor: OmColors.accent,
-            cursorWidth: 2,
-            style: OmType.sans(size: 17, height: 1.2, color: OmColors.fg0),
-            decoration: InputDecoration.collapsed(
-              hintText: 'Search',
-              hintStyle: OmType.sans(
-                size: 17,
-                height: 1.2,
-                color: OmColors.fg2,
-              ),
+  Widget build(BuildContext context) => Stack(
+    children: [
+      ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Align(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Container(
+            key: const Key('mobile-search-field'),
+            constraints: const BoxConstraints(minHeight: 36),
+            padding: const EdgeInsets.symmetric(horizontal: _padding),
+            decoration: BoxDecoration(
+              color: OmColors.surface3,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              children: [
+                const Icon(LucideIcons.search, size: 16, color: OmColors.fg2),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: controller,
+                    autofocus: true,
+                    onChanged: onChanged,
+                    textInputAction: TextInputAction.search,
+                    cursorColor: OmColors.accent,
+                    cursorWidth: 2,
+                    style: OmType.sans(
+                      size: 17,
+                      height: 1.2,
+                      color: OmColors.fg0,
+                    ),
+                    decoration: InputDecoration.collapsed(
+                      hintText: 'Search',
+                      hintStyle: OmType.sans(
+                        size: 17,
+                        height: 1.2,
+                        color: OmColors.fg2,
+                      ),
+                    ),
+                  ),
+                ),
+                // Room for the clear target laid over the field's end.
+                ListenableBuilder(
+                  listenable: controller,
+                  builder: (context, _) => SizedBox(
+                    width: controller.text.isEmpty ? 0 : _clearWidth - _padding,
+                  ),
+                ),
+              ],
             ),
           ),
         ),
-        ListenableBuilder(
+      ),
+      Positioned(
+        top: 0,
+        bottom: 0,
+        right: 0,
+        child: ListenableBuilder(
           listenable: controller,
           builder: (context, _) => controller.text.isEmpty
               ? const SizedBox.shrink()
-              : Semantics(
-                  container: true,
-                  button: true,
-                  label: 'Clear',
-                  excludeSemantics: true,
-                  onTap: onClear,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
+              : Center(
+                  child: Semantics(
+                    container: true,
+                    button: true,
+                    label: 'Clear',
+                    excludeSemantics: true,
                     onTap: onClear,
-                    child: const Padding(
-                      padding: EdgeInsets.only(left: 8),
-                      child: SizedBox(
-                        width: 28,
-                        height: 36,
+                    child: GestureDetector(
+                      key: const Key('mobile-search-clear'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onClear,
+                      child: const SizedBox(
+                        width: _clearWidth,
+                        height: 44,
                         child: Icon(
                           LucideIcons.x,
                           size: 16,
@@ -224,13 +260,14 @@ class _SearchField extends StatelessWidget {
                   ),
                 ),
         ),
-      ],
-    ),
+      ),
+    ],
   );
 }
 
 /// The results of [query]: TITLES, then PASSAGES (from [passagesMinQuery]
-/// characters), or `No results for “<query>”`.
+/// characters), or `No results for “<query>”` once passages are not
+/// pending (searching or dimmed) and neither lists a row.
 class _Results extends StatelessWidget {
   const _Results({
     required this.query,
@@ -251,7 +288,8 @@ class _Results extends StatelessWidget {
         : const <PassageItem>[];
     if (titles.isEmpty &&
         rows.isEmpty &&
-        (passages is PassagesIdle || passages is PassagesShown)) {
+        passages is! PassagesSearching &&
+        passages is! PassagesDimmed) {
       return MobileCentredMessage('No results for “$query”');
     }
     return ListView(

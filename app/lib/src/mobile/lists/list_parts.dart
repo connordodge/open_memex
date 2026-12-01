@@ -137,7 +137,8 @@ class MobileCentredMessage extends StatelessWidget {
 /// per press, never while its probe is in flight. When the server answers
 /// the shell bumps the vault revision (B1) and the list reads again; when
 /// the server was not known to be unreachable (so no bump follows), a
-/// probe that answers calls [onReload] instead.
+/// probe that answers calls [onReload] instead. With no hosted client to
+/// probe with, a press calls [onReload].
 class MobileListNotLoaded extends ConsumerStatefulWidget {
   const MobileListNotLoaded({super.key, required this.onReload});
 
@@ -159,7 +160,11 @@ class _MobileListNotLoadedState extends ConsumerState<MobileListNotLoaded> {
       return;
     }
     final client = ref.read(hostedClientForServerProvider(vault.serverId));
-    if (client == null) return;
+    if (client == null) {
+      // Nothing to probe with: read the list again instead.
+      widget.onReload();
+      return;
+    }
     final before = ref.read(hostedConnectionStatusProvider(vault.serverId));
     _probing = true;
     try {
