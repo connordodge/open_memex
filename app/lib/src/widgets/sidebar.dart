@@ -30,6 +30,7 @@ import 'backups/backup_entry.dart';
 import 'command_palette/command_palette.dart';
 import 'command_palette/palette_row.dart' show PaletteKeys;
 import 'dialog_button.dart' show keyboardButtonShortcuts;
+import 'hosted/connect_device_sheet.dart';
 import 'picker/vault_picker_modal.dart';
 import 'sidebar/canvases_rail.dart';
 import 'sidebar/days_pane.dart';
@@ -590,6 +591,7 @@ class _VaultPillsRow extends ConsumerWidget {
                   _PillMenu(
                     key: Key('vault-pill-$serverId-${r.vaultName}'),
                     vault: r,
+                    server: s,
                     isOpen: r == current,
                     builder: (menuOpen) => _HostedVaultPill(
                       vault: r,
@@ -622,18 +624,23 @@ class _VaultPillsRow extends ConsumerWidget {
 }
 
 /// A pill's vault menu (#361's [VaultMenuRegion], Spec #357 Req 19, 26): a
-/// secondary click opens [vault]'s items then `manage…`, which opens the
-/// vault picker modal. [builder] draws the pill, told whether its menu is
-/// open (pack 363, S2: `surface3` / `line3`).
+/// secondary click opens, for a hosted pill, `connect a phone or iPad…`
+/// for its [server] (Spec #248 Req 18), then [vault]'s items, then
+/// `manage…`, which opens the vault picker modal. [builder] draws the
+/// pill, told whether its menu is open (pack 363, S2: `surface3` / `line3`).
 class _PillMenu extends StatefulWidget {
   const _PillMenu({
     super.key,
     required this.vault,
     required this.isOpen,
     required this.builder,
+    this.server,
   });
   final VaultRef vault;
   final bool isOpen;
+
+  /// The saved server of a hosted pill; null for a local one.
+  final SavedServer? server;
   final Widget Function(bool menuOpen) builder;
 
   @override
@@ -662,6 +669,12 @@ class _PillMenuState extends State<_PillMenu> {
     vault: widget.vault,
     isOpen: widget.isOpen,
     onManage: () => unawaited(showVaultPickerModal(context)),
+    onConnectDevice: switch (widget.server) {
+      final server? => () => unawaited(
+        showConnectDeviceSheet(context, server: server),
+      ),
+      null => null,
+    },
     onOpenChanged: _onOpenChanged,
     child: widget.builder(_menuOpen),
   );
