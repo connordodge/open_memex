@@ -92,7 +92,7 @@ ButtonStyle _itemStyleOf(double width) => ButtonStyle(
 /// A secondary click on [child] opens [vault]'s menu at the pointer
 /// (Spec #357 Req 19, 21): first, when [onConnectDevice] is given,
 /// `connect a phone or iPad…` (`vault-menu-connect-device`, Spec #248
-/// Req 18; the menu is then 268 wide), then `show in Finder`
+/// Req 18; the menu is then 268 wide) and a divider, then `show in Finder`
 /// (`vault-menu-finder`, local only), `remove from recents` (`vault-menu-remove`, not when [isOpen]),
 /// `delete vault…` (`vault-menu-delete`, local only), then, when
 /// [onManage] is given, a divider and `manage…` (`vault-menu-manage`). With
@@ -226,6 +226,10 @@ class _VaultMenuRegionState extends ConsumerState<VaultMenuRegion> {
           first: true,
           onPressed: onConnectDevice,
         ),
+      // Lead ruling (#251): connect and a divider go on top; the vault's
+      // own items keep their order below.
+      if (onConnectDevice != null && (_shown.isNotEmpty || onManage != null))
+        Divider(height: 9, thickness: 1, color: OmColors.line2),
       for (final item in _shown)
         switch (item) {
           _VaultItem.finder => _item(
@@ -259,7 +263,7 @@ class _VaultMenuRegionState extends ConsumerState<VaultMenuRegion> {
         },
     ];
     if (onManage != null) {
-      if (children.isNotEmpty) {
+      if (_shown.isNotEmpty) {
         children.add(Divider(height: 9, thickness: 1, color: OmColors.line2));
       }
       children.add(
