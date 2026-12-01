@@ -474,7 +474,7 @@ If you cannot scan, choose "Enter manually" and type the server URL, for example
 ### Using the mobile app
 
 - **Tabs.** Five tabs run along the bottom on an iPhone: Today, Days, Topics, Notes and Tags. Each tab lists what its name says, and the Search button in the top bar finds notes by their text and titles.
-- **Read view.** Opening a note shows the read view: the note laid out for reading, with wikilinks you can tap and the photos in place. Choose Edit in the note's menu to open the editor.
+- **Read view.** Opening a note shows the read view: the note laid out for reading, with wikilinks you can tap and the photos in place. Choose Edit in the top bar to open the editor. At the largest text sizes the top bar hides Edit, and tapping the note's text opens the editor instead.
 - **Editor.** The editor is the note's text. Above the keyboard an accessory bar holds the buttons that need no typing: Link to note, Tag, Checklist, Bullet list, Indent, Outdent and Add photo. The editor saves as you type.
 - **Create, rename, delete.** Choose New note on the Notes tab to start a note. The note's menu has Rename and Delete…; delete asks first and leaves wikilinks to the note as unresolved links.
 - **Photos.** Add photo in the accessory bar takes a photo or picks one from your library, and puts it in the note at the caret. A photo you add while the server cannot be reached waits with its note.
@@ -482,19 +482,19 @@ If you cannot scan, choose "Enter manually" and type the server URL, for example
 
 ### When the server is offline
 
-A save the vault server has not taken yet is not lost. The note shows "Not saved to <server> yet", and the edit waits in a queue on the phone. The queue is durable: it survives quitting the app and restarting the phone. The mobile app retries when the server is reachable again, and the pill clears once the save goes through. The banner at the top says when the mobile app is showing what it loaded earlier, and its Retry button tries the server once.
+A save the vault server has not taken yet is not lost. The note shows "Not saved to <server> yet", and the edit waits in a queue on the phone. The queue is durable: it survives quitting the app and restarting the phone. The mobile app retries when the server is reachable again, and the pill clears once the save goes through. One case waits for you: a note you create on Today in a vault that is not the open vault is held until you open that vault, and it counts as unsent until then. The banner at the top says when the mobile app is showing what it loaded earlier, and its Retry button tries the server once.
 
-If the same note changed on the vault server meanwhile, the save is a **conflict**: the editor shows your lines and the server's lines side by side. Choose "Copy my text" to keep your version on the clipboard, or "Reload from <server>" to drop the unsent edit and take the server's note.
+If the same note changed on the vault server meanwhile, the save is a **conflict**: the editor shows your lines under "THIS IPHONE" (or "THIS IPAD") and the server's lines under "ON <SERVER>", one block for each place that differs. Choose "Copy my text" to keep your version on the clipboard, or "Reload from <server>" to drop the unsent edit and take the server's note.
 
 ### The server sheet
 
-The server chip at the top opens the server sheet, titled Vaults. It lists the vaults of every connected server, and it connects another server, lets you edit a server's URL (for example after the vault server gets a new address) and lets you remove a server. The chip counts the saves that are not saved yet.
+The vault chip at the top shows the open vault's name, with a badge that counts the unsent saves and photos on that server. Tap it to open the server sheet, titled Vaults. The sheet lists the vaults of every connected server. "Connect another server" adds one, "Edit server URL" changes a server's URL (for example after the vault server gets a new address), and "Remove server…" removes a server.
 
 ### Keep the token safe
 
 - A connect code gives full access to every vault on the vault server until the access token is rotated. Anyone who sees the code, or a photo or screenshot of it, has the token. If a photo or screenshot of a connect code may have leaked, rotate the access token (see [The access token and rotating it](#the-access-token-and-rotating-it)), then connect again with a new code.
 - A server URL with a LAN-IP address, such as `http://192.168.1.20:7878`, is fine at home. But a phone roams: on another network that address is a different machine or nothing at all, and over plain HTTP the token travels in clear. For a phone that leaves home, use the Tailscale address: Tailscale encrypts the traffic.
-- The token is kept in the iOS Keychain, and the Keychain survives an app uninstall. Deleting the mobile app does not remove the token. Remove the server first: use the server sheet's remove action before you delete the app, or rotate the access token afterwards.
+- The token is kept in the iOS Keychain, and the Keychain survives an app uninstall. Deleting the mobile app does not remove the token. Remove the server first: use "Remove server…" in the server sheet before you delete the app, or rotate the access token afterwards.
 
 ### Accepted residual risks
 

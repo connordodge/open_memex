@@ -113,6 +113,12 @@ key_id="$(piece MEMEX_TESTFLIGHT_KEY_ID open-memex-testflight-key-id)"
 issuer_id="$(piece MEMEX_TESTFLIGHT_ISSUER_ID open-memex-testflight-issuer-id)"
 p8_base64="$(piece MEMEX_TESTFLIGHT_KEY_P8_BASE64 open-memex-testflight-key-p8-base64)"
 
+# The values are held in shell variables from here. Take the four out of the
+# environment so flutter, xcodebuild, pod and plugin build phases, and xcrun
+# never inherit the key (xcodebuild turns environment into build settings).
+unset MEMEX_TESTFLIGHT_TEAM_ID MEMEX_TESTFLIGHT_KEY_ID \
+  MEMEX_TESTFLIGHT_ISSUER_ID MEMEX_TESTFLIGHT_KEY_P8_BASE64
+
 missing=0
 for pair in \
   "MEMEX_TESTFLIGHT_TEAM_ID:$team_id" \
