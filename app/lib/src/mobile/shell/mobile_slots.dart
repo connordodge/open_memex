@@ -2,13 +2,18 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/mobile/mobile_selection.dart';
+import '../lists/days_list.dart';
+import '../lists/notes_list.dart';
+import '../lists/tags_list.dart';
+import '../lists/topics_list.dart';
+import '../search/search_screen.dart';
 
 /// The search route's slot (Req 22; B2 fills it): what every nav bar's
 /// search button opens. The filler changes this default in place, one
 /// line, so tests can still override it.
 final mobileSearchSlotProvider = Provider<WidgetBuilder>(
   (ref) =>
-      (_) => const SizedBox.shrink(),
+      (_) => const MobileSearchScreen(),
 );
 
 /// The nav bar's vault chip slot (A7 fills it). Null: the nav bar shows the
@@ -27,25 +32,25 @@ final mobileTodayRootSlotProvider = Provider<WidgetBuilder>(
 /// the "Days" large title, and in the iPad's list column.
 final mobileDaysRootSlotProvider = Provider<WidgetBuilder>(
   (ref) =>
-      (_) => const SizedBox.shrink(),
+      (_) => const MobileDaysList(),
 );
 
 /// The Topics tab's root list (B2 fills it, one line, in place).
 final mobileTopicsRootSlotProvider = Provider<WidgetBuilder>(
   (ref) =>
-      (_) => const SizedBox.shrink(),
+      (_) => const MobileTopicsList(),
 );
 
 /// The Notes tab's root list (B2 fills it, one line, in place).
 final mobileNotesRootSlotProvider = Provider<WidgetBuilder>(
   (ref) =>
-      (_) => const SizedBox.shrink(),
+      (_) => const MobileNotesList(),
 );
 
 /// The Tags tab's root list (B2 fills it, one line, in place).
 final mobileTagsRootSlotProvider = Provider<WidgetBuilder>(
   (ref) =>
-      (_) => const SizedBox.shrink(),
+      (_) => const MobileTagsList(),
 );
 
 /// The root slot of [tab].
@@ -62,4 +67,35 @@ Provider<WidgetBuilder> mobileTabRootSlot(MobileTab tab) => switch (tab) {
 /// Each 44x44 with its own VoiceOver label. On iPad they sit in the top
 /// bar while that tab's right column shows no note.
 final mobileRootNavActionsSlotProvider =
-    Provider.family<WidgetBuilder?, MobileTab>((ref, tab) => null);
+    Provider.family<WidgetBuilder?, MobileTab>(
+      (ref, tab) => tab == MobileTab.notes ? mobileNotesNavActions(ref) : null,
+    );
+
+/// A page a list tab's root shows in place of its list (lead ruling on
+/// A1.7, WI #259): its nav bar shows a back control ([backLabel]) and
+/// search instead of the vault chip, and its large title reads [title]
+/// (in [titleStyle] when given) instead of the tab's name. The tab bar
+/// stays; on iPad the list column's header follows the same rule.
+@immutable
+class MobileRootSubpage {
+  const MobileRootSubpage({
+    required this.title,
+    required this.backLabel,
+    required this.onBack,
+    this.titleStyle,
+  });
+
+  final String title;
+  final String backLabel;
+
+  /// Returns the root to its list.
+  final VoidCallback onBack;
+  final TextStyle? titleStyle;
+}
+
+/// The sub-page [tab]'s root shows, or null for its list (B2 fills the
+/// Tags root's: its tag notes screen).
+final mobileRootSubpageProvider =
+    Provider.family<MobileRootSubpage?, MobileTab>(
+      (ref, tab) => tab == MobileTab.tags ? mobileTagsSubpage(ref) : null,
+    );
