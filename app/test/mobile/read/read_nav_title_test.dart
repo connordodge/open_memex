@@ -146,7 +146,14 @@ void main() {
     );
 
     testWidgets('a short nav title is centred in the nav bar', (tester) async {
-      final rig = await pumpMobileRead(tester);
+      // WI #263 (B6) gives a topic note a More button, which moves the title
+      // off centre; this test keeps the note menu empty (no More button).
+      final rig = await pumpMobileRead(
+        tester,
+        overrides: [
+          mobileNoteMenuProvider.overrideWith((ref, noteId) => const []),
+        ],
+      );
       _serveLongNote(rig, _shortNoteId, _shortTitle);
       await rig.openNote(tester, _shortNoteId);
       await _jump(tester, rig, _outOf(tester, _shortTitle) + 3);

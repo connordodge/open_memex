@@ -174,6 +174,13 @@ class Wi263Server extends FakeVaultServer {
   Wi263Refusal? refuseUpdate;
   Wi263Refusal? refuseDelete;
 
+  /// While set, a save or rename (`PATCH`) is applied but its answer waits
+  /// for this to complete: the request is in flight meanwhile.
+  Completer<void>? holdUpdates;
+
+  /// While set, a delete is applied but its answer waits for this.
+  Completer<void>? holdDeletes;
+
   late final http.Client _wi263Client = MockClient(_wi263Handle);
 
   @override
@@ -200,6 +207,8 @@ class Wi263Server extends FakeVaultServer {
       final answer = _answer(request, path.substring(_api.length));
       if (answer != null) {
         requests.add(request);
+        if (request.method == 'PATCH') await holdUpdates?.future;
+        if (request.method == 'DELETE') await holdDeletes?.future;
         return answer;
       }
     }
