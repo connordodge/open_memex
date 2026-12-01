@@ -251,11 +251,11 @@ void main() {
       expect(body, matches(RegExp(r'\|\|')), reason: 'either miss re-buffers');
       expect(body, matches(RegExp(r'if\s+missed\b')));
       expect(body, matches(RegExp(r'pendingLink\s*=\s*link\b')));
-      expect(body, matches(RegExp(r'dartListens\s*=\s*false\b')));
       expect(
         body,
-        isNot(matches(RegExp(r'dartListens\s*=\s*true\b'))),
-        reason: 'a missed link never marks Dart as listening',
+        isNot(matches(RegExp(r'dartListens\s*='))),
+        reason: 'a missed link leaves the listening flag alone, so later '
+            'links still reach Dart',
       );
     });
 
