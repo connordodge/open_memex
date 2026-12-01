@@ -165,6 +165,27 @@ void main() {
     }, variant: _ios);
 
     testWidgets(
+      'Retry presses while the server stays unreachable each start a probe',
+      (tester) async {
+        final rig = await _wi258WithNote(tester);
+        await _wi258Status(tester, rig, HostedConnectionStatus.unreachable);
+        // The probes fail, so the banner (and its Retry button) stays put
+        // between presses.
+        rig.server.failure = FakeServerFailure.refused;
+        final retry = find.byKey(mobileBannerRetryKey);
+        final probes = rig.serverProbes;
+
+        await tapShown(tester, retry);
+        expect(rig.serverProbes, probes + 1);
+        expect(retry, findsOneWidget, reason: 'the same banner is still up');
+        await tapShown(tester, retry);
+
+        expect(rig.serverProbes, probes + 2);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
       'at 1180x820 one banner sits directly under the top bar with the note still shown',
       (tester) async {
         final rig = await pumpMobileShell(tester, size: MobileSize.iPad);

@@ -43,6 +43,17 @@ class _Wi252HeldSettingsChannel extends IosLinksChannel {
   }
 }
 
+/// A scanner whose stop() waits on [gate] once it is set.
+class _Wi248HeldStopScanner extends FakeQrScanner {
+  Completer<void>? gate;
+
+  @override
+  Future<void> stop() async {
+    await gate?.future;
+    await super.stop();
+  }
+}
+
 void main() {
   holdFontFetches();
 
@@ -575,4 +586,65 @@ void main() {
       ]);
     }, variant: wi252Ios);
   });
+
+  group(
+    'a scan outcome that lands after the screen was left (mutation kill)',
+    () {
+      Future<(Wi252Rig, _Wi248HeldStopScanner)> open(
+        WidgetTester tester,
+      ) async {
+        final held = _Wi248HeldStopScanner();
+        addTearDown(held.dispose);
+        final rig = await pumpWi252App(
+          tester,
+          overrides: [qrScannerProvider.overrideWithValue(() => held)],
+        );
+        await wi252OpenScan(tester);
+        held.gate = Completer<void>();
+        // A saved server whose camera stop has not finished.
+        held.detect(wi252Code());
+        await settleMobile(tester);
+        expect(rig.mobile.settings.savedServers, hasLength(1));
+        expect(find.byKey(const Key('mobile-vault-list')), findsNothing);
+        return (rig, held);
+      }
+
+      testWidgets(
+        'Cancel pressed while the saved server stops the camera opens no vault list when the stop finishes mid pop',
+        (tester) async {
+          final (_, held) = await open(tester);
+
+          // Cancel pops the route, which stays mounted while it animates out.
+          await tester.tap(find.byKey(const Key('mobile-scan-cancel')));
+          await tester.pump();
+          expect(find.byKey(const Key('mobile-scan-screen')), findsOneWidget);
+          held.gate!.complete();
+          await tester.pump();
+          await settleMobile(tester);
+
+          expect(find.byKey(const Key('mobile-vault-list')), findsNothing);
+          expect(find.byKey(const Key('mobile-scan-screen')), findsNothing);
+          expect(tester.takeException(), isNull);
+        },
+        variant: wi252Ios,
+      );
+
+      testWidgets(
+        'a camera stop that finishes after the scan screen is gone opens no vault list and throws nothing',
+        (tester) async {
+          final (_, held) = await open(tester);
+
+          await wi252Tap(tester, find.byKey(const Key('mobile-scan-cancel')));
+          expect(find.byKey(const Key('mobile-scan-screen')), findsNothing);
+          held.gate!.complete();
+          await settleMobile(tester);
+
+          expect(find.byKey(const Key('mobile-vault-list')), findsNothing);
+          expect(find.byKey(const Key('mobile-scan-screen')), findsNothing);
+          expect(tester.takeException(), isNull);
+        },
+        variant: wi252Ios,
+      );
+    },
+  );
 }
