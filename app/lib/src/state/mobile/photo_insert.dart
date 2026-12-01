@@ -103,12 +103,55 @@ class NotePhotos extends StateNotifier<List<NotePhoto>> {
       ...added,
     ]);
   }
+
+  /// The virtual Today note of [date] in [vault] became Daily note
+  /// [noteId] (D9; review r3 F4): the photos added to the virtual note are
+  /// that Daily note's from now on, in the same order. The resolve can land
+  /// after the add returned (the inserted line is often the first edit,
+  /// whose create resolves a debounce and a round trip later, or once the
+  /// server is back).
+  void virtualTodayResolved(
+    HostedVaultRef vault, {
+    required String date,
+    required String noteId,
+  }) {
+    bool moves(NotePhoto p) =>
+        p.vault == vault && VirtualTodayTab.dateOf(p.noteId) == date;
+    if (!state.any(moves)) return;
+    state = List.unmodifiable([
+      for (final p in state)
+        if (moves(p))
+          NotePhoto(
+            vault: p.vault,
+            noteId: noteId,
+            photo: p.photo,
+            bytes: p.bytes,
+          )
+        else
+          p,
+    ]);
+  }
 }
 
 /// The Mobile app's [NotePhotos].
 final notePhotosProvider = StateNotifierProvider<NotePhotos, List<NotePhoto>>(
   (ref) => NotePhotos(),
 );
+
+/// The virtual Today seam's photo arm (D9, review r3 F4): the virtual Today
+/// note of [date] in the open hosted vault became Daily note [noteId], so
+/// the photos added to it are that note's ([NotePhotos.virtualTodayResolved]).
+/// [read] reads a provider (a `Ref`'s or a `WidgetRef`'s `read`).
+void photosVirtualTodayResolved(
+  T Function<T>(ProviderListenable<T> provider) read, {
+  required String date,
+  required String noteId,
+}) {
+  final vault = read(currentVaultProvider);
+  if (vault is! HostedVaultRef) return;
+  read(notePhotosProvider.notifier)
+      .virtualTodayResolved(vault, date: date, noteId: noteId);
+}
 
 /// The content directory `objects/<h2>/<sha>/` queued [photo] uploads to:
 /// a note whose text names it references the photo.

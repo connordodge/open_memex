@@ -210,6 +210,128 @@ void main() {
     });
   });
 
+  group('review r3 F4 virtual Today photos move onto the Daily note', () {
+    const today = 'virtual-today:2026-11-30';
+    const otherDay = 'virtual-today:2026-12-01';
+
+    test('the photos of that vault and day move onto the Daily note in order and the others stay', () {
+      final notifier = NotePhotos();
+      notifier.add([
+        _added(today, _photo('v1.jpg')),
+        _added(today, _photo('v2.jpg')),
+      ], queued: {});
+      // The other day, a real note and the other vault's same day, all kept.
+      notifier.state = List.unmodifiable([
+        ...notifier.state,
+        _added(otherDay, _photo('d1.jpg')),
+        _added('note-a', _photo('r1.jpg')),
+        _added(today, _photo('o1.jpg', vault: _other), vault: _other),
+      ]);
+
+      notifier.virtualTodayResolved(
+        _nas,
+        date: '2026-11-30',
+        noteId: 'daily-1',
+      );
+
+      expect(
+        [for (final p in notifier.state) (p.photo.name, p.vault, p.noteId)],
+        [
+          ('v1.jpg', _nas, 'daily-1'),
+          ('v2.jpg', _nas, 'daily-1'),
+          ('d1.jpg', _nas, otherDay),
+          ('r1.jpg', _nas, 'note-a'),
+          ('o1.jpg', _other, today),
+        ],
+      );
+    });
+
+    test('a moved photo keeps its queued photo and its in-memory bytes', () {
+      final notifier = NotePhotos();
+      final p = _added(today, _photo('v1.jpg'));
+      notifier.add([p], queued: {});
+
+      notifier.virtualTodayResolved(
+        _nas,
+        date: '2026-11-30',
+        noteId: 'daily-1',
+      );
+
+      expect(notifier.state.single.photo, same(p.photo));
+      expect(notifier.state.single.bytes, p.bytes);
+    });
+
+    test('with no photo to move the state is left as it was', () {
+      final notifier = NotePhotos();
+      notifier.add([_added(otherDay, _photo('d1.jpg'))], queued: {});
+      final before = notifier.state;
+
+      notifier.virtualTodayResolved(
+        _nas,
+        date: '2026-11-30',
+        noteId: 'daily-1',
+      );
+      notifier.virtualTodayResolved(
+        _other,
+        date: '2026-12-01',
+        noteId: 'daily-2',
+      );
+
+      expect(identical(notifier.state, before), isTrue);
+    });
+
+    test('the seam moves the photos of the open hosted vault', () {
+      final c = _container(vault: _nas, queue: PendingSaveQueue());
+      c.read(notePhotosProvider.notifier).add([
+        _added(today, _photo('v1.jpg')),
+      ], queued: {});
+
+      photosVirtualTodayResolved(c.read, date: '2026-11-30', noteId: 'daily-1');
+
+      expect(_names(c.read(openNotePhotosProvider('daily-1'))), ['v1.jpg']);
+      expect(c.read(openNotePhotosProvider(today)), isEmpty);
+    });
+
+    test('the seam leaves the photos of a vault that is not the open one', () {
+      final c = _container(vault: _other, queue: PendingSaveQueue());
+      c.read(notePhotosProvider.notifier).add([
+        _added(today, _photo('v1.jpg')),
+      ], queued: {});
+      final before = c.read(notePhotosProvider);
+
+      photosVirtualTodayResolved(c.read, date: '2026-11-30', noteId: 'daily-1');
+
+      expect(identical(c.read(notePhotosProvider), before), isTrue);
+    });
+
+    test('the seam does nothing with a local vault open', () {
+      final c = _container(
+        vault: const LocalVaultRef('/invented/vault'),
+        queue: PendingSaveQueue(),
+      );
+      c.read(notePhotosProvider.notifier).add([
+        _added(today, _photo('v1.jpg')),
+      ], queued: {});
+      final before = c.read(notePhotosProvider);
+
+      photosVirtualTodayResolved(c.read, date: '2026-11-30', noteId: 'daily-1');
+
+      expect(identical(c.read(notePhotosProvider), before), isTrue);
+    });
+
+    test('the seam does nothing with no vault open', () {
+      final c = _container(vault: null, queue: PendingSaveQueue());
+      c.read(notePhotosProvider.notifier).add([
+        _added(today, _photo('v1.jpg')),
+      ], queued: {});
+      final before = c.read(notePhotosProvider);
+
+      photosVirtualTodayResolved(c.read, date: '2026-11-30', noteId: 'daily-1');
+
+      expect(identical(c.read(notePhotosProvider), before), isTrue);
+    });
+  });
+
   group('AC7 the mark of a queued photo', () {
     test('waiting reads Waiting for the server name', () {
       expect(

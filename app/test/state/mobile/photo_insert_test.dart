@@ -1055,6 +1055,100 @@ void main() {
         expect(rig.c.read(_editorCheckProvider).holds(), isFalse);
       });
 
+      test('review r3 F4 photos added on virtual Today follow it onto the Daily note when the create resolves after the add returned', () async {
+        final rig = await _rig();
+        Wi261Routes(rig.nas, FakeClock(DateTime(2026, 11, 30, 9)))
+          ..serveCreate(
+            wi261CreatedNote,
+            title: wi261Today,
+            body: 'Starter at 9am:\n',
+          )
+          ..serveSave(wi261CreatedNote);
+        final editor = rig.c.read(editorControllerProvider.notifier);
+        editor.loadNote(virtualTodayNote(wi261Today));
+        final controller = _field('Starter at 9am:|\n');
+        controller.addListener(() => editor.onContentChanged(controller.text));
+
+        final photos = await rig.add(
+          controller,
+          [wi265Jpeg(shade: 1)],
+          check: _pressOnVirtualToday(rig),
+          noteId: _virtualToday,
+        );
+
+        expect(photos, hasLength(1));
+        expect(
+          editor.activeNoteId,
+          _virtualToday,
+          reason: 'the create has not resolved yet',
+        );
+        expect(
+          [for (final p in rig.c.read(notePhotosProvider)) p.noteId],
+          [_virtualToday],
+        );
+
+        editor.flushPendingSave();
+        for (var i = 0; i < 400; i++) {
+          if (editor.activeNoteId == wi261CreatedNote) break;
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        await rig.settle();
+
+        expect(editor.activeNoteId, wi261CreatedNote);
+        expect(
+          [for (final p in rig.c.read(notePhotosProvider)) p.noteId],
+          [wi261CreatedNote],
+          reason: 'the strip photo is the Daily note now',
+        );
+        expect(
+          rig.c.read(openNotePhotosProvider(wi261CreatedNote)),
+          hasLength(1),
+        );
+        expect(rig.c.read(openNotePhotosProvider(_virtualToday)), isEmpty);
+      });
+
+      test('review r3 F4 photos added on virtual Today follow it onto the Daily note when the person left the note before the create landed', () async {
+        final rig = await _rig();
+        Wi261Routes(rig.nas, FakeClock(DateTime(2026, 11, 30, 9)))
+          ..serveCreate(
+            wi261CreatedNote,
+            title: wi261Today,
+            body: 'Starter at 9am:\n',
+          )
+          ..serveSave(wi261CreatedNote);
+        final editor = rig.c.read(editorControllerProvider.notifier);
+        editor.loadNote(virtualTodayNote(wi261Today));
+        final controller = _field('Starter at 9am:|\n');
+        controller.addListener(() => editor.onContentChanged(controller.text));
+        await rig.add(
+          controller,
+          [wi265Jpeg(shade: 1)],
+          check: _pressOnVirtualToday(rig),
+          noteId: _virtualToday,
+        );
+
+        // Done before the create lands: the editor shows another note.
+        editor.flushPendingSave();
+        editor.loadNote(_realNote('01M6B8PH0T0N0TE0000000B802', '2026-11-29'));
+        for (var i = 0; i < 400; i++) {
+          final noteIds = [
+            for (final p in rig.c.read(notePhotosProvider)) p.noteId,
+          ];
+          if (!noteIds.contains(_virtualToday)) break;
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        await rig.settle();
+
+        expect(
+          [for (final p in rig.c.read(notePhotosProvider)) p.noteId],
+          [wi261CreatedNote],
+        );
+        expect(
+          rig.c.read(openNotePhotosProvider(wi261CreatedNote)),
+          hasLength(1),
+        );
+      });
+
       test('a real note that is not the Daily note leaves the photos unqueued and the line out', () async {
         late _ProbeStore probe;
         final rig = await _rig(overrides: [_probeStore((s) => probe = s)]);

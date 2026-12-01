@@ -5,6 +5,7 @@ import '../state/editor_controller.dart';
 import '../state/hosted_identity.dart';
 import '../state/mobile/inline_image_source.dart';
 import '../state/mobile/mobile_selection.dart';
+import '../state/mobile/photo_insert.dart';
 import '../state/mobile/photo_picker.dart';
 import '../state/mobile/unsent_retry.dart';
 import '../state/mobile/unsent_store.dart';
@@ -31,9 +32,11 @@ final List<Override> mobileRootOverrides = [
   mobileRootNavActionsSlotProvider(MobileTab.today)
       .overrideWithValue((_) => const TodayNavDone()),
   virtualTodayResolvedProvider.overrideWith(
-    (ref) =>
-        ({required String date, required String noteId}) =>
-            mobileVirtualTodayResolved(ref.read, date: date, noteId: noteId),
+    (ref) => ({required String date, required String noteId}) {
+      mobileVirtualTodayResolved(ref.read, date: date, noteId: noteId);
+      // B8 (#265): the virtual note's photos are the Daily note's.
+      photosVirtualTodayResolved(ref.read, date: date, noteId: noteId);
+    },
   ),
   // A5 (#254, D10): the queue writes through to the durable unsent store.
   pendingSaveQueueProvider.overrideWith(
