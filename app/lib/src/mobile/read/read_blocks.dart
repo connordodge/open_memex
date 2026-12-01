@@ -435,6 +435,19 @@ const _emphasis = {
 /// [text] with its inline markers left out (a link's text).
 String _plain(String text) => readSpans(text).map((s) => s.text).join();
 
+/// The URL schemes a read view link tap opens (lead ruling Q4, as desktop).
+const Set<String> _openableSchemes = {'http', 'https', 'mailto'};
+
+/// Whether a tap on a link to [url] opens it: its scheme, compared
+/// case-insensitively, is http, https or mailto (lead ruling Q4). Any other
+/// scheme (`openmemex:`, `javascript:`, `tel:`, a custom one) or a URL with
+/// no scheme opens nothing.
+bool isOpenableUrl(String url) {
+  final colon = url.indexOf(':');
+  return colon > 0 &&
+      _openableSchemes.contains(url.substring(0, colon).toLowerCase());
+}
+
 /// [contentMd] with the task on its line [sourceRow] toggled (`toggleTask`
 /// on that line's `splitRows` row: only the box character changes), or
 /// null when that line is no task.

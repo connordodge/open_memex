@@ -44,7 +44,8 @@ const _readBodyKey = Key('mobile-read-body');
 /// Above the body: the meta line (role, last update) and the title. Below
 /// it: the Note footer's topics and tags, then the backlinks. Wikilinks,
 /// footer topics and tags, backlinks and excerpt days open notes through
-/// `MobileSelection` (D8); external links through `urlOpenerProvider`; a
+/// `MobileSelection` (D8); http, https and mailto links through
+/// `urlOpenerProvider` (any other scheme does nothing, ruling Q4); a
 /// task's checkbox row toggles it through the editor controller's save
 /// path (`onContentChanged`, then `flushPendingSave`). A tap on any other
 /// part of the body enters Edit (Req 33a, 37).
@@ -190,7 +191,14 @@ class _ReadViewState extends ConsumerState<ReadView> {
     unawaited(_selection.open(noteId));
   }
 
-  void _openUrl(String url) => unawaited(ref.read(urlOpenerProvider).open(url));
+  /// Opens [url] exactly as written through `urlOpenerProvider` when its
+  /// scheme is http, https or mailto (lead ruling Q4); any other scheme does
+  /// nothing, with no error UI. The tap is still the link's, so it never
+  /// enters Edit.
+  void _openUrl(String url) {
+    if (!isOpenableUrl(url)) return;
+    unawaited(ref.read(urlOpenerProvider).open(url));
+  }
 
   /// Shows the Tags root's tag notes screen of [tag] (WI #259), whatever
   /// the Tags stack held.
