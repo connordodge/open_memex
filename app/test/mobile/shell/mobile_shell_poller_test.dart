@@ -256,5 +256,87 @@ void main() {
       },
       variant: _ios,
     );
+
+    testWidgets(
+      'resuming while the server answers the reread with an error raises no error and keeps the note',
+      (tester) async {
+        final rig = await pumpMobileShell(tester);
+        await rig.tapTab(tester, MobileTab.notes);
+        await rig.open(tester, shellNoteA);
+        final text = rig.read(editorControllerProvider).contentMd;
+        final launch = rig.read(vaultRevisionProvider);
+        rig.mobile.lifecycle.pause();
+        await settleMobile(tester);
+        rig.fixture.server.route(
+          'GET',
+          '/vaults/$mobileVaultName/api/v1/notes/$shellNoteA',
+          status: 500,
+          json: {'error': 'boom'},
+        );
+
+        rig.mobile.lifecycle.resume();
+        await settleMobile(tester);
+
+        expect(tester.takeException(), isNull);
+        expect(rig.read(editorControllerProvider).contentMd, text);
+        expect(rig.read(vaultRevisionProvider), launch + 1);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'resuming with no note selected bumps the vault revision once and reads no note',
+      (tester) async {
+        final rig = await pumpMobileShell(tester);
+        expect(rig.read(selectedNoteIdProvider), isNull);
+        final launch = rig.read(vaultRevisionProvider);
+        final before = rig.requests.length;
+        rig.mobile.lifecycle.pause();
+        await settleMobile(tester);
+
+        rig.mobile.lifecycle.resume();
+        await settleMobile(tester);
+
+        expect(tester.takeException(), isNull);
+        expect(rig.read(vaultRevisionProvider), launch + 1);
+        expect(
+          rig.requests
+              .skip(before)
+              .where((r) => r.url.path.contains('/api/v1/notes/')),
+          isEmpty,
+          reason: 'with no selected note nothing is handed to serverChanged',
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'resuming on a virtual Today note bumps the vault revision once and never reads it',
+      (tester) async {
+        final rig = await pumpMobileShell(tester);
+        await rig.selection.showToday('virtual-today:2026-10-18');
+        await settleMobile(tester);
+        expect(rig.read(selectedNoteIdProvider), 'virtual-today:2026-10-18');
+        final launch = rig.read(vaultRevisionProvider);
+        final before = rig.requests.length;
+        rig.mobile.lifecycle.pause();
+        await settleMobile(tester);
+
+        rig.mobile.lifecycle.resume();
+        await settleMobile(tester);
+
+        expect(tester.takeException(), isNull);
+        expect(rig.read(vaultRevisionProvider), launch + 1);
+        expect(
+          rig.requests
+              .skip(before)
+              .where((r) => r.url.path.contains('virtual')),
+          isEmpty,
+          reason: 'a virtual Today note has no stored copy to reread',
+        );
+        expect(rig.read(selectedNoteIdProvider), 'virtual-today:2026-10-18');
+      },
+      variant: _ios,
+    );
   });
 }
