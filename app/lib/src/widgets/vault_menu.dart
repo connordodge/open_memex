@@ -65,10 +65,16 @@ final _menuStyle = MenuStyle(
 );
 
 /// An item: 198x32, padding 0/12, `surface4` while hovered or focused.
-final _itemStyle = ButtonStyle(
-  minimumSize: const WidgetStatePropertyAll(Size(198, 32)),
-  fixedSize: const WidgetStatePropertyAll(Size(198, 32)),
-  maximumSize: const WidgetStatePropertyAll(Size(198, 32)),
+final _itemStyle = _itemStyleOf(198);
+
+/// The items of a menu with `connect a phone or iPad…`: 266 wide, so the
+/// 268-wide menu of pack 251 (A6.1) fits that label.
+final _wideItemStyle = _itemStyleOf(266);
+
+ButtonStyle _itemStyleOf(double width) => ButtonStyle(
+  minimumSize: WidgetStatePropertyAll(Size(width, 32)),
+  fixedSize: WidgetStatePropertyAll(Size(width, 32)),
+  maximumSize: WidgetStatePropertyAll(Size(width, 32)),
   padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12)),
   visualDensity: VisualDensity.compact,
   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -84,8 +90,10 @@ final _itemStyle = ButtonStyle(
 );
 
 /// A secondary click on [child] opens [vault]'s menu at the pointer
-/// (Spec #357 Req 19, 21): `show in Finder` (`vault-menu-finder`, local
-/// only), `remove from recents` (`vault-menu-remove`, not when [isOpen]),
+/// (Spec #357 Req 19, 21): first, when [onConnectDevice] is given,
+/// `connect a phone or iPad…` (`vault-menu-connect-device`, Spec #248
+/// Req 18; the menu is then 268 wide) and a divider, then `show in Finder`
+/// (`vault-menu-finder`, local only), `remove from recents` (`vault-menu-remove`, not when [isOpen]),
 /// `delete vault…` (`vault-menu-delete`, local only), then, when
 /// [onManage] is given, a divider and `manage…` (`vault-menu-manage`). With
 /// no items, a secondary click opens nothing.
@@ -104,6 +112,7 @@ class VaultMenuRegion extends ConsumerStatefulWidget {
     required this.vault,
     required this.isOpen,
     this.onManage,
+    this.onConnectDevice,
     this.onOpenChanged,
     required this.child,
   });
@@ -111,6 +120,10 @@ class VaultMenuRegion extends ConsumerStatefulWidget {
   final VaultRef vault;
   final bool isOpen;
   final VoidCallback? onManage;
+
+  /// Opens "connect a phone or iPad…" for the vault's server; null leaves
+  /// the item out (local vaults).
+  final VoidCallback? onConnectDevice;
   final ValueChanged<bool>? onOpenChanged;
   final Widget child;
 
@@ -142,7 +155,11 @@ class _VaultMenuRegionState extends ConsumerState<VaultMenuRegion> {
 
   void _open(TapUpDetails details) {
     final items = _vaultItems();
-    if (items.isEmpty && widget.onManage == null) return;
+    if (items.isEmpty &&
+        widget.onManage == null &&
+        widget.onConnectDevice == null) {
+      return;
+    }
     setState(() => _shown = items);
     _controller.open(position: details.localPosition);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -169,7 +186,7 @@ class _VaultMenuRegionState extends ConsumerState<VaultMenuRegion> {
       child: MenuItemButton(
         key: Key(key),
         focusNode: first ? _firstItem : null,
-        style: _itemStyle,
+        style: widget.onConnectDevice == null ? _itemStyle : _wideItemStyle,
         onPressed: onPressed,
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -197,14 +214,29 @@ class _VaultMenuRegionState extends ConsumerState<VaultMenuRegion> {
   List<Widget> _menuChildren() {
     final vault = widget.vault;
     final onManage = widget.onManage;
+    final onConnectDevice = widget.onConnectDevice;
+    // The connect item, when shown, is first and takes the focus.
+    final vaultItemFirst = onConnectDevice == null;
     final children = <Widget>[
+      if (onConnectDevice != null)
+        _item(
+          key: 'vault-menu-connect-device',
+          icon: LucideIcons.smartphone,
+          label: 'connect a phone or iPad…',
+          first: true,
+          onPressed: onConnectDevice,
+        ),
+      // Lead ruling (#251): connect and a divider go on top; the vault's
+      // own items keep their order below.
+      if (onConnectDevice != null && (_shown.isNotEmpty || onManage != null))
+        Divider(height: 9, thickness: 1, color: OmColors.line2),
       for (final item in _shown)
         switch (item) {
           _VaultItem.finder => _item(
             key: 'vault-menu-finder',
             icon: LucideIcons.folderSearch,
             label: 'show in Finder',
-            first: item == _shown.first,
+            first: vaultItemFirst && item == _shown.first,
             onPressed: () {
               if (vault is LocalVaultRef) {
                 showVaultInFinder(context, ref, vault.path);
@@ -215,14 +247,14 @@ class _VaultMenuRegionState extends ConsumerState<VaultMenuRegion> {
             key: 'vault-menu-remove',
             icon: LucideIcons.x,
             label: 'remove from recents',
-            first: item == _shown.first,
+            first: vaultItemFirst && item == _shown.first,
             onPressed: () => forgetRecentVault(ref, vault),
           ),
           _VaultItem.delete => _item(
             key: 'vault-menu-delete',
             icon: LucideIcons.trash2,
             label: 'delete vault…',
-            first: item == _shown.first,
+            first: vaultItemFirst && item == _shown.first,
             danger: true,
             onPressed: () {
               if (vault is LocalVaultRef) _delete(vault.path);
@@ -231,7 +263,7 @@ class _VaultMenuRegionState extends ConsumerState<VaultMenuRegion> {
         },
     ];
     if (onManage != null) {
-      if (children.isNotEmpty) {
+      if (_shown.isNotEmpty) {
         children.add(Divider(height: 9, thickness: 1, color: OmColors.line2));
       }
       children.add(
@@ -239,7 +271,7 @@ class _VaultMenuRegionState extends ConsumerState<VaultMenuRegion> {
           key: 'vault-menu-manage',
           icon: LucideIcons.settings2,
           label: 'manage…',
-          first: _shown.isEmpty,
+          first: vaultItemFirst && _shown.isEmpty,
           onPressed: onManage,
         ),
       );

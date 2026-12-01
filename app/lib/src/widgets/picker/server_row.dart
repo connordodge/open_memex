@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -11,6 +13,7 @@ import '../../theme/typography.dart';
 import '../../vault_access/hosted/hosted_client.dart';
 import '../atoms.dart';
 import '../dialog_button.dart';
+import '../hosted/connect_device_sheet.dart';
 
 /// "host:port" of a saved server [url] (the port only when the URL
 /// names one), as a hosted recent row's subline shows it.
@@ -254,7 +257,9 @@ class _PickerRowIconButtonState extends State<PickerRowIconButton> {
 
 /// A SERVERS row (key `server-row-<id>`, pack 97): server icon, name, the
 /// status dot and URL (or, for an incompatible server, its message in
-/// `danger`), then edit (`server-row-edit-<id>`) and remove
+/// `danger`), then connect a phone or iPad… (`server-row-connect-device-<id>`,
+/// which opens [showConnectDeviceSheet] for the server; pack 251, A6.1),
+/// edit (`server-row-edit-<id>`) and remove
 /// (`server-row-remove-<id>`). With [removeDisabledReason] set, remove is
 /// disabled and its tooltip is that reason (the open hosted vault's server,
 /// Spec #357 Req 13); edit still works.
@@ -320,6 +325,14 @@ class ServerRow extends ConsumerWidget {
                 ),
               ],
             ),
+          ),
+          const SizedBox(width: 10),
+          PickerRowIconButton(
+            key: Key('server-row-connect-device-${server.id}'),
+            icon: LucideIcons.smartphone,
+            tooltip: 'connect a phone or iPad…',
+            onPressed: () =>
+                unawaited(showConnectDeviceSheet(context, server: server)),
           ),
           const SizedBox(width: 10),
           PickerRowIconButton(
