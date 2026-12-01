@@ -369,4 +369,179 @@ void main() {
       expect(span.toPlainText(), 'abcdefghij');
     });
   });
+
+  group('AC7 search review round 1', () {
+    testWidgets(
+      'eight canvases that out-rank a matching note never take its title slot',
+      (tester) async {
+        final rig = await pumpListsShell(tester);
+        // Nine canvases whose titles score higher than the note "Garden plan".
+        rig.server.route(
+          'GET',
+          '$listsApi/canvases',
+          json: {
+            'canvases': [
+              for (var i = 0; i < 9; i++)
+                {
+                  'canvas_id': '01MB259CNV0000000000000C0$i',
+                  'title': i == 0 ? 'Plan' : 'Plan $i',
+                  'created_at': 1,
+                  'updated_at': 2 + i,
+                  'version': 1,
+                  'node_count': 1,
+                },
+            ],
+          },
+        );
+        serveSearch(rig.server, 'plan', const []);
+        await tapShown(tester, find.byKey(mobileSearchButtonKey));
+
+        await _wi259Query(tester, rig, 'plan');
+
+        expect(
+          shown(find.byKey(listsSearchTitleKey(listsGardenPlan))),
+          findsOneWidget,
+          reason: 'the note keeps a title slot',
+        );
+        expect(find.textContaining('Plan 1', findRichText: true), findsNothing);
+        expect(find.textContaining('No results'), findsNothing);
+      },
+      variant: _ios,
+    );
+
+    testWidgets('opening search and typing never requests the canvases', (
+      tester,
+    ) async {
+      final rig = await pumpListsShell(tester);
+      expect(rig.gets('/canvases'), 0, reason: 'no canvases before search');
+      await tapShown(tester, find.byKey(mobileSearchButtonKey));
+
+      await _wi259Query(tester, rig, 'rye');
+
+      expect(
+        shown(find.byKey(listsSearchTitleKey(listsRyeBread))),
+        findsOneWidget,
+      );
+      expect(rig.gets('/canvases'), 0);
+    }, variant: _ios);
+
+    testWidgets('the Clear target is at least 44 by 44', (tester) async {
+      final rig = await _wi259OpenedSearch(tester);
+      await _wi259Query(tester, rig, 'rye');
+
+      final clear = find.byKey(const Key('mobile-search-clear'));
+      expect(shown(clear), findsOneWidget);
+      final size = tester.getSize(clear);
+      expect(size.width, greaterThanOrEqualTo(44 - 0.5));
+      expect(size.height, greaterThanOrEqualTo(44 - 0.5));
+      final field = tester.getRect(find.byKey(listsSearchFieldKey));
+      expect(
+        tester.getRect(clear).right,
+        moreOrLessEquals(field.right, epsilon: 0.5),
+        reason: 'the target ends at the field right edge',
+      );
+      expect(
+        tester.getRect(clear).center.dy,
+        moreOrLessEquals(field.center.dy, epsilon: 0.5),
+        reason: 'centred on the field',
+      );
+      expect(
+        tester.getRect(find.byKey(listsSearchFieldKey)).height,
+        greaterThanOrEqualTo(36 - 0.5),
+      );
+    }, variant: _ios);
+
+    testWidgets('the input leaves room for the Clear target only with text', (
+      tester,
+    ) async {
+      final rig = await _wi259OpenedSearch(tester);
+      final field = tester.getRect(find.byKey(listsSearchFieldKey));
+      expect(
+        tester.getRect(find.byType(EditableText)).right,
+        moreOrLessEquals(field.right - 10, epsilon: 0.5),
+        reason: 'no Clear target: the input runs to the field padding',
+      );
+
+      await _wi259Query(tester, rig, 'rye');
+
+      expect(
+        tester.getRect(find.byType(EditableText)).right,
+        lessThanOrEqualTo(
+          tester.getRect(find.byKey(const Key('mobile-search-clear'))).left +
+              0.5,
+        ),
+        reason: 'the input ends where the Clear target starts',
+      );
+    }, variant: _ios);
+
+    testWidgets(
+      'a tap on the Clear target outside the 36 pt field empties it',
+      (tester) async {
+        final rig = await _wi259OpenedSearch(tester);
+        await _wi259Query(tester, rig, 'rye');
+        final clear = find.byKey(const Key('mobile-search-clear'));
+        final field = tester.getRect(find.byKey(listsSearchFieldKey));
+
+        // 20 pt below the field's centre: inside the 44 target, outside the
+        // 36 high field.
+        await tester.tapAt(
+          Offset(tester.getRect(clear).center.dx, field.center.dy + 20),
+        );
+        await settleMobile(tester);
+
+        expect(
+          tester
+              .widget<EditableText>(find.byType(EditableText))
+              .controller
+              .text,
+          isEmpty,
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a query with no title and passages unavailable says No results',
+      (tester) async {
+        final rig = await _wi259OpenedSearch(tester);
+        serveSearchUnavailable(rig.server, 'zzz');
+
+        await _wi259Query(tester, rig, 'zzz');
+
+        expect(rig.searchRequests, 1);
+        expect(
+          shown(find.text('No results for “zzz”', findRichText: true)),
+          findsOneWidget,
+        );
+        expect(_wi259Section('TITLES'), findsNothing);
+        expect(_wi259Section('PASSAGES'), findsNothing);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a query with no title and a server error on the search says No results',
+      (tester) async {
+        final rig = await _wi259OpenedSearch(tester);
+        rig.server.route(
+          'GET',
+          '$listsApi/search?q=zzz&limit=8',
+          status: 500,
+          json: {
+            'error': {'code': 'internal', 'message': 'boom'},
+          },
+        );
+
+        await _wi259Query(tester, rig, 'zzz');
+
+        expect(rig.searchRequests, 1);
+        expect(
+          shown(find.text('No results for “zzz”', findRichText: true)),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+      variant: _ios,
+    );
+  });
 }
