@@ -22,6 +22,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:open_memex_app/src/state/app_focus.dart';
 import 'package:open_memex_app/src/db.dart' show Note;
+import 'package:open_memex_app/src/editor/attachment_ref.dart'
+    show parseAttachmentPath;
 import 'package:open_memex_app/src/state/clock.dart';
 import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/hosted_connection_state.dart';
@@ -1436,6 +1438,50 @@ void main() {
       expect(rig.entry(mobileHomeRef, _notesNote), isNotNull);
     });
 
+    test('a reconnect of the open vault creates its queued virtual Today exactly once', () async {
+      final rig = await _rig();
+      const date = '2026-11-30';
+      const created = '01M6A6TODY0000000000000A67';
+      final today = const VirtualTodayTab(date).id;
+      const typed = 'Planted garlic\n';
+      var creates = 0;
+      rig.server.route(
+        'GET',
+        _api(mobileVaultName, '/notes/$created'),
+        json: wi261NoteJson(
+          id: created,
+          title: date,
+          body: typed,
+          role: 'daily',
+          version: 1,
+        ),
+      );
+      rig.server.onRequest = (r) {
+        if (r.method != 'POST' ||
+            r.url.path != _api(mobileVaultName, '/notes')) {
+          return null;
+        }
+        creates++;
+        return Future.value(
+          fakeJsonResponse(r, 200, {'note_id': created, 'version': 1}),
+        );
+      };
+      // A queued, unsent Today of the open vault: the queue gives the
+      // editor its draft for the date.
+      rig.put(mobileHomeRef, today, typed, baseVersion: null, title: date);
+      await rig.settle();
+      expect(creates, 0, reason: 'putting it in the queue sends nothing');
+
+      await rig.editor.retryQueuedFor(
+        mobileHomeRef,
+        rig.c.read(vaultAccessProvider)!,
+      );
+      await rig.settle();
+
+      expect(creates, 1);
+      expect(rig.entry(mobileHomeRef, today), isNull);
+    });
+
     test('a virtual Today entry of another vault is never created through the open vault draft of the same date', () async {
       final rig = await _rig();
       const today = 'virtual-today:2026-11-30';
@@ -1744,6 +1790,52 @@ void main() {
         await rig.c.read(unsentStoreProvider).readPhotoBytes(photo),
         wi255Photo.bytes,
       );
+      expect(
+        rig.c.read(unsentPhotoStateProvider(photo.bytesPath)),
+        UnsentPhotoState.held,
+      );
+    });
+  });
+
+  group('AC10 the upload check parses the stored path', () {
+    test('an answer path that is the raw name under the content address but not a valid attachment path holds the photo', () async {
+      final rig = await _rig(store: InMemoryUnsentStore());
+      // A name with a slash never parses back as one attachment name, so no
+      // reference built from it can resolve: the raw string compare of the
+      // answer path with objects/<h2>/<sha>/<name> would accept it.
+      const name = 'plans/garden.jpg';
+      final photo = await rig.queue.putPhoto(
+        vault: mobileHomeRef,
+        name: name,
+        sha256: wi255Photo.sha256,
+        bytes: wi255Photo.bytes,
+      );
+      final sha = wi255Photo.sha256;
+      final echoed = 'objects/${sha.substring(0, 2)}/$sha/$name';
+      expect(parseAttachmentPath(echoed), isNull);
+      rig.server.onRequest = (r) {
+        if (r.method != 'POST' || !r.url.path.endsWith('/attachments')) {
+          return null;
+        }
+        return Future.value(
+          fakeJsonResponse(r, 200, {
+            'markdown': '![garden.jpg]($echoed)',
+            'path': echoed,
+            'name': name,
+            'size': wi255Photo.bytes.length,
+            'type': 'image/jpeg',
+          }),
+        );
+      };
+
+      final result = await rig.driver.uploadQueuedPhoto(
+        photo,
+        rig.c.read(vaultAccessProvider)!.attachments,
+      );
+
+      expect(result, PhotoUploadResult.held);
+      expect(rig.uploads, hasLength(1));
+      expect(rig.queue.photos.map((p) => p.bytesPath), [photo.bytesPath]);
       expect(
         rig.c.read(unsentPhotoStateProvider(photo.bytesPath)),
         UnsentPhotoState.held,
