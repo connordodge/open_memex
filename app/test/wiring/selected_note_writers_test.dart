@@ -6,6 +6,10 @@
 // A source scan: any use of `selectedNoteIdProvider.notifier` is a write (a
 // read goes through `ref.watch(selectedNoteIdProvider)`), however the call is
 // split over lines, so whitespace is dropped before matching.
+//
+// WI #258 (B1, D8): on the mobile path `MobileSelection`
+// (`src/state/mobile/mobile_selection.dart`) is the one writer; nothing else
+// under `src/mobile/` or `src/state/mobile/` writes it.
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -15,7 +19,11 @@ const _allowed = {
   'src/state/tabs_state.dart',
   'src/state/vault_open_controller.dart',
   'src/state/vault_open_hosted.dart',
+  'src/state/mobile/mobile_selection.dart',
 };
+
+/// The mobile writer of `selectedNoteIdProvider` (WI #258, D8).
+const _wi258MobileWriter = 'src/state/mobile/mobile_selection.dart';
 
 final _write = RegExp(r'selectedNoteIdProvider\.notifier');
 
@@ -82,6 +90,26 @@ void main() {
           writers,
           contains('src/state/tabs_state.dart'),
           reason: 'the scan sees the one writer that must stay',
+        );
+      },
+    );
+
+    test(
+      'MobileSelection is the only mobile writer of selectedNoteIdProvider',
+      () {
+        final sources = _libSources();
+        final mobileWriters = {
+          for (final e in sources.entries)
+            if ((e.key.startsWith('src/mobile/') ||
+                    e.key.startsWith('src/state/mobile/')) &&
+                _writes(e.value))
+              e.key,
+        };
+
+        expect(
+          mobileWriters,
+          {_wi258MobileWriter},
+          reason: 'MobileSelection writes the visible note, nothing else does',
         );
       },
     );

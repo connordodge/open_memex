@@ -1,0 +1,261 @@
+// WI #258 (B1, Spec #248 Req 24, 41, 56; boards A5.1, A5.2; pack 258
+// "iPad"): the iPad layouts. Two columns at a window width of 700 or more
+// (the tabs floating at the top, the list column 360 wide at the left, the
+// note at the right), one column with the bottom tab bar below 700,
+// switching live; a resize keeps the open note's editor alive with its
+// unsaved text and caret, and loads nothing. The right column's note change
+// flushes the save first. The sidebar toggle hides and shows the list.
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/state/editor_controller.dart';
+import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
+import 'package:open_memex_app/src/state/vault_state.dart';
+
+import '../../support/font_fetch_hold.dart';
+import '../../support/mobile_pump.dart';
+import '../../support/mobile_shell_rig.dart';
+
+final _ios = TargetPlatformVariant.only(TargetPlatform.iOS);
+
+/// Expects the two-column layout in a [width]×820 window: every tab in the
+/// top bar, the list column 360 wide at the left under the 54 high top
+/// bar, the note column filling the rest.
+void _wi258ExpectTwoColumns(WidgetTester tester, double width) {
+  final list = find.byKey(mobileListColumnKey);
+  final note = find.byKey(mobileNoteColumnKey);
+  expect(list, findsOneWidget, reason: 'two columns at $width');
+  expect(note, findsOneWidget, reason: 'two columns at $width');
+  final l = tester.getRect(list);
+  final n = tester.getRect(note);
+  expect(l.left, moreOrLessEquals(0, epsilon: 0.5));
+  expect(l.width, moreOrLessEquals(360, epsilon: 0.5));
+  expect(
+    l.top,
+    moreOrLessEquals(54, epsilon: 0.5),
+    reason: 'under the top bar',
+  );
+  expect(n.left, moreOrLessEquals(360, epsilon: 0.5));
+  expect(n.right, moreOrLessEquals(width, epsilon: 0.5));
+  expect(n.top, moreOrLessEquals(54, epsilon: 0.5));
+  for (final tab in MobileTab.values) {
+    final item = shown(find.byKey(mobileTabKey(tab)));
+    expect(item, findsOneWidget, reason: '${tab.name} in the top bar');
+    expect(
+      tester.getRect(item).bottom,
+      lessThanOrEqualTo(54 + 0.5),
+      reason: '${tab.name} floats at the top',
+    );
+  }
+}
+
+/// Expects the one-column layout in a [width]×820 window: no list or note
+/// column, the five tabs in the bottom tab bar.
+void _wi258ExpectOneColumn(WidgetTester tester, double width) {
+  expect(
+    find.byKey(mobileListColumnKey),
+    findsNothing,
+    reason: 'one column at $width',
+  );
+  expect(find.byKey(mobileNoteColumnKey), findsNothing);
+  for (final tab in MobileTab.values) {
+    final item = shown(find.byKey(mobileTabKey(tab)));
+    expect(item, findsOneWidget, reason: '${tab.name} in the tab bar');
+    final rect = tester.getRect(item);
+    expect(rect.center.dy, greaterThan(820 - 100), reason: 'at the bottom');
+    expect(rect.right, lessThanOrEqualTo(width + 0.5));
+  }
+}
+
+void main() {
+  holdFontFetches();
+
+  group('AC4 iPad columns', () {
+    testWidgets(
+      'at 1180x820 the layout has two columns with the tabs floating at the top the list at the left and the note at the right',
+      (tester) async {
+        final rig = await pumpMobileShell(tester, size: MobileSize.iPad);
+        await rig.tapTab(tester, MobileTab.notes);
+        await rig.open(tester, shellNoteA);
+
+        _wi258ExpectTwoColumns(tester, 1180);
+        final read = shown(find.byKey(readStandInKey(shellNoteA)));
+        expect(read, findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(mobileNoteColumnKey),
+            matching: find.byKey(readStandInKey(shellNoteA)),
+          ),
+          findsOneWidget,
+          reason: 'the open note is in the right column',
+        );
+        expect(tester.takeException(), isNull);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'at 590x820 in Split View the layout is one column with the bottom tab bar',
+      (tester) async {
+        final rig = await pumpMobileShell(tester, size: MobileSize.iPadSplit);
+        await rig.tapTab(tester, MobileTab.notes);
+
+        _wi258ExpectOneColumn(tester, 590);
+        expect(tester.takeException(), isNull);
+      },
+      variant: _ios,
+    );
+
+    testWidgets('width 699 is one column and 700 is two switching live', (
+      tester,
+    ) async {
+      final rig = await pumpMobileShell(tester, size: MobileSize.iPad);
+      await rig.tapTab(tester, MobileTab.notes);
+      _wi258ExpectTwoColumns(tester, 1180);
+
+      await rig.resize(tester, const Size(700, 820));
+      _wi258ExpectTwoColumns(tester, 700);
+
+      await rig.resize(tester, const Size(699, 820));
+      _wi258ExpectOneColumn(tester, 699);
+
+      await rig.resize(tester, const Size(700, 820));
+      _wi258ExpectTwoColumns(tester, 700);
+      expect(tester.takeException(), isNull);
+    }, variant: _ios);
+
+    testWidgets(
+      'the sidebar toggle hides and shows the list column with Hide list and Show list labels',
+      (tester) async {
+        final rig = await pumpMobileShell(tester, size: MobileSize.iPad);
+        final semantics = tester.ensureSemantics();
+        await rig.tapTab(tester, MobileTab.notes);
+        await rig.open(tester, shellNoteA);
+
+        final toggle = shown(find.byKey(mobileSidebarToggleKey));
+        expect(toggle, findsOneWidget);
+        expect(
+          tester.getSemantics(toggle),
+          isSemantics(label: 'Hide list', isButton: true, hasTapAction: true),
+        );
+        final size = tester.getSize(toggle);
+        expect(size.width, greaterThanOrEqualTo(44));
+        expect(size.height, greaterThanOrEqualTo(44));
+
+        await tapShown(tester, find.byKey(mobileSidebarToggleKey));
+        expect(find.byKey(mobileListColumnKey), findsNothing);
+        expect(shown(find.byKey(readStandInKey(shellNoteA))), findsOneWidget);
+        expect(
+          tester.getSemantics(shown(find.byKey(mobileSidebarToggleKey))),
+          isSemantics(label: 'Show list', isButton: true, hasTapAction: true),
+        );
+
+        await tapShown(tester, find.byKey(mobileSidebarToggleKey));
+        expect(find.byKey(mobileListColumnKey), findsOneWidget);
+        expect(
+          tester.getSemantics(shown(find.byKey(mobileSidebarToggleKey))),
+          isSemantics(label: 'Hide list', isButton: true, hasTapAction: true),
+        );
+        semantics.dispose();
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC5 a resize keeps the open note', () {
+    testWidgets(
+      'resizing 1180 to 590 and back keeps the unsaved text the caret and the editor alive with no loadNote',
+      (tester) async {
+        final rig = await pumpMobileShell(tester, size: MobileSize.iPad);
+        await rig.tapTab(tester, MobileTab.notes);
+        await rig.open(tester, shellNoteA);
+        await tapShown(tester, find.text('Edit'));
+
+        final field = find.byKey(editorFieldKey(shellNoteA));
+        expect(shown(field), findsOneWidget);
+        await tester.enterText(field, 'unsaved words');
+        tester.widget<TextField>(field).controller!.selection =
+            const TextSelection.collapsed(offset: 3);
+        await tester.pump();
+        expect(rig.read(editorControllerProvider).contentMd, 'unsaved words');
+        final loads = rig.log.loads.length;
+        expect(rig.log.editorInits, 1);
+
+        for (final window in const [Size(590, 820), Size(1180, 820)]) {
+          await rig.resize(tester, window);
+          final shownField = shown(find.byKey(editorFieldKey(shellNoteA)));
+          expect(shownField, findsOneWidget, reason: 'editor shown at $window');
+          final controller = tester.widget<TextField>(shownField).controller!;
+          expect(controller.text, 'unsaved words', reason: 'at $window');
+          expect(
+            controller.selection,
+            const TextSelection.collapsed(offset: 3),
+            reason: 'the caret at $window',
+          );
+        }
+
+        expect(rig.log.loads.length, loads, reason: 'loadNote called 0 times');
+        expect(rig.log.editorInits, 1, reason: 'the editor was never rebuilt');
+        expect(rig.log.editorDisposes, 0, reason: 'nor disposed');
+        expect(rig.log.controllerDisposes, 0);
+        final editor = rig.read(editorControllerProvider);
+        expect(editor.contentMd, 'unsaved words');
+        expect(editor.status, SaveStatus.dirty);
+        expect(rig.state.visibleNoteId, shellNoteA);
+        expect(tester.takeException(), isNull);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'crossing the 700 boundary in read mode keeps the read view and loads nothing',
+      (tester) async {
+        final rig = await pumpMobileShell(tester, size: MobileSize.iPad);
+        await rig.tapTab(tester, MobileTab.days);
+        await rig.open(tester, shellNoteB);
+        expect(shown(find.byKey(readStandInKey(shellNoteB))), findsOneWidget);
+        final loads = rig.log.loads.length;
+        final gets = rig.noteGets(shellNoteB);
+
+        await rig.resize(tester, const Size(699, 820));
+        expect(shown(find.byKey(readStandInKey(shellNoteB))), findsOneWidget);
+        await rig.resize(tester, const Size(700, 820));
+        expect(shown(find.byKey(readStandInKey(shellNoteB))), findsOneWidget);
+
+        expect(rig.log.loads.length, loads);
+        expect(rig.noteGets(shellNoteB), gets);
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC7 the right column note change flushes first', () {
+    testWidgets(
+      'changing the iPad right column note flushes the pending save before the next note GET',
+      (tester) async {
+        final rig = await pumpMobileShell(tester, size: MobileSize.iPad);
+        await rig.tapTab(tester, MobileTab.notes);
+        await rig.open(tester, shellNoteA);
+        rig.serveSave(shellNoteA);
+        rig.typeUnsaved('typed in player loop, not saved yet');
+        final mark = rig.requests.length;
+
+        await rig.open(tester, shellNoteB);
+
+        final save = rig.saveIndex(shellNoteA, from: mark);
+        final get = rig.getIndex(shellNoteB, from: mark);
+        expect(save, isNot(-1), reason: 'the change sent the save');
+        expect(get, isNot(-1), reason: 'the next note loaded');
+        expect(save, lessThan(get));
+        expect(
+          find.descendant(
+            of: find.byKey(mobileNoteColumnKey),
+            matching: shown(find.byKey(readStandInKey(shellNoteB))),
+          ),
+          findsOneWidget,
+        );
+        expect(rig.read(selectedNoteIdProvider), shellNoteB);
+      },
+      variant: _ios,
+    );
+  });
+}
