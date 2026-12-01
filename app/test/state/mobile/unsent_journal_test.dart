@@ -245,6 +245,122 @@ void main() {
     });
   });
 
+  group('AC3 AC4 edits typed while a save is in flight', () {
+    test('a debounced edit typed while an earlier save is in flight writes its draft before the first response lands', () async {
+      final store = RecordingUnsentStore();
+      final h = await unsentEditorRig(db: wi254PlainVault(), store: store);
+      h.ctrl.loadNote(h.stored(wi254PlanId));
+      final gate = h.notes.writeGate = Completer<void>();
+
+      await h.typeAndSave('first');
+      await h.typeAndSave('second');
+
+      expect(h.notes.writes, ['updateNote:$wi254PlanId@3'], reason: 'one save');
+      expect(
+        [for (final d in store.draftsWritten) d.save.text],
+        ['first', 'second'],
+      );
+      expect(store.draftsWritten.last.save.baseVersion, 3);
+      expect(store.draftsWritten.last.baseText, 'old');
+      expect(store.callsOf('removeDraft'), isEmpty);
+
+      gate.complete();
+      await pumpEventQueue();
+      await h.queue.flush();
+      expect(h.stored(wi254PlanId).contentMd, 'second');
+      expect(store.callsOf('removeDraft'), hasLength(1));
+      expect(store.writes.last.kind, 'removeDraft');
+      expect((await store.inner.load()).drafts, isEmpty);
+    });
+
+    test('a title edit typed while an earlier save is in flight writes its draft with the new title', () async {
+      final store = RecordingUnsentStore();
+      final h = await unsentEditorRig(db: wi254PlainVault(), store: store);
+      h.ctrl.loadNote(h.stored(wi254PlanId));
+      final gate = h.notes.writeGate = Completer<void>();
+      await h.typeAndSave('first');
+      final before = store.draftsWritten.length;
+
+      h.ctrl.onTitleChanged('Plan B');
+      await h.fireDebounce();
+
+      expect(store.draftsWritten, hasLength(before + 1));
+      expect(store.draftsWritten.last.save.title, 'Plan B');
+      expect(store.draftsWritten.last.save.text, 'first');
+      gate.complete();
+      await pumpEventQueue();
+      await h.queue.flush();
+    });
+
+    test('an edit that is not followed by a debounce writes no draft and a further edit restarts the debounce', () async {
+      final store = RecordingUnsentStore();
+      final h = await unsentEditorRig(db: wi254PlainVault(), store: store);
+      h.ctrl.loadNote(h.stored(wi254PlanId));
+      final gate = h.notes.writeGate = Completer<void>();
+      await h.typeAndSave('first');
+
+      h.ctrl.onContentChanged('second');
+      h.clock.advance(saveDebounce - const Duration(milliseconds: 100));
+      await pumpEventQueue();
+      expect(store.draftsWritten, hasLength(1), reason: 'only the first');
+      h.ctrl.onContentChanged('second again');
+      h.clock.advance(saveDebounce - const Duration(milliseconds: 100));
+      await pumpEventQueue();
+      expect(store.draftsWritten, hasLength(1), reason: 'debounce restarted');
+      h.clock.advance(const Duration(milliseconds: 100));
+      await pumpEventQueue();
+
+      expect(store.draftsWritten, hasLength(2));
+      expect(store.draftsWritten.last.save.text, 'second again');
+      gate.complete();
+      await pumpEventQueue();
+      await h.queue.flush();
+    });
+
+    test('leaving a note while its save is in flight keeps its draft until the save lands and then removes it once', () async {
+      final store = RecordingUnsentStore();
+      final h = await unsentEditorRig(db: wi254PlainVault(), store: store);
+      h.ctrl.loadNote(h.stored(wi254PlanId));
+      final gate = h.notes.writeGate = Completer<void>();
+      await h.typeAndSave('typed');
+      expect(store.callsOf('writeDraft'), hasLength(1));
+
+      h.ctrl.loadNote(h.stored(wi254OtherId));
+      await pumpEventQueue();
+      expect(store.callsOf('removeDraft'), isEmpty);
+      expect((await store.inner.load()).drafts, hasLength(1));
+
+      gate.complete();
+      await pumpEventQueue();
+      await h.queue.flush();
+      expect(h.stored(wi254PlanId).contentMd, 'typed');
+      expect(store.callsOf('removeDraft'), hasLength(1));
+      expect((await store.inner.load()).drafts, isEmpty);
+    });
+
+    test('leaving a note whose save then fails into the queue removes the draft and keeps the queued entry', () async {
+      final store = RecordingUnsentStore();
+      final h = await unsentEditorRig(db: wi254PlainVault(), store: store);
+      h.ctrl.loadNote(h.stored(wi254PlanId));
+      final gate = h.notes.writeGate = Completer<void>();
+      h.serverDown();
+      await h.typeAndSave('typed');
+      h.ctrl.loadNote(h.stored(wi254OtherId));
+      await pumpEventQueue();
+      expect(store.callsOf('removeDraft'), isEmpty);
+
+      gate.complete();
+      await pumpEventQueue();
+      await h.queue.flush();
+
+      expect(h.entry(wi254PlanId)?.save.text, 'typed');
+      expect(store.callsOf('removeDraft'), hasLength(1));
+      final held = await store.inner.load();
+      expect(held.drafts, isEmpty);
+      expect([for (final e in held.entries) e.save.text], ['typed']);
+    });
+  });
+
   group('AC5 drafts stay outside the queue state', () {
     test('while online a save in flight keeps the not saved label null and zero edits though its draft is stored', () async {
       final store = RecordingUnsentStore();

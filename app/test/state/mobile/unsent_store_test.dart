@@ -6,6 +6,7 @@
 // FileUnsentStore, as a relaunch does. Temp dirs only; each store's writes
 // are awaited before its dir is deleted.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -47,6 +48,53 @@ List<String> _ids(Iterable<QueuedSave> entries) => [
 List<String> _texts(Iterable<QueuedSave> entries) => [
   for (final e in entries) e.save.text,
 ];
+
+String _hex(String serverId) =>
+    [for (final b in utf8.encode(serverId)) b.toRadixString(16).padLeft(2, '0')]
+        .join();
+
+/// The path of [serverId]'s queue file under [dir].
+String _queuePathOf(Directory dir, String serverId) =>
+    p.join(dir.path, 'queue-${_hex(serverId)}.json');
+
+/// The names in [dir] (not below it) that start with `queue-`, sorted.
+List<String> _queueNames(Directory dir) => [
+  for (final e in dir.listSync())
+    if (e is File && p.basename(e.path).startsWith('queue-'))
+      p.basename(e.path),
+]..sort();
+
+/// Writes [serverId]'s queue (two entries, a draft and a photo) with a
+/// store on [tmp] and returns the queue file's decoded JSON.
+Future<Map<String, Object?>> _seedServer(
+  UnsentTempDir tmp,
+  String serverId,
+  HostedVaultRef vault,
+) async {
+  final store = tmp.open();
+  await store.writeEntries(serverId, [
+    wi254Entry(vault: vault, noteId: _noteA, text: 'first queued'),
+    wi254Entry(vault: vault, noteId: _noteB, text: 'second queued'),
+  ]);
+  await store.writeDraft(
+    wi254Entry(vault: vault, noteId: _noteC, text: 'drafted'),
+  );
+  await store.addPhoto(
+    vault: vault,
+    name: 'IMG-20261130-091500.jpg',
+    sha256: _sha(6),
+    bytes: _jpeg(6),
+  );
+  await store.flush();
+  return jsonDecode(File(_queuePathOf(tmp.dir, serverId)).readAsStringSync())
+      as Map<String, Object?>;
+}
+
+/// Replaces [serverId]'s queue file body with [body].
+void _overwriteQueue(UnsentTempDir tmp, String serverId, Object body) {
+  File(_queuePathOf(tmp.dir, serverId))
+      .writeAsStringSync(body is String ? body : jsonEncode(body));
+}
 
 void main() {
   group('AC2 serialized atomic writes', () {
@@ -274,6 +322,216 @@ void main() {
       await store.flush();
       final second = await tmp.open().load();
       expect(_texts(second.drafts), ['other vault']);
+    });
+  });
+
+  group('AC2 an unreadable queue file is set aside and never overwritten', () {
+    test('a queue file that fails to decode partway loads nothing and a later write leaves it set aside whole', () async {
+      final tmp = UnsentTempDir.create();
+      final json = await _seedServer(tmp, _nasId, _home);
+      final entries = json['entries']! as List<Object?>;
+      (entries[1]! as Map<String, Object?>)['heldStatus'] = 'notAStatus';
+      _overwriteQueue(tmp, _nasId, json);
+      final damaged = File(_queuePathOf(tmp.dir, _nasId)).readAsStringSync();
+
+      final relaunched = tmp.open();
+      final loaded = await relaunched.load();
+
+      expect(loaded.entries, isEmpty, reason: 'not loaded in part');
+      expect(loaded.drafts, isEmpty);
+      expect(loaded.photos, isEmpty);
+      final bad = File('${_queuePathOf(tmp.dir, _nasId)}.bad');
+      expect(bad.existsSync(), isTrue);
+      expect(bad.readAsStringSync(), damaged);
+      expect(File(_queuePathOf(tmp.dir, _nasId)).existsSync(), isFalse);
+
+      await relaunched.writeEntries(_nasId, [
+        wi254Entry(vault: _home, noteId: _noteC, text: 'fresh text'),
+      ]);
+      await relaunched.writeDraft(
+        wi254Entry(vault: _home, noteId: _noteB, text: 'fresh draft'),
+      );
+      await relaunched.flush();
+
+      expect(bad.readAsStringSync(), damaged, reason: 'never overwritten');
+      final again = await tmp.open().load();
+      expect(_texts(again.entries), ['fresh text']);
+      expect(_texts(again.drafts), ['fresh draft']);
+      expect(
+        wi254FilesUnder(Directory(p.join(tmp.dir.path, 'photos'))),
+        hasLength(1),
+        reason: 'the photo bytes file is kept for the set aside record',
+      );
+    });
+
+    for (final (name, make) in <(String, Object Function(Map<String, Object?>))>[
+      (
+        'a queue file of another format version is set aside and not loaded',
+        (json) => {...json, 'format': 2},
+      ),
+      (
+        'a queue file with no format version is set aside and not loaded',
+        (json) => {...json}..remove('format'),
+      ),
+      (
+        'a queue file that is not JSON is set aside and not loaded',
+        (json) => '{"format": 1, "entries": [',
+      ),
+      (
+        'a queue file holding an entry of another server is set aside and not loaded',
+        (json) {
+          final copy = {...json};
+          final entries = [...(copy['entries']! as List<Object?>)];
+          entries[0] = {
+            ...(entries[0]! as Map<String, Object?>),
+            'server': 'other-id',
+          };
+          copy['entries'] = entries;
+          return copy;
+        },
+      ),
+      (
+        'a queue file with a photo path outside the store is set aside and not loaded',
+        (json) {
+          final copy = {...json};
+          final photos = [...(copy['photos']! as List<Object?>)];
+          photos[0] = {
+            ...(photos[0]! as Map<String, Object?>),
+            'file': '../outside.jpg',
+          };
+          copy['photos'] = photos;
+          return copy;
+        },
+      ),
+    ]) {
+      test(name, () async {
+        final tmp = UnsentTempDir.create();
+        final json = await _seedServer(tmp, _nasId, _home);
+        _overwriteQueue(tmp, _nasId, make(json));
+        final damaged = File(_queuePathOf(tmp.dir, _nasId)).readAsStringSync();
+
+        final loaded = await tmp.open().load();
+
+        expect(loaded.entries, isEmpty);
+        expect(loaded.drafts, isEmpty);
+        expect(loaded.photos, isEmpty);
+        expect(_queueNames(tmp.dir), ['queue-${_hex(_nasId)}.json.bad']);
+        expect(
+          File('${_queuePathOf(tmp.dir, _nasId)}.bad').readAsStringSync(),
+          damaged,
+        );
+      });
+    }
+
+    test(
+      'a queue file named for another server is set aside and not loaded',
+      () async {
+        final tmp = UnsentTempDir.create();
+        await _seedServer(tmp, _nasId, _home);
+        final wrong = _queuePathOf(tmp.dir, 'other-id');
+        File(_queuePathOf(tmp.dir, _nasId)).renameSync(wrong);
+
+        final loaded = await tmp.open().load();
+
+        expect(loaded.entries, isEmpty);
+        expect(_queueNames(tmp.dir), ['queue-${_hex('other-id')}.json.bad']);
+      },
+    );
+
+    test(
+      'an unreadable file is set aside next to a readable one that still loads',
+      () async {
+        final tmp = UnsentTempDir.create();
+        await _seedServer(tmp, _nasId, _home);
+        final studio = await _seedServer(tmp, wi254StudioId, _studio);
+        studio['format'] = 9;
+        _overwriteQueue(tmp, wi254StudioId, studio);
+
+        final loaded = await tmp.open().load();
+
+        expect(_texts(loaded.entries), ['first queued', 'second queued']);
+        expect(_ids(loaded.drafts), [_noteC]);
+        expect(_queueNames(tmp.dir), [
+          'queue-${_hex(_nasId)}.json',
+          'queue-${_hex(wi254StudioId)}.json.bad',
+        ]);
+      },
+    );
+
+    test('a second unreadable file of one server is set aside under a new name and the first is kept', () async {
+      final tmp = UnsentTempDir.create();
+      await _seedServer(tmp, _nasId, _home);
+      _overwriteQueue(tmp, _nasId, 'first damage');
+      final first = tmp.open();
+      await first.load();
+      await first.writeEntries(_nasId, [
+        wi254Entry(vault: _home, noteId: _noteA, text: 'new text'),
+      ]);
+      await first.flush();
+      _overwriteQueue(tmp, _nasId, 'second damage');
+
+      await tmp.open().load();
+
+      final base = _queuePathOf(tmp.dir, _nasId);
+      expect(File('$base.bad').readAsStringSync(), 'first damage');
+      expect(File('$base.bad1').readAsStringSync(), 'second damage');
+      expect(File(base).existsSync(), isFalse);
+    });
+
+    test('a file that cannot be set aside is kept and every write to its server fails until it can', () async {
+      final tmp = UnsentTempDir.create();
+      await _seedServer(tmp, _nasId, _home);
+      _overwriteQueue(tmp, _nasId, 'damaged beyond reading');
+      final base = _queuePathOf(tmp.dir, _nasId);
+      // A folder in the way of the .bad name makes the rename fail.
+      final blocker = Directory('$base.bad')..createSync();
+      final store = tmp.open();
+
+      expect((await store.load()).entries, isEmpty);
+      await expectLater(
+        store.writeEntries(_nasId, [
+          wi254Entry(vault: _home, noteId: _noteA, text: 'must not land'),
+        ]),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(File(base).readAsStringSync(), 'damaged beyond reading');
+
+      blocker.deleteSync();
+      await store.writeEntries(_nasId, [
+        wi254Entry(vault: _home, noteId: _noteA, text: 'lands now'),
+      ]);
+      await store.flush();
+
+      expect(File('$base.bad').readAsStringSync(), 'damaged beyond reading');
+      expect(_texts((await tmp.open().load()).entries), ['lands now']);
+    });
+
+    test('removeServer deletes that server set aside files and keeps another server set aside file', () async {
+      final tmp = UnsentTempDir.create();
+      await _seedServer(tmp, _nasId, _home);
+      await _seedServer(tmp, wi254StudioId, _studio);
+      _overwriteQueue(tmp, _nasId, 'damaged');
+      _overwriteQueue(tmp, wi254StudioId, 'damaged too');
+      final store = tmp.open();
+      await store.load();
+      // A second set aside file of nas.
+      await store.writeEntries(_nasId, [
+        wi254Entry(vault: _home, noteId: _noteA, text: 'again'),
+      ]);
+      await store.flush();
+      _overwriteQueue(tmp, _nasId, 'damaged again');
+      final second = tmp.open();
+      await second.load();
+      expect(_queueNames(tmp.dir), [
+        'queue-${_hex(_nasId)}.json.bad',
+        'queue-${_hex(_nasId)}.json.bad1',
+        'queue-${_hex(wi254StudioId)}.json.bad',
+      ]);
+
+      await second.removeServer(_nasId);
+      await second.flush();
+
+      expect(_queueNames(tmp.dir), ['queue-${_hex(wi254StudioId)}.json.bad']);
     });
   });
 

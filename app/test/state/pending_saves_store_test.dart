@@ -581,6 +581,140 @@ void main() {
     }
   });
 
+  group('AC10 virtual Today restore, killed after the create', () {
+    /// A first container that queued "Morning pages" for Today while the
+    /// server was down; [seed] then puts the server in the state the kill
+    /// left it in. Returns the db and the store dir.
+    Future<(FakeVaultDb, UnsentTempDir)> killedWithTodayQueued(
+      void Function(FakeVaultDb db) seed,
+    ) async {
+      final tmp = UnsentTempDir.create();
+      final db = FakeVaultDb.v5();
+      final before = await unsentEditorRig(
+        db: db,
+        store: tmp.open(),
+        cli: FakeMemexCli()
+          ..onUpdateWrites(db)
+          ..onAddDailyCreatesOnce(db),
+      );
+      before.c.read(tabsProvider.notifier).openToday(date: wi254Today);
+      before.ctrl.loadNote(virtualTodayNote(wi254Today));
+      before.serverDown();
+      await before.typeAndSave('Morning pages');
+      expect(before.entry(const VirtualTodayTab(wi254Today).id), isNotNull);
+      await before.store.flush();
+      seed(db);
+      return (db, tmp);
+    }
+
+    // The server made the daily note with our text, then the app was
+    // killed before the response: the restored text is already in it.
+    void seedCreatedByUs(FakeVaultDb db) => db.seedNote(
+      id: createdDailyId,
+      title: wi254Today,
+      content: assembleDailyBody('Morning pages\n', const []),
+      role: 'daily',
+      version: 1,
+    );
+
+    for (final (name, order) in [
+      (
+        'a restored virtual Today entry whose text the server already holds in the daily note appears once when the editor was built before the restore',
+        Wi254Restore.afterEditor,
+      ),
+      (
+        'a restored virtual Today entry whose text the server already holds in the daily note appears once when the editor was built after the restore',
+        Wi254Restore.beforeEditor,
+      ),
+    ]) {
+      test(name, () async {
+        final (db, tmp) = await killedWithTodayQueued(seedCreatedByUs);
+        final after = await unsentEditorRig(
+          db: db,
+          store: tmp.open(),
+          cli: FakeMemexCli()
+            ..onUpdateWrites(db)
+            ..onAddDailyCreatesOnce(db),
+          closeDb: false,
+          connected: false,
+          restore: order,
+        );
+        expect(after.entry(const VirtualTodayTab(wi254Today).id), isNotNull);
+
+        await after.serverAnswers();
+        await after.fireDebounce();
+        await after.fireDebounce();
+
+        expect(_dailyNotesFor(db, wi254Today), 1);
+        expect(
+          _count(after.stored(createdDailyId).contentMd, 'Morning pages'),
+          1,
+        );
+        expect(after.entries, isEmpty);
+      });
+    }
+
+    for (final (name, seed, noteId)
+        in <(String, void Function(FakeVaultDb), String)>[
+          (
+            'a restored virtual Today entry saves into its daily note once when the vault opens after the editor was built',
+            (db) {
+              db.seedNote(
+                id: _agentDailyId,
+                title: wi254Today,
+                content: assembleDailyBody('Agent saw it.\n', const []),
+                role: 'daily',
+                version: 1,
+              );
+              db.seedBlock(
+                _agentDailyId,
+                'a-agent',
+                ord: 0,
+                text: 'Agent saw it.',
+                source: 'agent',
+              );
+            },
+            _agentDailyId,
+          ),
+          (
+            'a restored virtual Today entry creates its daily note once when the vault opens after the editor was built',
+            (db) {},
+            createdDailyId,
+          ),
+          (
+            'a restored virtual Today entry whose text the server already holds appears once when the vault opens after the editor was built',
+            seedCreatedByUs,
+            createdDailyId,
+          ),
+        ]) {
+      test(name, () async {
+        final (db, tmp) = await killedWithTodayQueued(seed);
+        final after = await unsentEditorRig(
+          db: db,
+          store: tmp.open(),
+          cli: FakeMemexCli()
+            ..onUpdateWrites(db)
+            ..onAddDailyCreatesOnce(db),
+          closeDb: false,
+          restore: Wi254Restore.beforeEditor,
+          openVault: false,
+        );
+        expect(after.c.read(currentVaultProvider), isNull);
+        expect(after.entry(const VirtualTodayTab(wi254Today).id), isNotNull);
+
+        await after.openVault();
+        await after.serverAnswers();
+        await after.fireDebounce();
+        await after.fireDebounce();
+
+        expect(_dailyNotesFor(db, wi254Today), 1);
+        final body = after.stored(noteId).contentMd;
+        expect(_count(body, 'Morning pages'), 1);
+        expect(after.entries, isEmpty);
+      });
+    }
+  });
+
   group('AC11 queued photos', () {
     test('putPhoto writes the bytes file and record before it returns and the photo survives restore with its bytes', () async {
       final tmp = UnsentTempDir.create();

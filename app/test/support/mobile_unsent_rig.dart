@@ -350,6 +350,16 @@ class UnsentEditorRig {
 
   Note stored(String id) => db.getNote(id)!;
 
+  /// Opens [vault] (the rig's own by default) after the editor was built,
+  /// as the Mobile app's launch does, and reads its server as connected.
+  Future<void> openVault([VaultRef vault = hostedPlanVault]) async {
+    c.read(currentVaultProvider.notifier).state = vault;
+    if (vault is HostedVaultRef) {
+      setHostedStatus(c, HostedConnectionStatus.connected);
+    }
+    await pumpEventQueue();
+  }
+
   QueuedSave? entry(String noteId) {
     for (final q in entries) {
       if (q.save.noteId == noteId) return q;
@@ -391,6 +401,9 @@ class UnsentEditorRig {
 /// [start] (default [wi254Start]) and a FakeAppLifecycle. The server status
 /// reads connected unless [connected] is false. [restore] says when the
 /// queue restores from [store]. Teardown closes [db] only when [closeDb].
+/// With [openVault] false no vault is open yet (the Mobile app builds the
+/// editor before its launch opens the vault): the test opens [vault] later
+/// with [UnsentEditorRig.openVault].
 Future<UnsentEditorRig> unsentEditorRig({
   required FakeVaultDb db,
   required UnsentStore store,
@@ -400,6 +413,7 @@ Future<UnsentEditorRig> unsentEditorRig({
   bool connected = true,
   bool closeDb = true,
   Wi254Restore restore = Wi254Restore.none,
+  bool openVault = true,
 }) async {
   SharedPreferences.setMockInitialValues(
     hostedPrefs(
@@ -422,7 +436,7 @@ Future<UnsentEditorRig> unsentEditorRig({
     overrides: [
       appPlatformProvider.overrideWithValue(AppPlatform.ios),
       settingsProvider.overrideWith((_) => settings),
-      currentVaultProvider.overrideWith((_) => vault),
+      currentVaultProvider.overrideWith((_) => openVault ? vault : null),
       vaultDbProvider.overrideWithValue(null),
       memexCliProvider.overrideWithValue(fakeCli),
       clockProvider.overrideWithValue(clock),
@@ -454,7 +468,7 @@ Future<UnsentEditorRig> unsentEditorRig({
   if (restore == Wi254Restore.afterEditor) {
     await c.read(pendingSaveQueueProvider.notifier).restore();
   }
-  if (vault is HostedVaultRef) {
+  if (openVault && vault is HostedVaultRef) {
     setHostedStatus(
       c,
       connected
