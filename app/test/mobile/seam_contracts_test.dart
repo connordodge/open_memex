@@ -6,14 +6,11 @@
 // debug banner.
 import 'dart:ui' show Display;
 
-import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/state/device_word.dart';
 import 'package:open_memex_app/src/state/ios_links_channel.dart';
-import 'package:open_memex_app/src/state/settings.dart';
 import 'package:open_memex_app/src/state/vault_open_controller.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
 
