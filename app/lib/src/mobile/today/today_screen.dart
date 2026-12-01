@@ -10,6 +10,7 @@ import '../../state/daily_state.dart';
 import '../../state/mobile/mobile_selection.dart';
 import '../../state/tabs_state.dart' show VirtualTodayTab;
 import '../../state/vault_state.dart';
+import '../../vault_access/errors.dart';
 import '../editor/mobile_editor.dart';
 import '../shell/mobile_chrome.dart';
 
@@ -68,15 +69,23 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
   }
 
   /// Today's note for [date] in [vault] from [todayNoteAsyncProvider], or
-  /// null while it is not known.
+  /// null while it is not known. When the daily read could not reach the
+  /// vault server and no read of [vault] says otherwise, Today is the virtual
+  /// Today note, so it is typeable offline (Req 46a, D21); any other read
+  /// error leaves it unknown.
   String? _todayNoteId(VaultRef? vault, String date) {
     final read = ref.watch(todayNoteAsyncProvider);
+    if (vault == null || read.isLoading) return null;
     final scoped = read.valueOrNull;
-    if (vault == null || read.isLoading || scoped == null) return null;
-    if (scoped.vault != vault) return null;
-    final row = scoped.value;
-    if (row == null) return VirtualTodayTab(date).id;
-    return row.date == date ? row.noteId : null;
+    final row = scoped?.value;
+    if (scoped != null && scoped.vault == vault) {
+      if (row == null) return VirtualTodayTab(date).id;
+      if (row.date == date) return row.noteId;
+    }
+    if (read.error is VaultUnreachableException) {
+      return VirtualTodayTab(date).id;
+    }
+    return null;
   }
 
   @override
