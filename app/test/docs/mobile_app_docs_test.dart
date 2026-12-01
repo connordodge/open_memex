@@ -278,6 +278,46 @@ void main() {
       expect(lib, contains("'Copy my text'"));
     });
 
+    test(
+      'the Mobile app section lists every accessory bar button the app has',
+      () {
+        final section = _mobileSection();
+        final lib = _appSource();
+        for (final label in [
+          'Link to note',
+          'Tag',
+          'Checklist',
+          'Bullet list',
+          'Indent',
+          'Outdent',
+          'Add photo',
+        ]) {
+          expect(section, contains(label), reason: 'the docs name $label');
+          expect(
+            lib,
+            contains("'$label'"),
+            reason: 'the app has a $label button',
+          );
+        }
+      },
+    );
+
+    test('the Mobile app section says the queue survives a quit and a restart and names the Retry button', () {
+      final section = _mobileSection();
+      final flat = _flat(section);
+      _expectPattern(
+        flat,
+        r'durable.{0,80}survives quitting the app and restarting the phone',
+        'the queue is durable across a quit and a phone restart',
+      );
+      _expectPattern(
+        flat,
+        r'retry button tries the server once',
+        'the banner has a Retry button that tries the server once',
+      );
+      expect(_appSource(), contains("'Retry'"));
+    });
+
     test('the Mobile app section names the server sheet and the iPad two-column layout', () {
       final flat = _flat(_mobileSection());
       _expectPhrases(flat, ['server sheet', 'ipad'], 'the Mobile app section');

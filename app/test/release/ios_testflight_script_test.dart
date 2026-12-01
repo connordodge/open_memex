@@ -44,6 +44,7 @@
 @Timeout(Duration(minutes: 4))
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -122,6 +123,8 @@ tab() { local o="$1" a; shift; printf '%s' "$o"; for a in "$@"; do printf '\t%s'
 tab flutter "$@" >>"$FAKE_LOG"
 tab flutter-cwd "$(pwd -P)" >>"$FAKE_LOG"
 tab flutter-env "DEVELOPMENT_TEAM=${DEVELOPMENT_TEAM-}" >>"$FAKE_LOG"
+tab flutter-env "FLUTTER_XCODE_DEVELOPMENT_TEAM=${FLUTTER_XCODE_DEVELOPMENT_TEAM-}" >>"$FAKE_LOG"
+tab flutter-env "FLUTTER_XCODE_DEVELOPMENT_TEAM=${FLUTTER_XCODE_DEVELOPMENT_TEAM-}" >>"$FAKE_LOG"
 for a in "$@"; do
   p="${a#*=}"
   case "$p" in
@@ -133,8 +136,14 @@ if [ "${1-}" = build ] && [ "${2-}" = ipa ]; then
     echo "flutter: the fake build failed" >&2
     exit "$FAKE_FLUTTER_EXIT"
   fi
+  if [ -n "${FAKE_FLUTTER_SLEEP-}" ]; then
+    : >"$FAKE_SLEEPING"
+    sleep "$FAKE_FLUTTER_SLEEP"
+  fi
   mkdir -p build/ios/ipa
-  printf 'FAKE-IPA' >"build/ios/ipa/Open Memex.ipa"
+  if [ -z "${FAKE_FLUTTER_NO_IPA-}" ]; then
+    printf 'FAKE-IPA' >"build/ios/ipa/Open Memex.ipa"
+  fi
 fi
 exit 0
 ''';
@@ -282,6 +291,7 @@ class _Rig {
     Map<String, String> env = const {},
     String? cwd,
     String? timeZone,
+    Future<void> Function(Process proc)? whileRunning,
   }) async {
     if (!File(scriptPath).existsSync()) {
       return ScriptResult(127, '', 'script not found: $_script');
@@ -303,6 +313,8 @@ class _Rig {
       ..['PATH'] = '${bin.path}:/usr/bin:/bin:/usr/sbin:/sbin'
       ..['TMPDIR'] = '${tmp.path}/'
       ..['FAKE_LOG'] = log.path
+      ..['FAKE_SLEEPING'] = '${iso.work.path}/fake.sleeping'
+      ..['FAKE_SLEEPING'] = '${iso.work.path}/fake.sleeping'
       ..['FAKE_KEYCHAIN'] = keychain.path
       ..['FAKE_P8_FILE'] = p8File.path;
     if (timeZone != null) childEnv['TZ'] = timeZone;
@@ -314,6 +326,8 @@ class _Rig {
       includeParentEnvironment: false,
       workingDirectory: cwd ?? iso.work.path,
     );
+    if (whileRunning != null) unawaited(whileRunning(proc));
+    if (whileRunning != null) unawaited(whileRunning(proc));
     const decoder = Utf8Decoder(allowMalformed: true);
     final out = proc.stdout.transform(decoder).join();
     final err = proc.stderr.transform(decoder).join();
@@ -885,5 +899,205 @@ void main() {
         }
       }
     });
+  });
+
+  group('verify pins', () {
+    String envLine(_Rig rig, String name) => rig.logLines.firstWhere(
+      (l) => l.startsWith('flutter-env\t$name='),
+      orElse: () => '',
+    );
+
+    test('the team id reaches the build as the signing team and in the export options plist', () async {
+      final rig = await _Rig.create();
+      final r = await rig.run(env: rig.allEnv);
+      expect(r.exitCode, 0, reason: '$r');
+      expect(
+        envLine(rig, 'DEVELOPMENT_TEAM'),
+        'flutter-env\tDEVELOPMENT_TEAM=$_teamId',
+      );
+      expect(
+        envLine(rig, 'FLUTTER_XCODE_DEVELOPMENT_TEAM'),
+        'flutter-env\tFLUTTER_XCODE_DEVELOPMENT_TEAM=$_teamId',
+      );
+      final build = rig.buildCall!;
+      final plistPath = _opt(build, '--export-options-plist');
+      expect(plistPath, isNotNull, reason: 'an options plist: $build');
+      final plist = rig.logLines.firstWhere(
+        (l) => l.startsWith('flutter-plist\t$plistPath\t'),
+        orElse: () => '',
+      );
+      expect(plist, isNotEmpty, reason: 'the plist existed during the build');
+      expect(
+        plist,
+        matches(
+          RegExp(r'<key>teamID</key>\s*<string>' + _teamId + r'</string>'),
+        ),
+      );
+      expect(
+        plist,
+        matches(
+          RegExp(r'<key>method</key>\s*<string>app-store-connect</string>'),
+        ),
+      );
+    });
+
+    test('pieces are stripped of surrounding whitespace and a wrapped base64 key still decodes', () async {
+      final rig = await _Rig.create();
+      final wrapped = [
+        for (var i = 0; i < _p8Base64.length; i += 40)
+          _p8Base64.substring(
+            i,
+            i + 40 > _p8Base64.length ? _p8Base64.length : i + 40,
+          ),
+      ].join('\n');
+      final r = await rig.run(
+        env: {
+          _teamPiece.envVar: '  $_teamId\n',
+          _keyIdPiece.envVar: '\t$_keyId \n',
+          _issuerPiece.envVar: '$_issuerId\n\n',
+          _p8Piece.envVar: '\n$wrapped\n',
+        },
+      );
+      expect(r.exitCode, 0, reason: '$r');
+      final upload = rig.calls('xcrun').single;
+      expect(_opt(upload, '--apiKey'), _keyId);
+      expect(_opt(upload, '--apiIssuer'), _issuerId);
+      expect(
+        envLine(rig, 'DEVELOPMENT_TEAM'),
+        'flutter-env\tDEVELOPMENT_TEAM=$_teamId',
+      );
+      final key = rig.logLines.firstWhere((l) => l.startsWith('xcrun-key\t'));
+      expect(key.split('\t').last, 'same', reason: key);
+      expect(key, contains('/AuthKey_$_keyId.p8\t'));
+    });
+
+    test(
+      'several missing pieces are all named and the script exits 1',
+      () async {
+        final rig = await _Rig.create();
+        final env = {...rig.allEnv}
+          ..remove(_teamPiece.envVar)
+          ..remove(_issuerPiece.envVar);
+        final r = await rig.run(env: env);
+        expect(r.exitCode, 1, reason: '$r');
+        expect(r.stderr, contains(_teamPiece.envVar));
+        expect(r.stderr, contains(_issuerPiece.envVar));
+        expect(r.stderr, isNot(contains(_keyIdPiece.envVar)));
+        expect(r.stderr, isNot(contains(_p8Piece.envVar)));
+        expect(rig.calls('flutter'), isEmpty);
+        expect(rig.calls('xcrun'), isEmpty);
+      },
+    );
+
+    test('a key piece that is not base64 stops the script before any build and names it', () async {
+      final rig = await _Rig.create();
+      final r = await rig.run(
+        env: {...rig.allEnv, _p8Piece.envVar: '!!!not-base64!!!'},
+      );
+      expect(r.exitCode, isNot(0), reason: '$r');
+      expect(r.stderr, contains(_p8Piece.envVar));
+      expect(r.output, isNot(contains('!!!not-base64!!!')));
+      expect(rig.calls('flutter'), isEmpty);
+      expect(rig.calls('xcrun'), isEmpty);
+      expect(rig.tmpLeftovers, isEmpty);
+    });
+
+    for (final (testName, line, expected) in [
+      (
+        'a quoted pubspec version loses its quotes in the build name',
+        'version: "1.4.0+3"',
+        '1.4.0',
+      ),
+      (
+        'a single quoted pubspec version loses its quotes in the build name',
+        "version: '1.4.1+3'",
+        '1.4.1',
+      ),
+      (
+        'a pubspec version followed by a comment is only the version',
+        'version: 1.5.0+2   # the next release',
+        '1.5.0',
+      ),
+    ]) {
+      test(testName, () async {
+        final rig = await _Rig.create(
+          pubspec: _pubspecText.replaceFirst('version: 0.8.0+10', line),
+        );
+        await _expectBuild(rig, name: expected);
+      });
+    }
+
+    test('a pubspec version with nothing before the plus stops the script before any build', () async {
+      final rig = await _Rig.create(
+        pubspec: _pubspecText.replaceFirst('version: 0.8.0+10', 'version: +5'),
+      );
+      final r = await rig.run(env: rig.allEnv);
+      expect(r.exitCode, isNot(0), reason: '$r');
+      expect(r.stderr, contains('pubspec'));
+      expect(rig.calls('flutter'), isEmpty);
+      expect(rig.calls('xcrun'), isEmpty);
+      expect(rig.tmpLeftovers, isEmpty);
+    });
+
+    test('an ipa left by an earlier build is never uploaded when the new build makes none', () async {
+      final rig = await _Rig.create();
+      File('${rig.app.path}/build/ios/ipa/AAA-stale.ipa')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('STALE-IPA');
+      final r = await rig.run(env: {...rig.allEnv, 'FAKE_FLUTTER_NO_IPA': '1'});
+      expect(r.exitCode, isNot(0), reason: '$r');
+      expect(r.stderr, contains('.ipa'));
+      expect(rig.buildCall, isNotNull);
+      expect(rig.calls('xcrun'), isEmpty, reason: 'nothing to upload');
+      expect(rig.tmpLeftovers, isEmpty);
+    });
+
+    test(
+      'an ipa left by an earlier build is replaced and the new one is uploaded',
+      () async {
+        final rig = await _Rig.create();
+        File('${rig.app.path}/build/ios/ipa/AAA-stale.ipa')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('STALE-IPA');
+        final r = await rig.run(env: rig.allEnv);
+        expect(r.exitCode, 0, reason: '$r');
+        final upload = rig.calls('xcrun').single;
+        final file = _opt(upload, '--file');
+        expect(file, endsWith('/Open Memex.ipa'));
+        expect(file, isNot(contains('stale')));
+      },
+    );
+
+    for (final (testName, signal, code) in [
+      (
+        'a terminate signal during the build deletes the key file and exits 143',
+        ProcessSignal.sigterm,
+        143,
+      ),
+      (
+        'an interrupt during the build deletes the key file and exits 130',
+        ProcessSignal.sigint,
+        130,
+      ),
+    ]) {
+      test(testName, () async {
+        final rig = await _Rig.create();
+        final sleeping = File('${rig.iso.work.path}/fake.sleeping');
+        final r = await rig.run(
+          env: {...rig.allEnv, 'FAKE_FLUTTER_SLEEP': '2'},
+          whileRunning: (proc) async {
+            final deadline = DateTime.now().add(const Duration(seconds: 30));
+            while (!sleeping.existsSync() &&
+                DateTime.now().isBefore(deadline)) {
+              await Future<void>.delayed(const Duration(milliseconds: 20));
+            }
+            proc.kill(signal);
+          },
+        );
+        expect(r.exitCode, code, reason: '$r');
+        expect(rig.calls('xcrun'), isEmpty, reason: 'no upload after a signal');
+        expect(rig.tmpLeftovers, isEmpty, reason: 'the key file is gone');
+      });
+    }
   });
 }
