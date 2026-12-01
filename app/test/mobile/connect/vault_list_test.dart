@@ -243,13 +243,7 @@ void main() {
       expect(find.text('home is no longer on nas'), findsOneWidget);
       rig.mobile.servers; // the connect server is unsaved in the fixture list
       // The open vault shows the shell (#258), whose revision poll reads this
-      // route; unrouted it is a 404 vault-gone and closes the vault. Today
-      // reads the daily notes the same way.
-      rig.server.route(
-        'GET',
-        '/vaults/work/api/v1/daily-notes',
-        json: {'notes': <Object>[]},
-      );
+      // route; unrouted it is a 404 vault-gone and closes the vault.
       rig.server.route(
         'GET',
         '/vaults/work/api/v1/revision',
