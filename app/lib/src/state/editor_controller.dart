@@ -270,7 +270,19 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// The date of the open virtual Today note; null when a real note (or
   /// none) is open.
   String? _virtualDate;
-  final Map<String, _VirtualDraft> _drafts = {};
+
+  /// The vault the open virtual Today note belongs to (D20).
+  VaultRef? _virtualVault;
+
+  /// The virtual Today drafts by (vault, date) (D20): a vault's unsent or
+  /// in-flight first Today edit never shows in, or is created in, another
+  /// vault opened meanwhile.
+  final Map<(VaultRef?, String), _VirtualDraft> _drafts = {};
+
+  /// True while the editor shows the virtual Today note for [date] of
+  /// [vault].
+  bool _showsVirtual(VaultRef? vault, String date) =>
+      _virtualDate == date && _virtualVault == vault;
 
   // --- A5 (#254) region: write-ahead and virtual Today restore. ---
 
@@ -306,7 +318,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
     final date = VirtualTodayTab.dateOf(noteId);
     if (date != null) {
       return _ref.read(currentVaultProvider) == vault &&
-          _drafts.containsKey(date);
+          _drafts.containsKey((vault, date));
     }
     final key = (vault, noteId);
     return _inFlight.containsKey(key) ||
@@ -363,8 +375,8 @@ class EditorController extends StateNotifier<EditorStateValue> {
     if (hosted == null) return;
     for (final q in _queue.entriesOf(hosted)) {
       final date = VirtualTodayTab.dateOf(q.save.noteId);
-      if (date == null || _drafts.containsKey(date)) continue;
-      _drafts[date] = _VirtualDraft()
+      if (date == null || _drafts.containsKey((hosted, date))) continue;
+      _drafts[(hosted, date)] = _VirtualDraft()
         ..text = q.save.text
         ..maybeCreated.add(q.save.text);
     }
@@ -408,15 +420,21 @@ class EditorController extends StateNotifier<EditorStateValue> {
     _mergedText = null;
     _resolvedNoteId = null;
     final leaving = _virtualDate;
+    final leavingVault = _virtualVault;
     _virtualDate = null;
+    _virtualVault = null;
     // Leaving the virtual Today note before its first edit was sent: send
-    // it now so nothing typed is lost.
-    if (leaving != null && pending) unawaited(_createDaily(leaving));
+    // it now so nothing typed is lost (into its own vault, D20).
+    if (leaving != null && pending) {
+      unawaited(_createDaily(leaving, leavingVault));
+    }
     final date = VirtualTodayTab.dateOf(note?.id);
     if (note != null && date != null) {
+      final vault = _ref.read(currentVaultProvider);
       _activeNoteId = note.id;
       _virtualDate = date;
-      final draft = _drafts[date];
+      _virtualVault = vault;
+      final draft = _drafts[(vault, date)];
       final queued = _queuedOf(note.id);
       state = EditorStateValue(
         title: note.title,
@@ -499,9 +517,10 @@ class EditorController extends StateNotifier<EditorStateValue> {
     );
     final date = _virtualDate;
     if (date != null) {
-      final draft = _drafts.putIfAbsent(date, _VirtualDraft.new)
-        ..text = value
-        ..error = null;
+      final draft =
+          _drafts.putIfAbsent((_virtualVault, date), _VirtualDraft.new)
+            ..text = value
+            ..error = null;
       _updateQueued();
       // One add only: while it is in flight the text waits for its note.
       if (draft.sent != null) return;
@@ -850,7 +869,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// the person leaves the note.
   Future<void> _save({bool leaving = false}) async {
     final date = _virtualDate;
-    if (date != null) return _createDaily(date);
+    if (date != null) return _createDaily(date, _virtualVault);
     final id = _activeNoteId;
     if (id == null) return;
     final access = _ref.read(vaultAccessProvider);
@@ -1674,7 +1693,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
       final id = q.save.noteId;
       final date = VirtualTodayTab.dateOf(id);
       if (date != null) {
-        if (_drafts.containsKey(date)) unawaited(_createDaily(date));
+        if (_drafts.containsKey((vault, date))) {
+          unawaited(_createDaily(date, vault));
+        }
         continue;
       }
       _retryNow(vault, access, q);
@@ -2061,16 +2082,31 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// the server answers. A retry that answers `daily_note_exists` for a
   /// note ending with the text of an earlier add that timed out after it
   /// was sent resolves as that add too.
-  Future<void> _createDaily(String date) => _counted(() => _sendDaily(date));
+  ///
+  /// D20: the draft is [vault]'s (the open vault when null is not given);
+  /// it is only ever sent to, and resolved in, that vault. A draft whose
+  /// vault is no longer open is queued for it instead ([_parkDraft]), and a
+  /// create that answers after its vault was left resolves there, never in
+  /// the vault open now ([_resolveLeft]).
+  Future<void> _createDaily(String date, [VaultRef? vault]) {
+    final owner = vault ?? _ref.read(currentVaultProvider);
+    return _counted(() => _sendDaily(date, owner));
+  }
 
   /// [_createDaily]'s write.
-  Future<void> _sendDaily(String date) async {
-    final draft = _drafts[date];
-    final access = _ref.read(vaultAccessProvider);
-    if (draft == null || access == null || !access.canWrite) return;
+  Future<void> _sendDaily(String date, VaultRef? vault) async {
+    final key = (vault, date);
+    final draft = _drafts[key];
+    if (draft == null) return;
     // One add at a time.
     if (draft.sent != null) return;
-    final hosted = _hostedVault();
+    if (_ref.read(currentVaultProvider) != vault) {
+      _parkDraft(vault, date, draft);
+      return;
+    }
+    final access = _ref.read(vaultAccessProvider);
+    if (access == null || !access.canWrite) return;
+    final hosted = vault is HostedVaultRef ? vault : null;
     final queueId = VirtualTodayTab(date).id;
     final queued = hosted == null ? null : _queue.entryFor(hosted, queueId);
     if (hosted != null && queued != null) {
@@ -2080,14 +2116,16 @@ class EditorController extends StateNotifier<EditorStateValue> {
         // again, with its label.
         _queue.release(hosted, queueId);
         draft.error = null;
-        if (_virtualDate == date) {
+        if (_showsVirtual(vault, date)) {
           state = state.copyWith(status: SaveStatus.dirty, clearError: true);
         }
         return;
       }
     }
     var sent = draft.sent = draft.text;
-    if (_virtualDate == date) state = state.copyWith(status: SaveStatus.saving);
+    if (_showsVirtual(vault, date)) {
+      state = state.copyWith(status: SaveStatus.saving);
+    }
     DailyCreateResult result;
     try {
       result = await createDailyNote(access.notes, date: date, contentMd: sent);
@@ -2099,7 +2137,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
         _queueDraft(hosted, date, draft, e, retried: queued != null);
         return;
       }
-      _failDraft(date, draft, e);
+      _failDraft(vault, date, draft, e);
       return;
     }
     final createdText = draft.createdText;
@@ -2131,6 +2169,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
         return;
       }
       _failDraft(
+        vault,
         date,
         draft,
         error ?? 'read failed: note ${result.noteId} not found',
@@ -2152,9 +2191,82 @@ class EditorController extends StateNotifier<EditorStateValue> {
         }
       }
     }
-    _drafts.remove(date);
+    _drafts.remove(key);
     if (hosted != null) _queue.remove(hosted, queueId);
-    _resolve(date, result, stored, sent: sent, latest: draft.text);
+    if (_ref.read(currentVaultProvider) != vault) {
+      // D20: the vault was left while the create ran. It resolves in its
+      // own vault, never in the one open now.
+      await _resolveLeft(
+        hosted,
+        access,
+        result,
+        stored,
+        sent: sent,
+        latest: draft.text,
+      );
+      return;
+    }
+    _resolve(vault, date, result, stored, sent: sent, latest: draft.text);
+  }
+
+  /// D20: [vault]'s virtual Today [draft] for [date] can't be sent while
+  /// another vault is open. On a hosted vault it is queued for [vault], so
+  /// it is sent when that vault answers again; otherwise it waits in the
+  /// draft for the vault to open again.
+  void _parkDraft(VaultRef? vault, String date, _VirtualDraft draft) {
+    if (vault is! HostedVaultRef) return;
+    _queue.put(
+      vault: vault,
+      noteId: VirtualTodayTab(date).id,
+      title: date,
+      text: draft.text,
+      baseVersion: null,
+      now: _ref.read(clockProvider).now(),
+      serverName: _ref.read(hostedServerNameProvider(vault.serverId)),
+    );
+  }
+
+  /// D20: the daily note a virtual Today create made, or found, in a vault
+  /// left while the create ran ([access] is that vault's): saves into it
+  /// what it does not hold yet ([_resolvedBody]) through [access]. On a
+  /// [hosted] vault a save that fails is queued there instead. Touches
+  /// neither the editor nor the open vault's tabs.
+  Future<void> _resolveLeft(
+    HostedVaultRef? hosted,
+    VaultAccess access,
+    DailyCreateResult result,
+    Note stored, {
+    required String sent,
+    required String latest,
+  }) async {
+    final (content, save) = _resolvedBody(
+      result,
+      stored,
+      sent: sent,
+      latest: latest,
+    );
+    if (!save) return;
+    try {
+      await access.notes.updateNote(
+        noteId: result.noteId,
+        expectedVersion: stored.version,
+        title: stored.title,
+        contentMd: content,
+      );
+    } catch (e) {
+      if (hosted == null) return;
+      _queue.put(
+        vault: hosted,
+        noteId: result.noteId,
+        title: stored.title,
+        text: content,
+        baseVersion: stored.version,
+        now: _ref.read(clockProvider).now(),
+        serverName: _serverNameOf(e, hosted),
+        baseText: stored.contentMd,
+        baseTitle: stored.title,
+      );
+    }
   }
 
   /// The hosted virtual Today create for [date] couldn't reach the server
@@ -2179,7 +2291,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
       now: _ref.read(clockProvider).now(),
       serverName: _serverNameOf(error, vault),
     );
-    if (_virtualDate == date) {
+    if (_showsVirtual(vault, date)) {
       state = state.copyWith(status: SaveStatus.dirty, clearError: true);
     }
     if (!retried && _connected(vault)) _retryQueued(vault);
@@ -2187,13 +2299,18 @@ class EditorController extends StateNotifier<EditorStateValue> {
 
   /// Records [error] on the virtual Today [draft] for [date]: nothing is in
   /// flight, and the open editor shows the message with [SaveStatus.error].
-  void _failDraft(String date, _VirtualDraft draft, Object error) {
+  void _failDraft(
+    VaultRef? vault,
+    String date,
+    _VirtualDraft draft,
+    Object error,
+  ) {
     draft
       ..sent = null
       ..error = error is MemexException ? error.message : error.toString();
     // A queued create that reached the server and failed stops retrying on
     // its own; the next edit tries again.
-    final hosted = _hostedVault();
+    final hosted = vault is HostedVaultRef ? vault : null;
     if (hosted != null) {
       _queue.hold(
         hosted,
@@ -2202,7 +2319,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
         draft.error!,
       );
     }
-    if (_virtualDate == date) {
+    if (_showsVirtual(vault, date)) {
       state = state.copyWith(
         status: SaveStatus.error,
         errorMessage: draft.error,
@@ -2221,6 +2338,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
   ///
   /// Anything the note does not hold yet is saved through `update`.
   void _resolve(
+    VaultRef? vault,
     String date,
     DailyCreateResult result,
     Note stored, {
@@ -2228,18 +2346,15 @@ class EditorController extends StateNotifier<EditorStateValue> {
     required String latest,
   }) {
     final id = result.noteId;
-    final body = splitDailyBody(stored.contentMd);
-    final created =
-        !result.existed && body.person.trimRight() == sent.trimRight();
-    final base = result.existed
-        ? body.person
-        : _withoutTrailing(body.person, sent);
-    final content = created
-        ? latest
-        : assembleDailyBody(appendToPerson(base, latest), body.chips);
-    final save = result.existed || latest != sent;
-    if (_virtualDate == date) {
+    final (content, save) = _resolvedBody(
+      result,
+      stored,
+      sent: sent,
+      latest: latest,
+    );
+    if (_showsVirtual(vault, date)) {
       _virtualDate = null;
+      _virtualVault = null;
       _activeNoteId = id;
       _resolvedNoteId = id;
       state = EditorStateValue(
@@ -2265,6 +2380,27 @@ class EditorController extends StateNotifier<EditorStateValue> {
         .read(tabsProvider.notifier)
         .resolveVirtualToday(date: date, noteId: id);
     _bumpRevision();
+  }
+
+  /// The body daily note [stored] ([result] of a virtual Today create that
+  /// sent [sent]) takes with the [latest] text typed, and whether it must
+  /// be saved (see [_resolve]).
+  (String, bool) _resolvedBody(
+    DailyCreateResult result,
+    Note stored, {
+    required String sent,
+    required String latest,
+  }) {
+    final body = splitDailyBody(stored.contentMd);
+    final created =
+        !result.existed && body.person.trimRight() == sent.trimRight();
+    final base = result.existed
+        ? body.person
+        : _withoutTrailing(body.person, sent);
+    final content = created
+        ? latest
+        : assembleDailyBody(appendToPerson(base, latest), body.chips);
+    return (content, result.existed || latest != sent);
   }
 
   /// Saves [content] to note [id] through `VaultAccess.notes` after the
