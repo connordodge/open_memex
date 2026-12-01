@@ -5,7 +5,11 @@
 // poller itself (revision_poller.dart) is unchanged.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/state/editor_controller.dart';
+import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
+import 'package:open_memex_app/src/state/vault_state.dart';
 
+import '../../support/fake_vault_server.dart';
 import '../../support/font_fetch_hold.dart';
 import '../../support/mobile_pump.dart';
 import '../../support/mobile_shell_rig.dart';
@@ -38,6 +42,21 @@ Future<void> _wi258ExpectTicks(
     );
   }
 }
+
+/// The served body of note A, as the server stores it after an outside
+/// edit.
+Map<String, Object?> _wi258NoteJson(String contentMd, int version) => {
+  'agent_read_only': false,
+  'content_md': contentMd,
+  'created_at': 1760000000000,
+  'footer_tags': <String>[],
+  'frontmatter': <String, Object?>{},
+  'note_id': shellNoteA,
+  'tags': <String>[],
+  'title': shellNoteATitle,
+  'updated_at': 1760000100000,
+  'version': version,
+};
 
 void main() {
   holdFontFetches();
@@ -99,6 +118,141 @@ void main() {
         rig.mobile.lifecycle.resume();
         await settleMobile(tester);
         await _wi258ExpectTicks(tester, rig, steps: 1);
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC11 a return to resumed reloads the visible screen', () {
+    testWidgets(
+      'each return to resumed bumps the vault revision once and reads the selected note',
+      (tester) async {
+        final rig = await pumpMobileShell(tester);
+        await rig.tapTab(tester, MobileTab.notes);
+        await rig.open(tester, shellNoteA);
+        final launch = rig.read(vaultRevisionProvider);
+        final gets = rig.noteGets(shellNoteA);
+
+        rig.mobile.lifecycle.pause();
+        await settleMobile(tester);
+        expect(rig.read(vaultRevisionProvider), launch, reason: 'a pause');
+        expect(rig.noteGets(shellNoteA), gets);
+
+        rig.mobile.lifecycle.resume();
+        await settleMobile(tester);
+        expect(rig.read(vaultRevisionProvider), launch + 1);
+        expect(
+          rig.noteGets(shellNoteA),
+          gets + 1,
+          reason: 'the selected note was handed to serverChanged',
+        );
+
+        rig.mobile.lifecycle.inactive();
+        await settleMobile(tester);
+        expect(rig.read(vaultRevisionProvider), launch + 1, reason: 'inactive');
+        rig.mobile.lifecycle.resume();
+        await settleMobile(tester);
+        expect(rig.read(vaultRevisionProvider), launch + 2);
+        expect(rig.noteGets(shellNoteA), gets + 2);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a pause through inactive to resumed bumps the vault revision once',
+      (tester) async {
+        final rig = await pumpMobileShell(tester);
+        final launch = rig.read(vaultRevisionProvider);
+
+        rig.mobile.lifecycle.inactive();
+        await settleMobile(tester);
+        rig.mobile.lifecycle.pause();
+        await settleMobile(tester);
+        rig.mobile.lifecycle.inactive();
+        await settleMobile(tester);
+        expect(rig.read(vaultRevisionProvider), launch);
+        rig.mobile.lifecycle.resume();
+        await settleMobile(tester);
+
+        expect(rig.read(vaultRevisionProvider), launch + 1);
+      },
+      variant: _ios,
+    );
+
+    testWidgets('launching resumed bumps the vault revision never', (
+      tester,
+    ) async {
+      final rig = await pumpMobileShell(tester);
+      await settleMobile(tester);
+
+      expect(rig.read(vaultRevisionProvider), 0);
+    }, variant: _ios);
+
+    testWidgets(
+      'launching paused bumps the vault revision once when it resumes',
+      (tester) async {
+        final rig = await pumpMobileShell(
+          tester,
+          lifecycle: AppLifecycleState.paused,
+        );
+        await settleMobile(tester);
+        expect(rig.read(vaultRevisionProvider), 0);
+
+        rig.mobile.lifecycle.resume();
+        await settleMobile(tester);
+
+        expect(rig.read(vaultRevisionProvider), 1);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a change made on the server while the app was away reaches the clean open note on resume',
+      (tester) async {
+        final rig = await pumpMobileShell(tester);
+        await rig.tapTab(tester, MobileTab.notes);
+        await rig.open(tester, shellNoteA);
+        final before = rig.read(editorControllerProvider);
+        expect(before.status, isNot(SaveStatus.dirty));
+        rig.mobile.lifecycle.pause();
+        await settleMobile(tester);
+        rig.fixture.server.route(
+          'GET',
+          '/vaults/$mobileVaultName/api/v1/notes/$shellNoteA',
+          json: _wi258NoteJson(
+            'Appended on the desktop while the phone slept',
+            (before.lastSavedVersion ?? 1) + 5,
+          ),
+        );
+
+        rig.mobile.lifecycle.resume();
+        await settleMobile(tester);
+
+        expect(
+          rig.read(editorControllerProvider).contentMd,
+          'Appended on the desktop while the phone slept',
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'resuming while the server is unreachable raises no error and keeps the note',
+      (tester) async {
+        final rig = await pumpMobileShell(tester);
+        await rig.tapTab(tester, MobileTab.notes);
+        await rig.open(tester, shellNoteA);
+        final text = rig.read(editorControllerProvider).contentMd;
+        rig.mobile.lifecycle.pause();
+        await settleMobile(tester);
+        rig.server.failure = FakeServerFailure.refused;
+
+        rig.mobile.lifecycle.resume();
+        await settleMobile(tester);
+
+        expect(tester.takeException(), isNull);
+        expect(rig.read(editorControllerProvider).contentMd, text);
+        expect(shown(find.byKey(readStandInKey(shellNoteA))), findsOneWidget);
       },
       variant: _ios,
     );
