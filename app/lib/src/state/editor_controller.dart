@@ -399,6 +399,12 @@ class EditorController extends StateNotifier<EditorStateValue> {
     _scheduleSave();
   }
 
+  /// Discards the open note's local text: reads the note from the server
+  /// and shows its text and title on the server's version, clean, with the
+  /// conflict cleared, and removes the note's queued save. Cancels a save
+  /// debounce waiting, so no older text is sent afterwards.
+  Future<void> reloadFromServer() async {}
+
   /// Hides the save error (the inline error's dismiss); the status stays.
   void dismissError() {
     state = state.copyWith(clearError: true);

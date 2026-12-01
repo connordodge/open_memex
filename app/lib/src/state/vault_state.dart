@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../cli/settings_cli.dart';
 import '../db.dart';
+import '../editor/conflict_merge.dart' show ConflictHunk;
 import '../memex_cli.dart';
 import 'settings.dart';
 import 'vault_ref.dart';
@@ -160,12 +161,26 @@ class EditorStateValue {
     required this.status,
     this.errorMessage,
     this.lastSavedVersion,
+    this.conflictServerText,
+    this.conflictServerVersion,
+    this.conflictHunks = const [],
   });
   final String title;
   final String contentMd;
   final SaveStatus status;
   final String? errorMessage;
   final int? lastSavedVersion;
+
+  /// In a non-daily conflict (a line changed on both sides): the server's
+  /// body the merge met. Null whenever [status] is not
+  /// [SaveStatus.conflict].
+  final String? conflictServerText;
+
+  /// The server version of [conflictServerText].
+  final int? conflictServerVersion;
+
+  /// The conflicting places of that merge, in note order.
+  final List<ConflictHunk> conflictHunks;
 
   EditorStateValue copyWith({
     String? title,
@@ -174,6 +189,9 @@ class EditorStateValue {
     String? errorMessage,
     bool clearError = false,
     int? lastSavedVersion,
+    String? conflictServerText,
+    int? conflictServerVersion,
+    List<ConflictHunk>? conflictHunks,
   }) => EditorStateValue(
     title: title ?? this.title,
     contentMd: contentMd ?? this.contentMd,

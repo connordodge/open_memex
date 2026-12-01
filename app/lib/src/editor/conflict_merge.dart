@@ -86,10 +86,40 @@ final class NonDailyMerged extends NonDailyMergeResult {
   final String text;
 }
 
+/// One conflicting place of a [NonDailyOverlap]: the whole lines of the
+/// local text and of the server text that changed on both sides.
+///
+/// Line ranges are 0-based line indices into the local body
+/// ([localStart] to [localEnd], exclusive) and the server body
+/// ([serverStart] to [serverEnd], exclusive). The merge works on the person
+/// section, which starts each body, so the indices are the body's lines.
+/// [yours] is the local lines of the range joined (each with its `\n`),
+/// [theirs] the server lines of the range joined.
+final class ConflictHunk {
+  const ConflictHunk({
+    required this.localStart,
+    required this.localEnd,
+    required this.serverStart,
+    required this.serverEnd,
+    required this.yours,
+    required this.theirs,
+  });
+
+  final int localStart;
+  final int localEnd;
+  final int serverStart;
+  final int serverEnd;
+  final String yours;
+  final String theirs;
+}
+
 /// A line was changed on both sides (or both sides inserted different text
-/// into the same gap of the base): nothing merges.
+/// into the same gap of the base): nothing merges. [hunks] lists every
+/// conflicting place in note order (empty when not known).
 final class NonDailyOverlap extends NonDailyMergeResult {
-  const NonDailyOverlap();
+  const NonDailyOverlap({this.hunks = const []});
+
+  final List<ConflictHunk> hunks;
 }
 
 /// Three-way line merge of a non-daily note's person section after a save
