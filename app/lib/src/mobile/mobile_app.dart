@@ -7,12 +7,14 @@ import '../state/vault_open_controller.dart';
 import '../state/vault_open_hosted.dart';
 import '../state/vault_state.dart';
 import '../theme/app_theme.dart';
+import 'connect/connect_flow.dart';
+import 'connect/first_launch.dart';
 import 'shell/mobile_shell.dart';
 
 /// The Mobile app root (D1): a dark `MaterialApp` with launch routing.
 ///
-/// - No saved server: the first-launch placeholder (Key
-///   `mobile-first-launch`), which #252 replaces.
+/// - No saved server: first launch (A3.1, Key `mobile-first-launch`,
+///   #252).
 /// - A saved server and a hosted last vault: opens that vault through
 ///   `vaultOpenControllerProvider` and shows the shell ([MobileShell], Key
 ///   `mobile-shell`).
@@ -60,13 +62,13 @@ class _MobileAppState extends ConsumerState<MobileApp> {
       themeMode: ThemeMode.dark,
       theme: theme,
       darkTheme: theme,
+      navigatorKey: ref.read(mobileNavigatorKeyProvider),
       home: const _MobileRouter(),
     );
   }
 }
 
-/// Launch routing: the first-launch placeholder with no saved server, else
-/// the shell.
+/// Launch routing: first launch with no saved server, else the shell.
 class _MobileRouter extends ConsumerWidget {
   const _MobileRouter();
 
@@ -75,12 +77,8 @@ class _MobileRouter extends ConsumerWidget {
     final noServer = ref.watch(
       settingsProvider.select((s) => s.savedServers.isEmpty),
     );
-    if (noServer) {
-      return const Scaffold(
-        key: Key('mobile-first-launch'),
-        body: SizedBox.expand(),
-      );
-    }
-    return const MobileShell(key: Key('mobile-shell'));
+    return noServer
+        ? const FirstLaunchScreen(key: Key('mobile-first-launch'))
+        : const MobileShell(key: Key('mobile-shell'));
   }
 }

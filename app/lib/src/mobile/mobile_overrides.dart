@@ -1,9 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../state/editor_controller.dart';
+import '../state/hosted_identity.dart';
 import '../state/mobile/mobile_selection.dart';
 import '../state/mobile/unsent_store.dart';
 import '../state/pending_saves.dart';
+import 'connect/connect_flow.dart';
 import 'shell/mobile_slots.dart';
 import 'today/today_screen.dart';
 
@@ -14,6 +16,7 @@ import 'today/today_screen.dart';
 /// version and build number, the token store, the clock and the app
 /// lifecycle).
 final List<Override> mobileRootOverrides = [
+  hostedUpdateTokenProvider.overrideWith(mobileUpdateTokenSeam), // #252
   // A5 (#254, D10): the queue writes through to the durable unsent store.
   pendingSaveQueueProvider.overrideWith(
     (ref) => mobileRootQueue(ref.watch(unsentStoreProvider)),
