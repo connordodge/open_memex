@@ -58,11 +58,18 @@ class ConnectCode implements ConnectCodeParseResult {
   static const maxNameLength = 64;
 
   /// The `openmemex://connect?...` link for this code, each value
-  /// query-encoded (a token of letters, digits and `-._~` reads as is).
+  /// query-encoded (a token of letters, digits and `-._~` reads as is),
+  /// with a space written as `%20` rather than `+`.
   String encode() =>
-      'openmemex://connect?server=${Uri.encodeQueryComponent(server)}'
-      '&name=${Uri.encodeQueryComponent(name)}'
-      '&token=${Uri.encodeQueryComponent(token)}';
+      'openmemex://connect?server=${_encode(server)}'
+      '&name=${_encode(name)}'
+      '&token=${_encode(token)}';
+
+  /// [value] query-encoded with a space as `%20`, which every URL parser
+  /// reads as a space (some leave `+` as is). A literal `+` is already
+  /// `%2B`, so every `+` left is a space.
+  static String _encode(String value) =>
+      Uri.encodeQueryComponent(value).replaceAll('+', '%20');
 
   /// Why [server] can't go in a connect code, or null when it can: it must
   /// be an `http` or `https` URL with a host and no userinfo. Never throws.

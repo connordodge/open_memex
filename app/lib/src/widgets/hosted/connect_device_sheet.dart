@@ -18,7 +18,8 @@ import 'qr_code_view.dart';
 /// [server]: its URL in an editable field and, on "show connect code", the
 /// connect code as a QR for 2 minutes.
 ///
-/// The field starts as the saved URL in [normalizeServerUrl] form, and
+/// The field starts as the saved URL in [normalizeServerUrl] form (an IPv6
+/// host keeps its brackets), and
 /// editing it changes only the URL the code carries, never the saved
 /// server. The code is never copied, written or shown as text; it hides
 /// after 2 minutes ([clockProvider]), on "hide", when the field is edited
@@ -39,6 +40,20 @@ const _sheetWidth = 560.0;
 const _qrSize = 200.0;
 const _progressWidth = 256.0;
 const _schemeError = 'enter a url starting with http:// or https://';
+const _tooLongError = 'this url is too long for a connect code.';
+
+/// [url] in [normalizeServerUrl] form, except that an IPv6 host keeps its
+/// brackets: [normalizeServerUrl] drops them, which leaves a URL that no
+/// longer parses (`http://[::1]:7878` would become `http://::1:7878`).
+String _sheetServerUrl(String url) {
+  final normalized = normalizeServerUrl(url);
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null || !uri.hasScheme || !uri.host.contains(':')) {
+    return normalized;
+  }
+  final host = uri.host.toLowerCase();
+  return normalized.replaceFirst('://$host', '://[$host]');
+}
 
 /// The QR's semantics label: fixed, so it never names the URL or token.
 const _qrLabel = 'connect code';
@@ -55,7 +70,7 @@ class _ConnectDeviceSheet extends ConsumerStatefulWidget {
 
 class _ConnectDeviceSheetState extends ConsumerState<_ConnectDeviceSheet> {
   late final _url = TextEditingController(
-    text: normalizeServerUrl(widget.server.url),
+    text: _sheetServerUrl(widget.server.url),
   );
 
   /// The shown QR (built once per shown code), or null while hidden.
@@ -121,15 +136,19 @@ class _ConnectDeviceSheetState extends ConsumerState<_ConnectDeviceSheet> {
       return;
     }
     final data = ConnectCode(
-      server: normalizeServerUrl(raw),
+      server: _sheetServerUrl(raw),
       name: widget.server.name,
       token: token,
     ).encode();
     // What a phone would reject (D7 (2)), e.g. a code over 1 KB, shows
-    // nothing.
-    if (ConnectCode.parse(data) is! ConnectCode) {
+    // nothing. The URL already passed [ConnectCode.serverError], so only
+    // its length can be the problem; any other reject keeps the url copy.
+    final parsed = ConnectCode.parse(data);
+    if (parsed is! ConnectCode) {
       setState(() {
-        _error = _schemeError;
+        _error = parsed == ConnectCodeError.tooLong
+            ? _tooLongError
+            : _schemeError;
         _urlInvalid = true;
       });
       return;
