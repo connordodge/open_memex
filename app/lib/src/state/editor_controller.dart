@@ -304,6 +304,25 @@ class EditorController extends StateNotifier<EditorStateValue> {
         _deferred.contains(key);
   }
 
+  /// Calls [listener] each time a write of a note leaves the editor's hands
+  /// (a save, a save held back behind one, or a retry is done and its
+  /// outcome applied), after [hasUnconfirmedWrite] already reads the new
+  /// state: the journal removes a left note's draft then. The result stops
+  /// the calls.
+  void Function() onWriteSettled(void Function() listener) {
+    _writeSettledListeners.add(listener);
+    return () => _writeSettledListeners.remove(listener);
+  }
+
+  final List<void Function()> _writeSettledListeners = [];
+
+  /// Tells every [onWriteSettled] listener that a write settled.
+  void _notifyWriteSettled() {
+    for (final l in [..._writeSettledListeners]) {
+      l();
+    }
+  }
+
   /// Follows the queue and the open vault so a `virtual-today:` entry that
   /// [PendingSaveQueue.restore] brought back (before or after this editor
   /// was built) gets its [_VirtualDraft] again: without one [_retryQueued]
@@ -1396,6 +1415,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
       }
     } finally {
       _retrying.remove(key);
+      _notifyWriteSettled(); // A5 (#254): the journal's left-note sweep.
     }
   }
 
@@ -1449,6 +1469,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
     _applySettled(vault, id, sendSeq);
     // After a held-back save went, so its vault still counts as written.
     _wakeSettleWaiters();
+    _notifyWriteSettled(); // A5 (#254): the journal's left-note sweep.
   }
 
   void _applySettled(VaultRef? vault, String id, int sendSeq) {

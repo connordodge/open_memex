@@ -38,7 +38,9 @@ typedef _DraftValues = (
 ///   text through on every edit).
 /// - A draft goes once the server confirmed the note: the editor shows it
 ///   with nothing unconfirmed, or, after the person left it, no write of it
-///   is left in the editor's hands (it landed, or failed into the queue).
+///   is left in the editor's hands (it landed, or failed into the queue);
+///   checked again each time a write settles
+///   (`EditorController.onWriteSettled`).
 /// - Each write carries the server's name and never a token.
 class UnsentJournal {
   UnsentJournal(this._ref)
@@ -52,7 +54,11 @@ class UnsentJournal {
       (_, next) => unawaited(onLifecycle(next)),
       onError: (_, _) {},
     );
-    _ref.onDispose(() => _debounce?.cancel());
+    final stopSettled = _editor.onWriteSettled(_sweep);
+    _ref.onDispose(() {
+      _debounce?.cancel();
+      stopSettled();
+    });
   }
 
   final Ref _ref;
