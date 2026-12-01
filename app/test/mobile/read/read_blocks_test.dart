@@ -259,6 +259,38 @@ void main() {
     });
 
     test(
+      'a daily note footer starts at its first marker even inside fenced code',
+      () {
+        const body =
+            'Before the fence\n'
+            '```\n'
+            '<!-- memex:topics -->\n'
+            'inside the fence\n'
+            '```\n'
+            'After the fence\n'
+            '<!-- memex:topics -->\n'
+            '[[Baking~about]]\n';
+        final daily = buildReadBlocks(body, isDaily: true);
+        final note = buildReadBlocks(body, isDaily: false);
+
+        expect(daily.map(_describe), [
+          'paragraph:Before the fence',
+          'code:',
+        ], reason: 'the cut leaves the fence open and empty');
+        expect(note.map(_describe), [
+          'paragraph:Before the fence',
+          'code:<!-- memex:topics -->\ninside the fence',
+          'paragraph:After the fence',
+        ]);
+        expect(
+          daily.map(_describe),
+          isNot(note.map(_describe)),
+          reason: 'the daily split differs from the Note split',
+        );
+      },
+    );
+
+    test(
       'a footer marker inside fenced code is body text of a non-daily note',
       () {
         const body =
@@ -327,6 +359,47 @@ void main() {
     test('blank lines give no block', () {
       final blocks = buildReadBlocks('\n\nOnly line\n\n\n', isDaily: false);
       expect(blocks.map(_describe), ['paragraph:Only line']);
+    });
+  });
+
+  group('Q4 openable link schemes', () {
+    test('http https and mailto urls are openable in any case', () {
+      for (final url in [
+        'http://example.com',
+        'https://example.com/a?b=c',
+        'mailto:a@example.com',
+        'HTTPS://Example.com/A',
+        'Http://example.com',
+        'MAILTO:a@example.com',
+        'MailTo:a@example.com',
+      ]) {
+        expect(isOpenableUrl(url), isTrue, reason: url);
+      }
+    });
+
+    test('any other scheme or no scheme is not openable', () {
+      for (final url in [
+        'openmemex://connect?server=x',
+        'javascript:void0',
+        'JAVASCRIPT:void0',
+        'tel:+15550100',
+        'sms:+15550100',
+        'file:///etc/hosts',
+        'custom-app://open/x',
+        'httpx://example.com',
+        'xhttps://example.com',
+        'ftp://example.com',
+        'example.com/page',
+        'attachments/a.pdf',
+        '/vaults/notes/a.png',
+        ':foo',
+        '://example.com',
+        '',
+        'https',
+        ' https://example.com',
+      ]) {
+        expect(isOpenableUrl(url), isFalse, reason: '"$url"');
+      }
     });
   });
 }

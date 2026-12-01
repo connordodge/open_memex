@@ -6,6 +6,9 @@
 // load" with "Retry" on failure; an overridden source is what shows, with
 // its status label. Any other Attachment is a file row with name and size
 // and no image fetch.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -121,6 +124,136 @@ void main() {
       expect(rig.attachmentGets(readImagePath), hasLength(2));
       expect(shown(find.byKey(readImageRetryKey)), findsOneWidget);
     }, variant: _ios);
+
+    testWidgets(
+      'bytes that are no picture show Couldnt load and Retry loads again',
+      (tester) async {
+        final loads = <Uint8List>[
+          Uint8List.fromList(utf8.encode('this is not an image')),
+          Uint8List.fromList(readImageBytes.toList()),
+        ];
+        var calls = 0;
+        final rig = await pumpMobileRead(
+          tester,
+          overrides: [
+            inlineImageSourceProvider.overrideWith(
+              (ref, key) => InlineImageSource(
+                load: () async => AttachmentBytes(loads[min(calls++, 1)]),
+              ),
+            ),
+          ],
+        );
+        await rig.openNote(tester, photoNoteId);
+        await settleMobile(tester);
+
+        expect(calls, 1);
+        expect(shown(find.text("Couldn't load")), findsOneWidget);
+        expect(shown(find.byKey(readImageRetryKey)), findsOneWidget);
+        expect(tester.takeException(), isNull, reason: 'reported nowhere else');
+
+        await tapShown(tester, find.byKey(readImageRetryKey));
+        await settleMobile(tester);
+
+        expect(calls, 2, reason: 'Retry loaded once more');
+        expect(find.text("Couldn't load"), findsNothing);
+        expect(find.byKey(readImageRetryKey), findsNothing);
+        final image = tester.widget<Image>(_image());
+        expect((image.image as MemoryImage).bytes, loads[1]);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'two taps on Retry of an undecodable image in one frame load once',
+      (tester) async {
+        final loads = <Completer<AttachmentReadResult>>[];
+        final rig = await pumpMobileRead(
+          tester,
+          overrides: [
+            inlineImageSourceProvider.overrideWith(
+              (ref, key) => InlineImageSource(
+                load: () {
+                  final load = Completer<AttachmentReadResult>();
+                  loads.add(load);
+                  return load.future;
+                },
+              ),
+            ),
+          ],
+        );
+        await rig.openNote(tester, photoNoteId);
+        loads.single.complete(
+          AttachmentBytes(Uint8List.fromList(utf8.encode('not an image'))),
+        );
+        await settleMobile(tester);
+        final retry = shown(find.byKey(readImageRetryKey));
+        expect(retry, findsOneWidget);
+
+        await tester.tap(retry);
+        await tester.tap(retry);
+        await tester.pump();
+        await settleMobile(tester);
+
+        expect(loads, hasLength(2), reason: 'one more load, not two');
+        expect(shown(find.text(readImagePlaceholder)), findsOneWidget);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a path change while the first load is in flight loads the new path',
+      (tester) async {
+        const otherHash =
+            'ef90120000000000000000000000000000000000000000000000000000000000';
+        const otherPath = 'objects/ef/$otherHash/$readImageName';
+        final pending = <String, Completer<AttachmentReadResult>>{};
+        final calls = <String>[];
+        final first = Uint8List.fromList(readImageBytes.toList());
+        final second = Uint8List.fromList(readImageBytes.toList());
+        final rig = await pumpMobileRead(
+          tester,
+          overrides: [
+            inlineImageSourceProvider.overrideWith(
+              (ref, key) => InlineImageSource(
+                load: () {
+                  calls.add(key.path);
+                  return (pending[key.path] ??= Completer()).future;
+                },
+              ),
+            ),
+          ],
+        );
+        await rig.openNote(tester, photoNoteId);
+        expect(calls, [readImagePath]);
+        expect(shown(find.text(readImagePlaceholder)), findsOneWidget);
+
+        rig.shell.typeUnsaved(
+          photoNoteBody.replaceFirst(readImagePath, otherPath),
+        );
+        await settleMobile(tester);
+        expect(calls, [readImagePath], reason: 'the first load is in flight');
+
+        pending[readImagePath]!.complete(AttachmentBytes(first));
+        await settleMobile(tester);
+
+        expect(calls, [readImagePath, otherPath], reason: 'the new path loads');
+        expect(
+          shown(find.text(readImagePlaceholder)),
+          findsOneWidget,
+          reason: 'still loading the new path, no stale picture',
+        );
+        expect(_image(), findsNothing);
+
+        pending[otherPath]!.complete(AttachmentBytes(second));
+        await settleMobile(tester);
+
+        expect(find.text(readImagePlaceholder), findsNothing);
+        final image = tester.widget<Image>(_image());
+        expect((image.image as MemoryImage).bytes, same(second));
+        expect(calls, [readImagePath, otherPath]);
+      },
+      variant: _ios,
+    );
 
     testWidgets(
       'an overridden image source is what the view shows with its status label and no hosted request',
