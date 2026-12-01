@@ -4,7 +4,7 @@
 // visible note changes (a tab switch, a push, a pop) and loads only the
 // note that becomes visible. A vault open resets the stacks and selects
 // Today. Driven through its public API over a bare mobile container with
-// the vault "home" open on the fake server "nas".
+// the vault `mobileVaultName` open on the fake server "nas".
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
@@ -17,7 +17,7 @@ import '../../support/fake_vault_server.dart';
 import '../../support/mobile_pump.dart';
 import '../../support/mobile_shell_rig.dart';
 
-/// A bare mobile container with "home" open, the one editor controller
+/// A bare mobile container with `mobileVaultName` open, the one editor controller
 /// counting into a [ShellSlotLog].
 class _Wi258Unit {
   _Wi258Unit(this.mobile, this.log);

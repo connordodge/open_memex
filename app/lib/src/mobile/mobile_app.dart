@@ -1,16 +1,20 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../state/mobile/unsent_journal.dart';
 import '../state/settings.dart';
 import '../state/vault_open_controller.dart';
+import '../state/vault_open_hosted.dart';
 import '../state/vault_state.dart';
 import '../theme/app_theme.dart';
+import 'connect/connect_flow.dart';
+import 'connect/first_launch.dart';
 import 'shell/mobile_shell.dart';
 
 /// The Mobile app root (D1): a dark `MaterialApp` with launch routing.
 ///
-/// - No saved server: the first-launch placeholder (Key
-///   `mobile-first-launch`), which #252 replaces.
+/// - No saved server: first launch (A3.1, Key `mobile-first-launch`,
+///   #252).
 /// - A saved server and a hosted last vault: opens that vault through
 ///   `vaultOpenControllerProvider` and shows the shell ([MobileShell], Key
 ///   `mobile-shell`).
@@ -29,10 +33,13 @@ class _MobileAppState extends ConsumerState<MobileApp> {
     // The open changes providers, so it starts after the first frame, never
     // during build or initState.
     WidgetsBinding.instance.addPostFrameCallback((_) => _launchOpen());
+    // A5 (#254, D10): the write-ahead journal runs while the app does.
+    ref.listenManual(unsentJournalProvider, (_, _) {});
   }
 
   /// Opens the saved hosted last vault once, at launch. A last vault whose
-  /// server is no longer saved, or a local one, is left closed.
+  /// server is no longer saved, or a local one, is left closed. One whose
+  /// server can't be reached opens offline (Req 46a).
   Future<void> _launchOpen() async {
     if (!mounted) return;
     final settings = ref.read(settingsProvider);
@@ -40,7 +47,10 @@ class _MobileAppState extends ConsumerState<MobileApp> {
     if (last is! HostedVaultRef) return;
     if (!settings.savedServers.any((s) => s.id == last.serverId)) return;
     if (ref.read(currentVaultProvider) != null) return;
-    await ref.read(vaultOpenControllerProvider).openVault(last);
+    final outcome = await ref.read(vaultOpenControllerProvider).openVault(last);
+    if (outcome is! HostedServerUnreachable || !mounted) return;
+    if (ref.read(currentVaultProvider) != null) return;
+    await ref.read(hostedOfflineOpenProvider)(last);
   }
 
   @override
@@ -52,13 +62,13 @@ class _MobileAppState extends ConsumerState<MobileApp> {
       themeMode: ThemeMode.dark,
       theme: theme,
       darkTheme: theme,
+      navigatorKey: ref.read(mobileNavigatorKeyProvider),
       home: const _MobileRouter(),
     );
   }
 }
 
-/// Launch routing: the first-launch placeholder with no saved server, else
-/// the shell.
+/// Launch routing: first launch with no saved server, else the shell.
 class _MobileRouter extends ConsumerWidget {
   const _MobileRouter();
 
@@ -68,10 +78,7 @@ class _MobileRouter extends ConsumerWidget {
       settingsProvider.select((s) => s.savedServers.isEmpty),
     );
     if (noServer) {
-      return const Scaffold(
-        key: Key('mobile-first-launch'),
-        body: SizedBox.expand(),
-      );
+      return const FirstLaunchScreen(key: Key('mobile-first-launch'));
     }
     return const MobileShell(key: Key('mobile-shell'));
   }
