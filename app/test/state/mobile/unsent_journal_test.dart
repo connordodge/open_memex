@@ -317,6 +317,20 @@ void main() {
       await h.queue.flush();
     });
 
+    test('an edit followed by the container being disposed writes no draft when its debounce time passes', () async {
+      final store = RecordingUnsentStore();
+      final h = await unsentEditorRig(db: wi254PlainVault(), store: store);
+      h.ctrl.loadNote(h.stored(wi254PlanId));
+      h.ctrl.onContentChanged('typed then closed');
+      expect(store.draftsWritten, isEmpty, reason: 'before the debounce');
+
+      h.c.dispose();
+      h.clock.advance(saveDebounce * 2);
+      await pumpEventQueue();
+
+      expect(store.draftsWritten, isEmpty);
+    });
+
     test('leaving a note while its save is in flight keeps its draft until the save lands and then removes it once', () async {
       final store = RecordingUnsentStore();
       final h = await unsentEditorRig(db: wi254PlainVault(), store: store);
