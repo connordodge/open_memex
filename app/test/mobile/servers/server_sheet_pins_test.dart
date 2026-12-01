@@ -25,43 +25,43 @@ void main() {
   group('the chip dot follows the connection status', () {
     for (final (name, status, unsent, color) in [
       (
-        'token rejected is danger even with items unsent',
+        'the dot with the server token rejected is danger even with items unsent',
         HostedConnectionStatus.tokenRejected,
         1,
         OmColors.danger,
       ),
       (
-        'token rejected with nothing unsent is danger',
+        'the dot with the server token rejected with nothing unsent is danger',
         HostedConnectionStatus.tokenRejected,
         0,
         OmColors.danger,
       ),
       (
-        'unreachable with nothing unsent is warn',
+        'the dot with the server unreachable with nothing unsent is warn',
         HostedConnectionStatus.unreachable,
         0,
         OmColors.warn,
       ),
       (
-        'unreachable with items unsent is warn',
+        'the dot with the server unreachable with items unsent is warn',
         HostedConnectionStatus.unreachable,
         1,
         OmColors.warn,
       ),
       (
-        'connected with nothing unsent is accent',
+        'the dot with the server connected with nothing unsent is accent',
         HostedConnectionStatus.connected,
         0,
         OmColors.accent,
       ),
       (
-        'incompatible with nothing unsent is accent',
+        'the dot with the server incompatible with nothing unsent is accent',
         HostedConnectionStatus.incompatible,
         0,
         OmColors.accent,
       ),
     ]) {
-      testWidgets('the dot with the server $name', (tester) async {
+      testWidgets(name, (tester) async {
         final rig = await pumpWi256App(tester);
         await rig.queueUnsent(tester, wi256HomeRef, edits: unsent);
         rig.container
