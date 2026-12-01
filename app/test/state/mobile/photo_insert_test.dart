@@ -23,6 +23,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:open_memex_app/src/db.dart' show Note;
 import 'package:open_memex_app/src/editor/attachment_insert.dart';
 import 'package:open_memex_app/src/editor/attachment_ref.dart';
 import 'package:open_memex_app/src/state/app_support_dir.dart';
@@ -42,6 +43,8 @@ import 'package:open_memex_app/src/vault_access/attachments_access.dart';
 import '../../support/fake_clock.dart';
 import '../../support/fake_vault_server.dart';
 import '../../support/hosted_harness.dart';
+import '../../support/mobile_editor_rig.dart'
+    show Wi261Routes, wi261Today, wi261CreatedNote;
 import '../../support/mobile_photos_rig.dart';
 import '../../support/mobile_pump.dart';
 
@@ -136,11 +139,12 @@ class _Rig {
     TextEditingController controller,
     List<Uint8List> picked, {
     PhotoInsertCheck? check,
+    String noteId = _note,
   }) async {
     final before = uploads.length;
     final photos = await insert
         .addPhotos(
-          noteId: _note,
+          noteId: noteId,
           controller: controller,
           picked: picked,
           check: check,
@@ -292,6 +296,45 @@ TextEditingController _field(String marked) {
       selection: TextSelection.collapsed(offset: caret),
     ),
   );
+}
+
+/// The virtual Today note of the rig's day, as Today opens it before the
+/// first edit.
+final _virtualToday = virtualTodayNote(wi261Today).id;
+
+/// A real note of the vault titled [title] (invented id).
+Note _realNote(String id, String title) => Note(
+  id: id,
+  title: title,
+  contentMd: '',
+  frontmatter: '{"role":"daily"}',
+  version: 1,
+  createdAt: 0,
+  updatedAt: 0,
+  tags: const [],
+);
+
+/// The editor check built as the Add photo flow builds it at the press on
+/// virtual Today (its id captured before the pick).
+PhotoInsertCheck _pressOnVirtualToday(_Rig rig) =>
+    rig.c.read(Provider((ref) => PhotoInsertCheck.editor(ref, _virtualToday)));
+
+/// Types into the virtual Today note the editor holds and sends the first
+/// edit's create (answered with [wi261CreatedNote]); completes once the
+/// editor holds that Daily note.
+Future<void> _resolveVirtualToday(_Rig rig, String typed) async {
+  Wi261Routes(rig.nas, FakeClock(DateTime(2026, 11, 30, 9)))
+    ..serveCreate(wi261CreatedNote, title: wi261Today, body: typed)
+    ..serveSave(wi261CreatedNote);
+  final editor = rig.c.read(editorControllerProvider.notifier);
+  editor.loadNote(virtualTodayNote(wi261Today));
+  editor.onContentChanged(typed);
+  editor.flushPendingSave();
+  for (var i = 0; i < 400; i++) {
+    if (editor.activeNoteId == wi261CreatedNote) break;
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+  expect(editor.activeNoteId, wi261CreatedNote, reason: 'the create landed');
 }
 
 /// [plan] applied to [body].
@@ -907,6 +950,132 @@ void main() {
       expect(controller.text, before);
       expect(probe.addCalls, 1);
       await expectNothingKept(rig);
+    });
+
+    group('review r2 F3 virtual Today becomes its Daily note during the add', () {
+      test('a press on virtual Today whose Daily note the editor holds by the insert keeps the photos and records them under the Daily note', () async {
+        final rig = await _rig();
+        final check = _pressOnVirtualToday(rig);
+        expect(check.holds(), isFalse, reason: 'the editor shows no note yet');
+        await _resolveVirtualToday(rig, 'Starter at 9am:\n');
+        final editor = rig.c.read(editorControllerProvider.notifier);
+        final controller = _field('Starter at 9am:|\n');
+        controller.addListener(() => editor.onContentChanged(controller.text));
+
+        final photos = await rig.add(
+          controller,
+          [wi265Jpeg(shade: 1)],
+          check: check,
+          noteId: _virtualToday,
+        );
+        await settled(rig);
+
+        expect(photos, hasLength(1));
+        final line = attachmentMarkdown(
+          photos.single.name,
+          photos.single.sha256,
+        );
+        expect(controller.text, contains(line));
+        expect(rig.c.read(editorControllerProvider).contentMd, contains(line));
+        expect(rig.uploads, [wi265Name1]);
+        expect(
+          [for (final p in rig.c.read(notePhotosProvider)) p.noteId],
+          [wi261CreatedNote],
+          reason: 'the photos are the Daily note, not the virtual one',
+        );
+        expect(
+          rig.c.read(openNotePhotosProvider(wi261CreatedNote)),
+          hasLength(1),
+        );
+        expect(rig.c.read(openNotePhotosProvider(_virtualToday)), isEmpty);
+      });
+
+      test('once the check holds the Daily note it keeps holding it', () async {
+        final rig = await _rig();
+        final check = _pressOnVirtualToday(rig);
+        await _resolveVirtualToday(rig, 'typed');
+
+        expect(check.holds(), isTrue);
+        expect(check.holds(), isTrue);
+      });
+
+      test(
+        'the virtual Today note still open is held as the press had it',
+        () async {
+          final rig = await _rig();
+          final editor = rig.c.read(editorControllerProvider.notifier);
+          editor.loadNote(virtualTodayNote(wi261Today));
+
+          expect(_pressOnVirtualToday(rig).holds(), isTrue);
+        },
+      );
+
+      test('a real note titled another date is not the Daily note virtual Today became', () async {
+        final rig = await _rig();
+        final editor = rig.c.read(editorControllerProvider.notifier);
+        editor.loadNote(_realNote('01M6B8PH0T0N0TE0000000B802', '2026-11-29'));
+
+        expect(_pressOnVirtualToday(rig).holds(), isFalse);
+      });
+
+      test('a real note whose title is not a date is not the Daily note virtual Today became', () async {
+        final rig = await _rig();
+        final editor = rig.c.read(editorControllerProvider.notifier);
+        editor.loadNote(_realNote('01M6B8PH0T0N0TE0000000B802', 'Garden plan'));
+
+        expect(_pressOnVirtualToday(rig).holds(), isFalse);
+      });
+
+      test(
+        'the virtual Today note of another day is not the one the press was on',
+        () async {
+          final rig = await _rig();
+          final editor = rig.c.read(editorControllerProvider.notifier);
+          editor.loadNote(virtualTodayNote('2026-12-01'));
+
+          expect(_pressOnVirtualToday(rig).holds(), isFalse);
+        },
+      );
+
+      test('a virtual Today note of another day whose title reads the pressed day is still not the Daily note', () async {
+        final rig = await _rig();
+        final editor = rig.c.read(editorControllerProvider.notifier);
+        editor.loadNote(virtualTodayNote('2026-12-01'));
+        editor.onTitleChanged(wi261Today);
+        expect(rig.c.read(editorControllerProvider).title, wi261Today);
+
+        expect(_pressOnVirtualToday(rig).holds(), isFalse);
+      });
+
+      test('a press on a real note is not moved onto a Daily note titled the same day', () async {
+        final rig = await _rig();
+        final editor = rig.c.read(editorControllerProvider.notifier);
+        editor.loadNote(_realNote(wi261CreatedNote, wi261Today));
+
+        expect(rig.c.read(_editorCheckProvider).holds(), isFalse);
+      });
+
+      test('a real note that is not the Daily note leaves the photos unqueued and the line out', () async {
+        late _ProbeStore probe;
+        final rig = await _rig(overrides: [_probeStore((s) => probe = s)]);
+        final editor = rig.c.read(editorControllerProvider.notifier);
+        editor.loadNote(_realNote('01M6B8PH0T0N0TE0000000B802', '2026-11-29'));
+        final controller = _field('Starter at 9am:|\n');
+        final before = controller.text;
+
+        final photos = await rig.add(
+          controller,
+          [wi265Jpeg(shade: 1)],
+          check: _pressOnVirtualToday(rig),
+          noteId: _virtualToday,
+        );
+        await settled(rig);
+
+        expect(photos, isEmpty);
+        expect(controller.text, before);
+        expect(probe.addCalls, 0);
+        await expectNothingKept(rig);
+      });
     });
   });
 }

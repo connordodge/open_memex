@@ -231,11 +231,13 @@ class PhotoRig {
 /// Pumps the Mobile app with Today open in the editor (the keyboard up
 /// unless [keyboardUp] is false), the attachment routes served, a
 /// [Wi265Picker] and an [InMemoryUnsentStore]. [offline]: the server then
-/// refuses every request (as unreachable). [overrides] come last.
+/// refuses every request (as unreachable). [todayNote] false: no daily note
+/// exists yet, so Today is the virtual note. [overrides] come last.
 Future<PhotoRig> pumpPhotoEditor(
   WidgetTester tester, {
   bool keyboardUp = true,
   bool offline = false,
+  bool todayNote = true,
   MobileSize size = MobileSize.iPhone,
   double? textScale,
   Wi261Setup? setup,
@@ -245,6 +247,7 @@ Future<PhotoRig> pumpPhotoEditor(
   final store = InMemoryUnsentStore();
   final rig = await pumpEditorApp(
     tester,
+    todayNote: todayNote,
     size: size,
     textScale: textScale,
     setup: (routes) {
