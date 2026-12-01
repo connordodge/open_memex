@@ -334,9 +334,30 @@ void main() {
       );
       _expectPattern(
         flat,
-        r"the note's menu has rename and delete…; delete asks first and leaves wikilinks to the note as unresolved links",
-        'the note menu renames and deletes, delete asks first',
+        r'the note.s menu, the more button in the top bar, has edit, rename and delete…; a daily note has no menu\. delete… asks first \(cancel or delete\) and leaves wikilinks to the note as unresolved links, and rename and delete… are disabled with "needs a connection to <server>" while the server cannot be reached',
+        'the note menu has Edit, Rename and Delete…, delete asks first',
       );
+      // The note menu is built by #263 (note/note_actions.dart). Until that
+      // file is in the tree this check cannot run; once it is, the docs
+      // cannot name a menu item or message the app lacks.
+      final actions = File(
+        '${repoRoot()}/app/lib/src/mobile/note/note_actions.dart',
+      );
+      if (actions.existsSync()) {
+        final src = actions.readAsStringSync();
+        for (final label in ["'Edit'", "'Rename'", "'Delete…'"]) {
+          expect(src, contains('label: $label'), reason: 'note menu $label');
+        }
+        expect(src, contains("label: 'Cancel'"));
+        expect(src, contains("label: 'Delete'"));
+        expect(
+          File(
+            '${repoRoot()}/app/lib/src/state/mobile/note_actions_state.dart',
+          ).readAsStringSync(),
+          contains("'Needs a connection to \$server'"),
+        );
+        expect(_mobileFile('note/note_screen.dart'), contains("label: 'More'"));
+      }
       _expectPattern(
         flat,
         r'add photo in the accessory bar takes a photo or picks one from your library, and puts it in the note at the caret',
@@ -377,8 +398,13 @@ void main() {
       final flat = _flat(_mobileSection());
       _expectPattern(
         flat,
-        r'a note you create on today in a vault that is not the open vault is held until you open that vault, and it counts as unsent until then',
-        'a Today note created in a vault that is not open is held and counts as unsent',
+        r'a first edit to today in a vault you.ve switched away from is sent the next time you open that vault\.',
+        'a first edit to Today in a vault switched away from is sent when that vault is opened',
+      );
+      expect(
+        flat,
+        isNot(contains('is held until you open that vault')),
+        reason: 'the held Today create has one sentence, the ruled one',
       );
       _expectPattern(
         flat,
