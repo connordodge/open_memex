@@ -20,12 +20,15 @@ import 'package:open_memex_app/src/connect_code.dart';
 import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/ios_links_channel.dart';
 import 'package:open_memex_app/src/state/mobile/incoming_links.dart';
+import 'package:open_memex_app/src/state/mobile/unsent_store.dart'
+    show unsentStoreProvider;
 
 import '../../support/font_fetch_hold.dart';
 import '../../support/mobile_connect_rig.dart'
     show wi252CapturingDebugPrint, wi252DrawnTexts, wi252SemanticsStrings;
 import '../../support/mobile_editor_rig.dart';
 import '../../support/mobile_links_rig.dart';
+import '../../support/mobile_unsent_rig.dart' show RecordingUnsentStore;
 import '../../support/mobile_pump.dart';
 import '../../support/token_store_fakes.dart';
 
@@ -301,7 +304,10 @@ void main() {
       final robot = Wi253LinkRobot(tester);
       final (rig, _, _) = await pumpWi253EditorApp(tester);
       await rig.type(tester, '${wi261TodayPerson}Feed the starter\n');
-      await wi253Send(tester, wi253Link(token: wi253LinkToken));
+      wi253SendNativeLink(wi253Link(token: wi253LinkToken));
+      // The journal draft write and the queue flush land before the confirm
+      // shows (gate g1 ruling): wait for it frame by frame.
+      await robot.pumpUntilConfirm(() {});
       robot.expectConfirm(wi253ReplaceTitle());
       final saves = rig.savedBodies(wi261TodayNote).length;
 
@@ -320,6 +326,44 @@ void main() {
       expect(bodies.length, saves + 1);
       expect(bodies.last, contains('Marker 253'));
     }, variant: wi253Ios);
+
+    testWidgets(
+      'mid edit the confirm waits until the journal draft of the open note is durable',
+      (tester) async {
+        final robot = Wi253LinkRobot(tester);
+        final store = RecordingUnsentStore();
+        Wi253LinksNative().install();
+        final rig = await pumpEditorApp(
+          tester,
+          overrides: [unsentStoreProvider.overrideWithValue(store)],
+        );
+        await rig.type(tester, '${wi261TodayPerson}Feed the starter\n');
+        // The device store is slow: every write waits on the gate.
+        final gate = Completer<void>();
+        store.gate = gate;
+
+        wi253SendNativeLink(wi253Link(token: wi253LinkToken));
+        for (var i = 0; i < 12; i++) {
+          await tester.pump();
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+        }
+
+        expect(
+          store.draftsWritten.map((d) => d.save.text),
+          anyElement(contains('Feed the starter')),
+          reason: 'the link flow asked for the draft write',
+        );
+        robot.expectNoConfirm();
+
+        gate.complete();
+        await robot.pumpUntilConfirm(() {});
+        await settleMobile(tester);
+        robot.expectConfirm(wi253ReplaceTitle());
+      },
+      variant: wi253Ios,
+    );
   });
 
   group('AC8 no named route and no leak', () {

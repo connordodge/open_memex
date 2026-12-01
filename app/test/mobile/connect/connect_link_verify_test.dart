@@ -253,7 +253,10 @@ void main() {
         final robot = Wi253LinkRobot(tester);
         final (rig, _, _) = await pumpWi253EditorApp(tester);
         await rig.type(tester, '${wi261TodayPerson}Feed the starter\n');
-        await wi253Send(tester, wi253Link(token: wi253LinkToken));
+        wi253SendNativeLink(wi253Link(token: wi253LinkToken));
+        // The journal draft write and the queue flush land before the confirm
+        // shows (gate g1 ruling): wait for it frame by frame.
+        await robot.pumpUntilConfirm(() {});
         robot.expectConfirm(wi253ReplaceTitle());
         final saves = rig.savedBodies(wi261TodayNote).length;
         rig
