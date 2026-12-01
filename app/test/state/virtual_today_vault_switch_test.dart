@@ -13,8 +13,13 @@ import 'package:open_memex_app/src/state/today_state.dart'
     show virtualTodayNote;
 import 'package:open_memex_app/src/state/vault_open_controller.dart';
 import 'package:open_memex_app/src/state/vault_open_hosted.dart'
-    show HostedServerUnreachable, hostedOfflineOpenProvider;
+    show
+        HostedServerUnreachable,
+        hostedOfflineOpenProvider,
+        hostedSessionProvider;
 import 'package:open_memex_app/src/state/vault_state.dart';
+import 'package:open_memex_app/src/vault_access/hosted/hosted_vault_access.dart';
+import 'package:open_memex_app/src/vault_access/vault_access.dart';
 
 import '../support/fake_vault_server.dart';
 import '../support/hosted_harness.dart';
@@ -369,5 +374,85 @@ void main() {
       isEmpty,
       reason: 'nothing of home was sent to team',
     );
+  });
+
+  // Merge of #280 (A6 retryQueuedFor) with D20: the retry driver's pass for
+  // a vault that is not open finds that vault's virtual Today entry by
+  // (vault, date) and never creates it through the open vault; the entry
+  // is created in its own vault once that vault is open again.
+  test('a queued virtual Today of home retried by retryQueuedFor while recipes is open is created in home only once home opens again', () async {
+    final nas = wi256Nas();
+    final homeNotes = '/vaults/$wi256Home/api/v1/notes';
+    nas.server
+      ..route(
+        'POST',
+        homeNotes,
+        status: 201,
+        json: {
+          'adopted': false,
+          'note_id': _dailyId,
+          'tags': <String>[],
+          'title': _date,
+        },
+      )
+      ..route('GET', '$homeNotes/$_dailyId', json: _dailyJson(_typed));
+    final rig = await mobileContainer(
+      servers: [nas, wi256Office()],
+      recents: const [wi256HomeRef],
+      lastVault: wi256HomeRef,
+    );
+    final open = rig.read(vaultOpenControllerProvider);
+    expect(await open.openVault(wi256HomeRef), isA<VaultOpened>());
+    final editor = rig.read(editorControllerProvider.notifier);
+    editor.loadNote(virtualTodayNote(_date));
+    editor.onContentChanged(_typed);
+
+    // Recipes, on the same server, opens with no flush; the editor leaves
+    // home's Today, which queues the text for home.
+    expect(await open.openVault(wi256RecipesRef), isA<VaultOpened>());
+    editor.loadNote(virtualTodayNote(_date));
+    await pumpEventQueue(times: 200);
+    final queuedBefore = rig.read(pendingSaveQueueProvider);
+    expect([for (final q in queuedBefore) q.vault], [wi256HomeRef]);
+    final VaultAccess home = HostedVaultAccess(
+      client: rig.read(hostedSessionProvider)!.client,
+      vaultName: wi256Home,
+    );
+    final mark = nas.server.requests.length;
+
+    await editor.retryQueuedFor(wi256HomeRef, home);
+    await pumpEventQueue(times: 200);
+
+    expect(
+      _writes(nas.server, mark),
+      isEmpty,
+      reason:
+          'home is not open: its create is neither sent to home nor to '
+          'the open vault recipes',
+    );
+    expect(rig.read(editorControllerProvider).contentMd, isEmpty);
+    final queued = rig.read(pendingSaveQueueProvider);
+    expect([for (final q in queued) q.vault], [wi256HomeRef]);
+    expect([for (final q in queued) q.save.text], [_typed]);
+    expect([for (final q in queued) q.heldStatus], [null]);
+
+    // Home opens again: its pass creates the daily note in home.
+    final reopen = nas.server.requests.length;
+    expect(await open.openVault(wi256HomeRef), isA<VaultOpened>());
+    await pumpEventQueue(times: 200);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    final posts = [
+      for (final r in nas.server.requests.skip(reopen))
+        if (r.method == 'POST' && r.url.path == homeNotes) r,
+    ];
+    expect(posts, hasLength(1));
+    expect(posts.single.body, contains(_typed));
+    expect(
+      _writes(nas.server).where((w) => w.contains('/vaults/$wi256Recipes/')),
+      isEmpty,
+      reason: 'nothing of home was ever created in recipes',
+    );
+    expect(rig.read(pendingSaveQueueProvider), isEmpty);
   });
 }

@@ -8,6 +8,8 @@
 
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart' show sha256;
+
 /// The form of an attachment reference (R4).
 enum AttachmentRefKind {
   /// `![text](destination)`.
@@ -265,6 +267,13 @@ String attachmentMarkdown(String name, String hash) {
   return '$bang[${_escapeText(name)}]'
       '($_objectsDir/$h2/$hash/${encodeAttachmentName(name)})';
 }
+
+/// The content hash of [bytes] (Spec #248 Req 51, D11): their SHA-256 as 64
+/// lowercase hex characters, the `<hash>` of the content address
+/// `objects/<h2>/<hash>/<name>` memex-core stores them at
+/// (`Sha256::digest`), for [attachmentMarkdown].
+String attachmentContentHash(List<int> bytes) =>
+    sha256.convert(bytes).toString();
 
 /// What follows [name]'s last `.`, or null when it has no dot.
 String? _extension(String name) {
