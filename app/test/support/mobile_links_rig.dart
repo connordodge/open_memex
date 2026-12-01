@@ -20,6 +20,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/connect_code.dart';
 import 'package:open_memex_app/src/mobile/mobile_app.dart';
 import 'package:open_memex_app/src/state/ios_links_channel.dart';
+import 'package:open_memex_app/src/state/mobile/incoming_links.dart';
 import 'package:open_memex_app/src/state/mobile/qr_scanner.dart';
 import 'package:open_memex_app/src/state/settings.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
@@ -153,10 +154,16 @@ class Wi253LinksNative {
 }
 
 /// True when [value] is, or (through lists, sets, maps and records' and
-/// objects' `toString`) holds, [token] or a [ConnectCode] carrying it.
+/// objects' `toString`) holds, [token] or a [ConnectCode] carrying it: its
+/// token, or its server as the link wrote it. A parsed link
+/// ([IncomingConnectLink]) is looked into, as both it and [ConnectCode]
+/// redact themselves in `toString`.
 bool wi253Holds(Object? value, String token) {
   if (value == null) return false;
-  if (value is ConnectCode) return value.token == token;
+  if (value is IncomingConnectLink) return wi253Holds(value.code, token);
+  if (value is ConnectCode) {
+    return value.token == token || value.server == token;
+  }
   if (value is String) return value.contains(token);
   if (value is Map) {
     return value.entries.any(
@@ -172,11 +179,70 @@ bool wi253Holds(Object? value, String token) {
   }
 }
 
+/// A gate on the `GET /api/v1/info` probes [server] answers: the
+/// [holdNth] (1-based) is held until [release]. Install it with
+/// [Wi253InfoGate.install] on a [MobileRig]'s router before the probe.
+class Wi253InfoGate {
+  Wi253InfoGate(this.server, {required this.holdNth});
+
+  /// The server whose probes are counted and gated.
+  final FakeVaultServer server;
+
+  /// The probe held (1 = the first one).
+  final int holdNth;
+
+  /// The probes seen so far (the held one included).
+  int probes = 0;
+
+  /// Whether the held probe arrived.
+  bool get reached => probes >= holdNth;
+
+  final Completer<void> _open = Completer<void>();
+
+  /// Lets the held probe through.
+  void release() {
+    if (!_open.isCompleted) _open.complete();
+  }
+
+  /// Puts the gate in front of [server] on [mobile]'s router.
+  Wi253InfoGate install(MobileRig mobile) {
+    mobile.router.servers.insert(0, _GatedServer(this));
+    return this;
+  }
+}
+
+class _GatedServer extends FakeVaultServer {
+  _GatedServer(this.gate)
+    : super(url: gate.server.url.toString(), token: gate.server.token);
+
+  final Wi253InfoGate gate;
+
+  @override
+  // ignore: overridden_fields
+  late final http.Client client = _GateClient(gate);
+}
+
+class _GateClient extends http.BaseClient {
+  _GateClient(this.gate);
+
+  final Wi253InfoGate gate;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'GET' && request.url.path == '/api/v1/info') {
+      gate.probes++;
+      if (gate.probes == gate.holdNth) await gate._open.future;
+    }
+    return gate.server.client.send(request);
+  }
+}
+
 /// Records the current value of every live provider (and how often
 /// `settingsProvider` changed), so a test can name the providers still
 /// holding a parsed code.
 class Wi253Holdings extends ProviderObserver {
   final Map<ProviderBase<Object?>, Object?> _current = {};
+  ProviderContainer? _container;
 
   /// `settingsProvider` updates seen.
   int settingsWrites = 0;
@@ -186,7 +252,10 @@ class Wi253Holdings extends ProviderObserver {
     ProviderBase<Object?> provider,
     Object? value,
     ProviderContainer container,
-  ) => _current[provider] = value;
+  ) {
+    _container = container;
+    _current[provider] = value;
+  }
 
   @override
   void didUpdateProvider(
@@ -195,6 +264,7 @@ class Wi253Holdings extends ProviderObserver {
     Object? newValue,
     ProviderContainer container,
   ) {
+    _container = container;
     _current[provider] = newValue;
     if (provider == settingsProvider) settingsWrites++;
   }
@@ -205,10 +275,24 @@ class Wi253Holdings extends ProviderObserver {
     ProviderContainer container,
   ) => _current.remove(provider);
 
+  /// The value [provider] holds now. A listener that changes its provider
+  /// while the update is notified (the link host taking a link) makes the
+  /// observer see the older value last, so the live value is read.
+  Object? _now(ProviderBase<Object?> provider, Object? seen) {
+    final container = _container;
+    if (container == null) return seen;
+    try {
+      return container.read(provider);
+    } on Object {
+      return seen;
+    }
+  }
+
   /// The live providers whose value (or family argument) holds [token].
   List<String> holding(String token) => [
     for (final e in _current.entries)
-      if (wi253Holds(e.value, token) || wi253Holds(e.key.argument, token))
+      if (wi253Holds(_now(e.key, e.value), token) ||
+          wi253Holds(e.key.argument, token))
         '${e.key.name ?? e.key.runtimeType}',
   ];
 }
@@ -477,10 +561,17 @@ class Wi253LinkRobot {
   /// Pumps one frame at a time (real async in between, never before the
   /// first frame) until the confirm is visible, then runs [atFirstFrame]
   /// on that frame. Fails if it never shows.
-  Future<void> pumpUntilConfirm(void Function() atFirstFrame) async {
+  Future<void> pumpUntilConfirm(void Function() atFirstFrame) =>
+      pumpUntilShown(confirm, atFirstFrame);
+
+  /// Like [pumpUntilConfirm] for any [finder] (the invalid-link alert).
+  Future<void> pumpUntilShown(
+    Finder finder,
+    void Function() atFirstFrame,
+  ) async {
     for (var i = 0; i < 40; i++) {
       await tester.pump();
-      if (confirm.evaluate().isNotEmpty) {
+      if (finder.evaluate().isNotEmpty) {
         atFirstFrame();
         return;
       }
@@ -488,6 +579,6 @@ class Wi253LinkRobot {
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
     }
-    fail('the link confirm never showed');
+    fail('the finder never showed: $finder');
   }
 }

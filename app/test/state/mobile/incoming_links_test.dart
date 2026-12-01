@@ -16,8 +16,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/mobile/mobile_app.dart';
+import 'package:open_memex_app/src/connect_code.dart';
 import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/ios_links_channel.dart';
+import 'package:open_memex_app/src/state/mobile/incoming_links.dart';
 
 import '../../support/font_fetch_hold.dart';
 import '../../support/mobile_connect_rig.dart'
@@ -218,17 +220,48 @@ void main() {
         );
         robot.expectConfirm(wi253ConnectTitle());
         await _wi253ExpectNothingWrittenOrSent(rig, wi253LinkToken);
+        // The host took the link at once: from here only the confirm holds it.
+        expect(rig.read(incomingLinksProvider), isNull);
+        expect(rig.holdings.holding(wi253LinkToken), isEmpty);
 
         await robot.tapCancel();
 
         robot.expectNoConfirm();
         await _wi253ExpectNothingWrittenOrSent(rig, wi253LinkToken);
+        expect(rig.read(incomingLinksProvider), isNull);
         expect(rig.holdings.holding(wi253LinkToken), isEmpty);
+        expect(rig.holdings.holding(wi253LooseUrl), isEmpty);
         expect(rig.holdings.holding(wi253Url), isEmpty);
         expect(find.byKey(const Key('mobile-first-launch')), findsOneWidget);
       },
       variant: wi253Ios,
     );
+
+    test('the holdings check reports a provider that holds a parsed link', () {
+      final holdings = Wi253Holdings();
+      final container = ProviderContainer(observers: [holdings]);
+      addTearDown(container.dispose);
+      final held = Provider<IncomingLink?>(
+        (ref) => IncomingConnectLink(
+          ConnectCode(
+            server: wi253LooseUrl,
+            name: 'nas',
+            token: wi253LinkToken,
+          ),
+        ),
+        name: 'wi253HeldLink',
+      );
+      final empty = Provider<IncomingLink?>((ref) => null, name: 'wi253Empty');
+
+      container
+        ..read(held)
+        ..read(empty);
+
+      expect(holdings.holding(wi253LinkToken), ['wi253HeldLink']);
+      expect(holdings.holding(wi253LooseUrl), ['wi253HeldLink']);
+      expect(holdings.holding('another-token'), isEmpty);
+      expect(wi253Holds(const IncomingInvalidLink(), wi253LinkToken), isFalse);
+    });
   });
 
   group('AC7 mid edit', () {

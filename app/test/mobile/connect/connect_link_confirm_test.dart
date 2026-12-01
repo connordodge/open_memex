@@ -11,6 +11,7 @@
 // The invalid-link alert is 280 wide at y=300 with one full-width OK.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/state/mobile/incoming_links.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 
 import '../../support/fake_vault_server.dart';
@@ -450,6 +451,7 @@ void main() {
         expect(rig.tokenWrites, isEmpty);
         expect(rig.holdings.settingsWrites, 0);
         expect(rig.holdings.holding(wi253LinkToken), isEmpty);
+        expect(rig.read(incomingLinksProvider), isNull);
         expect(rig.infoProbes, 1);
       },
       variant: wi253Ios,
@@ -473,6 +475,7 @@ void main() {
       expect(rig.settings.savedServers, isEmpty);
       expect(rig.tokenWrites, isEmpty);
       expect(rig.holdings.holding(wi253LinkToken), isEmpty);
+      expect(rig.read(incomingLinksProvider), isNull);
     }, variant: wi253Ios);
   });
 
