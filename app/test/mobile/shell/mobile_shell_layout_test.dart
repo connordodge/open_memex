@@ -6,10 +6,13 @@
 // unsaved text and caret, and loads nothing. The right column's note change
 // flushes the save first. The sidebar toggle hides and shows the list.
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/mobile/shell/mobile_slots.dart';
 import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
+import 'package:open_memex_app/src/theme/colors.dart';
 
 import '../../support/font_fetch_hold.dart';
 import '../../support/mobile_pump.dart';
@@ -156,6 +159,122 @@ void main() {
           isSemantics(label: 'Hide list', isButton: true, hasTapAction: true),
         );
         semantics.dispose();
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC4 Q1 Today root on the iPad and Q2 back chevron', () {
+    const todayRoot = ValueKey('wi258-today-root');
+    final todayOverride = mobileTodayRootSlotProvider.overrideWithValue(
+      (_) => const ColoredBox(
+        key: todayRoot,
+        color: Color(0x00000000),
+        child: SizedBox.expand(),
+      ),
+    );
+
+    testWidgets(
+      'on the iPad the Today root is centred at 640 wide in the note column',
+      (tester) async {
+        await pumpMobileShell(
+          tester,
+          size: MobileSize.iPad,
+          overrides: [todayOverride],
+        );
+
+        final root = shown(find.byKey(todayRoot));
+        expect(root, findsOneWidget);
+        final r = tester.getRect(root);
+        final note = tester.getRect(find.byKey(mobileNoteColumnKey));
+        expect(r.width, moreOrLessEquals(640, epsilon: 0.5));
+        expect(
+          r.center.dx,
+          moreOrLessEquals(note.center.dx, epsilon: 0.5),
+          reason: 'centred in the note column',
+        );
+        expect(r.top, moreOrLessEquals(note.top, epsilon: 0.5));
+        expect(r.height, moreOrLessEquals(note.height, epsilon: 0.5));
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'on the iPhone the Today root fills the one column width',
+      (tester) async {
+        await pumpMobileShell(tester, overrides: [todayOverride]);
+
+        final r = tester.getRect(shown(find.byKey(todayRoot)));
+        expect(r.width, moreOrLessEquals(390, epsilon: 0.5));
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'on the iPad Today with a note open shows the back chevron right after the vault chip and it pops',
+      (tester) async {
+        final rig = await pumpMobileShell(
+          tester,
+          size: MobileSize.iPad,
+          overrides: [todayOverride],
+        );
+        final semantics = tester.ensureSemantics();
+        expect(
+          find.byKey(mobileNavBackKey),
+          findsNothing,
+          reason: 'Today at its root has nothing to pop',
+        );
+
+        await rig.open(tester, shellNoteA);
+        final back = shown(find.byKey(mobileNavBackKey));
+        expect(back, findsOneWidget);
+        final box = tester.getRect(back);
+        expect(box.width, moreOrLessEquals(44, epsilon: 0.5));
+        expect(box.height, moreOrLessEquals(44, epsilon: 0.5));
+        final chip = tester.getRect(find.byKey(mobileVaultChipSlotKey));
+        expect(
+          box.left,
+          greaterThanOrEqualTo(chip.right - 0.5),
+          reason: 'after the vault chip',
+        );
+        expect(
+          box.left - chip.right,
+          lessThan(16),
+          reason: 'right after it, nothing between',
+        );
+        final icon = tester.widget<Icon>(
+          find.descendant(of: back, matching: find.byType(Icon)),
+        );
+        expect(icon.icon, LucideIcons.chevronLeft);
+        expect(icon.size, 22);
+        expect(icon.color, OmColors.accent);
+        expect(
+          tester.getSemantics(back),
+          isSemantics(label: 'Back', isButton: true, hasTapAction: true),
+        );
+
+        await tapShown(tester, find.byKey(mobileNavBackKey));
+        expect(rig.state.visibleNoteId, isNull);
+        expect(find.byKey(mobileNavBackKey), findsNothing);
+        expect(shown(find.byKey(todayRoot)), findsOneWidget);
+        semantics.dispose();
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'on the iPad a list tab with one note open has no back chevron and a second note adds it',
+      (tester) async {
+        final rig = await pumpMobileShell(tester, size: MobileSize.iPad);
+        await rig.tapTab(tester, MobileTab.notes);
+        await rig.open(tester, shellNoteA);
+        expect(find.byKey(mobileNavBackKey), findsNothing);
+
+        await rig.open(tester, shellNoteB);
+        expect(shown(find.byKey(mobileNavBackKey)), findsOneWidget);
+        await tapShown(tester, find.byKey(mobileNavBackKey));
+        expect(rig.state.visibleNoteId, shellNoteA);
+        expect(find.byKey(mobileNavBackKey), findsNothing);
       },
       variant: _ios,
     );

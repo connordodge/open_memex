@@ -176,7 +176,8 @@ class CountingEditorController extends EditorController {
 }
 
 /// The read view slot's stand-in for `ReadView(noteId:)`: fills its space
-/// with one unstyled line of body text.
+/// with one unstyled line of body text. A transparent ColoredBox under the
+/// text makes the whole area hit-testable, so `hitTestable()` finds it.
 class ReadViewStandIn extends StatelessWidget {
   ReadViewStandIn({required this.noteId}) : super(key: readStandInKey(noteId));
 
@@ -184,9 +185,12 @@ class ReadViewStandIn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox.expand(
-    child: Align(
-      alignment: Alignment.topLeft,
-      child: Text('Read view stand-in $noteId'),
+    child: ColoredBox(
+      color: const Color(0x00000000),
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: Text('Read view stand-in $noteId'),
+      ),
     ),
   );
 }
