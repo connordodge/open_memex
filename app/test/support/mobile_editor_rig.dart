@@ -320,8 +320,17 @@ class EditorRig extends Wi261Routes {
     await opened;
     expect(find.byKey(readStandInKey(wi261TopicNote)), findsOneWidget);
     final edit = shown(find.text('Edit'));
-    expect(edit, findsOneWidget, reason: 'the note nav bar shows Edit');
-    await tester.tap(edit);
+    if (edit.evaluate().isEmpty) {
+      // B1 hides the Edit button at 200% text (A7.2); the read view's own
+      // body tap goes into edit through the same controller.
+      final controller = MobileNoteController.maybeOf(
+        tester.element(find.byKey(readStandInKey(wi261TopicNote))),
+      );
+      expect(controller, isNotNull, reason: 'the read view has a controller');
+      controller!.edit();
+    } else {
+      await tester.tap(edit);
+    }
     await settleMobile(tester);
   }
 
