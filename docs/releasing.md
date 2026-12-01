@@ -1,6 +1,6 @@
 # Releasing Open Memex
 
-This is the runbook for the person who owns the repo. It has five parts: the one-time cutover that creates the public repo, the steps for every release, the Docker image that follows each release, recovery when a release goes wrong, and the Self-update signing key and Appcast. Only the repo owner pushes `v*` tags and approves the `release` environment.
+This is the runbook for the person who owns the repo. It has five parts: the one-time cutover that creates the public repo, the steps for every release, the Docker image that follows each release, recovery when a release goes wrong, and the Self-update signing key and Appcast. Only the repo owner pushes `v*` tags and approves the `release` environment. A sixth part, [TestFlight](#testflight-the-mobile-app), covers the mobile app: it is built and uploaded by hand from this Mac, never by the Release workflow.
 
 Every release is a **Release** on the public repo's GitHub Releases: the DMG, the standalone `memex` zip, their SHA-256 sums and the release notes, all for one `v<version>` tag. The release workflow (`.github/workflows/release.yml`) builds, signs, notarizes and publishes it after you approve.
 
@@ -74,6 +74,53 @@ The manual dry-run job reads none of these.
 7. For the first two Self-update Releases, run the manual check in [`docs/self-update-acceptance.md`](self-update-acceptance.md) against the Release you just published.
 
 To try a build without publishing, run the Release workflow by hand (Actions → Release → Run workflow) with a version. That dry run reads no secrets, and it does not sign, notarize or publish.
+
+## TestFlight (the mobile app)
+
+The mobile app, the iPhone and iPad build, reaches testers through TestFlight. It does not ride the Release workflow: `release.yml` has no iOS job, and no workflow reads an iOS secret. You build and upload it from this Mac, at staging, with one script:
+
+```bash
+scripts/release/ios-testflight.sh
+```
+
+The script reads the version from `app/pubspec.yaml` (the part before the `+`), uses the UTC time of the run as the build number (`YYYYMMDD.HHMMSS`, so every upload is new and sorts in order), runs `flutter build ipa --release` in `app/`, and uploads the `.ipa` with `xcrun altool`. It never edits `pubspec.yaml`. It prints no key material, and it deletes the key file it makes when it ends, whether the upload worked or not. `scripts/release/ios-testflight.sh --help` prints everything on this page about its inputs. The iOS build check that runs on every pull request (`scripts/ci/ios-build-check.sh`) is a separate, unsigned simulator build.
+
+### One-time pieces
+
+Set these up once, in this order. The script cannot do them for you.
+
+1. Xcode. The current Xcode is installed on this Mac and signed in to your Apple Developer account (Xcode → Settings → Accounts), so automatic signing can create the certificate and the profile.
+2. The bundle id `dev.openmemex.openMemexApp`, registered under your team (Certificates, Identifiers & Profiles → Identifiers).
+3. The app record. In App Store Connect, create an app named Open Memex with that bundle id. Under Pricing and Availability, turn Mac availability off (clear "Make this app available on Apple Silicon Macs"). The desktop app is the Mac build, and the mobile app is made for the iPhone and iPad only: left on, App Store Connect offers it on an Apple Silicon Mac, where nobody has tested it.
+4. The API key. In App Store Connect, Users and Access → Integrations → App Store Connect API, make a team API key with the App Manager role. Download its `.p8` file (Apple lets you download it once) and note its key ID and the issuer ID shown above the keys list. Your team ID is on the Membership page of the Apple Developer account.
+5. An internal TestFlight group. In the app's TestFlight tab, create an internal testing group, add yourself (and any other member of your team) and turn on automatic distribution, so each upload reaches the group when Apple finishes processing it.
+6. The keychain items. The script reads four pieces, each from an environment variable or, when the variable is unset or empty, from the login keychain with the account `open-memex`. A variable wins over the keychain. Add each item once:
+
+   | Environment variable | Keychain service (account `open-memex`) | What it holds |
+   |---|---|---|
+   | `MEMEX_TESTFLIGHT_TEAM_ID` | `open-memex-testflight-team-id` | the Apple Developer team ID |
+   | `MEMEX_TESTFLIGHT_KEY_ID` | `open-memex-testflight-key-id` | the API key's ID |
+   | `MEMEX_TESTFLIGHT_ISSUER_ID` | `open-memex-testflight-issuer-id` | the issuer ID |
+   | `MEMEX_TESTFLIGHT_KEY_P8_BASE64` | `open-memex-testflight-key-p8-base64` | the `.p8` file, base64-encoded on one line (a keychain password cannot hold the file's newlines reliably) |
+
+   ```bash
+   security add-generic-password -a open-memex -s open-memex-testflight-team-id -w '<team id>'
+   security add-generic-password -a open-memex -s open-memex-testflight-key-id -w '<key id>'
+   security add-generic-password -a open-memex -s open-memex-testflight-issuer-id -w '<issuer id>'
+   security add-generic-password -a open-memex -s open-memex-testflight-key-p8-base64 -w "$(base64 -i <the AuthKey .p8 file> | tr -d '\n')"
+   ```
+
+   A missing piece stops the script before it builds or uploads anything, and the message names the variable. Keep the `.p8` file itself somewhere safe and off the repo once it is in the keychain.
+
+### Every staging build
+
+1. Run the script from a clean checkout of the commit you want to test: `scripts/release/ios-testflight.sh`.
+2. Wait for Apple to process the build (usually minutes). It then appears in the internal group in TestFlight. Install it on an iPhone and on an iPad.
+3. Check that the upload finished without the validation errors ITMS-90683, ITMS-90717 or ITMS-90474, and that App Store Connect does not offer the app on an Apple Silicon Mac.
+
+### Accepted residual risk
+
+Apple only accepts uploads built with a recent SDK. An upload from an Xcode that is too old fails when Apple processes it. So the script is only as good as the current Xcode on this Mac: update Xcode before you build for a release that follows one of Apple's yearly SDK deadlines. Nothing in this repo checks for it.
 
 ## Docker image
 
