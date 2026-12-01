@@ -361,6 +361,79 @@ void main() {
     });
   });
 
+  group('AC3 AC7 a note opened again while its save is in flight', () {
+    test('opening a note again while its save is in flight keeps its draft until the save lands and then removes it once', () async {
+      final store = RecordingUnsentStore();
+      final h = await unsentEditorRig(db: wi254PlainVault(), store: store);
+      h.ctrl.loadNote(h.stored(wi254PlanId));
+      final gate = h.notes.writeGate = Completer<void>();
+      await h.typeAndSave('typed');
+      expect(store.callsOf('writeDraft'), hasLength(1));
+
+      h.ctrl.loadNote(h.stored(wi254OtherId));
+      h.ctrl.loadNote(h.stored(wi254PlanId));
+      await pumpEventQueue();
+      expect(store.callsOf('removeDraft'), isEmpty, reason: 'save in flight');
+      expect((await store.inner.load()).drafts, hasLength(1));
+
+      gate.complete();
+      await pumpEventQueue();
+      await h.queue.flush();
+      expect(h.stored(wi254PlanId).contentMd, 'typed');
+      expect(store.callsOf('removeDraft'), hasLength(1));
+      expect((await store.inner.load()).drafts, isEmpty);
+    });
+  });
+
+  group('AC3 AC7 a left note whose retry settles last', () {
+    test('a left note draft goes once the retry that followed its in flight save lands', () async {
+      final store = RecordingUnsentStore();
+      final h = await unsentEditorRig(db: wi254PlainVault(), store: store);
+      h.ctrl.loadNote(h.stored(wi254PlanId));
+      final first = h.notes.writeGate = Completer<void>();
+      await h.typeAndSave('first');
+      expect(h.notes.writes, hasLength(1), reason: 'the first save is out');
+
+      // The note is opened again and its next text goes while the first
+      // save is still out; the person leaves, then the server can't be
+      // reached, so the second save queues (the draft stays: the first
+      // save is still in hand).
+      h.ctrl.loadNote(h.stored(wi254OtherId));
+      h.ctrl.loadNote(h.stored(wi254PlanId));
+      final second = h.notes.writeGate = Completer<void>();
+      await h.typeAndSave('second');
+      expect(h.notes.writes, hasLength(2), reason: 'both saves are out');
+      h.ctrl.loadNote(h.stored(wi254OtherId));
+      h.serverDown();
+      second.complete();
+      await pumpEventQueue();
+      expect(h.entry(wi254PlanId)?.save.text, 'second');
+      expect(
+        (await store.inner.load()).drafts,
+        hasLength(1),
+        reason: 'in hand',
+      );
+
+      // The server answers: the entry's retry waits for the older save and
+      // runs when that save lands.
+      await h.serverAnswers();
+      expect(
+        (await store.inner.load()).drafts,
+        hasLength(1),
+        reason: 'in hand',
+      );
+
+      first.complete();
+      await pumpEventQueue();
+      await h.queue.flush();
+
+      expect(h.stored(wi254PlanId).contentMd, 'second');
+      expect(h.entries, isEmpty);
+      expect(store.writes.last.kind, 'removeDraft');
+      expect((await store.inner.load()).drafts, isEmpty);
+    });
+  });
+
   group('AC5 drafts stay outside the queue state', () {
     test('while online a save in flight keeps the not saved label null and zero edits though its draft is stored', () async {
       final store = RecordingUnsentStore();
