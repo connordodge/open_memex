@@ -21,6 +21,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:open_memex_app/src/state/app_focus.dart';
+import 'package:open_memex_app/src/db.dart' show Note;
 import 'package:open_memex_app/src/state/clock.dart';
 import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/hosted_connection_state.dart';
@@ -30,6 +31,8 @@ import 'package:open_memex_app/src/state/mobile/unsent_store.dart';
 import 'package:open_memex_app/src/state/pending_saves.dart';
 import 'package:open_memex_app/src/state/revision_poller.dart';
 import 'package:open_memex_app/src/state/tabs_state.dart';
+import 'package:open_memex_app/src/state/today_state.dart'
+    show virtualTodayNote;
 import 'package:open_memex_app/src/state/vault_access_state.dart';
 import 'package:open_memex_app/src/state/vault_open_controller.dart';
 import 'package:open_memex_app/src/state/vault_open_hosted.dart';
@@ -106,6 +109,54 @@ Map<String, Object?> _uploadJson(Wi255ContentRow row, {String? path}) => {
   'size': row.bytes.length,
   'type': 'image/jpeg',
 };
+
+/// A note the editor opens: [text] on [version].
+Note _note(String id, String text, {int version = 4}) => Note(
+  id: id,
+  title: 'Starter',
+  contentMd: text,
+  frontmatter: '{}',
+  version: version,
+  createdAt: 0,
+  updatedAt: 0,
+  tags: const [],
+);
+
+/// Makes `GET /api/v1/info` answer [body].
+void _info(_Wi255Rig rig, Map<String, Object?> body) =>
+    rig.server.route('GET', '/api/v1/info', json: body);
+
+/// An info answer of API version [version] (the app speaks [kApiVersion]).
+Map<String, Object?> _infoOf(int version) => {
+  'api_version': version,
+  'server_version': '0.9.0',
+};
+
+/// Makes the open vault's revision read succeed, so a poll tick succeeds.
+void _serveRevision(_Wi255Rig rig, [String revision = 'rev-255-2']) =>
+    rig.server.route(
+      'GET',
+      _api(mobileVaultName, '/revision'),
+      json: {'revision': revision},
+    );
+
+/// Makes the upload of [row] answer a path that is not its content address.
+void _routeMismatch(_Wi255Rig rig, Wi255ContentRow row) => rig.server.route(
+  'POST',
+  '${_api(mobileVaultName, '/attachments')}?name=${row.name}',
+  json: _uploadJson(row, path: 'objects/00/${'0' * 64}/${row.name}'),
+);
+
+/// Makes the upload of [row] answer its content address.
+void _routeMatch(_Wi255Rig rig, Wi255ContentRow row) => rig.server.route(
+  'POST',
+  '${_api(mobileVaultName, '/attachments')}?name=${row.name}',
+  json: _uploadJson(row),
+);
+
+/// The JSON body's `content_md` of [r].
+String _bodyOf(http.Request r) =>
+    (jsonDecode(r.body) as Map<String, Object?>)['content_md']! as String;
 
 class _Wi255Rig {
   _Wi255Rig(this.mobile, this.nas);
@@ -209,6 +260,7 @@ class _Wi255Rig {
 Future<_Wi255Rig> _rig({
   bool offline = false,
   List<HostedServerFixture> extra = const [],
+  UnsentStore? store,
 }) async {
   final nas = mobileServer();
   nas
@@ -220,6 +272,11 @@ Future<_Wi255Rig> _rig({
     recents: const [mobileHomeRef],
     lastVault: mobileHomeRef,
     clock: FakeClock(DateTime(2026, 11, 30, 9)),
+    // An in-memory store answers in microtasks: a test that waits a fixed
+    // number of turns for a pass never races file IO.
+    overrides: [
+      if (store != null) unsentStoreProvider.overrideWithValue(store),
+    ],
   );
   final rig = _Wi255Rig(mobile, nas);
   final c = mobile.container;
@@ -307,7 +364,7 @@ void main() {
     );
 
     test('a trigger during a pass sends no entry or photo twice', () async {
-      final rig = await _rig();
+      final rig = await _rig(store: InMemoryUnsentStore());
       rig.nas.serveSave(_recipes, _recipesNote, version: 5);
       final photo = await rig.putPhoto(wi255Photo);
       rig.put(_recipesRef, _recipesNote, 'Rye starter 50 g\n');
@@ -1118,7 +1175,7 @@ void main() {
 
     test('a resume with only a photo queued for another saved server still uploads the photo', () async {
       final pantry = _pantryServer()..server.serveAttachments('pantry');
-      final rig = await _rig(extra: [pantry]);
+      final rig = await _rig(extra: [pantry], store: InMemoryUnsentStore());
       await rig.queue.putPhoto(
         vault: _pantryRef,
         name: wi255Photo.name,
@@ -1420,6 +1477,423 @@ void main() {
         expect(held!.heldStatus, isNull);
         expect(held.save.text, 'Rye starter 50 g\n');
         expect(rig.allPatches, isEmpty);
+      },
+    );
+  });
+
+  group('AC11 an apiMismatch server stays latched until a connected probe', () {
+    /// An open vault whose server answers apiMismatch on a resume, with a
+    /// photo and the text that references it queued; the resume ran.
+    Future<(_Wi255Rig, UnsentPhoto)> latched() async {
+      final rig = await _rig(store: InMemoryUnsentStore());
+      rig.nas
+        ..serveSave(mobileVaultName, _notesNote, version: 5)
+        ..serveSave(_recipes, _recipesNote, version: 5);
+      final photo = await rig.putPhoto(wi255Photo);
+      rig.put(mobileHomeRef, _notesNote, _referencing(wi255Photo));
+      rig.put(_recipesRef, _recipesNote, 'Plain recipes text\n');
+      _info(rig, _infoOf(kApiVersion + 1));
+      await rig.pauseAndResume();
+      expect(
+        rig.c.read(hostedConnectionStatusProvider(fakeServerId)),
+        HostedConnectionStatus.incompatible,
+      );
+      expect(rig.uploads, isEmpty);
+      return (rig, photo);
+    }
+
+    test('a poll tick the server answers after an apiMismatch probe sends no upload and no save and the photo keeps reading held', () async {
+      final (rig, photo) = await latched();
+      _serveRevision(rig);
+      rig.c.listen(revisionPollerProvider, (_, _) {});
+      await rig.settle();
+
+      rig.clock.advance(const Duration(seconds: 2));
+      await rig.settle();
+
+      expect(
+        rig.c.read(hostedConnectionStatusProvider(fakeServerId)),
+        HostedConnectionStatus.connected,
+        reason: 'an ordinary answer records connected again',
+      );
+      expect(rig.uploads, isEmpty);
+      expect(rig.allPatches, isEmpty);
+      expect(rig.queue.photos.map((p) => p.bytesPath), [photo.bytesPath]);
+      expect(rig.entry(mobileHomeRef, _notesNote), isNotNull);
+      expect(
+        rig.c.read(unsentPhotoStateProvider(photo.bytesPath)),
+        UnsentPhotoState.held,
+      );
+    });
+
+    test('a later resume whose probe answers connected clears the latch and uploads the photo before the text', () async {
+      final (rig, photo) = await latched();
+      _serveRevision(rig);
+      rig.c.listen(revisionPollerProvider, (_, _) {});
+      await rig.settle();
+      rig.clock.advance(const Duration(seconds: 2));
+      await rig.settle();
+      _info(rig, _infoOf(kApiVersion));
+
+      await rig.pauseAndResume();
+
+      expect(rig.uploads, hasLength(1));
+      expect(rig.patches(mobileVaultName, _notesNote), hasLength(1));
+      final upload = rig.indexOfFirst(
+        (r) => r.method == 'POST' && r.url.path.endsWith('/attachments'),
+      );
+      expect(upload, lessThan(rig.indexOfFirst((r) => r.method == 'PATCH')));
+      expect(rig.queue.photos, isEmpty);
+      expect(rig.c.read(unsentPhotoStateProvider(photo.bytesPath)), isNull);
+    });
+
+    test(
+      'uploadQueuedPhoto on a latched server holds the photo and sends nothing',
+      () async {
+        final (rig, photo) = await latched();
+
+        final result = await rig.driver.uploadQueuedPhoto(
+          photo,
+          rig.c.read(vaultAccessProvider)!.attachments,
+        );
+
+        expect(result, PhotoUploadResult.held);
+        expect(rig.uploads, isEmpty);
+        expect(rig.queue.photos, hasLength(1));
+      },
+    );
+
+    test('an incompatible turn from another probe makes the driver probe once and latch an apiMismatch', () async {
+      final rig = await _rig(store: InMemoryUnsentStore());
+      rig.nas
+        ..serveSave(mobileVaultName, _notesNote, version: 5)
+        ..serveSave(_recipes, _recipesNote, version: 5);
+      final photo = await rig.putPhoto(wi255Photo);
+      rig.put(mobileHomeRef, _notesNote, _referencing(wi255Photo));
+      rig.put(_recipesRef, _recipesNote, 'Plain recipes text\n');
+      _info(rig, _infoOf(kApiVersion + 1));
+      final before = rig.probes.length;
+
+      // The banner Retry's probe, not a resume.
+      await rig.c
+          .read(hostedClientForServerProvider(fakeServerId))!
+          .probeServer();
+      await rig.settle();
+
+      expect(
+        rig.probes.length - before,
+        2,
+        reason: 'the banner and the driver',
+      );
+      _serveRevision(rig);
+      rig.clock.advance(const Duration(seconds: 2));
+      await rig.settle();
+
+      expect(rig.uploads, isEmpty);
+      expect(rig.allPatches, isEmpty);
+      expect(
+        rig.c.read(unsentPhotoStateProvider(photo.bytesPath)),
+        UnsentPhotoState.held,
+      );
+    });
+
+    test('a not-memex answer from another probe is probed once and not latched so the next answered poll tick sends', () async {
+      final rig = await _rig(store: InMemoryUnsentStore());
+      rig.nas.serveSave(mobileVaultName, _notesNote, version: 5);
+      await rig.putPhoto(wi255Photo);
+      rig.put(mobileHomeRef, _notesNote, _referencing(wi255Photo));
+      _info(rig, {'hello': 'a captive portal'});
+      final before = rig.probes.length;
+
+      await rig.c
+          .read(hostedClientForServerProvider(fakeServerId))!
+          .probeServer();
+      await rig.settle();
+
+      expect(
+        rig.probes.length - before,
+        2,
+        reason: 'the banner and the driver',
+      );
+      expect(
+        rig.c.read(hostedConnectionStatusProvider(fakeServerId)),
+        HostedConnectionStatus.incompatible,
+      );
+      expect(rig.uploads, isEmpty);
+
+      _serveRevision(rig);
+      rig.c.listen(revisionPollerProvider, (_, _) {});
+      await rig.settle();
+      rig.clock.advance(const Duration(seconds: 2));
+      await rig.settle();
+
+      expect(rig.uploads, hasLength(1));
+      expect(rig.patches(mobileVaultName, _notesNote), hasLength(1));
+      expect(rig.queue.photos, isEmpty);
+    });
+  });
+
+  group('AC4 a held photo is not sent again by a poll tick', () {
+    test('a held photo gets no upload from a bare pass or a poll tick and a resume retries it', () async {
+      final rig = await _rig(store: InMemoryUnsentStore());
+      rig.c.listen(revisionPollerProvider, (_, _) {});
+      _serveRevision(rig);
+      final photo = await rig.putPhoto(wi255Photo);
+      _routeMismatch(rig, wi255Photo);
+
+      await rig.driver.runPass(fakeServerId);
+      expect(rig.uploads, hasLength(1));
+      expect(
+        rig.c.read(unsentPhotoStateProvider(photo.bytesPath)),
+        UnsentPhotoState.held,
+      );
+
+      await rig.driver.runPass(fakeServerId);
+      rig.clock.advance(const Duration(seconds: 2));
+      await rig.settle();
+      rig.clock.advance(const Duration(seconds: 2));
+      await rig.settle();
+
+      expect(rig.uploads, hasLength(1), reason: 'no send for a held photo');
+
+      _routeMatch(rig, wi255Photo);
+      await rig.pauseAndResume();
+
+      expect(rig.uploads, hasLength(2), reason: 'a resume retries it');
+      expect(rig.queue.photos, isEmpty);
+      expect(rig.c.read(unsentPhotoStateProvider(photo.bytesPath)), isNull);
+    });
+
+    test(
+      'a held photo is retried when the open server returns to connected',
+      () async {
+        final rig = await _rig(store: InMemoryUnsentStore());
+        await rig.putPhoto(wi255Photo);
+        _routeMismatch(rig, wi255Photo);
+        await rig.driver.runPass(fakeServerId);
+        expect(rig.uploads, hasLength(1));
+        final status = rig.c.read(
+          hostedConnectionStatusProvider(fakeServerId).notifier,
+        );
+
+        status.state = HostedConnectionStatus.unreachable;
+        await rig.settle();
+        status.state = HostedConnectionStatus.connected;
+        await rig.settle();
+
+        expect(rig.uploads, hasLength(2));
+      },
+    );
+  });
+
+  group('AC10 the upload check follows the referenced content address', () {
+    test(
+      'a photo name that needs percent encoding uploads and leaves the queue',
+      () async {
+        final rig = await _rig(store: InMemoryUnsentStore());
+        final photo = await rig.putPhoto(wi255SecondPhoto);
+
+        final result = await rig.driver.uploadQueuedPhoto(
+          photo,
+          rig.c.read(vaultAccessProvider)!.attachments,
+        );
+
+        expect(wi255SecondPhoto.name, contains(' '));
+        expect(result, PhotoUploadResult.uploaded);
+        expect(rig.uploads, hasLength(1));
+        expect(rig.uploads.single.url.queryParameters['name'], photo.name);
+        expect(rig.queue.photos, isEmpty);
+      },
+    );
+
+    test('a photo the server stores under another name is held with its bytes kept', () async {
+      final rig = await _rig(store: InMemoryUnsentStore());
+      final photo = await rig.queue.putPhoto(
+        vault: mobileHomeRef,
+        name: ' padded.jpg',
+        sha256: wi255Photo.sha256,
+        bytes: wi255Photo.bytes,
+      );
+      final sha = wi255Photo.sha256;
+      final stored = 'objects/${sha.substring(0, 2)}/$sha/padded.jpg';
+      rig.server.onRequest = (r) {
+        if (r.method != 'POST' || !r.url.path.endsWith('/attachments')) {
+          return null;
+        }
+        // memex-core's stored-name rule trimmed the name.
+        return Future.value(
+          fakeJsonResponse(r, 200, {
+            'markdown': '![padded.jpg]($stored)',
+            'path': stored,
+            'name': 'padded.jpg',
+            'size': wi255Photo.bytes.length,
+            'type': 'image/jpeg',
+          }),
+        );
+      };
+
+      final result = await rig.driver.uploadQueuedPhoto(
+        photo,
+        rig.c.read(vaultAccessProvider)!.attachments,
+      );
+
+      expect(result, PhotoUploadResult.held);
+      expect(rig.uploads, hasLength(1));
+      expect(rig.queue.photos.map((p) => p.bytesPath), [photo.bytesPath]);
+      expect(
+        await rig.c.read(unsentStoreProvider).readPhotoBytes(photo),
+        wi255Photo.bytes,
+      );
+      expect(
+        rig.c.read(unsentPhotoStateProvider(photo.bytesPath)),
+        UnsentPhotoState.held,
+      );
+    });
+  });
+
+  group('AC9 the editor own saves wait for a queued photo (Req 52)', () {
+    test('typing in an open queued note whose text references a queued photo sends no save until the photo uploads', () async {
+      final rig = await _rig(store: InMemoryUnsentStore());
+      rig.nas.serveSave(mobileVaultName, _notesNote, version: 5);
+      await rig.putPhoto(wi255Photo);
+      rig.put(mobileHomeRef, _notesNote, 'Starter at 9am\n');
+      rig.editor.loadNote(_note(_notesNote, 'Starter at 9am\n'));
+      final typed = _referencing(wi255Photo);
+
+      rig.editor.onContentChanged(typed);
+      rig.clock.advance(const Duration(milliseconds: 500));
+      await rig.settle();
+
+      expect(rig.patches(mobileVaultName, _notesNote), isEmpty);
+      expect(rig.entry(mobileHomeRef, _notesNote)?.save.text, typed);
+      expect(rig.c.read(editorControllerProvider).status, SaveStatus.dirty);
+
+      await rig.driver.runPass(fakeServerId);
+      await rig.settle();
+
+      expect(rig.uploads, hasLength(1));
+      final saves = rig.patches(mobileVaultName, _notesNote);
+      expect(saves, hasLength(1));
+      expect(_bodyOf(saves.single), typed);
+      expect(rig.entry(mobileHomeRef, _notesNote), isNull);
+    });
+
+    test('typing in a queued virtual Today whose text references a queued photo sends no create until the photo uploads', () async {
+      final rig = await _rig(store: InMemoryUnsentStore());
+      const date = '2026-11-30';
+      final today = const VirtualTodayTab(date).id;
+      await rig.putPhoto(wi255Photo);
+      rig.put(
+        mobileHomeRef,
+        today,
+        'Morning\n',
+        baseVersion: null,
+        title: date,
+      );
+      rig.editor.loadNote(virtualTodayNote(date));
+      final typed = _referencing(wi255Photo);
+
+      rig.editor.onContentChanged(typed);
+      rig.clock.advance(const Duration(milliseconds: 500));
+      await rig.settle();
+
+      final creates = [
+        for (final r in rig.requests)
+          if (r.method == 'POST' &&
+              r.url.path == _api(mobileVaultName, '/notes'))
+            r,
+      ];
+      expect(creates, isEmpty);
+      expect(rig.entry(mobileHomeRef, today)?.save.text, typed);
+      expect(rig.c.read(editorControllerProvider).status, SaveStatus.dirty);
+    });
+
+    test('a deferred retry of the open note that meanwhile references a queued photo is not sent before the upload', () async {
+      final rig = await _rig(store: InMemoryUnsentStore());
+      final first = Completer<void>();
+      var patches = 0;
+      rig.server.onRequest = (r) {
+        if (r.method == 'POST' && r.url.path.endsWith('/attachments')) {
+          // The upload never answers.
+          return Completer<http.Response>().future;
+        }
+        if (r.method != 'PATCH') return null;
+        patches++;
+        if (patches == 1) {
+          // The older write stays in flight.
+          return first.future.then(
+            (_) => fakeJsonResponse(r, 200, {
+              'note_id': _notesNote,
+              'version': 5,
+              'updated_at': 1792535790000,
+            }),
+          );
+        }
+        // The next write cannot reach the server: its text is queued.
+        return Future<http.Response>.error(
+          fakeTransportException(FakeServerFailure.refused, r.url)!,
+        );
+      };
+      rig.editor.loadNote(_note(_notesNote, 'a\n'));
+      rig.editor.onContentChanged('b\n');
+      rig.clock.advance(const Duration(milliseconds: 500));
+      await rig.settle();
+      expect(rig.patches(mobileVaultName, _notesNote), hasLength(1));
+      // The same note again (a new editor load): a second write goes beside
+      // the first, and fails.
+      rig.editor.loadNote(_note(_notesNote, 'a\n'));
+      rig.editor.onContentChanged('c\n');
+      rig.clock.advance(const Duration(milliseconds: 500));
+      await rig.settle();
+      expect(rig.patches(mobileVaultName, _notesNote), hasLength(2));
+      expect(rig.entry(mobileHomeRef, _notesNote)?.save.text, 'c\n');
+
+      // The server answers again: the retry waits for the older write.
+      rig.c.read(hostedConnectionStatusProvider(fakeServerId).notifier).state =
+          HostedConnectionStatus.connected;
+      await rig.settle();
+      expect(rig.patches(mobileVaultName, _notesNote), hasLength(2));
+
+      // Meanwhile the entry's text came to reference a queued photo.
+      await rig.putPhoto(wi255Photo);
+      rig.queue.updateText(mobileHomeRef, _notesNote, _referencing(wi255Photo));
+      first.complete();
+      await rig.settle();
+
+      expect(
+        rig.patches(mobileVaultName, _notesNote),
+        hasLength(2),
+        reason: 'no third save before the photo is uploaded',
+      );
+      expect(
+        rig.entry(mobileHomeRef, _notesNote)?.save.text,
+        _referencing(wi255Photo),
+      );
+    });
+
+    test(
+      'a retry of another vault leaves the open note debounced save alone',
+      () async {
+        final rig = await _rig(store: InMemoryUnsentStore());
+        rig.nas
+          ..serveSave(mobileVaultName, _notesNote, version: 5)
+          ..serveSave(_recipes, _notesNote, version: 5);
+        rig.editor.loadNote(_note(_notesNote, 'a\n'));
+        rig.editor.onContentChanged('b\n');
+        // The same note id queued in another vault of the server.
+        rig.put(_recipesRef, _notesNote, 'Rye starter 50 g\n');
+
+        await rig.driver.runPass(fakeServerId);
+        await rig.settle();
+        expect(rig.patches(_recipes, _notesNote), hasLength(1));
+        expect(rig.patches(mobileVaultName, _notesNote), isEmpty);
+
+        rig.clock.advance(const Duration(milliseconds: 500));
+        await rig.settle();
+
+        final saves = rig.patches(mobileVaultName, _notesNote);
+        expect(saves, hasLength(1), reason: 'the open note still saved');
+        expect(_bodyOf(saves.single), 'b\n');
       },
     );
   });
