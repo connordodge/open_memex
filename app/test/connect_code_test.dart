@@ -67,6 +67,23 @@ void main() {
       });
     }
 
+    test('a space is written as %20 and a plus as %2B in every value', () {
+      const code = ConnectCode(
+        server: 'http://100.101.102.103:7878/my vault',
+        name: 'my home nas',
+        token: 'tok en+1',
+      );
+      final link = code.encode();
+      expect(
+        link,
+        'openmemex://connect?'
+        'server=http%3A%2F%2F100.101.102.103%3A7878%2Fmy%20vault'
+        '&name=my%20home%20nas&token=tok%20en%2B1',
+      );
+      expect(link, isNot(contains('+')), reason: 'no form-encoded space');
+      expect(_code(link), code);
+    });
+
     test('codes built at run time compare by server, name and token', () {
       final parts = ['http://', '100.101.102.103', ':7878'];
       final a = ConnectCode(server: parts.join(), name: 'nas', token: 'a');
