@@ -6,6 +6,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/state/vault_state.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 
 import '../../support/font_fetch_hold.dart';
@@ -229,6 +230,58 @@ void main() {
 
       expect(find.byKey(wi256SheetKey), findsOneWidget);
     }, variant: wi256Ios);
+
+    testWidgets(
+      'a long vault name with a 99+ badge fits the narrowest phone bar with the name cut at 160 and no overflow',
+      (tester) async {
+        const long = HostedVaultRef(wi256NasId, 'a-longer-vault-name');
+        final rig = await pumpWi256App(
+          tester,
+          servers: [
+            wi256Nas(vaults: [wi256Home, long.vaultName]),
+            wi256Office(),
+          ],
+          recents: const [long],
+          lastVault: long,
+        );
+        await rig.queueUnsent(tester, long, edits: 100);
+
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(wi256BadgeKey), findsOneWidget);
+        final name = find.descendant(
+          of: wi256Chip(),
+          matching: find.text(long.vaultName),
+        );
+        expect(name, findsOneWidget);
+        expect(tester.getSize(name).width, lessThanOrEqualTo(160.5));
+        final chip = tester.getRect(wi256Chip());
+        expect(chip.height, closeTo(44, 0.5));
+        expect(chip.left, greaterThanOrEqualTo(0));
+        expect(
+          chip.right,
+          lessThanOrEqualTo(390),
+          reason: 'the chip stays inside the 390 wide bar',
+        );
+      },
+      variant: wi256Ios,
+    );
+
+    testWidgets(
+      'at text scale 2 the nav bar shows no chip and lays out without overflow',
+      (tester) async {
+        await pumpWi256App(tester);
+        expect(wi256Chip(), findsOneWidget);
+
+        tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pump();
+        await settleMobile(tester);
+
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(wi256ChipKey), findsNothing, reason: 'A7.1');
+      },
+      variant: wi256Ios,
+    );
 
     testWidgets('the chip label never carries the access token', (
       tester,

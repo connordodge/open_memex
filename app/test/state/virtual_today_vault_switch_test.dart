@@ -12,6 +12,8 @@ import 'package:open_memex_app/src/state/pending_saves.dart';
 import 'package:open_memex_app/src/state/today_state.dart'
     show virtualTodayNote;
 import 'package:open_memex_app/src/state/vault_open_controller.dart';
+import 'package:open_memex_app/src/state/vault_open_hosted.dart'
+    show HostedServerUnreachable, hostedOfflineOpenProvider;
 import 'package:open_memex_app/src/state/vault_state.dart';
 
 import '../support/fake_vault_server.dart';
@@ -212,5 +214,160 @@ void main() {
     expect(body['content_md'], '$_typed$_more');
     expect(rig.read(pendingSaveQueueProvider), isEmpty);
     expect(_writes(office.server), isEmpty);
+  });
+
+  test('a first Today edit never sent when team opens is queued for home as the editor leaves it and is created in home once home opens again', () async {
+    final nas = wi256Nas();
+    final notes = '/vaults/$wi256Home/api/v1/notes';
+    nas.server
+      ..route(
+        'POST',
+        notes,
+        status: 201,
+        json: {
+          'adopted': false,
+          'note_id': _dailyId,
+          'tags': <String>[],
+          'title': _date,
+        },
+      )
+      ..route('GET', '$notes/$_dailyId', json: _dailyJson(_typed));
+    final rig = await mobileContainer(
+      servers: [nas, wi256Office()],
+      recents: const [wi256HomeRef],
+      lastVault: wi256HomeRef,
+    );
+    final open = rig.read(vaultOpenControllerProvider);
+    expect(await open.openVault(wi256HomeRef), isA<VaultOpened>());
+    final editor = rig.read(editorControllerProvider.notifier);
+    editor.loadNote(virtualTodayNote(_date));
+    editor.onContentChanged(_typed);
+    final mark = nas.server.requests.length;
+
+    // Team opens with no flush, then the editor leaves home's Today.
+    expect(await open.openVault(wi256TeamRef), isA<VaultOpened>());
+    editor.loadNote(virtualTodayNote(_date));
+    await pumpEventQueue(times: 200);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    expect(rig.read(editorControllerProvider).contentMd, isEmpty);
+    expect(rig.read(editorControllerProvider).status, SaveStatus.idle);
+    final office = rig.servers.firstWhere((s) => s.id == wi256OfficeId);
+    expect(_writes(office.server), isEmpty, reason: 'nothing went to team');
+    expect(
+      _writes(nas.server, mark),
+      isEmpty,
+      reason: 'home is not open: nothing is sent to it yet',
+    );
+    final queued = rig.read(pendingSaveQueueProvider);
+    expect([for (final q in queued) q.vault], [wi256HomeRef]);
+    expect(
+      [for (final q in queued) q.save.text],
+      [_typed],
+      reason: 'home keeps the unsent text to send when it opens',
+    );
+
+    // Home opens again: the queued text creates the daily note there.
+    expect(await open.openVault(wi256HomeRef), isA<VaultOpened>());
+    await pumpEventQueue(times: 200);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    final posts = [
+      for (final r in nas.server.requests.skip(mark))
+        if (r.method == 'POST' && r.url.path == notes) r,
+    ];
+    expect(posts, hasLength(1));
+    expect(posts.single.body, contains(_typed));
+    expect(_writes(office.server), isEmpty);
+    expect(rig.read(pendingSaveQueueProvider), isEmpty);
+  });
+
+  test('a first Today edit home creates while team opens and nas then refuses stays out of team and is kept for home', () async {
+    final nas = wi256Nas();
+    final notes = '/vaults/$wi256Home/api/v1/notes';
+    nas.server.route(
+      'POST',
+      notes,
+      status: 422,
+      json: {
+        'error': {'code': 'invalid_argument', 'message': 'home refused it'},
+      },
+    );
+    final rig = await mobileContainer(
+      servers: [nas, wi256Office()],
+      recents: const [wi256HomeRef],
+      lastVault: wi256HomeRef,
+    );
+    final open = rig.read(vaultOpenControllerProvider);
+    expect(await open.openVault(wi256HomeRef), isA<VaultOpened>());
+    final editor = rig.read(editorControllerProvider.notifier);
+    editor.loadNote(virtualTodayNote(_date));
+    editor.onContentChanged(_typed);
+    nas.server.hold();
+    editor.flushPendingSave();
+    await pumpEventQueue();
+
+    // The create is in flight when team opens on its Today; nas refuses it
+    // only now.
+    expect(await open.openVault(wi256TeamRef), isA<VaultOpened>());
+    editor.loadNote(virtualTodayNote(_date));
+    nas.server.release();
+    await pumpEventQueue(times: 200);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    final shown = rig.read(editorControllerProvider);
+    expect(shown.contentMd, isEmpty);
+    expect(shown.status, SaveStatus.idle, reason: 'home failed, not team');
+    expect(shown.errorMessage, isNull);
+    final office = rig.servers.firstWhere((s) => s.id == wi256OfficeId);
+    expect(_writes(office.server), isEmpty);
+
+    // Home's Today still holds what was typed, with the refusal.
+    expect(await open.openVault(wi256HomeRef), isA<VaultOpened>());
+    editor.loadNote(virtualTodayNote(_date));
+    final home = rig.read(editorControllerProvider);
+    expect(home.contentMd, _typed);
+    expect(home.errorMessage, contains('home refused it'));
+  });
+
+  test('a first Today edit home could not send stays queued for home and team opened offline shows nothing from home', () async {
+    final nas = wi256Nas();
+    final office = wi256Office();
+    final rig = await mobileContainer(
+      servers: [nas, office],
+      recents: const [wi256HomeRef],
+      lastVault: wi256HomeRef,
+    );
+    final open = rig.read(vaultOpenControllerProvider);
+    expect(await open.openVault(wi256HomeRef), isA<VaultOpened>());
+    final editor = rig.read(editorControllerProvider.notifier);
+    editor.loadNote(virtualTodayNote(_date));
+    editor.onContentChanged(_typed);
+    nas.server.failure = FakeServerFailure.refused;
+    editor.flushPendingSave();
+    await pumpEventQueue();
+
+    // team's server can't be reached either: the vault opens offline.
+    office.server.failure = FakeServerFailure.refused;
+    expect(await open.openVault(wi256TeamRef), isA<HostedServerUnreachable>());
+    expect(
+      await rig.read(hostedOfflineOpenProvider)(wi256TeamRef),
+      isA<VaultOpened>(),
+    );
+    editor.loadNote(virtualTodayNote(_date));
+    await pumpEventQueue(times: 50);
+
+    expect(rig.read(currentVaultProvider), wi256TeamRef);
+    final shown = rig.read(editorControllerProvider);
+    expect(shown.contentMd, isEmpty, reason: 'home text never shows in team');
+    expect(shown.errorMessage, isNull);
+    final queued = rig.read(pendingSaveQueueProvider);
+    expect([for (final q in queued) q.vault], everyElement(wi256HomeRef));
+    expect([for (final q in queued) q.save.text], contains(_typed));
+    expect(
+      _writes(office.server),
+      isEmpty,
+      reason: 'nothing of home was sent to team',
+    );
   });
 }

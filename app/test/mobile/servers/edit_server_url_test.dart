@@ -115,6 +115,23 @@ void main() {
 
   group('AC8 Save probes with the same token and saves only the URL', () {
     testWidgets(
+      'the keyboard Done key on the URL field saves like the Save button',
+      (tester) async {
+        final (rig, fresh) = await _pump(tester);
+        await wi256OpenEditUrl(tester, wi256NasId);
+
+        await tester.enterText(find.byKey(wi256UrlFieldKey), _newUrl);
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await wi256Settle(tester);
+
+        expect(_probes(fresh!), 1, reason: 'Done probed the new URL once');
+        expect(_nas(rig).url, normalizeServerUrl(_newUrl));
+        expect(find.byKey(wi256UrlFieldKey), findsNothing);
+      },
+      variant: wi256Ios,
+    );
+
+    testWidgets(
       'a connected probe of the new URL saves it through updateServer keeping the id name and token',
       (tester) async {
         final (rig, fresh) = await _pump(tester);

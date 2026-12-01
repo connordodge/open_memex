@@ -5,6 +5,7 @@
 // vault. Hosted paths are built from the vault-name constants.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/state/editor_controller.dart';
+import 'package:open_memex_app/src/state/hosted_connection_state.dart';
 import 'package:open_memex_app/src/state/pending_saves.dart';
 import 'package:open_memex_app/src/state/today_state.dart'
     show virtualTodayNote;
@@ -104,6 +105,48 @@ void main() {
         [for (final q in queued) q.save.text],
         contains(_typed),
         reason: 'home keeps the text to send when it answers',
+      );
+    },
+    variant: wi256Ios,
+  );
+
+  testWidgets(
+    'a first Today edit home could not send stays queued for home when team is tapped on a server that cannot be reached and team opens offline with nothing from home',
+    (tester) async {
+      final rig = await pumpWi256App(tester);
+      final editor = rig.read(editorControllerProvider.notifier);
+      editor.loadNote(virtualTodayNote(_date));
+      editor.onContentChanged(_typed);
+      await wi256OpenSheet(tester);
+      // nas refuses the create the flush sends; office can't be reached
+      // when its vault is tapped, so team opens offline (Req 46a).
+      rig.nas.failure = FakeServerFailure.refused;
+      rig.office.failure = FakeServerFailure.refused;
+
+      await wi256Tap(
+        tester,
+        find.byKey(wi256VaultRowKey(wi256OfficeId, wi256Team)),
+      );
+      editor.loadNote(virtualTodayNote(_date));
+      await wi256Settle(tester);
+
+      expect(find.byKey(wi256SheetKey), findsNothing);
+      expect(rig.read(currentVaultProvider), wi256TeamRef);
+      expect(
+        rig.read(hostedConnectionStatusProvider(wi256OfficeId)),
+        isNot(HostedConnectionStatus.connected),
+        reason: 'team opened offline',
+      );
+      final shown = rig.read(editorControllerProvider);
+      expect(shown.contentMd, isEmpty, reason: 'home text never shows in team');
+      expect(shown.errorMessage, isNull);
+      final queued = rig.read(pendingSaveQueueProvider);
+      expect([for (final q in queued) q.vault], everyElement(wi256HomeRef));
+      expect([for (final q in queued) q.save.text], contains(_typed));
+      expect(
+        rig.office.requests.where((r) => r.method != 'GET'),
+        isEmpty,
+        reason: 'nothing of home was sent to office',
       );
     },
     variant: wi256Ios,
