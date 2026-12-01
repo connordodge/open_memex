@@ -36,7 +36,8 @@ Future<(Wi256Rig, FakeVaultServer?)> _pump(
   );
   FakeVaultServer? fresh;
   if (serveNew) {
-    fresh = FakeVaultServer(token: token, url: _newUrl);
+    fresh = mobileServer(url: _newUrl, vaultName: wi256Home).server
+      ..token = token;
     rig.mobile.router.servers.add(fresh);
   }
   return (rig, fresh);
@@ -293,7 +294,8 @@ void main() {
       await wi256OpenEditUrl(tester, wi256NasId);
       await wi256SaveUrl(tester, _newUrl);
       expect(find.byKey(wi256UrlErrorKey), findsOneWidget);
-      final fresh = FakeVaultServer(token: wi256Token, url: _newUrl);
+      final fresh = mobileServer(url: _newUrl, vaultName: wi256Home).server
+        ..token = wi256Token;
       rig.mobile.router.servers.add(fresh);
 
       await wi256Tap(tester, find.byKey(wi256SaveKey));

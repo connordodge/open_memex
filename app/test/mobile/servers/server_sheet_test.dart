@@ -305,7 +305,9 @@ void main() {
     testWidgets(
       'tapping recipes sends the open note save before the switch then opens recipes on Today keeping the queue and the chip count',
       (tester) async {
-        final rig = await pumpWi256App(tester);
+        // On an iPhone the pushed note screen has no vault chip, so the
+        // iPad top bar (which always shows it) hosts the chip here.
+        final rig = await pumpWi256App(tester, size: MobileSize.iPad);
         await rig.queueUnsent(tester, wi256HomeRef, edits: 1);
         rig.selection.selectTab(MobileTab.notes);
         await settleMobile(tester);

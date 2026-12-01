@@ -13,6 +13,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/mobile/connect/connect_flow.dart'
+    show mobileNavigatorKeyProvider;
 import 'package:open_memex_app/src/state/device_word.dart';
 import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
 import 'package:open_memex_app/src/state/mobile/unsent_store.dart';
@@ -35,6 +37,16 @@ Finder _inConfirm(Finder f) =>
 List<String> _serverIds(Wi256Rig rig) => [
   for (final s in rig.mobile.settings.savedServers) s.id,
 ];
+
+/// The press handler of the confirm button keyed [key].
+VoidCallback _pressHandler(WidgetTester tester, Key key) {
+  final detector = find.descendant(
+    of: find.byKey(key),
+    matching: find.byType(GestureDetector),
+  );
+  expect(detector, findsOneWidget, reason: 'the button is built');
+  return tester.widget<GestureDetector>(detector).onTap!;
+}
 
 void main() {
   holdFontFetches();
@@ -321,6 +333,61 @@ void main() {
       );
       expect(_serverIds(rig), [wi256NasId]);
     }, variant: wi256Ios);
+
+    // A pointer tap on the second press misses once the route is closing, so
+    // the two presses are delivered straight to the button's handler, as two
+    // semantic taps in one frame would be.
+    testWidgets(
+      'two Remove handler calls before a rebuild remove once and leave no route over the app',
+      (tester) async {
+        final rig = await pumpWi256App(tester);
+        await rig.queueUnsent(tester, wi256TeamRef, edits: 1);
+        await wi256OpenRemove(tester, wi256OfficeId);
+
+        final press = _pressHandler(tester, wi256ConfirmRemoveKey);
+        press();
+        press();
+        await wi256Settle(tester);
+
+        expect(rig.store.callsOf('removeServer'), hasLength(1));
+        expect(_serverIds(rig), [wi256NasId]);
+        expect(find.byKey(wi256ConfirmKey), findsNothing);
+        expect(find.byKey(wi256SheetKey), findsNothing);
+        expect(
+          rig.read(currentVaultProvider),
+          wi256HomeRef,
+          reason: 'the second press popped no route beyond the confirm',
+        );
+        expect(
+          rig.read(mobileNavigatorKeyProvider).currentState!.canPop(),
+          isFalse,
+        );
+      },
+      variant: wi256Ios,
+    );
+
+    testWidgets(
+      'two Cancel handler calls before a rebuild close only the confirm and leave the sheet open',
+      (tester) async {
+        final rig = await pumpWi256App(tester);
+        await wi256OpenRemove(tester, wi256OfficeId);
+
+        final press = _pressHandler(tester, wi256ConfirmCancelKey);
+        press();
+        press();
+        await wi256Settle(tester);
+
+        expect(find.byKey(wi256ConfirmKey), findsNothing);
+        expect(
+          find.byKey(wi256SheetKey),
+          findsOneWidget,
+          reason: 'a second pop would have closed the sheet under the confirm',
+        );
+        expect(_serverIds(rig), [wi256NasId, wi256OfficeId]);
+        expect(rig.store.callsOf('removeServer'), isEmpty);
+      },
+      variant: wi256Ios,
+    );
   });
 
   group('AC15 after removing the open vault server', () {
