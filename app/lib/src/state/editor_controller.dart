@@ -1663,6 +1663,15 @@ class EditorController extends StateNotifier<EditorStateValue> {
     }
   }
 
+  /// A6 (#255, D11): every queued save of [vault] retries once through
+  /// [access], whether or not [vault] is the open vault: the Mobile app's
+  /// retry driver sends another vault's queue through that vault's own
+  /// `HostedVaultAccess`. Held saves wait for an edit, and a save whose text
+  /// references `objects/<h2>/<sha>/` of a photo still queued waits for its
+  /// upload (Req 52). Completes once every send it started has settled.
+  Future<void> retryQueuedFor(HostedVaultRef vault, VaultAccess access) =>
+      Future<void>.value();
+
   /// Every queued save of [vault] (the open vault) retries once: the server
   /// answers again (D17). Held saves wait for an edit.
   void _retryQueued(HostedVaultRef vault) {

@@ -21,6 +21,14 @@ final revisionReaderProvider = Provider<RevisionReader?>(
   (ref) => ref.watch(vaultAccessProvider)?.revision,
 );
 
+/// Called with the polled vault after each successful revision read (D11,
+/// Spec #248 Req 47): the Mobile app's retry driver runs a pass for that
+/// vault's server. The default does nothing, so the Desktop app's poll
+/// ticks never reach the driver. Never called for a failed read.
+final revisionPollSucceededProvider = Provider<void Function(VaultRef vault)>(
+  (ref) => (vault) {},
+);
+
 /// How often the revision is read while the window is focused (Req 23).
 const _focusedInterval = Duration(seconds: 2);
 
