@@ -174,11 +174,24 @@ void main() {
         final load = RegExp(r'SettingsController\s*\.\s*load\s*\(([^;]*)\)\s*;')
             .firstMatch(code);
         expect(load, isNotNull, reason: 'main() loads settings');
+        final id = RegExp(
+          r'\b(?:final|var)\s+(\w+)\s*=\s*appPlatformOf\s*\(\s*isIOS\s*:\s*'
+          r'Platform\s*\.\s*isIOS\s*\)',
+        ).firstMatch(code)?.group(1);
+        expect(id, isNotNull, reason: 'main() assigns the one platform read');
+        final args = load!.group(1)!;
         expect(
-          RegExp(r'\bplatform\s*:|\btokenStore\s*:\s*platformTokenStore\s*\(')
-              .hasMatch(load!.group(1)!),
+          RegExp(r'\bplatform\s*:\s*' + RegExp.escape(id!) + r'\s*(?:,|$)')
+                  .hasMatch(args) ||
+              RegExp(
+                r'\btokenStore\s*:\s*platformTokenStore\s*\(\s*' +
+                    RegExp.escape(id) +
+                    r'\s*\)',
+              ).hasMatch(args),
           isTrue,
-          reason: 'the load gets the platform (or its token store)',
+          reason:
+              'the load gets the platform main read (not a constant), or '
+              'its token store',
         );
       },
     );

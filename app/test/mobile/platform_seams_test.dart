@@ -139,6 +139,7 @@ void main() {
             .read(fileRevealerProvider);
         // A SystemFileRevealer runs /usr/bin/open; never call it here.
         expect(revealer, isNot(isA<SystemFileRevealer>()));
+        expect(revealer, isA<NoopFileRevealer>());
 
         await revealer.reveal('/private/var/mobile/Containers/a.png');
 
@@ -426,6 +427,7 @@ void main() {
           AppLifecycleState.inactive,
         );
         await tester.pump();
+        expect(seen, hasLength(5), reason: 'nothing is reported after dispose');
       },
     );
 
