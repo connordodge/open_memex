@@ -122,6 +122,7 @@ const _fakeFlutter = r'''#!/bin/bash
 tab() { local o="$1" a; shift; printf '%s' "$o"; for a in "$@"; do printf '\t%s' "$a"; done; printf '\n'; }
 tab flutter "$@" >>"$FAKE_LOG"
 tab flutter-cwd "$(pwd -P)" >>"$FAKE_LOG"
+tab flutter-testflight-env "$(env | grep -c '^MEMEX_TESTFLIGHT_')" >>"$FAKE_LOG"
 tab flutter-env "DEVELOPMENT_TEAM=${DEVELOPMENT_TEAM-}" >>"$FAKE_LOG"
 tab flutter-env "FLUTTER_XCODE_DEVELOPMENT_TEAM=${FLUTTER_XCODE_DEVELOPMENT_TEAM-}" >>"$FAKE_LOG"
 tab flutter-env "FLUTTER_XCODE_DEVELOPMENT_TEAM=${FLUTTER_XCODE_DEVELOPMENT_TEAM-}" >>"$FAKE_LOG"
@@ -151,6 +152,7 @@ exit 0
 const _fakeXcrun = r'''#!/bin/bash
 tab() { local o="$1" a; shift; printf '%s' "$o"; for a in "$@"; do printf '\t%s' "$a"; done; printf '\n'; }
 tab xcrun "$@" >>"$FAKE_LOG"
+tab xcrun-testflight-env "$(env | grep -c '^MEMEX_TESTFLIGHT_')" >>"$FAKE_LOG"
 keyid=""; ipa=""; prev=""
 for a in "$@"; do
   case "$prev" in
@@ -761,6 +763,43 @@ void main() {
             }
           }
         }
+      }
+    });
+    test('the four TestFlight variables are not in the environment of flutter or xcrun', () async {
+      // The key given as an env var must not reach the build (xcodebuild turns
+      // environment into build settings, plugin build phases are third-party
+      // code) or the upload as an environment variable.
+      for (final fromKeychain in [false, true]) {
+        final rig = await _Rig.create();
+        if (fromKeychain) rig.keychainAll();
+        final r = await rig.run(env: fromKeychain ? {} : rig.allEnv);
+        expect(r.exitCode, 0, reason: '$r');
+        final flutterSeen = rig.calls('flutter-testflight-env');
+        final xcrunSeen = rig.calls('xcrun-testflight-env');
+        expect(
+          flutterSeen,
+          isNotEmpty,
+          reason: 'the fake flutter recorded its environment',
+        );
+        expect(
+          xcrunSeen,
+          isNotEmpty,
+          reason: 'the fake xcrun recorded its environment',
+        );
+        for (final seen in [...flutterSeen, ...xcrunSeen]) {
+          expect(
+            seen.single,
+            '0',
+            reason:
+                'no MEMEX_TESTFLIGHT_ variable inherited, '
+                'keychain=$fromKeychain\n${rig.logText}',
+          );
+        }
+        expect(
+          rig.logText,
+          contains(_teamId),
+          reason: 'the team id still reaches the build another way',
+        );
       }
     });
   });

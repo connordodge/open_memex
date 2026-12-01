@@ -110,17 +110,32 @@ String _mobileSection() {
   return s!;
 }
 
-/// Everything under app/lib, one string.
-String _appSource() {
+/// Every .dart file under app/lib/[sub], one string.
+String _source(String sub) {
   final buf = StringBuffer();
   for (final e in Directory(
-    '${repoRoot()}/app/lib',
+    '${repoRoot()}/app/lib/$sub',
   ).listSync(recursive: true)) {
     if (e is File && e.path.endsWith('.dart')) {
       buf.writeln(e.readAsStringSync());
     }
   }
   return buf.toString();
+}
+
+/// The mobile app's code. Labels the docs name for the mobile app are looked
+/// up here only: the desktop app shares words like Today, Tags and Retry, so
+/// a lookup in all of app/lib would pass with the mobile label gone.
+String _appSource() => _source('src/mobile');
+
+/// Everything under app/lib, for the desktop app's own labels.
+String _desktopSource() => _source('src');
+
+/// One file under app/lib/src/mobile.
+String _mobileFile(String rel) {
+  final f = File('${repoRoot()}/app/lib/src/mobile/$rel');
+  expect(f.existsSync(), isTrue, reason: '$rel exists');
+  return f.readAsStringSync();
 }
 
 void _expectPhrases(String flat, List<String> phrases, String where) {
@@ -197,9 +212,8 @@ void main() {
         r'(confirm|confirmation)',
         'the Camera app link asks for a confirm',
       );
-      final lib = _appSource();
-      expect(lib, contains('connect a phone or iPad…'));
-      expect(lib, contains('Scan connect code'));
+      expect(_desktopSource(), contains('connect a phone or iPad…'));
+      expect(_appSource(), contains('Scan connect code'));
     });
 
     test(
@@ -224,7 +238,7 @@ void main() {
         );
       }
       expect(_flat(section), contains('search'));
-      final lib = _appSource();
+      final tabBar = _mobileFile('shell/mobile_tab_bar.dart');
       for (final label in [
         "'Today'",
         "'Days'",
@@ -232,8 +246,14 @@ void main() {
         "'Notes'",
         "'Tags'",
       ]) {
-        expect(lib, contains(label), reason: 'the app has a $label tab');
+        expect(tabBar, contains(label), reason: 'the app has a $label tab');
       }
+      _expectPattern(
+        _flat(section),
+        r'five tabs.{0,80}bottom',
+        'the tabs run along the bottom',
+      );
+      expect(_mobileFile('shell/mobile_chrome.dart'), contains("'Search'"));
     });
 
     test('the Mobile app section names the read view, the editor and the accessory bar', () {
@@ -243,6 +263,59 @@ void main() {
         'editor',
         'accessory bar',
       ], 'the Mobile app section');
+      _expectPattern(
+        flat,
+        r'opening a note shows the read view',
+        'opening a note shows the read view',
+      );
+      _expectPattern(
+        flat,
+        r'above the keyboard an accessory bar holds',
+        'the accessory bar sits above the keyboard',
+      );
+      _expectPattern(
+        flat,
+        r'the editor saves as you type',
+        'the editor saves as you type',
+      );
+    });
+
+    test('the Mobile app section puts Edit in the top bar, not in the note menu, and says the largest text sizes hide it', () {
+      final section = _mobileSection();
+      final flat = _flat(section);
+      _expectPattern(
+        flat,
+        r'choose edit in the top bar to open the editor',
+        'Edit is a top bar button',
+      );
+      expect(
+        flat,
+        isNot(matches(RegExp(r'edit in the (note.s )?(menu|more)'))),
+        reason: 'Edit is not described as a menu item',
+      );
+      _expectPattern(
+        flat,
+        r'largest text sizes.{0,40}hides edit.{0,60}tapping the note.s text opens the editor',
+        'at the largest text sizes tapping the text opens the editor',
+      );
+      final note = _mobileFile('note/note_screen.dart');
+      expect(
+        note,
+        contains("MobileNavTextButton(label: 'Edit'"),
+        reason: 'the note screen has the Edit button in its nav bar',
+      );
+      expect(
+        note,
+        contains(
+          'if (mobileLargeText(context)) return const SizedBox.shrink();',
+        ),
+        reason: 'the Edit button is hidden at large text',
+      );
+      expect(
+        _mobileFile('read/read_view.dart'),
+        contains("hint: 'Edit'"),
+        reason: 'the read view opens the editor on a tap',
+      );
     });
 
     test('the Mobile app section names new, rename, delete and photos', () {
@@ -254,9 +327,28 @@ void main() {
         'photo',
         'add photo',
       ], 'the Mobile app section');
-      final lib = _appSource();
-      expect(lib, contains("'New note'"));
-      expect(lib, contains("'Add photo'"));
+      _expectPattern(
+        flat,
+        r'choose new note on the notes tab to start a note',
+        'New note starts a note on the Notes tab',
+      );
+      _expectPattern(
+        flat,
+        r"the note's menu has rename and delete…; delete asks first and leaves wikilinks to the note as unresolved links",
+        'the note menu renames and deletes, delete asks first',
+      );
+      _expectPattern(
+        flat,
+        r'add photo in the accessory bar takes a photo or picks one from your library, and puts it in the note at the caret',
+        'Add photo takes or picks a photo and puts it at the caret',
+      );
+      _expectPattern(
+        flat,
+        r'a photo you add while the server cannot be reached waits with its note',
+        'a photo added offline waits with its note',
+      );
+      expect(_mobileFile('lists/notes_list.dart'), contains("'New note'"));
+      expect(_mobileFile('editor/accessory_bar.dart'), contains("'Add photo'"));
     });
 
     test('the Mobile app section names the unsent queue and conflicts with the labels the app shows', () {
@@ -272,17 +364,37 @@ void main() {
         r'(queue|survive[sd]? (a |an )?(quit|restart|kill|relaunch))',
         'the unsent queue is named and said to be durable',
       );
-      final lib = _appSource();
-      expect(lib, contains('Not saved to \$server yet'));
-      expect(lib, contains('Reload from \$server'));
-      expect(lib, contains("'Copy my text'"));
+      expect(
+        _mobileFile('editor/mobile_editor.dart'),
+        contains('Not saved to \$server yet'),
+      );
+      final conflict = _mobileFile('editor/conflict_view.dart');
+      expect(conflict, contains('Reload from \$server'));
+      expect(conflict, contains("'Copy my text'"));
+    });
+
+    test('the Mobile app section names the held Today create and the conflict block labels the app shows', () {
+      final flat = _flat(_mobileSection());
+      _expectPattern(
+        flat,
+        r'a note you create on today in a vault that is not the open vault is held until you open that vault, and it counts as unsent until then',
+        'a Today note created in a vault that is not open is held and counts as unsent',
+      );
+      _expectPattern(
+        flat,
+        r'your lines under "this iphone" \(or "this ipad"\) and the server.s lines under "on <server>"',
+        'the conflict view labels both blocks',
+      );
+      final conflict = _mobileFile('editor/conflict_view.dart');
+      expect(conflict, contains("'THIS \${device.toUpperCase()}'"));
+      expect(conflict, contains("'ON \${server.toUpperCase()}'"));
     });
 
     test(
       'the Mobile app section lists every accessory bar button the app has',
       () {
         final section = _mobileSection();
-        final lib = _appSource();
+        final lib = _mobileFile('editor/accessory_bar.dart');
         for (final label in [
           'Link to note',
           'Tag',
@@ -315,7 +427,7 @@ void main() {
         r'retry button tries the server once',
         'the banner has a Retry button that tries the server once',
       );
-      expect(_appSource(), contains("'Retry'"));
+      expect(_mobileFile('shell/mobile_banner.dart'), contains("'Retry'"));
     });
 
     test('the Mobile app section names the server sheet and the iPad two-column layout', () {
@@ -327,6 +439,37 @@ void main() {
         flat,
         r'remov(e|ing) (a |the )?server',
         'a server is removed',
+      );
+    });
+
+    test('the Mobile app section quotes the server sheet labels the app shows', () {
+      final section = _mobileSection();
+      final sheet = _mobileFile('servers/server_sheet.dart');
+      for (final (doc, code) in [
+        ('titled Vaults', "title: 'Vaults'"),
+        ('"Connect another server"', "label: 'Connect another server'"),
+        ('"Edit server URL"', "label: 'Edit server URL'"),
+        ('"Remove server…"', "label: 'Remove server…'"),
+      ]) {
+        expect(section, contains(doc), reason: 'the docs quote $doc');
+        expect(sheet, contains(code), reason: 'the server sheet has $code');
+      }
+      _expectPattern(
+        _flat(section),
+        r'the vault chip at the top shows the open vault.s name, with a badge that counts the unsent saves and photos on that server',
+        'the vault chip and its badge',
+      );
+      expect(
+        _mobileFile('servers/vault_chip.dart'),
+        isNotEmpty,
+        reason: 'the vault chip exists',
+      );
+      expect(
+        _flat(section),
+        contains(
+          'use "remove server…" in the server sheet before you delete the app',
+        ),
+        reason: 'the uninstall advice quotes the sheet label',
       );
     });
 
