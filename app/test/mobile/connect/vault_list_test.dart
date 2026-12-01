@@ -255,6 +255,13 @@ void main() {
         '/vaults/work/api/v1/revision',
         json: {'revision': 'r1'},
       );
+      // So does the Today root (#261): unrouted, its daily notes read is a
+      // 404 vault-gone too.
+      rig.server.route(
+        'GET',
+        '/vaults/work/api/v1/daily-notes',
+        json: {'daily_notes': <Object?>[]},
+      );
       rig.server.route(
         'GET',
         '/vaults/work/api/v1/info',
