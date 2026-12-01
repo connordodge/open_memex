@@ -474,6 +474,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
       lastSavedVersion: note.version,
     );
     _setBase(id, note.version, note.contentMd, note.title);
+    // The held-back save dropped above no longer runs into the vault: a
+    // [savesSettled] call waiting on it completes now.
+    _wakeSettleWaiters();
   }
 
   /// True when the person discarded note [id]'s text in [vault]
