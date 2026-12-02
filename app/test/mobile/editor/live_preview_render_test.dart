@@ -47,6 +47,24 @@ int _at(String text, String needle, {int from = 0}) {
 double _unit(WidgetTester tester, LivePreviewRig rig, String plain) =>
     rig.widthOfText(tester, plain.substring(0, 1));
 
+/// #305 replaced #304's interim raw fg2 quote marker: the marker is laid out
+/// as the bar plus its inset and drawn transparent under the quote bar.
+void _expectQuoteMarkerHidden(WidgetTester tester, LivePreviewRig rig) {
+  expect(
+    rig.widthOf(tester, 0, 2),
+    closeTo(
+      MobileMarkdownStyles.quoteBarWidth + MobileMarkdownStyles.quoteInset,
+      0.5,
+    ),
+    reason: 'the quote marker takes the bar and its inset',
+  );
+  expect(
+    rig.drawnStyleAt(tester, 1).color?.a,
+    0,
+    reason: 'the quote marker is not drawn as text',
+  );
+}
+
 void _expectHidden(
   WidgetTester tester,
   LivePreviewRig rig,
@@ -326,8 +344,7 @@ void main() {
         _expectHidden(tester, rig, strikeEnd, strikeEnd + 2, 'closing ~~');
         _expectHidden(tester, rig, bold, boldText, 'the opening **');
         _expectHidden(tester, rig, boldEnd, boldEnd + 2, 'the closing **');
-        _expectShown(tester, rig, 0, 2, 'the quote marker', unit: unit * 0.5);
-        expect(rig.drawnStyleAt(tester, 0).color, OmColors.fg2);
+        _expectQuoteMarkerHidden(tester, rig);
 
         await rig.focusAt(tester, strikeText + 1);
         _expectShown(tester, rig, strike, strikeText, 'the ~~', unit: unit);
@@ -335,6 +352,7 @@ void main() {
         expect(rig.drawnStyleAt(tester, strike).color, OmColors.fg2);
         expect(rig.drawnStyleAt(tester, strikeEnd).color, OmColors.fg2);
         _expectHidden(tester, rig, bold, boldText, 'the other token stays');
+        _expectQuoteMarkerHidden(tester, rig);
       },
       variant: _ios,
     );
