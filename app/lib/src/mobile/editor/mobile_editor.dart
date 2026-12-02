@@ -246,7 +246,7 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   void initState() {
     super.initState();
     _text.addListener(_onText);
-    _focus.addListener(_onFocus);
+    _focus.addListener(_revealOnFocus);
     ref.listenManual(editorControllerProvider, (_, _) => _sync());
     ref.listenManual(appLifecycleProvider, (_, next) {
       if (next == AppLifecycleState.inactive ||
@@ -265,7 +265,7 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
 
   @override
   void dispose() {
-    _focus.removeListener(_onFocus);
+    _focus.removeListener(_revealOnFocus);
     _text.dispose();
     _focus.dispose();
     super.dispose();
@@ -339,18 +339,18 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     }
   }
 
-  /// The field's focus changed: the controller reveals markup only with
-  /// focus (D7).
-  void _onFocus() {
-    if (mounted) _text.focused = _focus.hasFocus;
-  }
-
   /// The field's controller changed: a text other than [_seen] is an edit.
   void _onText() {
     final text = _text.text;
     if (text == _seen) return;
     _seen = text;
     _onChanged(text);
+  }
+
+  /// The field's focus changed: the controller reveals markup only with
+  /// focus (D7). Named apart from other focus listeners on [_focus].
+  void _revealOnFocus() {
+    if (mounted) _text.focused = _focus.hasFocus;
   }
 
   void _onChanged(String person) {
