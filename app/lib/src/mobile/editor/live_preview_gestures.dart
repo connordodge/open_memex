@@ -33,50 +33,107 @@ import '../../state/mobile/note_actions_state.dart';
 import '../../state/note_title_lookup.dart';
 import '../markdown/link_actions.dart';
 import '../note/note_actions.dart' show mobileCreateNote;
+import '../read/unresolved_link_alert.dart' show showUnresolvedLinkAlert;
 import 'live_preview_controller.dart';
 import 'live_preview_model.dart';
 
-/// The link actions of the live-preview editor hosted by [host] (D14: they
-/// hold no save logic; the editor runs Done first). Wikilinks resolve
-/// against the vault's note titles; an unresolved one's Create makes the
-/// note through `mobileCreateNote`, disabled with its hint while
-/// `mobileWritesBlockedProvider` says so (as the read view's).
-MobileLinkActions livePreviewLinkActions(
-  ConsumerState<ConsumerStatefulWidget> host,
-) => MobileLinkActions(
-  host,
-  lookup: () => host.ref.read(noteTitleResolverProvider).lookup,
-  create: () {
-    final blocked = host.ref.read(mobileWritesBlockedProvider);
+/// The link follows of the live-preview editor hosted by [host] (D14: they
+/// hold no save logic; the editor runs Done first, then [follow]).
+///
+/// Wikilinks resolve against the vault's note titles; an unresolved one
+/// asks "No note called <title>. Create it?", and its Create makes the note
+/// through `mobileCreateNote`, disabled with its hint while
+/// `mobileWritesBlockedProvider` says so (as the read view's). That prompt
+/// is shown and answered through the root navigator and the app's provider
+/// container, not the editor: in a note's Edit, Done returns the note to
+/// its read view, which unmounts the editor before Create is pressed.
+class LivePreviewLinks {
+  LivePreviewLinks(this.host)
+    : _actions = MobileLinkActions(
+        host,
+        lookup: () => host.ref.read(noteTitleResolverProvider).lookup,
+        create: () => _createArgs(
+          ProviderScope.containerOf(host.context, listen: false),
+          host.context,
+        ),
+      );
+
+  /// The editor's state, read synchronously at each [follow] while it is
+  /// still mounted.
+  final ConsumerState<ConsumerStatefulWidget> host;
+
+  final MobileLinkActions _actions;
+
+  /// True while the unresolved-title prompt is up.
+  bool _prompting = false;
+
+  /// Follows [token]: a wikilink or a transclusion opens its note (or the
+  /// unresolved-title prompt), a tag its tag notes, a link or bare URL its
+  /// URL as written. Anything else does nothing.
+  void follow(PreviewToken token) {
+    final target = token.target;
+    if (!token.followable || target == null) return;
+    switch (token.kind) {
+      case PreviewTokenKind.wikilink || PreviewTokenKind.transclusion:
+        _openTitle(target);
+      case PreviewTokenKind.tag:
+        _actions.openTag(target);
+      case PreviewTokenKind.link || PreviewTokenKind.bareUrl:
+        _actions.openUrl(target);
+      case PreviewTokenKind.bold ||
+          PreviewTokenKind.italic ||
+          PreviewTokenKind.boldItalic ||
+          PreviewTokenKind.strike ||
+          PreviewTokenKind.code ||
+          PreviewTokenKind.attachment:
+        break;
+    }
+  }
+
+  /// A resolved title, or any title while the titles are not known, goes
+  /// through the shared [MobileLinkActions.openTitle]; an unresolved one
+  /// prompts here.
+  void _openTitle(String title) {
+    final known = host.ref.read(noteTitleResolverProvider).lookup;
+    if (known.ids?[title] != null || known.resolves(title)) {
+      _actions.openTitle(title);
+    } else {
+      unawaited(_promptCreate(title));
+    }
+  }
+
+  Future<void> _promptCreate(String title) async {
+    if (_prompting) return;
+    final container = ProviderScope.containerOf(host.context, listen: false);
+    final root = Navigator.of(host.context, rootNavigator: true).context;
+    final args = _createArgs(container, root);
+    _prompting = true;
+    final bool confirmed;
+    try {
+      confirmed = await showUnresolvedLinkAlert(
+        root,
+        title: title,
+        createEnabled: args.enabled,
+        disabledHint: args.disabledHint,
+      );
+    } finally {
+      _prompting = false;
+    }
+    if (!confirmed || !root.mounted) return;
+    _createArgs(container, root).onCreate?.call(title);
+  }
+
+  static MobileLinkCreate _createArgs(
+    ProviderContainer container,
+    BuildContext context,
+  ) {
+    final blocked = container.read(mobileWritesBlockedProvider);
     return (
       enabled: blocked == null,
       disabledHint: blocked,
       onCreate: (title) =>
-          unawaited(mobileCreateNote(host.context, title, fromList: false)),
+          unawaited(mobileCreateNote(context, title, fromList: false)),
     );
-  },
-);
-
-/// Follows [token] through [links]: a wikilink or a transclusion opens its
-/// note (or the unresolved-title prompt), a tag its tag notes, a link or
-/// bare URL its URL as written. Anything else does nothing.
-void followPreviewToken(MobileLinkActions links, PreviewToken token) {
-  final target = token.target;
-  if (!token.followable || target == null) return;
-  switch (token.kind) {
-    case PreviewTokenKind.wikilink || PreviewTokenKind.transclusion:
-      links.openTitle(target);
-    case PreviewTokenKind.tag:
-      links.openTag(target);
-    case PreviewTokenKind.link || PreviewTokenKind.bareUrl:
-      links.openUrl(target);
-    case PreviewTokenKind.bold ||
-        PreviewTokenKind.italic ||
-        PreviewTokenKind.boldItalic ||
-        PreviewTokenKind.strike ||
-        PreviewTokenKind.code ||
-        PreviewTokenKind.attachment:
-      break;
   }
 }
 

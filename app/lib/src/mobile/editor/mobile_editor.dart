@@ -246,7 +246,7 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   bool _followed = false;
 
   /// Follows the links tapped in the field (#307).
-  late final _links = livePreviewLinkActions(this);
+  late final _links = LivePreviewLinks(this);
 
   EditorController get _editor => ref.read(editorControllerProvider.notifier);
 
@@ -386,7 +386,7 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   void _follow(PreviewToken token) {
     _followed = true;
     _done();
-    followPreviewToken(_links, token);
+    _links.follow(token);
   }
 
   void _addPhoto() {
