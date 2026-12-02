@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart' show RenderEditable;
 import 'package:flutter/services.dart' show TextInputFormatter;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,6 +23,7 @@ import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../photos/add_photo_sheet.dart' show addPhotoFlowProvider;
+import '../note/note_screen.dart' show MobileNoteController;
 import '../photos/photo_strip.dart';
 import '../shell/mobile_chrome.dart';
 import 'accessory_bar.dart';
@@ -280,7 +284,8 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   };
 
   /// Brings the field in line with the controller while it holds the note:
-  /// a newly held note fills the field with the caret at the end and takes
+  /// a newly held note fills the field with the caret at the end (or where
+  /// a read view tap put it, [MobileNoteController.takeCaret]) and takes
   /// the focus; a body that changed elsewhere (a server write, a merge)
   /// replaces the text, keeping the selection. A virtual Today note that
   /// became its Daily note under this editor (D9) is the same note going
@@ -313,26 +318,88 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     if (!opened && shown.contentMd == _body) return;
     _body = shown.contentMd;
     final person = _personOf(shown.contentMd);
+    // A read view tap (WI #309, D15) opens with the caret on the tapped
+    // character and its line where it was; else the caret is at the end.
+    final tapped = opened
+        ? MobileNoteController.readOf(context)?.takeCaret()
+        : null;
+    final caret = tapped?.caret.clamp(0, person.length) ?? person.length;
     if (_text.text != person) {
       final old = _text.selection;
       _seen = person;
       _text.value = TextEditingValue(
         text: person,
         selection: opened || !old.isValid
-            ? TextSelection.collapsed(offset: person.length)
+            ? TextSelection.collapsed(offset: caret)
             : TextSelection(
                 baseOffset: old.baseOffset.clamp(0, person.length),
                 extentOffset: old.extentOffset.clamp(0, person.length),
               ),
       );
-    } else if (opened && !_text.selection.isValid) {
-      _text.selection = TextSelection.collapsed(offset: person.length);
+    } else if (opened && (tapped != null || !_text.selection.isValid)) {
+      _text.selection = TextSelection.collapsed(offset: caret);
     }
     if (opened) {
+      final lineTop = tapped?.lineTop;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _active) _focus.requestFocus();
+        if (!mounted || !_active) return;
+        if (lineTop != null) _keepCaretLineAt(caret, lineTop);
+        _focus.requestFocus();
       });
     }
+  }
+
+  /// Scrolls the field so the top of the line of [caret] is at global y
+  /// [lineTop], as far as its scroll range allows, then again after each
+  /// of the next [frames] frames while nothing else scrolled it: the header
+  /// above the field settles in the frames after the editor opens.
+  void _keepCaretLineAt(int caret, double lineTop, [int frames = 12]) {
+    final pixels = _scrollCaretLineTo(caret, lineTop);
+    if (pixels == null || frames == 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_active || _fieldScroll?.pixels != pixels) return;
+      _keepCaretLineAt(caret, lineTop, frames - 1);
+    });
+  }
+
+  /// The field's laid out text, or null before it is laid out.
+  RenderEditable? get _fieldText {
+    final field = _focus.context
+        ?.findAncestorStateOfType<EditableTextState>()
+        ?.renderEditable;
+    return field != null && field.hasSize ? field : null;
+  }
+
+  /// The field's scroll position, or null before it is laid out.
+  ScrollPosition? get _fieldScroll {
+    final position = _fieldText?.offset;
+    return position is ScrollPosition && position.hasContentDimensions
+        ? position
+        : null;
+  }
+
+  /// Scrolls the field so the top of the line of [caret] is at global y
+  /// [lineTop], as far as its scroll range allows and never outside the
+  /// field's own rect: the keyboard rising shrinks the field, and the caret
+  /// line stays above it. Returns the scroll offset it set, or null while
+  /// the field is not laid out.
+  double? _scrollCaretLineTo(int caret, double lineTop) {
+    final field = _fieldText;
+    final position = _fieldScroll;
+    if (field == null || position == null) return null;
+    // The caret is centred on its line, which is a body line high.
+    final at = field.getLocalRectForCaret(TextPosition(offset: caret));
+    final line = math.max(at.height, field.preferredLineHeight);
+    final fieldTop = field.localToGlobal(Offset.zero).dy;
+    final top = fieldTop + at.center.dy - line / 2;
+    final lowest = math.max(fieldTop, fieldTop + field.size.height - line);
+    position.jumpTo(
+      (position.pixels + top - lineTop.clamp(fieldTop, lowest)).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      ),
+    );
+    return position.pixels;
   }
 
   /// The field's controller changed: a text other than [_seen] is an edit.
