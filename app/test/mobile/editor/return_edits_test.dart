@@ -389,6 +389,60 @@ void main() {
     });
   });
 
+  group('Detecting a Return, edges (D6 round)', () {
+    test('returnEdit counts a carriage return written before the caret as a line break', () {
+      // Control: one written line feed continues.
+      expect(_wi297Shown(_wi297Update('- a|', '- a\n|')), '- a\n- |');
+      // A paste of `\r\n` or a lone `\r` plus the break writes two breaks.
+      expect(_wi297Update('- a|', '- a\r\n|'), isNull);
+      expect(_wi297Update('- a|', '- a\r\r\n|'), isNull);
+      expect(_wi297Update('- a|', '- a\n\r\n|'), isNull);
+    });
+
+    test('returnEdit leaves an update with a selection or a caret outside the text as sent', () {
+      const oldText = '- a';
+      const newText = '- a\n';
+      ReturnEditResult? run(SegmentSelection old, SegmentSelection now) =>
+          returnEdit(
+            oldText: oldText,
+            oldSelection: old,
+            newText: newText,
+            newSelection: now,
+            composing: false,
+          );
+      // Control: the same texts with in-range carets continue.
+      expect(
+        _wi297Shown(
+          run(SegmentSelection.collapsed(3), SegmentSelection.collapsed(4)),
+        ),
+        '- a\n- |',
+      );
+      // An unset old selection.
+      expect(
+        run(SegmentSelection.collapsed(-1), SegmentSelection.collapsed(4)),
+        isNull,
+      );
+      // An old selection past the old text.
+      expect(
+        run(SegmentSelection.collapsed(5), SegmentSelection.collapsed(4)),
+        isNull,
+      );
+      // A caret past the new text.
+      expect(
+        run(SegmentSelection.collapsed(3), SegmentSelection.collapsed(9)),
+        isNull,
+      );
+      // A new selection that is a range, not a caret.
+      expect(
+        run(
+          SegmentSelection.collapsed(3),
+          const SegmentSelection(baseOffset: 3, extentOffset: 4),
+        ),
+        isNull,
+      );
+    });
+  });
+
   group('Hygiene (AC15)', () {
     test('return_edits.dart imports no flutter library and takes its list rules from row_edits.dart', () {
       final source = File('lib/src/mobile/editor/return_edits.dart')

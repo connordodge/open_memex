@@ -261,4 +261,85 @@ void main() {
     },
     variant: _ios,
   );
+  testWidgets(
+    'a platform Return right after a composing range was committed is left as sent in the mobile editor',
+    (tester) async {
+      final rig = await pumpEditorApp(tester);
+      await _wi297Attach(tester, rig);
+      const person = wi261TodayPerson;
+      const eggs = '$person- [ ] Eggs';
+      // The field holds marked text (the old value carries the range).
+      await _wi297Send(
+        tester,
+        eggs,
+        eggs.length,
+        composing: TextRange(start: eggs.length - 4, end: eggs.length),
+      );
+      expect(rig.fieldText(tester), eggs);
+
+      // The update commits the marked text and writes the line break.
+      const committed = '$eggs\n';
+      await _wi297Send(tester, committed, committed.length);
+      expect(rig.fieldText(tester), committed, reason: 'left as sent');
+      expect(
+        rig.fieldSelection(tester),
+        TextSelection.collapsed(offset: committed.length),
+      );
+    },
+    variant: _ios,
+  );
+
+  testWidgets(
+    'the field return formatter is its first input formatter and leaves a Return alone while either value is composing',
+    (tester) async {
+      final rig = await pumpEditorApp(tester);
+      final formatters = tester.widget<TextField>(rig.field).inputFormatters;
+      expect(formatters, isNotNull);
+      expect(formatters, isNotEmpty);
+      final formatter = formatters![0];
+
+      const before = '- a';
+      const sent = '- a\n';
+      const live = TextRange(start: 2, end: 3);
+      const collapsedAt = TextRange.collapsed(3);
+
+      TextEditingValue value(String text, int caret, TextRange composing) =>
+          TextEditingValue(
+            text: text,
+            selection: TextSelection.collapsed(offset: caret),
+            composing: composing,
+          );
+
+      TextEditingValue run(TextRange oldRange, TextRange newRange) =>
+          formatter.formatEditUpdate(
+            value(before, before.length, oldRange),
+            value(sent, sent.length, newRange),
+          );
+
+      // Neither value composing, an invalid range or a collapsed one: the
+      // Return continues the item.
+      for (final (oldRange, newRange) in [
+        (TextRange.empty, TextRange.empty),
+        (collapsedAt, TextRange.empty),
+        (TextRange.empty, TextRange.collapsed(4)),
+        (collapsedAt, TextRange.collapsed(4)),
+      ]) {
+        final out = run(oldRange, newRange);
+        expect(out.text, '- a\n- ', reason: '$oldRange / $newRange');
+        expect(out.selection, const TextSelection.collapsed(offset: 6));
+      }
+
+      // Either value carrying a live range: left as sent.
+      for (final (oldRange, newRange) in [
+        (live, TextRange.empty),
+        (TextRange.empty, const TextRange(start: 2, end: 4)),
+        (live, const TextRange(start: 2, end: 4)),
+      ]) {
+        final out = run(oldRange, newRange);
+        expect(out.text, sent, reason: '$oldRange / $newRange');
+        expect(out.selection, const TextSelection.collapsed(offset: 4));
+      }
+    },
+    variant: _ios,
+  );
 }
