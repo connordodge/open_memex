@@ -919,4 +919,234 @@ void main() {
       variant: _ios,
     );
   });
+
+  group('the line top stays above a rising keyboard', () {
+    /// Taps entry 12 of the long note at global y 640 and raises the
+    /// keyboard [frames] frames after the tap (the editor's own focus
+    /// raises it on a device while the line top is still being kept).
+    Future<NoteActionsRig> tapThenRaiseKeyboard(
+      WidgetTester tester,
+      int frames,
+    ) async {
+      final rig = await _pump(tester);
+      await _openRead(tester, rig, _longId);
+      final offset = _longPerson.indexOf(_entry(12)) + 6;
+      var rect = _wordCharRect(tester, _entry(12), 6);
+      await _scrollRead(tester, rect.top, 640);
+      rect = _wordCharRect(tester, _entry(12), 6);
+
+      await tester.tapAt(Offset(rect.left + rect.width / 4, rect.center.dy));
+      for (var i = 0; i < frames; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      tester.view.viewInsets = const FakeViewPadding(bottom: 291);
+      addTearDown(() => tester.view.viewInsets = FakeViewPadding.zero);
+      await settleMobile(tester);
+
+      _expectCaret(tester, rig, offset);
+      return rig;
+    }
+
+    /// The caret's global rect is inside the editor field's visible rect.
+    void expectCaretInsideField(WidgetTester tester, NoteActionsRig rig) {
+      final editable = _editorState(tester, rig).renderEditable;
+      final selection = rig.editable(tester).controller.selection;
+      final local = editable.getLocalRectForCaret(
+        TextPosition(offset: selection.baseOffset),
+      );
+      final caret = editable.localToGlobal(local.topLeft) & local.size;
+      final field = editable.localToGlobal(Offset.zero) & editable.size;
+      expect(
+        field.bottom,
+        lessThan(844 - 200),
+        reason: 'the keyboard shrank the field',
+      );
+      expect(caret.top, greaterThanOrEqualTo(field.top - 0.5));
+      expect(
+        caret.bottom,
+        lessThanOrEqualTo(field.bottom + 0.5),
+        reason: 'the caret line is above the keyboard',
+      );
+    }
+
+    testWidgets(
+      'a tapped line low on screen stays above the keyboard raised right after the tap',
+      (tester) async {
+        final rig = await tapThenRaiseKeyboard(tester, 1);
+
+        expectCaretInsideField(tester, rig);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a tapped line low on screen stays above the keyboard raised several frames after the tap',
+      (tester) async {
+        final rig = await tapThenRaiseKeyboard(tester, 8);
+
+        expectCaretInsideField(tester, rig);
+      },
+      variant: _ios,
+    );
+  });
+
+  group('a tap on blank space below the last block', () {
+    testWidgets(
+      'a tap far below a short note puts the caret at the end of the text',
+      (tester) async {
+        final rig = await _pump(tester);
+        await _openRead(tester, rig, _layoutId);
+        final last = tester.getRect(_readText('Starter smells sweet.'));
+        final view = tester.getRect(find.byKey(wi263ReadViewKey));
+        final below = Offset(
+          last.center.dx,
+          (last.bottom + view.bottom) / 2 + 40,
+        );
+        expect(below.dy - last.bottom, greaterThan(150), reason: 'far below');
+        expect(below.dy, lessThan(view.bottom), reason: 'inside the read view');
+
+        await tester.tapAt(below);
+        await settleMobile(tester);
+
+        _expectCaret(tester, rig, _layoutBody.length);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a tap just under the last block of a daily note with a footer puts the caret at the end of its text',
+      (tester) async {
+        final rig = await _pump(tester);
+        await rig.tapTab(tester, MobileTab.days);
+        await tapShown(tester, find.byKey(wi263DaysRowKey(wi263Yesterday)));
+        expect(shown(find.byKey(wi263ReadViewKey)), findsOneWidget);
+        final last = tester.getRect(_readText('warm shelf'));
+
+        await tester.tapAt(Offset(last.center.dx, last.bottom + 10));
+        await settleMobile(tester);
+
+        final text = rig.editable(tester).controller.text;
+        expect(text, startsWith('Moved the jar to the warm shelf'));
+        _expectCaret(tester, rig, text.length);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a tap just under the last block of a note with a footer puts the caret at the end of its text',
+      (tester) async {
+        final rig = await _pump(tester);
+        await _openRead(tester, rig, _longId);
+        final read = _readPosition(tester);
+        read.jumpTo(read.maxScrollExtent);
+        await tester.pump();
+        final last = tester.getRect(_readText(_entry(40)));
+
+        await tester.tapAt(Offset(last.center.dx, last.bottom + 10));
+        await settleMobile(tester);
+
+        _expectCaret(tester, rig, _longPerson.length);
+      },
+      variant: _ios,
+    );
+  });
+
+  group('a task checkbox tap target stays clear of the task text', () {
+    // Lead ruling R5: a 44 x 44 box centred on the circle toggles; the text
+    // outside it enters Edit.
+    Finder target() => shown(find.byKey(const Key('mobile-task-4')));
+
+    testWidgets(
+      'a tap on the first character of a task text opens the editor and keeps the box unchecked',
+      (tester) async {
+        final rig = await _pump(tester);
+        await _openRead(tester, rig, _blocksId);
+
+        await _tapWord(tester, 'Label', at: 0);
+
+        _expectCaret(tester, rig, _blocksBody.indexOf('Label'));
+        expect(
+          rig.editable(tester).controller.text,
+          contains('- [ ] Label the jar lid'),
+          reason: 'the tap on the text did not toggle the task',
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'the task tap target is 44 wide and centred on its checkbox circle',
+      (tester) async {
+        final rig = await _pump(tester);
+        await _openRead(tester, rig, _blocksId);
+        expect(rig.field, findsNothing);
+
+        final box = tester.getRect(target());
+        final circle = tester.getRect(
+          find.descendant(
+            of: target(),
+            matching: find.byType(MarkdownCheckbox),
+          ),
+        );
+        final text = _wordCharRect(tester, 'Label', 0);
+        expect(box.width, closeTo(44, 0.01));
+        expect(box.height, greaterThanOrEqualTo(44 - 0.01));
+        expect(box.center.dx, closeTo(circle.center.dx, 0.01));
+        expect(box.center.dy, closeTo(circle.center.dy, 0.01));
+        expect(box.right, lessThanOrEqualTo(text.left + 0.01));
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a tap just inside the right edge of the task tap target toggles the task',
+      (tester) async {
+        final rig = await _pump(tester);
+        await _openRead(tester, rig, _blocksId);
+        final box = tester.getRect(target());
+
+        await tester.tapAt(Offset(box.right - 2, box.center.dy));
+        await settleMobile(tester);
+
+        expect(rig.field, findsNothing, reason: 'still the read view');
+        expect(rig.editorState.contentMd, contains('- [x] Label the jar lid'));
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a tap just inside the left edge of the task tap target toggles the task',
+      (tester) async {
+        final rig = await _pump(tester);
+        await _openRead(tester, rig, _blocksId);
+        final box = tester.getRect(target());
+
+        await tester.tapAt(Offset(box.left + 2, box.center.dy));
+        await settleMobile(tester);
+
+        expect(rig.field, findsNothing, reason: 'still the read view');
+        expect(rig.editorState.contentMd, contains('- [x] Label the jar lid'));
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a tap just outside the left edge of the task tap target opens the editor and keeps the box unchecked',
+      (tester) async {
+        final rig = await _pump(tester);
+        await _openRead(tester, rig, _blocksId);
+        final box = tester.getRect(target());
+
+        await tester.tapAt(Offset(box.left - 2, box.center.dy));
+        await settleMobile(tester);
+
+        expect(rig.field, findsOneWidget, reason: 'the tap entered the editor');
+        expect(
+          rig.editable(tester).controller.text,
+          contains('- [ ] Label the jar lid'),
+        );
+      },
+      variant: _ios,
+    );
+  });
 }
