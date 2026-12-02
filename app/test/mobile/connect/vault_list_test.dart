@@ -256,6 +256,13 @@ void main() {
         '/vaults/work/api/v1/daily-notes',
         json: {'daily_notes': <Object?>[]},
       );
+      // And the editor Today mounts (#304) reads the note titles to resolve
+      // wikilinks: unrouted, that is a 404 vault-gone as well.
+      rig.server.route(
+        'GET',
+        '/vaults/work/api/v1/titles?limit=1000',
+        json: {'titles': <Object?>[]},
+      );
       rig.server.route(
         'GET',
         '/vaults/work/api/v1/info',
