@@ -207,6 +207,12 @@ void main() {
           isNot(OmColors.accent),
           reason: 'the second "#"',
         );
+        expect(styleAt(runs, 0).fontSize, 0, reason: 'the first "#" is hidden');
+        expect(
+          styleAt(runs, 1).fontSize,
+          0,
+          reason: 'the second "#" is hidden',
+        );
         final heading = styleAt(runs, wi261TopicPerson.indexOf('Feeding'));
         expect(heading.color, isNot(OmColors.accent), reason: 'heading text');
         expect(heading.fontWeight, FontWeight.w600, reason: 'heading text');
