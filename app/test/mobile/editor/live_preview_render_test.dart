@@ -9,6 +9,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/mobile/editor/mobile_editor.dart';
+import 'package:open_memex_app/src/mobile/editor/web_link_dialog.dart'
+    show mobileWebLinkAddKey, mobileWebLinkDialogKey, mobileWebLinkUrlFieldKey;
 import 'package:open_memex_app/src/mobile/markdown/markdown_styles.dart';
 import 'package:open_memex_app/src/mobile/read/read_blocks.dart'
     show ReadSpanKind;
@@ -285,6 +287,57 @@ void main() {
       },
       variant: _ios,
     );
+
+    testWidgets(
+      'a quote line draws its tokens in the read view styles with the markup hidden without focus and shown in fg2 with the caret in the token',
+      (tester) async {
+        const person = '> quote with ~~gone~~ and **loud** end\nPlain words\n';
+        final rig = await pumpLivePreview(tester, person: person);
+        final unit = _unit(tester, rig, 'q');
+        final strike = _at(person, '~~gone~~');
+        final strikeText = strike + 2;
+        final strikeEnd = strikeText + 'gone'.length;
+        final bold = _at(person, '**loud**');
+        final boldText = bold + 2;
+        final boldEnd = boldText + 'loud'.length;
+
+        await _unfocusedWithCaretIn(
+          tester,
+          rig,
+          caret: strikeText + 1,
+          hiddenStart: strike,
+          hiddenEnd: strikeText,
+          what: 'the strike markup on a quote line',
+        );
+        expect(
+          rig
+              .drawnStyleAt(tester, strikeText)
+              .decoration
+              ?.contains(TextDecoration.lineThrough),
+          isTrue,
+          reason: 'gone is struck through',
+        );
+        expect(
+          rig.drawnStyleAt(tester, boldText).fontWeight,
+          MobileMarkdownStyles.span(ReadSpanKind.bold)!.fontWeight,
+          reason: 'loud is bold',
+        );
+        _expectHidden(tester, rig, strike, strikeText, 'the opening ~~');
+        _expectHidden(tester, rig, strikeEnd, strikeEnd + 2, 'closing ~~');
+        _expectHidden(tester, rig, bold, boldText, 'the opening **');
+        _expectHidden(tester, rig, boldEnd, boldEnd + 2, 'the closing **');
+        _expectShown(tester, rig, 0, 2, 'the quote marker', unit: unit * 0.5);
+        expect(rig.drawnStyleAt(tester, 0).color, OmColors.fg2);
+
+        await rig.focusAt(tester, strikeText + 1);
+        _expectShown(tester, rig, strike, strikeText, 'the ~~', unit: unit);
+        _expectShown(tester, rig, strikeEnd, strikeEnd + 2, '~~', unit: unit);
+        expect(rig.drawnStyleAt(tester, strike).color, OmColors.fg2);
+        expect(rig.drawnStyleAt(tester, strikeEnd).color, OmColors.fg2);
+        _expectHidden(tester, rig, bold, boldText, 'the other token stays');
+      },
+      variant: _ios,
+    );
   });
 
   group('AC4 links tags and bare URLs without focus', () {
@@ -525,6 +578,21 @@ void main() {
               );
             }
             _expectShown(tester, rig, i, i + 1, '"$c" at $i $when', unit: unit);
+          }
+          // A cell's token markup stays plain: only the pipes and the
+          // delimiter line are fg2, even where the caret reveals a token.
+          final plain = rig.drawnStyleAt(tester, _at(person, 'Mon')).color;
+          expect(plain, isNot(OmColors.fg2), reason: 'body text colour');
+          for (final markup in ['**Bake**', '[[Garden plan]]']) {
+            final at = _at(person, markup);
+            for (var i = at; i < at + markup.length; i++) {
+              if (person[i] == ' ') continue;
+              expect(
+                rig.drawnStyleAt(tester, i).color,
+                plain,
+                reason: 'the cell markup "${person[i]}" at $i $when',
+              );
+            }
           }
           final delimiter = _at(person, '| --- |');
           for (var i = delimiter; i < delimiter + '| --- | --- |'.length; i++) {
@@ -1040,6 +1108,64 @@ void main() {
         );
         expect(rig.drawnSpan(tester).toPlainText(), '- [ ] Eggs\n- [ ] ');
         expect(rig.contentChanges, hasLength(2), reason: 'bar edit, Return');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'the accessory bar web link writes its link through the live preview controller and draws it rendered',
+      (tester) async {
+        const person = 'Buy flour today\n';
+        final rig = await pumpLivePreview(tester, person: person);
+        await rig.attachKeyboard(tester);
+        final flour = _at(person, 'flour');
+        await rig.select(
+          tester,
+          TextSelection(baseOffset: flour, extentOffset: flour + 5),
+        );
+
+        await tester.ensureVisible(
+          find.byKey(const Key('mobile-accessory-web-link')),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('mobile-accessory-web-link')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(mobileWebLinkDialogKey), findsOneWidget);
+        await tester.enterText(
+          find.descendant(
+            of: find.byKey(mobileWebLinkUrlFieldKey),
+            matching: find.byType(EditableText),
+            matchRoot: true,
+          ),
+          'example.com/flour',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(mobileWebLinkAddKey));
+        await tester.pumpAndSettle();
+
+        const written = 'Buy [flour](https://example.com/flour) today\n';
+        expect(rig.text(tester), written);
+        expect(rig.drawnSpan(tester).toPlainText(), written);
+        expect(rig.contentChanges, [written], reason: 'one change');
+        final controller = rig.controller(tester);
+        expect(controller.text, written);
+
+        await rig.unfocus(tester);
+        final link = _at(written, '[flour]');
+        _expectHidden(tester, rig, link, link + 1, 'the opening bracket');
+        final url = _at(written, '](https');
+        _expectHidden(
+          tester,
+          rig,
+          url,
+          _at(written, ' today'),
+          'the closing bracket and the url',
+        );
+        expect(
+          rig.drawnStyleAt(tester, flour + 1).color,
+          MobileMarkdownStyles.span(ReadSpanKind.link)!.color,
+          reason: 'the link text draws in the link style',
+        );
       },
       variant: _ios,
     );
