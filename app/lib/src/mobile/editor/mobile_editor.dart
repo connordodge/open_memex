@@ -245,9 +245,9 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   /// until a save succeeds; null when none.
   String? _refused;
 
-  /// True from a link followed from the field (D4) until the field next
-  /// takes the focus: the note held again (Back) comes back as Done left
-  /// it, with the keyboard down.
+  /// True from a link followed from the field (D4) until the note is held
+  /// again (Back) or the field takes the focus: the note held again comes
+  /// back once as Done left it, with the keyboard down.
   bool _followed = false;
 
   /// Follows the links tapped in the field (#307).
@@ -356,8 +356,11 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     } else if (opened && (tapped != null || !_text.selection.isValid)) {
       _text.selection = TextSelection.collapsed(offset: caret);
     }
-    // Not after a link followed (#307, D4): Back shows what Done left.
-    if (opened && !_followed) {
+    // Not after a link followed (#307, D4): Back shows what Done left,
+    // once.
+    final followed = _followed;
+    if (opened) _followed = false;
+    if (opened && !followed) {
       final lineTop = tapped?.lineTop;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_active) return;
@@ -581,6 +584,7 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
               // (#307).
               child: LivePreviewGestures(
                 controller: _text,
+                focusNode: _focus,
                 onFollow: _follow,
                 // The caret's height follows the line it is on (Req 6).
                 child: ListenableBuilder(

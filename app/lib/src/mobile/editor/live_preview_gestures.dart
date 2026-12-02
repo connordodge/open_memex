@@ -17,8 +17,10 @@
 //   A selection handle's press never reaches the field (the overlay drawn
 //   over it takes it): a non-competing global pointer route freezes the
 //   reveal from the down of any press elsewhere while the field has focus.
-//   A non-competing [Listener] and that route thaw it once no such pointer
-//   is down: the reveal then follows the final selection.
+//   The controller's focus is held as it was at the freeze too (a long
+//   press focuses an unfocused field). A non-competing [Listener] and that
+//   route thaw it once no such pointer is down: the reveal then follows the
+//   final selection and the field's focus.
 //
 // Neither changes the field's value: freeze and thaw only redraw (D17).
 import 'dart:async';
@@ -144,6 +146,7 @@ class LivePreviewGestures extends StatefulWidget {
   const LivePreviewGestures({
     super.key,
     required this.controller,
+    required this.focusNode,
     required this.onFollow,
     required this.child,
   });
@@ -151,6 +154,10 @@ class LivePreviewGestures extends StatefulWidget {
   /// The field's controller: the text and selection a tap is decided on,
   /// and the reveal frozen during a drag.
   final LivePreviewController controller;
+
+  /// The field's focus node: whether the field has focus, and the focus the
+  /// controller takes again when a frozen reveal thaws.
+  final FocusNode focusNode;
 
   /// Called with the token a tap follows, instead of the field's tap.
   final ValueChanged<PreviewToken> onFollow;
@@ -183,13 +190,53 @@ class _LivePreviewGesturesState extends State<LivePreviewGestures> {
   @override
   void dispose() {
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_onAnyPointer);
+    if (_heldFocus != null) widget.controller.removeListener(_holdFocus);
     super.dispose();
+  }
+
+  /// The controller's focus when this wrapper froze the reveal, held until
+  /// the thaw; null while not frozen. The controller's freeze keeps the
+  /// selection only, so a press that focuses the field (a long press on it
+  /// while it had none) would reveal the tokens at the old caret, and
+  /// reflow the text under the finger, without it (Req 10).
+  bool? _heldFocus;
+
+  /// Freezes the reveal, and the controller's focus, as they are now.
+  void _freeze() {
+    final controller = widget.controller;
+    if (_heldFocus == null) {
+      _heldFocus = controller.focused;
+      controller.addListener(_holdFocus);
+    }
+    controller.freezeReveal();
+  }
+
+  /// The editor's focus listener set the controller's focus while frozen:
+  /// it takes the held one again (the field's focus node keeps the real
+  /// one for the thaw).
+  void _holdFocus() {
+    final held = _heldFocus;
+    if (held != null && widget.controller.focused != held) {
+      widget.controller.focused = held;
+    }
+  }
+
+  /// Ends [_freeze]: the controller takes the field's focus again and the
+  /// reveal follows the final selection.
+  void _thaw() {
+    final controller = widget.controller;
+    if (_heldFocus != null) {
+      _heldFocus = null;
+      controller.removeListener(_holdFocus);
+      controller.focused = widget.focusNode.hasFocus;
+    }
+    controller.thawReveal();
   }
 
   /// A press on the field was claimed while its pointer was down: freeze
   /// before the claimant changes the selection.
   void _onClaimed(int pointer) {
-    if (_down.contains(pointer)) widget.controller.freezeReveal();
+    if (_down.contains(pointer)) _freeze();
   }
 
   void _onDown(PointerDownEvent event) => _down.add(event.pointer);
@@ -208,9 +255,9 @@ class _LivePreviewGesturesState extends State<LivePreviewGestures> {
   void _onAnyPointer(PointerEvent event) {
     if (event is PointerDownEvent) {
       // The field's Listener sees its own presses before this route.
-      if (_down.contains(event.pointer) || !widget.controller.focused) return;
+      if (_down.contains(event.pointer) || !widget.focusNode.hasFocus) return;
       _elsewhere.add(event.pointer);
-      widget.controller.freezeReveal();
+      _freeze();
     } else if (event is PointerUpEvent || event is PointerCancelEvent) {
       if (_elsewhere.remove(event.pointer)) _thawOnceUp();
     }
@@ -219,7 +266,7 @@ class _LivePreviewGesturesState extends State<LivePreviewGestures> {
   /// Thaws the reveal once no press is down: it follows the final
   /// selection.
   void _thawOnceUp() {
-    if (_down.isEmpty && _elsewhere.isEmpty) widget.controller.thawReveal();
+    if (_down.isEmpty && _elsewhere.isEmpty) _thaw();
   }
 
   /// The followable token not revealed under global point [position], or
@@ -239,7 +286,7 @@ class _LivePreviewGesturesState extends State<LivePreviewGestures> {
   }
 
   /// Whether [token] is drawn revealed now: the caret or selection touches
-  /// it (or, on a transclusion or image line, its line) while focused.
+  /// it while focused, or, on a transclusion or image line only, its line.
   bool _revealed(PreviewToken token) {
     final controller = widget.controller;
     final s = controller.selection;
@@ -258,13 +305,21 @@ class _LivePreviewGesturesState extends State<LivePreviewGestures> {
         return true;
       }
     }
+    // Only a transclusion or image line draws its tokens' markup with the
+    // line's (its token is the line). A heading's line reveal shows only
+    // its `#`s: its tokens still reveal one by one (Req 7, 8).
     final lines = _model.lines;
     final at = token.span.start;
     final line = lines.indexWhere((l) => l.start <= at && at < l.end);
-    return line >= 0 &&
-        _model
-            .revealedLines(selection: selection, focused: focused)
-            .contains(line);
+    if (line < 0) return false;
+    final kind = lines[line].kind;
+    if (kind != PreviewLineKind.transclusionLine &&
+        kind != PreviewLineKind.imageLine) {
+      return false;
+    }
+    return _model
+        .revealedLines(selection: selection, focused: focused)
+        .contains(line);
   }
 
   /// The field's RenderEditable under this wrapper, or null.
