@@ -142,6 +142,7 @@ void main() {
         expect(rig.titleField, findsNothing);
 
         // A note that is not a Daily note, in the same session, has it.
+        await unfocusTextField(tester); // the keyboard row hides the tab bar
         await rig.openFromNotes(tester, wi263Bread);
         expect(shown(find.byKey(mobileNavMoreKey)), findsOneWidget);
       },

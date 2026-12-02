@@ -68,6 +68,7 @@ void main() {
       (tester) async {
         final rig = await pumpEditorApp(tester);
         await rig.editTopic(tester);
+        await rig.keyboardDown(tester);
 
         expect(_navDone(), findsOneWidget, reason: 'keyboard down');
         expect(shown(find.byKey(mobileEditorDoneKey)), findsOneWidget);
@@ -99,6 +100,7 @@ void main() {
         await rig.advance(tester, _debounce);
         expect(find.byKey(mobileSavePillErrorKey), findsOneWidget);
         expect(rig.patches(wi261TopicNote), hasLength(1));
+        await rig.keyboardDown(tester);
 
         rig.serveSave(wi261TopicNote);
         await tester.tap(_navDone());
@@ -121,6 +123,7 @@ void main() {
         final typed = '${wi261TodayPerson}Planted garlic\n';
         await rig.type(tester, typed);
         expect(rig.patches(wi261TodayNote), isEmpty, reason: 'debounced');
+        await rig.keyboardDown(tester);
         expect(_navDone(), findsOneWidget);
 
         await tester.tap(_navDone());
@@ -144,6 +147,7 @@ void main() {
         await rig.type(tester, typed);
         await rig.advance(tester, _debounce);
         expect(find.byKey(mobileSavePillErrorKey), findsOneWidget);
+        await rig.keyboardDown(tester);
 
         rig.serveSave(wi261TodayNote);
         await tester.tap(_navDone());

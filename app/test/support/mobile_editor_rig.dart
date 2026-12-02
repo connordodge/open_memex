@@ -304,9 +304,21 @@ class EditorRig extends Wi261Routes {
     await settleMobile(tester);
   }
 
-  /// The iOS keyboard goes down (A1.9).
+  /// The iOS keyboard goes down (A1.9): the bottom inset is 0 and the text
+  /// field that had the keyboard loses the focus, as iOS closing the text
+  /// input connection does (WI #308, ruling D9). A focus held by anything
+  /// other than a text field stays.
   Future<void> keyboardDown(WidgetTester tester) async {
     tester.view.viewInsets = FakeViewPadding.zero;
+    await unfocusTextField(tester);
+  }
+
+  /// An iPad hardware keyboard is attached (WI #308, Spec #299 Req 19): the
+  /// view's bottom inset is 0 (the iOS shortcuts bar hidden) and the editor
+  /// field keeps the focus, taking it when it does not have it.
+  Future<void> hardwareKeyboard(WidgetTester tester) async {
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.showKeyboard(_editable);
     await settleMobile(tester);
   }
 

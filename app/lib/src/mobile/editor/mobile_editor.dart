@@ -1,3 +1,4 @@
+import 'dart:async' show scheduleMicrotask;
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart' show RenderEditable;
@@ -13,6 +14,7 @@ import '../../state/app_lifecycle.dart';
 import '../../state/clock.dart';
 import '../../state/daily_state.dart';
 import '../../state/editor_controller.dart';
+import '../../state/mobile/editor_focus.dart';
 import '../../state/mobile/mobile_selection.dart';
 import '../../state/mobile/note_actions_state.dart';
 import '../../state/mobile/photo_insert.dart' show photoPillSuffix;
@@ -30,6 +32,7 @@ import '../photos/photo_strip.dart';
 import '../shell/mobile_chrome.dart';
 import 'accessory_bar.dart';
 import 'conflict_view.dart';
+import 'hardware_keys.dart';
 import 'live_preview_controller.dart';
 import 'live_preview_decorations.dart';
 import 'live_preview_gestures.dart';
@@ -246,6 +249,13 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   /// until a save succeeds; null when none.
   String? _refused;
 
+  /// The focused editor flag (WI #308, ruling D9): set while [_focus] has
+  /// the focus and the field takes edits ([_applyFocusFlag]).
+  late final MobileFocusedEditor _focusFlag;
+
+  /// The note's read-only state (D22) at the last build.
+  bool _readOnlySeen = false;
+
   /// True from a link followed from the field (D4) until the note is held
   /// again (Back) or the field takes the focus: the note held again comes
   /// back once as Done left it, with the keyboard down.
@@ -262,6 +272,8 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   void initState() {
     super.initState();
     _text.addListener(_onText);
+    _focusFlag = ref.read(mobileFocusedEditorProvider.notifier);
+    _focus.addListener(_onFocus);
     _focus.addListener(_revealOnFocus);
     _focus.addListener(_clearFollowOnFocus);
     ref.listenManual(editorControllerProvider, (_, _) => _sync());
@@ -277,7 +289,19 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   @override
   void didUpdateWidget(MobileEditor old) {
     super.didUpdateWidget(old);
-    if (old.noteId != widget.noteId) _sync();
+    if (old.noteId != widget.noteId) {
+      _sync();
+      // The focused field now edits the new note (after this build). The
+      // new note takes the flag before the old one lets go of it, so it is
+      // never empty in between.
+      if (_focus.hasFocus) {
+        final oldId = old.noteId;
+        scheduleMicrotask(() {
+          _applyFocusFlag();
+          _focusFlag.lost(oldId);
+        });
+      }
+    }
   }
 
   @override
@@ -285,8 +309,37 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     _focus.removeListener(_revealOnFocus);
     _focus.removeListener(_clearFollowOnFocus);
     _text.dispose();
-    _focus.dispose();
+    _focus
+      ..removeListener(_onFocus)
+      ..dispose();
+    // A disposed node may not report its loss; clear the flag after this
+    // frame's tree work, only while it still holds this note.
+    final noteId = widget.noteId;
+    final flag = _focusFlag;
+    scheduleMicrotask(() => flag.lost(noteId));
     super.dispose();
+  }
+
+  /// Sets or clears the focused editor flag as [_focus] gains or loses it.
+  void _onFocus() => _applyFocusFlag();
+
+  /// Sets the focused editor flag to this note while [_focus] has the focus
+  /// and the field takes edits: the controller holds the note and it is not
+  /// read-only (D22, deleted elsewhere). Otherwise clears it, only while it
+  /// holds this note. A field that keeps the focus while it takes no edits
+  /// (loading, or deleted elsewhere, where the keyboard goes down) shows no
+  /// keyboard row, so the accessory bar cannot edit it and the nav-bar Done
+  /// and the tab bar show. Never call it during a build (it writes a
+  /// provider).
+  void _applyFocusFlag() {
+    if (!mounted) return;
+    final editable =
+        _active && !ref.read(mobileEditorReadOnlyProvider(widget.noteId));
+    if (_focus.hasFocus && editable) {
+      _focusFlag.gained(widget.noteId);
+    } else {
+      _focusFlag.lost(widget.noteId);
+    }
   }
 
   String _personOf(String body) => switch (_kind) {
@@ -311,6 +364,37 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   /// focus (after "Done" the keyboard stays down).
   void _sync() {
     if (!mounted) return;
+    final wasActive = _wasActive;
+    _syncField();
+    // Holding the note or not changes whether the focused field takes
+    // edits; this may run during a build, so the flag follows after it.
+    if (_wasActive == wasActive) return;
+    if (_wasActive || !_resolving) {
+      // Before the next frame, so the row, the nav-bar Done and the tab bar
+      // go straight to their new state.
+      scheduleMicrotask(_applyFocusFlag);
+    } else {
+      // Like the focus above, the flag is re-checked once the frame is
+      // built: a virtual Today note that becomes its Daily note moves this
+      // editor onto that note in that frame, and clearing the flag first
+      // would show the nav-bar Done and the tab bar for one frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _applyFocusFlag());
+    }
+  }
+
+  /// True when this editor's virtual Today note just became its Daily note
+  /// (D9): the controller moved from it straight to a real note, which only
+  /// a create does; leaving it for another note or day loads null or a
+  /// virtual note first.
+  bool get _resolving {
+    final active = _editor.activeNoteId;
+    return VirtualTodayTab.dateOf(widget.noteId) != null &&
+        active != null &&
+        VirtualTodayTab.dateOf(active) == null;
+  }
+
+  /// [_sync]'s field work.
+  void _syncField() {
     if (!_active) {
       if (_wasActive) {
         _wasActive = false;
@@ -552,10 +636,27 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
 
     final conflict = ref.watch(mobileEditorConflictSlotProvider);
     final insets = MediaQuery.viewInsetsOf(context).bottom;
-    final keyboardUp = insets > 0 && active;
+    // The keyboard row (ruling D9): on the iOS keyboard, or at the bottom
+    // above the safe area with a hardware keyboard (focused at inset 0).
+    final keyboardRow = mobileKeyboardRowShown(
+      active: active,
+      bottomInset: insets,
+      editorFocused: ref.watch(mobileFocusedEditorProvider) != null,
+    );
+    // Under the row: the keyboard, or at inset 0 the bottom safe area (the
+    // tab bar that pads it is hidden while the row shows).
+    final bottom = keyboardRow
+        ? math.max(insets, MediaQuery.paddingOf(context).bottom)
+        : insets;
     final strip = ref.watch(mobilePhotoStripSlotProvider);
     final accessory = ref.watch(mobileAccessoryBarSlotProvider);
     final readOnly = ref.watch(mobileEditorReadOnlyProvider(noteId));
+    if (readOnly != _readOnlySeen) {
+      _readOnlySeen = readOnly;
+      // A note deleted elsewhere takes no edits: its focused field no longer
+      // holds the flag (after this build), so the keyboard row goes.
+      scheduleMicrotask(_applyFocusFlag);
+    }
     // Wikilinks resolve as in the read view (Spec #299 Req 4).
     _text.noteTitles = currentVaultData(
       ref.watch(noteTitlesAsyncProvider),
@@ -594,54 +695,61 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
                   controller: _text,
                   focusNode: _focus,
                   onFollow: _follow,
-                  // The caret's height follows the line it is on (Req 6).
-                  child: ListenableBuilder(
-                    listenable: _text,
-                    builder: (context, _) {
-                      // The read view's body style for this layout (iPhone,
-                      // iPad, 200%), so every body line sits where the read
-                      // view draws it (Req 3).
-                      final body = MobileMarkdownStyles.of(context).body;
-                      return TextField(
-                        key: _fieldKey,
-                        controller: _text,
-                        focusNode: _focus,
-                        // Typing reaches the controller through [_onText].
-                        // While the controller does not hold the note (it is
-                        // loading) the field takes no typing, which would be
-                        // lost.
-                        readOnly: !active || readOnly,
-                        expands: true,
-                        maxLines: null,
-                        keyboardType: TextInputType.multiline,
-                        // Return continues lists (Spec #296 Req 1-6): platform
-                        // text input only, never programmatic controller
-                        // writes.
-                        // [1]: Backspace at an item's text start removes its
-                        // whole marker (Spec #299 Req 11, D6).
-                        inputFormatters: [
-                          _returnFormatter,
-                          markerBackspaceFormatter,
-                        ],
-                        textAlignVertical: TextAlignVertical.top,
-                        // Autocorrect and suggestions on, no spell-check
-                        // configuration (its underline would replace the live
-                        // preview span), smart punctuation off (Req 18).
-                        smartDashesType: SmartDashesType.disabled,
-                        smartQuotesType: SmartQuotesType.disabled,
-                        style: body,
-                        // No strut: each line takes its own runs' height, so a
-                        // heading line is as tall as the read view's and hidden
-                        // markup (font size 0) adds none (Req 4, 6).
-                        strutStyle: StrutStyle.disabled,
-                        cursorColor: OmColors.accent,
-                        cursorWidth: 2,
-                        cursorHeight: _text.caretHeight(context, body),
-                        decoration: const InputDecoration.collapsed(
-                          hintText: null,
-                        ),
-                      );
-                    },
+                  // Tab and Shift-Tab indent and outdent list items with a
+                  // hardware keyboard (WI #308, D10); the decoration layer
+                  // stays outside it (D11).
+                  child: MobileHardwareKeys(
+                    controller: _text,
+                    editable: active && !readOnly,
+                    // The caret's height follows the line it is on (Req 6).
+                    child: ListenableBuilder(
+                      listenable: _text,
+                      builder: (context, _) {
+                        // The read view's body style for this layout (iPhone,
+                        // iPad, 200%), so every body line sits where the read
+                        // view draws it (Req 3).
+                        final body = MobileMarkdownStyles.of(context).body;
+                        return TextField(
+                          key: _fieldKey,
+                          controller: _text,
+                          focusNode: _focus,
+                          // Typing reaches the controller through [_onText].
+                          // While the controller does not hold the note (it is
+                          // loading) the field takes no typing, which would be
+                          // lost.
+                          readOnly: !active || readOnly,
+                          expands: true,
+                          maxLines: null,
+                          keyboardType: TextInputType.multiline,
+                          // Return continues lists (Spec #296 Req 1-6): platform
+                          // text input only, never programmatic controller
+                          // writes.
+                          // [1]: Backspace at an item's text start removes its
+                          // whole marker (Spec #299 Req 11, D6).
+                          inputFormatters: [
+                            _returnFormatter,
+                            markerBackspaceFormatter,
+                          ],
+                          textAlignVertical: TextAlignVertical.top,
+                          // Autocorrect and suggestions on, no spell-check
+                          // configuration (its underline would replace the live
+                          // preview span), smart punctuation off (Req 18).
+                          smartDashesType: SmartDashesType.disabled,
+                          smartQuotesType: SmartQuotesType.disabled,
+                          style: body,
+                          // No strut: each line takes its own runs' height, so a
+                          // heading line is as tall as the read view's and hidden
+                          // markup (font size 0) adds none (Req 4, 6).
+                          strutStyle: StrutStyle.disabled,
+                          cursorColor: OmColors.accent,
+                          cursorWidth: 2,
+                          cursorHeight: _text.caretHeight(context, body),
+                          decoration: const InputDecoration.collapsed(
+                            hintText: null,
+                          ),
+                        );
+                      },
+                    ),
                   ),
                 ),
               ),
@@ -650,12 +758,12 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
         ),
         if (strip != null && active && !readOnly && vault is HostedVaultRef)
           strip(vault, noteId),
-        if (keyboardUp)
+        if (keyboardRow)
           _KeyboardRow(
             accessory: accessory?.call(_text, _addPhoto),
             onDone: _done,
           ),
-        SizedBox(height: insets),
+        SizedBox(height: bottom),
       ],
     );
   }

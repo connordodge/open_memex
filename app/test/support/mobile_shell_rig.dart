@@ -394,6 +394,7 @@ Future<ShellRig> pumpMobileShell(
     lastVault: mobileHomeRef,
     textScale: textScale,
     lifecycle: lifecycle,
+    dismissKeyboard: true,
     overrides: [...shellSlotOverrides(log), ...overrides],
     observers: observers,
   );

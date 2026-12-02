@@ -202,7 +202,14 @@ void main() {
 
   group('title cap', () {
     /// Serves `GET /titles` with [count] titles: the fixture's and filler.
-    void serveTitles(ReadRig rig, int count) {
+    /// Today's field has the focus on launch and its keyboard row (the
+    /// accessory bar's suggestions) already loaded the titles (WI #308), so
+    /// the list is read again once [count] are served.
+    Future<void> serveTitles(
+      WidgetTester tester,
+      ReadRig rig,
+      int count,
+    ) async {
       final titles = <Map<String, Object?>>[
         {'id': ryeNoteId, 'title': ryeNoteTitle, 'updated_at': readUpdatedAt},
         {'id': day28NoteId, 'title': '2026-11-28', 'updated_at': readUpdatedAt},
@@ -218,16 +225,17 @@ void main() {
         _api('/titles?limit=1000'),
         json: {'titles': titles},
       );
-      // The Today editor (live preview, #304) loads the titles while the app
-      // pumps, before this route exists: load them again from it.
       rig.container.invalidate(noteTitlesAsyncProvider);
+      await tester.runAsync(
+        () => rig.container.read(noteTitlesAsyncProvider.future),
+      );
     }
 
     testWidgets(
       'with 1000 titles tapping an excerpt day still opens that day note',
       (tester) async {
         final rig = await pumpMobileRead(tester);
-        serveTitles(rig, 1000);
+        await serveTitles(tester, rig, 1000);
         await rig.openNote(tester, readNoteId);
         final day = find.text('2026-11-28', findRichText: true);
         await rig.reveal(tester, day);
@@ -252,7 +260,7 @@ void main() {
       'with 1000 titles tapping a wikilink opens nothing and shows no prompt',
       (tester) async {
         final rig = await pumpMobileRead(tester);
-        serveTitles(rig, 1000);
+        await serveTitles(tester, rig, 1000);
         await rig.openNote(tester, readNoteId);
         expect(rig.read(noteTitlesAsyncProvider).value?.value, hasLength(1000));
         final stack = rig.state.stackOf(MobileTab.topics);

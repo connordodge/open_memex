@@ -195,6 +195,14 @@ Future<MobileRig> mobileContainer({
 /// text scale when given. Then it lets the launch work (prefs, the vault
 /// open, the fake servers' answers) land.
 ///
+/// [dismissKeyboard] ends the launch with the Today editor's text field
+/// unfocused (see [unfocusTextField]): the state the app was in before WI
+/// #308, where nothing but the iOS keyboard (a bottom inset above 0) showed
+/// the keyboard row. Today's field takes the focus on launch, and since
+/// #308 a focused field at inset 0 shows the keyboard row and hides the tab
+/// bar and the nav bar Done (ruling D9), so a test of the shell around the
+/// editor asks for the keyboard dismissed.
+///
 /// Fails at once unless the test runs under
 /// `TargetPlatformVariant.only(TargetPlatform.iOS)` with `holdFontFetches()`
 /// in place.
@@ -208,6 +216,7 @@ Future<MobileRig> pumpMobileApp(
   AppLifecycleState lifecycle = AppLifecycleState.resumed,
   double? textScale,
   Widget? child,
+  bool dismissKeyboard = false,
   List<Override> overrides = const [],
   List<ProviderObserver> observers = const [],
 }) async {
@@ -252,7 +261,21 @@ Future<MobileRig> pumpMobileApp(
     ),
   );
   await settleMobile(tester);
+  if (dismissKeyboard) await unfocusTextField(tester);
   return rig;
+}
+
+/// The text field that holds the focus loses it, as iOS closing the text
+/// input connection does; a focus held by anything other than a text field
+/// stays. Then the app settles.
+Future<void> unfocusTextField(WidgetTester tester) async {
+  final primary = FocusManager.instance.primaryFocus;
+  final textFields = [
+    for (final e in find.byType(EditableText).evaluate())
+      (e.widget as EditableText).focusNode,
+  ];
+  if (primary != null && textFields.contains(primary)) primary.unfocus();
+  await settleMobile(tester);
 }
 
 /// Lets real-async work (prefs, token reads, fake server answers, file

@@ -256,13 +256,17 @@ void main() {
         '/vaults/work/api/v1/daily-notes',
         json: {'daily_notes': <Object?>[]},
       );
-      // And the editor Today mounts (#304) reads the note titles to resolve
-      // wikilinks: unrouted, that is a 404 vault-gone as well.
-      rig.server.route(
-        'GET',
-        '/vaults/work/api/v1/titles?limit=1000',
-        json: {'titles': <Object?>[]},
-      );
+      // Today's field takes the focus on launch, and with it the keyboard
+      // row (#308): its accessory bar reads the titles and the tags. The
+      // editor Today mounts (#304) also reads the note titles to resolve
+      // wikilinks: unrouted, either is a 404 vault-gone as well.
+      rig.server
+        ..route(
+          'GET',
+          '/vaults/work/api/v1/titles?limit=1000',
+          json: {'titles': <Object?>[]},
+        )
+        ..route('GET', '/vaults/work/api/v1/tags', json: {'tags': <Object?>[]});
       rig.server.route(
         'GET',
         '/vaults/work/api/v1/info',

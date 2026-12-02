@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../state/mobile/editor_focus.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../editor/mobile_editor.dart';
@@ -466,7 +467,8 @@ class MobileBackButton extends StatelessWidget {
 /// note [controller] shows. "Edit" is hidden in the 200% layouts (A7.2),
 /// where the read view's body tap enters edit
 /// ([MobileNoteController.maybeOf]); "Done" never is, but while the
-/// keyboard is up it is the editor's keyboard row's instead (pack 261).
+/// editor's keyboard row shows ([mobileKeyboardRowShown], ruling D9) it is
+/// the row's instead (pack 261).
 class NoteEditButton extends ConsumerWidget {
   const NoteEditButton({super.key, required this.controller});
 
@@ -477,7 +479,11 @@ class NoteEditButton extends ConsumerWidget {
     listenable: controller,
     builder: (context, _) {
       if (controller.editing) {
-        if (MediaQuery.viewInsetsOf(context).bottom > 0) {
+        if (mobileKeyboardRowShown(
+          active: true,
+          bottomInset: MediaQuery.viewInsetsOf(context).bottom,
+          editorFocused: ref.watch(mobileFocusedEditorProvider) != null,
+        )) {
           return const SizedBox.shrink();
         }
         return MobileNavTextButton(
