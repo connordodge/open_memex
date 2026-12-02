@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/rendering.dart' show RenderFlex;
@@ -17,10 +18,14 @@ import '../../theme/typography.dart';
 import 'accessory_edits.dart';
 import 'link_suggestions.dart';
 import 'tag_suggestions.dart';
+import 'web_link_dialog.dart';
 
-/// The keyboard accessory bar (A1.1, pack 262): `[[`, `#`, checklist,
-/// bullet, indent, outdent and add photo, editing the editor field through
-/// [controller]. Add photo calls [onAddPhoto].
+/// The keyboard accessory bar (A1.1, pack 262; Spec #296 Req 8-10): `[[`,
+/// Web link, `#`, checklist, bullet, indent, outdent and add photo, editing
+/// the editor field through [controller]. Web link opens the "Add web link"
+/// dialog ([addWebLink]); Add photo calls [onAddPhoto]. Buttons are 39 wide
+/// at text scale 1.0 or less (eight fit beside "Done" on a 390 phone) and
+/// 44 wide above it, always 44 tall.
 ///
 /// While the field's caret sits in an unclosed `[[`, the "LINK TO NOTE"
 /// panel floats 10 above the bar; in a `#tag` outside fenced code, the "TAG"
@@ -49,6 +54,10 @@ class _AccessoryBarState extends ConsumerState<AccessoryBar> {
 
   /// Whether add photo already ran this frame.
   var _photoThisFrame = false;
+
+  /// Whether the "Add web link" dialog this bar opened is still up: a
+  /// second tap (two landing in one frame) opens no second dialog.
+  var _webLinkOpen = false;
 
   @override
   void initState() {
@@ -142,6 +151,17 @@ class _AccessoryBarState extends ConsumerState<AccessoryBar> {
     widget.onAddPhoto();
   }
 
+  /// Opens the "Add web link" dialog for the field (once at a time).
+  Future<void> _webLink() async {
+    if (_webLinkOpen) return;
+    _webLinkOpen = true;
+    try {
+      await addWebLink(context, widget.controller);
+    } finally {
+      _webLinkOpen = false;
+    }
+  }
+
   /// The horizontal span, in the overlay, of the keyboard row the bar sits
   /// in: the nearest horizontal [RenderFlex] above the bar (B4's row of the
   /// bar and "Done", which on an iPad sits in the note column), or the whole
@@ -205,6 +225,8 @@ class _AccessoryBarState extends ConsumerState<AccessoryBar> {
 
   @override
   Widget build(BuildContext context) {
+    // 44 above text scale 1.0 (L6), else 39 (Req 10).
+    final width = MediaQuery.textScalerOf(context).scale(1) > 1 ? 44.0 : 39.0;
     final panel = _panel(
       watchVaultValue(ref, noteTitlesAsyncProvider, const <NoteTitle>[]),
       watchVaultValue(ref, tagsAsyncProvider, const <TagRow>[]),
@@ -241,36 +263,49 @@ class _AccessoryBarState extends ConsumerState<AccessoryBar> {
                 key: const Key('mobile-accessory-link'),
                 label: 'Link to note',
                 glyph: '[[',
+                width: width,
                 onTap: () => _insert('[['),
+              ),
+              _BarButton(
+                key: const Key('mobile-accessory-web-link'),
+                label: 'Web link',
+                icon: LucideIcons.link,
+                width: width,
+                onTap: () => unawaited(_webLink()),
               ),
               _BarButton(
                 key: const Key('mobile-accessory-tag'),
                 label: 'Tag',
                 glyph: '#',
+                width: width,
                 onTap: () => _insert('#'),
               ),
               _BarButton(
                 key: const Key('mobile-accessory-checklist'),
                 label: 'Checklist',
                 icon: LucideIcons.squareCheck,
+                width: width,
                 onTap: () => _edit(toggleChecklist),
               ),
               _BarButton(
                 key: const Key('mobile-accessory-bullet'),
                 label: 'Bullet list',
                 icon: LucideIcons.list,
+                width: width,
                 onTap: () => _edit(toggleBullet),
               ),
               _BarButton(
                 key: const Key('mobile-accessory-indent'),
                 label: 'Indent',
                 icon: LucideIcons.listIndentIncrease,
+                width: width,
                 onTap: () => _edit(indentLines),
               ),
               _BarButton(
                 key: const Key('mobile-accessory-outdent'),
                 label: 'Outdent',
                 icon: LucideIcons.listIndentDecrease,
+                width: width,
                 onTap: () =>
                     _edit((text, sel) => indentLines(text, sel, outdent: true)),
               ),
@@ -278,6 +313,7 @@ class _AccessoryBarState extends ConsumerState<AccessoryBar> {
                 key: const Key('mobile-accessory-photo'),
                 label: 'Add photo',
                 icon: LucideIcons.image,
+                width: width,
                 onTap: _addPhoto,
               ),
             ],
@@ -288,19 +324,21 @@ class _AccessoryBarState extends ConsumerState<AccessoryBar> {
   }
 }
 
-/// One 44x44 bar button: a VoiceOver button leaf named [label], drawing
+/// One [width]x44 bar button: a VoiceOver button leaf named [label], drawing
 /// [glyph] (JetBrains Mono 700 16, not scaled with text, like the icons) or
 /// [icon] (22) in `fg0`, over a `surface5` r8 fill while pressed.
 class _BarButton extends StatefulWidget {
   const _BarButton({
     super.key,
     required this.label,
+    required this.width,
     required this.onTap,
     this.glyph,
     this.icon,
   });
 
   final String label;
+  final double width;
   final String? glyph;
   final IconData? icon;
   final VoidCallback onTap;
@@ -332,7 +370,7 @@ class _BarButtonState extends State<_BarButton> {
         onTapCancel: () => _press(false),
         onTap: widget.onTap,
         child: SizedBox(
-          width: 44,
+          width: widget.width,
           height: 44,
           child: Center(
             child: Container(
