@@ -35,6 +35,21 @@ const _readViewKey = Key('mobile-read-view');
 /// The Key of the part of the read view a tap on enters Edit.
 const _readBodyKey = Key('mobile-read-body');
 
+/// The read view's space above its first line.
+const double _topInset = 4;
+
+/// The side margins of each part of the read view (pack 260).
+const _sides = EdgeInsets.symmetric(horizontal: 20);
+
+/// How far a task's 44 x 44 checkbox tap target reaches left of its 22 px
+/// circle ([MarkdownCheckbox]), so the target is centred on the circle and
+/// stays clear of the task text (lead ruling R5).
+const double _taskOutset = (MobileMarkdownStyles.taskRowHeight - 22) / 2;
+
+/// A task row's side margins: its tap target starts [_taskOutset] into the
+/// left margin, and the row puts the circle back in its place.
+const _taskSides = EdgeInsets.only(left: 20 - _taskOutset, right: 20);
+
 /// The read view of note [noteId] (frozen constructor `ReadView(noteId:)`).
 /// It renders `editorControllerProvider.contentMd` of the loaded, visible
 /// note (D13). [onCreateFromUnresolved] is called with an unresolved
@@ -293,16 +308,22 @@ class _ReadViewState extends ConsumerState<ReadView> {
     final style = styles.body;
 
     final children = <Widget>[
-      Text(_meta(note, shown, large: large), style: _metaStyle(large)),
+      Padding(
+        padding: _sides,
+        child: Text(_meta(note, shown, large: large), style: _metaStyle(large)),
+      ),
       const SizedBox(height: 2),
-      Text(
-        shown.title,
-        key: _titleKey,
-        style: large
-            ? OmType.serif(size: 26, height: 1.12, letterSpacing: -0.3)
-            : wide
-            ? OmType.serif(size: 40, height: 1.15, letterSpacing: -0.5)
-            : OmType.serif(size: 32, height: 1.19, letterSpacing: -0.4),
+      Padding(
+        padding: _sides,
+        child: Text(
+          shown.title,
+          key: _titleKey,
+          style: large
+              ? OmType.serif(size: 26, height: 1.12, letterSpacing: -0.3)
+              : wide
+              ? OmType.serif(size: 40, height: 1.15, letterSpacing: -0.5)
+              : OmType.serif(size: 32, height: 1.19, letterSpacing: -0.4),
+        ),
       ),
       const SizedBox(height: 14),
     ];
@@ -318,56 +339,88 @@ class _ReadViewState extends ConsumerState<ReadView> {
       children.add(
         KeyedSubtree(
           key: _blockKeys[i],
-          child: _block(block, styles, _textKeys[i]),
+          child: Padding(
+            // A task row starts its checkbox's tap target in the margin, so
+            // the target is centred on the circle (lead ruling R5).
+            padding: block.kind == ReadBlockKind.task ? _taskSides : _sides,
+            child: _block(block, styles, _textKeys[i]),
+          ),
         ),
       );
       previous = block;
     }
 
+    final content = DefaultTextStyle.merge(
+      style: style,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            container: true,
+            explicitChildNodes: true,
+            onTap: _edit,
+            hint: 'Edit',
+            // The body spans the margins, so a tap beside a line maps to it.
+            child: GestureDetector(
+              key: _readBodyKey,
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              onTapUp: _editAt,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: children,
+              ),
+            ),
+          ),
+          Padding(
+            padding: _sides,
+            child: ReadFooterSection(
+              footer: readFooterOf(body, isDaily: isDaily),
+              onTopic: _links.openTitle,
+              onTag: _links.openTag,
+            ),
+          ),
+          Padding(
+            padding: _sides,
+            child: ReadBacklinks(
+              noteId: widget.noteId,
+              title: shown.title,
+              onOpen: (id) => unawaited(_selection.open(id)),
+            ),
+          ),
+          const SizedBox(height: 32),
+        ],
+      ),
+    );
+
     return KeyedSubtree(
       key: _readViewKey,
       child: NotificationListener<ScrollNotification>(
         onNotification: _onScroll,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-          child: DefaultTextStyle.merge(
-            style: style,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: LayoutBuilder(
+          builder: (context, viewport) => SingleChildScrollView(
+            padding: const EdgeInsets.only(top: _topInset),
+            child: Stack(
+              fit: StackFit.passthrough,
               children: [
-                Semantics(
-                  container: true,
-                  explicitChildNodes: true,
-                  onTap: _edit,
-                  hint: 'Edit',
+                // The blank space no part of the note takes (below the last
+                // block, under the backlinks, the empty screen below a short
+                // note): a tap there enters Edit with the caret at the end
+                // of the text (WI #309, Spec #299 Req 17).
+                Positioned.fill(
                   child: GestureDetector(
-                    key: _readBodyKey,
                     behavior: HitTestBehavior.opaque,
                     excludeFromSemantics: true,
-                    onTapUp: _editAt,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: children,
-                    ),
+                    onTap: _edit,
                   ),
                 ),
-                ReadFooterSection(
-                  footer: readFooterOf(body, isDaily: isDaily),
-                  onTopic: _links.openTitle,
-                  onTag: _links.openTag,
-                ),
-                ReadBacklinks(
-                  noteId: widget.noteId,
-                  title: shown.title,
-                  onOpen: (id) => unawaited(_selection.open(id)),
-                ),
-                // The space below everything: a tap on it enters Edit with
-                // the caret at the end of the text (WI #309).
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  excludeFromSemantics: true,
-                  onTap: _edit,
-                  child: const SizedBox(height: 32),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: viewport.hasBoundedHeight
+                        ? max(0, viewport.maxHeight - _topInset)
+                        : 0,
+                  ),
+                  child: content,
                 ),
               ],
             ),
@@ -491,7 +544,7 @@ class _ReadViewState extends ConsumerState<ReadView> {
 
   /// A task row (pack 260), at least 44 high: a 22 px circle (checked:
   /// `accentSoft` with a check) and the text (`fg2` when checked). A 44 x
-  /// 44 box over the circle toggles the task; a tap on the text outside it
+  /// 44 box centred on the circle toggles the task; a tap on the text
   /// enters Edit like any body text (lead ruling R5). One VoiceOver
   /// checkbox labelled by its text.
   Widget _task(ReadBlock block, MobileMarkdownStyles styles, Key textKey) {
@@ -515,7 +568,9 @@ class _ReadViewState extends ConsumerState<ReadView> {
             children: [
               Row(
                 children: [
-                  // The checkbox's place; it is drawn in its tap target.
+                  // The margin the tap target reaches into ([_taskSides]),
+                  // then the checkbox's place; it is drawn in its target.
+                  const SizedBox(width: _taskOutset),
                   Visibility.maintain(
                     visible: false,
                     child: MarkdownCheckbox(done: block.done),
@@ -530,7 +585,8 @@ class _ReadViewState extends ConsumerState<ReadView> {
                   ),
                 ],
               ),
-              // The checkbox in its 44 x 44 tap target.
+              // The checkbox in its 44 x 44 tap target, centred on it:
+              // it ends before the text starts.
               Positioned(
                 left: 0,
                 top: 0,
@@ -543,10 +599,7 @@ class _ReadViewState extends ConsumerState<ReadView> {
                     onTap: toggle,
                     child: SizedBox.square(
                       dimension: target,
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: MarkdownCheckbox(done: block.done),
-                      ),
+                      child: Center(child: MarkdownCheckbox(done: block.done)),
                     ),
                   ),
                 ),

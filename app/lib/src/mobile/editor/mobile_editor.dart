@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/rendering.dart' show RenderEditable;
 import 'package:flutter/services.dart' show TextInputFormatter;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -377,16 +379,22 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   }
 
   /// Scrolls the field so the top of the line of [caret] is at global y
-  /// [lineTop], as far as its scroll range allows. Returns the scroll
-  /// offset it set, or null while the field is not laid out.
+  /// [lineTop], as far as its scroll range allows and never outside the
+  /// field's own rect: the keyboard rising shrinks the field, and the caret
+  /// line stays above it. Returns the scroll offset it set, or null while
+  /// the field is not laid out.
   double? _scrollCaretLineTo(int caret, double lineTop) {
     final field = _fieldText;
     final position = _fieldScroll;
     if (field == null || position == null) return null;
+    // The caret is centred on its line, which is a body line high.
     final at = field.getLocalRectForCaret(TextPosition(offset: caret));
-    final top = field.localToGlobal(Offset(0, at.top)).dy;
+    final line = math.max(at.height, field.preferredLineHeight);
+    final fieldTop = field.localToGlobal(Offset.zero).dy;
+    final top = fieldTop + at.center.dy - line / 2;
+    final lowest = math.max(fieldTop, fieldTop + field.size.height - line);
     position.jumpTo(
-      (position.pixels + top - lineTop).clamp(
+      (position.pixels + top - lineTop.clamp(fieldTop, lowest)).clamp(
         position.minScrollExtent,
         position.maxScrollExtent,
       ),
