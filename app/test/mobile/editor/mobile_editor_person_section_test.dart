@@ -156,9 +156,16 @@ void main() {
         Color? colorAt(int i) => styleAt(runs, i).color;
         const text = wi261TodayPerson;
 
-        expect(colorAt(0), OmColors.fg2, reason: 'the "-" of a task marker');
-        expect(colorAt(3), OmColors.fg2, reason: 'the "x" of "[x]"');
-        expect(colorAt(text.indexOf('Feed')), OmColors.fg0);
+        // #305: a list marker is hidden in the field (its glyph is the
+        // decoration layer's, drawn fg2 there).
+        double? sizeAt(int i) => styleAt(runs, i).fontSize;
+        expect(sizeAt(0), 0, reason: 'the "-" of a task marker is hidden');
+        expect(sizeAt(3), 0, reason: 'the "x" of "[x]" is hidden');
+        expect(
+          colorAt(text.indexOf('Feed')),
+          OmColors.fg2,
+          reason: 'a done task text is fg2',
+        );
         final link = text.indexOf('[[Sourdough starter]]');
         expect(colorAt(link + 2), OmColors.accent, reason: 'wikilink title');
         expect(
@@ -166,7 +173,7 @@ void main() {
           OmColors.accent,
         );
         final open = text.indexOf('- [ ] Order');
-        expect(colorAt(open + 3), OmColors.fg2, reason: 'the "[ ]" box');
+        expect(sizeAt(open + 3), 0, reason: 'the "[ ]" box is hidden');
         expect(colorAt(text.indexOf('Order')), OmColors.fg0);
         final tag = text.indexOf('#errands');
         expect(colorAt(tag), OmColors.accent, reason: 'the tag "#"');
@@ -204,7 +211,7 @@ void main() {
         expect(heading.color, isNot(OmColors.accent), reason: 'heading text');
         expect(heading.fontWeight, FontWeight.w600, reason: 'heading text');
         final bullet = wi261TopicPerson.indexOf('- 50 g');
-        expect(styleAt(runs, bullet).color, OmColors.fg2, reason: 'bullet');
+        expect(styleAt(runs, bullet).fontSize, 0, reason: 'bullet is hidden');
         expect(
           styleAt(runs, wi261TopicPerson.indexOf('starter,')).color,
           OmColors.fg0,

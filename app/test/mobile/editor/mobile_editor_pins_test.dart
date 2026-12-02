@@ -326,18 +326,18 @@ void main() {
           matchRoot: true,
         );
         tester.widget<EditableText>(editable).controller.selection =
-            const TextSelection(baseOffset: 2, extentOffset: 9);
+            const TextSelection(baseOffset: 8, extentOffset: 20);
         await tester.pump();
 
         controller.onContentChanged(
-          'Short\n<!-- memex:topics -->\n[[Garden plan~about]]\n',
+          'Short text\n<!-- memex:topics -->\n[[Garden plan~about]]\n',
         );
         await tester.pump();
 
-        expect(rig.fieldText(tester), 'Short\n');
+        expect(rig.fieldText(tester), 'Short text\n');
         expect(
           rig.fieldSelection(tester),
-          const TextSelection(baseOffset: 2, extentOffset: 6),
+          const TextSelection(baseOffset: 8, extentOffset: 11),
         );
         await rig.advance(tester, _debounce);
       },
