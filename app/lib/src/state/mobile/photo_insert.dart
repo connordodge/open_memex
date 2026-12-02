@@ -453,7 +453,11 @@ class PhotoInsert {
   }
 
   /// Writes [lines] after the caret's line of [controller]'s text (the end
-  /// of the person section with no caret), in one value write (D19).
+  /// of the person section with no caret), in one value write (D19). A
+  /// group that ends the person section is followed by a line break, the
+  /// caret on the new empty line, so the live-preview editor shows its
+  /// pictures at once (Spec #299 rulings D18, D18a); elsewhere the caret
+  /// goes where `planAttachmentInsert` puts it.
   void _insert(TextEditingController controller, List<String> lines) {
     final value = controller.value;
     final text = value.text;
@@ -469,9 +473,15 @@ class PhotoInsert {
       lines: lines,
       daily: false,
     );
+    var next = text.replaceRange(plan.start, plan.end, plan.replacement);
+    var caret = plan.caret;
+    if (plan.start + plan.replacement.length == next.length) {
+      next = '$next\n';
+      caret = next.length;
+    }
     controller.value = TextEditingValue(
-      text: text.replaceRange(plan.start, plan.end, plan.replacement),
-      selection: TextSelection.collapsed(offset: plan.caret),
+      text: next,
+      selection: TextSelection.collapsed(offset: caret),
     );
   }
 }

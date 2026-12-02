@@ -2,7 +2,13 @@
 // D17): the decoration layer of the live-preview editor, stacked over the
 // field: list glyphs, task checkboxes and quote bars drawn at the geometry
 // of their hidden markers, for the lines in view plus one screen above and
-// below. #306 adds block painters to the same host.
+// below.
+//
+// WI #306 (Spec #299 Reqs 4, 8, 14-16, 20; D11, D13): the block lines, for
+// the same band of lines. Painted behind the field's text: fenced code
+// blocks' code boxes, horizontal rules and transclusion lines' excerpt
+// glyphs (none takes a press). Over the field: each image line's image
+// block (the read view's `ReadImage`), the only block that takes presses.
 //
 // Also the list-shaped parts of the field itself: the marker runs the
 // controller draws (hidden, taking the room of their glyph), the caret
@@ -11,16 +17,23 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui show BoxHeightStyle, LineMetrics;
 
+import 'package:flutter/gestures.dart' show kLongPressTimeout, kTouchSlop;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../editor/editor_rows.dart' show SegmentSelection;
 import '../../editor/markdown_lines.dart';
+import '../../theme/colors.dart';
 import '../markdown/markdown_styles.dart';
 import '../read/read_blocks.dart' show readSpans, toggleTaskAt;
+import '../read/read_image.dart' show ReadImage, mobileReadImageRetryKey;
 import 'list_markers.dart';
+import 'live_preview_controller.dart';
+import 'live_preview_model.dart';
+import 'mobile_editor.dart' show MobileEditor;
 
 /// The Key of the decoration layer over the editor field (D11).
 const mobileEditorDecorationsKey = Key('mobile-editor-decorations');
@@ -28,6 +41,24 @@ const mobileEditorDecorationsKey = Key('mobile-editor-decorations');
 /// The Key of the checkbox target of the task on 0-based [line] of the
 /// field's text (D11).
 Key mobileEditorTaskKey(int line) => Key('mobile-editor-task-$line');
+
+/// The Key of the image block of the image line on 0-based [line] of the
+/// field's text (D11).
+Key mobileEditorImageKey(int line) => Key('mobile-editor-image-$line');
+
+/// The excerpt glyph's size before the text scale.
+const double _excerptGlyphSize = 16;
+
+/// The gap between the excerpt glyph and the title.
+const double _excerptGlyphGap = 6;
+
+/// The excerpt glyph's drawn size at [scaler].
+double _excerptGlyphSide(TextScaler scaler) => scaler.scale(_excerptGlyphSize);
+
+/// The room a transclusion line's title starts after at [scaler]: the
+/// excerpt glyph and its gap (taken by the hidden `[` before the title).
+double excerptGlyphRoom(TextScaler scaler) =>
+    _excerptGlyphSide(scaler) + _excerptGlyphGap;
 
 /// A task checkbox's diameter (#301's `MarkdownCheckbox`).
 const double _checkboxSize = 22;
@@ -404,8 +435,15 @@ MarkerFieldValue _fieldValue(TextEditingValue v) => (
 /// out, following the field's scroll offset, for the lines in view plus
 /// one screen height above and below only (Req 20).
 ///
+/// Behind the field's text it paints each fenced code block's code box, each
+/// horizontal rule and each transclusion line's excerpt glyph; over it, each
+/// image line's image block (Key [mobileEditorImageKey], the field's width,
+/// as tall as its line), offstage while its line is revealed (#306).
+///
 /// Every decoration ignores pointers except the task checkbox targets
-/// (Key [mobileEditorTaskKey], 44 x 44, opaque). A target's tap toggles
+/// (Key [mobileEditorTaskKey], 44 x 44, opaque) and the image blocks: a tap
+/// on a picture puts the caret at the end of its line and gives the field
+/// focus; a tap on its Retry retries; a drag on it still scrolls the field. A target's tap toggles
 /// its task as one write of [controller] (D13), leaves the caret, focus and
 /// keyboard as they are, takes one tap per frame, and does nothing while
 /// [canToggle] is false (the note loading or read-only).
@@ -447,6 +485,26 @@ class _LivePreviewDecorationsState extends State<LivePreviewDecorations> {
   /// True while a rebuild waits for the end of the frame.
   bool _rebuildQueued = false;
 
+  /// Ticks when the field scrolls: the block painter repaints.
+  final _scrolled = ValueNotifier<int>(0);
+
+  /// The GlobalKey of the read view image of each Attachment path laid out
+  /// (#306): its picture survives the line numbers above it changing.
+  final Map<String, GlobalKey> _imageKeys = {};
+
+  /// The excerpt glyph, laid out at its last size (the painted picture
+  /// keeps its paragraph, so it lives until the size changes).
+  TextPainter? _glyph;
+
+  /// The excerpt glyph at [scaler].
+  TextPainter _excerptGlyph(TextScaler scaler) {
+    final side = _excerptGlyphSide(scaler);
+    final cached = _glyph;
+    if (cached != null && cached.text?.style?.fontSize == side) return cached;
+    cached?.dispose();
+    return _glyph = _excerptGlyphPainter(side);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -467,6 +525,8 @@ class _LivePreviewDecorationsState extends State<LivePreviewDecorations> {
   void dispose() {
     widget.controller.removeListener(_changed);
     PaintingBinding.instance.systemFonts.removeListener(_changed);
+    _scrolled.dispose();
+    _glyph?.dispose();
     super.dispose();
   }
 
@@ -489,6 +549,7 @@ class _LivePreviewDecorationsState extends State<LivePreviewDecorations> {
 
   bool _onNotification(Notification n) {
     if (n is ScrollUpdateNotification || n is ScrollMetricsNotification) {
+      _scrolled.value++;
       _changed();
     }
     return false;
@@ -542,7 +603,16 @@ class _LivePreviewDecorationsState extends State<LivePreviewDecorations> {
     children: [
       NotificationListener<Notification>(
         onNotification: _onNotification,
-        child: KeyedSubtree(key: _fieldKey, child: widget.child),
+        // The code boxes, rules and excerpt glyphs, behind the text (#306).
+        child: CustomPaint(
+          painter: _BlockPainter(
+            this,
+            screen: MediaQuery.sizeOf(context).height,
+            scaler: MediaQuery.textScalerOf(context),
+            repaint: Listenable.merge([widget.controller, _scrolled]),
+          ),
+          child: KeyedSubtree(key: _fieldKey, child: widget.child),
+        ),
       ),
       Positioned.fill(
         // Taps on the layer count as taps on the field: they never take
@@ -561,30 +631,18 @@ class _LivePreviewDecorationsState extends State<LivePreviewDecorations> {
   /// during layout: the field's text metrics are computed on demand, so they
   /// are this frame's whatever the order the two are laid out in.
   Widget _layer(BuildContext context, BoxConstraints constraints) {
-    final re = _findEditable();
-    final holder = _fieldKey.currentContext?.findRenderObject();
-    if (re == null || !re.attached || !re.hasSize || holder is! RenderBox) {
-      return const SizedBox.shrink();
-    }
-    final text = widget.controller.text;
-    final items = _itemsOf(text);
-    if (items.isEmpty) return const SizedBox.shrink();
-
-    final toLayer = re.getTransformTo(holder);
-    final viewport = MatrixUtils.transformRect(toLayer, Offset.zero & re.size);
-    final left = MatrixUtils.transformPoint(toLayer, Offset.zero).dx;
-    Rect inLayer(TextBox b) => MatrixUtils.transformRect(toLayer, b.toRect());
-
     // The lines within one screen height above and below the view.
     final screen = MediaQuery.sizeOf(context).height;
-    final from = re
-        .getPositionForPoint(re.localToGlobal(Offset(0, -screen)))
-        .offset;
-    final to = re
-        .getPositionForPoint(
-          re.localToGlobal(Offset(re.size.width, re.size.height + screen)),
-        )
-        .offset;
+    final frame = _frameFor(screen);
+    if (frame == null) return const SizedBox.shrink();
+    final _Frame(:re, :from, :to, :viewport, :left) = frame;
+    final inLayer = frame.inLayer;
+    final text = widget.controller.text;
+    final items = _itemsOf(text);
+    final children = <Widget>[];
+    _addImageBlocks(children, frame, screen);
+    if (items.isEmpty && children.isEmpty) return const SizedBox.shrink();
+
     var first = 0;
     var hi = items.length;
     while (first < hi) {
@@ -603,7 +661,6 @@ class _LivePreviewDecorationsState extends State<LivePreviewDecorations> {
     final markerStyle = fieldHeight == null
         ? styles.marker
         : styles.marker.copyWith(height: fieldHeight);
-    final children = <Widget>[];
 
     for (var i = first; i < items.length; i++) {
       final (:line, :md) = items[i];
@@ -702,6 +759,507 @@ class _LivePreviewDecorationsState extends State<LivePreviewDecorations> {
       ),
       child: Stack(clipBehavior: Clip.none, children: children),
     );
+  }
+
+  // ------------------------------------------------------------- #306 blocks
+
+  /// The field's geometry now, for the lines within [screen] above and
+  /// below its view; null before it is laid out.
+  _Frame? _frameFor(double screen) {
+    final re = _findEditable();
+    final holder = _fieldKey.currentContext?.findRenderObject();
+    if (re == null || !re.attached || !re.hasSize || holder is! RenderBox) {
+      return null;
+    }
+    final from = re
+        .getPositionForPoint(re.localToGlobal(Offset(0, -screen)))
+        .offset;
+    final to = re
+        .getPositionForPoint(
+          re.localToGlobal(Offset(re.size.width, re.size.height + screen)),
+        )
+        .offset;
+    return _Frame(re, re.getTransformTo(holder), from, to);
+  }
+
+  /// Adds the image block of each image line of [frame]'s band to
+  /// [children] (D11, D13): the read view's image at the field's width at
+  /// its line's top, kept offstage (its picture kept) while its line is
+  /// revealed. A block's picture loads once the block comes within half of
+  /// [screen] of the view and stays while the block is laid out; until then
+  /// the block (clipped out of sight) is only its line's reserved height.
+  void _addImageBlocks(List<Widget> children, _Frame frame, double screen) {
+    final live = widget.controller;
+    final used = <String>{};
+    if (live is LivePreviewController) {
+      final lines = live.previewLines;
+      final revealed = live.revealedLines;
+      final geometry = _LineGeometry(frame.re, lines, revealed, live);
+      final noteId =
+          context.findAncestorWidgetOfExactType<MobileEditor>()?.noteId ?? '';
+      final last = _lineIndexAt(lines, frame.to);
+      for (var i = _lineIndexAt(lines, frame.from); i <= last; i++) {
+        final line = lines[i];
+        final image = line.image;
+        if (line.kind != PreviewLineKind.imageLine || image == null) continue;
+        final top = geometry.top(i);
+        if (top == null) continue;
+        final path = image.target.path;
+        final reserved = live.imageBlockHeight(path);
+        final near =
+            top + reserved >= -screen / 2 &&
+            top <= frame.re.size.height + screen / 2;
+        final Widget picture;
+        if (near || _imageKeys.containsKey(path)) {
+          // One picture per path keeps its state across line changes.
+          final key = used.add(path)
+              ? _imageKeys.putIfAbsent(path, GlobalKey.new)
+              : null;
+          picture = _ReportSize(
+            onSize: (size) => live.reportImageBlockHeight(path, size.height),
+            child: ReadImage(
+              key: key,
+              noteId: noteId,
+              path: path,
+              name: image.target.name,
+            ),
+          );
+        } else {
+          picture = SizedBox(height: reserved);
+        }
+        final rect = MatrixUtils.transformRect(
+          frame.toLayer,
+          Rect.fromLTWH(0, top, frame.re.size.width, 0),
+        );
+        final end = line.contentEnd;
+        children.add(
+          Positioned(
+            left: rect.left,
+            top: rect.top,
+            width: rect.width,
+            child: _HitThrough(
+              child: Offstage(
+                offstage: revealed.contains(i),
+                child: _ImageBlock(
+                  key: mobileEditorImageKey(i),
+                  onTap: () => _tapImage(end),
+                  child: picture,
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    _imageKeys.removeWhere((path, _) => !used.contains(path));
+  }
+
+  /// A tap on an image block: the caret at [offset] (its line's end) and
+  /// the focus to the field, which reveals the line (Req 15). The text
+  /// never changes.
+  void _tapImage(int offset) {
+    final controller = widget.controller;
+    controller.selection = TextSelection.collapsed(
+      offset: math.min(offset, controller.text.length),
+    );
+    _editableState()?.requestKeyboard();
+  }
+
+  /// The field's EditableText state, or null.
+  EditableTextState? _editableState() {
+    EditableTextState? found;
+    void visit(Element e) {
+      if (found != null) return;
+      if (e is StatefulElement && e.state is EditableTextState) {
+        found = e.state as EditableTextState;
+        return;
+      }
+      e.visitChildren(visit);
+    }
+
+    final root = _fieldKey.currentContext;
+    if (root is Element) root.visitChildren(visit);
+    return found;
+  }
+
+  /// Paints the band's code boxes, rules and excerpt glyphs behind the
+  /// field's text (Reqs 4, 16, 20), clipped to the field's viewport. None
+  /// takes a press (D11).
+  void _paintBlocks(
+    Canvas canvas,
+    Size size,
+    double screen,
+    TextScaler scaler,
+  ) {
+    final live = widget.controller;
+    if (live is! LivePreviewController) return;
+    final frame = _frameFor(screen);
+    if (frame == null) return;
+    final lines = live.previewLines;
+    if (lines.isEmpty) return;
+    final revealed = live.revealedLines;
+    final geometry = _LineGeometry(frame.re, lines, revealed, live);
+    final width = frame.re.size.width;
+    Rect inLayer(Rect r) => MatrixUtils.transformRect(frame.toLayer, r);
+
+    canvas
+      ..save()
+      ..clipRect(
+        Rect.fromLTRB(0, frame.viewport.top, size.width, frame.viewport.bottom),
+      );
+    var i = _lineIndexAt(lines, frame.from);
+    // A code block the band starts in is drawn from its opening fence.
+    while (i > 0 &&
+        (lines[i].kind == PreviewLineKind.fenceInside ||
+            lines[i].kind == PreviewLineKind.fenceClose)) {
+      i--;
+    }
+    final last = _lineIndexAt(lines, frame.to);
+    for (; i <= last; i++) {
+      final line = lines[i];
+      switch (line.kind) {
+        case PreviewLineKind.fenceOpen:
+          // Its closing fence, else (unclosed) its last code line.
+          var end = i + 1;
+          while (end < lines.length &&
+              lines[end].kind == PreviewLineKind.fenceInside) {
+            end++;
+          }
+          if (end == lines.length ||
+              lines[end].kind != PreviewLineKind.fenceClose) {
+            end--;
+          }
+          final top = geometry.top(i);
+          final bottom = geometry.bottom(end);
+          if (top != null && bottom != null && bottom > top) {
+            const pad = MobileMarkdownStyles.codeBlockPadding;
+            _paintCodeBox(
+              canvas,
+              inLayer(Rect.fromLTRB(-pad, top, width + pad, bottom)),
+            );
+          }
+          i = end;
+        case PreviewLineKind.rule:
+          if (revealed.contains(i)) continue;
+          final top = geometry.top(i);
+          final bottom = geometry.bottom(i);
+          if (top == null || bottom == null) continue;
+          final y = (top + bottom) / 2;
+          canvas.drawRect(
+            inLayer(Rect.fromLTWH(0, y - _ruleThickness / 2, width, 1)),
+            Paint()..color = OmColors.line2,
+          );
+        case PreviewLineKind.transclusionLine:
+          if (revealed.contains(i)) continue;
+          for (final token in line.tokens) {
+            if (token.kind != PreviewTokenKind.transclusion) continue;
+            final title = token.shown;
+            if (title.isEmpty) break;
+            final boxes = frame.re.getBoxesForSelection(
+              TextSelection(
+                baseOffset: title.start,
+                extentOffset: title.start + 1,
+              ),
+            );
+            if (boxes.isEmpty) break;
+            // At the line's left edge, centred on the title's row.
+            final row = inLayer(boxes.first.toRect());
+            final glyph = _excerptGlyph(scaler);
+            glyph.paint(
+              canvas,
+              Offset(frame.left, row.center.dy - glyph.height / 2),
+            );
+            break;
+          }
+        default:
+          break;
+      }
+    }
+    canvas.restore();
+  }
+}
+
+/// A rule's thickness (the read view's `Divider`).
+const double _ruleThickness = 1;
+
+/// Paints the read view's code box (`codeBlockDecoration`) over [rect].
+void _paintCodeBox(Canvas canvas, Rect rect) {
+  final painter = MobileMarkdownStyles.codeBlockDecoration.createBoxPainter();
+  painter.paint(
+    canvas,
+    rect.topLeft,
+    ImageConfiguration(size: rect.size, textDirection: TextDirection.ltr),
+  );
+  painter.dispose();
+}
+
+/// The excerpt glyph (a quote mark in `fg2`) laid out at [side].
+TextPainter _excerptGlyphPainter(double side) {
+  const icon = LucideIcons.textQuote;
+  return TextPainter(
+    text: TextSpan(
+      text: String.fromCharCode(icon.codePoint),
+      style: TextStyle(
+        fontFamily: icon.fontFamily,
+        package: icon.fontPackage,
+        fontSize: side,
+        height: 1,
+        color: OmColors.fg2,
+      ),
+    ),
+    textDirection: TextDirection.ltr,
+  )..layout(maxWidth: side);
+}
+
+/// The index of the line of [lines] holding [offset]: the last one starting
+/// at or before it (0 when none does).
+int _lineIndexAt(List<PreviewLine> lines, int offset) {
+  var lo = 0;
+  var hi = lines.length;
+  while (lo < hi) {
+    final mid = (lo + hi) >> 1;
+    if (lines[mid].start <= offset) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return math.max(lo - 1, 0);
+}
+
+/// The field's geometry for one layout or paint of the decorations: its
+/// RenderEditable, the transform from it to the layer, and the text range
+/// `[from, to]` of the lines within one screen above and below its view.
+class _Frame {
+  _Frame(this.re, this.toLayer, this.from, this.to);
+
+  final RenderEditable re;
+  final Matrix4 toLayer;
+  final int from;
+  final int to;
+
+  /// The field's view, in the layer.
+  Rect get viewport =>
+      MatrixUtils.transformRect(toLayer, Offset.zero & re.size);
+
+  /// The field's text left edge, in the layer.
+  double get left => MatrixUtils.transformPoint(toLayer, Offset.zero).dx;
+
+  /// [b] (in the field) in the layer.
+  Rect inLayer(TextBox b) => MatrixUtils.transformRect(toLayer, b.toRect());
+}
+
+/// Where the field lays its lines out vertically, in its RenderEditable's
+/// coordinates. A line's top is the bottom of the line above's terminator
+/// box (the field's own boxes, so a block sits where the text around it
+/// does); an image line shown as its block is as tall as the height it
+/// reserves.
+class _LineGeometry {
+  _LineGeometry(this.re, this.lines, this.revealed, this.controller);
+
+  final RenderEditable re;
+  final List<PreviewLine> lines;
+  final Set<int> revealed;
+  final LivePreviewController controller;
+
+  /// The height line [i] reserves for its image block; null when it shows
+  /// no block.
+  double? _reserved(int i) {
+    final line = lines[i];
+    final image = line.image;
+    if (line.kind != PreviewLineKind.imageLine ||
+        image == null ||
+        line.contentEnd <= line.start ||
+        revealed.contains(i)) {
+      return null;
+    }
+    return controller.imageBlockHeight(image.target.path);
+  }
+
+  /// The top of line [i] (for [i] equal to the line count: the bottom of
+  /// the last line's terminator); null when it is not laid out.
+  double? top(int i) {
+    var below = 0.0;
+    var j = i - 1;
+    // An image line's terminator box is its reserving run's, not its line's.
+    for (double? h; j >= 0 && (h = _reserved(j)) != null; j--) {
+      below += h!;
+    }
+    if (j < 0) return (re.offset.hasPixels ? -re.offset.pixels : 0) + below;
+    final line = lines[j];
+    if (line.end <= line.contentEnd) return null;
+    final boxes = re.getBoxesForSelection(
+      TextSelection(baseOffset: line.end - 1, extentOffset: line.end),
+    );
+    if (boxes.isEmpty) return null;
+    return boxes.last.bottom + below;
+  }
+
+  /// The bottom of line [i]; null when it is not laid out.
+  double? bottom(int i) {
+    final reserved = _reserved(i);
+    if (reserved != null) {
+      final top = this.top(i);
+      return top == null ? null : top + reserved;
+    }
+    final line = lines[i];
+    if (i + 1 < lines.length || line.end > line.contentEnd) return top(i + 1);
+    // The last line, with no terminator: its lowest box.
+    var bottom = top(i);
+    for (final b in re.getBoxesForSelection(
+      TextSelection(baseOffset: line.start, extentOffset: line.end),
+    )) {
+      bottom = math.max(bottom ?? b.bottom, b.bottom);
+    }
+    return bottom;
+  }
+}
+
+/// Paints the block lines behind the field's text (#306).
+class _BlockPainter extends CustomPainter {
+  _BlockPainter(
+    this._state, {
+    required this.screen,
+    required this.scaler,
+    required Listenable repaint,
+  }) : super(repaint: repaint);
+
+  final _LivePreviewDecorationsState _state;
+  final double screen;
+  final TextScaler scaler;
+
+  @override
+  void paint(Canvas canvas, Size size) =>
+      _state._paintBlocks(canvas, size, screen, scaler);
+
+  // A new painter comes with each rebuild of the layer, which follows every
+  // change of the field's text, selection, focus or scroll.
+  @override
+  bool shouldRepaint(_BlockPainter oldDelegate) => true;
+}
+
+/// Hit-tests its child and then lets the hit go on to whatever is under it
+/// (the field): an image block's own recognizers come first in the gesture
+/// arena, so a tap goes to the block (or its Retry) while a drag still
+/// scrolls the field and the field stays where hits land.
+class _HitThrough extends SingleChildRenderObjectWidget {
+  const _HitThrough({super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderHitThrough();
+}
+
+class _RenderHitThrough extends RenderProxyBox {
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (size.contains(position)) hitTestChildren(result, position: position);
+    return false;
+  }
+}
+
+/// An image line's block (D11): [child] (the read view's image) at the
+/// field's width, taking the presses on it. A tap (not on Retry, not a long
+/// press, not a drag) calls [onTap].
+class _ImageBlock extends StatefulWidget {
+  const _ImageBlock({super.key, required this.onTap, required this.child});
+
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  State<_ImageBlock> createState() => _ImageBlockState();
+}
+
+class _ImageBlockState extends State<_ImageBlock> {
+  /// The pointer that may be a tap, its down position and time.
+  int? _pointer;
+  Offset _down = Offset.zero;
+  Duration _downAt = Duration.zero;
+
+  /// Whether global [point] is on the image's Retry (its own press).
+  bool _onRetry(Offset point) {
+    RenderBox? retry;
+    void visit(Element e) {
+      if (retry != null) return;
+      if (e.widget.key == mobileReadImageRetryKey) {
+        final box = e.renderObject;
+        if (box is RenderBox && box.attached && box.hasSize) retry = box;
+        return;
+      }
+      e.visitChildren(visit);
+    }
+
+    (context as Element).visitChildren(visit);
+    final box = retry;
+    return box != null &&
+        (Offset.zero & box.size).contains(box.globalToLocal(point));
+  }
+
+  void _pointerDown(PointerDownEvent e) {
+    if (_pointer != null || _onRetry(e.position)) return;
+    _pointer = e.pointer;
+    _down = e.position;
+    _downAt = e.timeStamp;
+  }
+
+  void _pointerMove(PointerMoveEvent e) {
+    if (e.pointer == _pointer && (e.position - _down).distance > kTouchSlop) {
+      _pointer = null;
+    }
+  }
+
+  void _pointerUp(PointerUpEvent e) {
+    if (e.pointer != _pointer) return;
+    _pointer = null;
+    if (e.timeStamp - _downAt >= kLongPressTimeout) return;
+    widget.onTap();
+  }
+
+  void _pointerCancel(PointerCancelEvent e) {
+    if (e.pointer == _pointer) _pointer = null;
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.opaque,
+    onPointerDown: _pointerDown,
+    onPointerMove: _pointerMove,
+    onPointerUp: _pointerUp,
+    onPointerCancel: _pointerCancel,
+    child: widget.child,
+  );
+}
+
+/// Reports its child's laid-out size after each frame it changed in.
+class _ReportSize extends SingleChildRenderObjectWidget {
+  const _ReportSize({required this.onSize, super.child});
+
+  final ValueChanged<Size> onSize;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderReportSize(onSize);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderReportSize r) =>
+      r.onSize = onSize;
+}
+
+class _RenderReportSize extends RenderProxyBox {
+  _RenderReportSize(this.onSize);
+
+  ValueChanged<Size> onSize;
+  Size? _reported;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final laidOut = size;
+    if (laidOut == _reported) return;
+    _reported = laidOut;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (attached) onSize(laidOut);
+    });
   }
 }
 
