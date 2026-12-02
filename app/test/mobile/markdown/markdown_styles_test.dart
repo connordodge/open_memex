@@ -17,14 +17,6 @@ import 'package:path/path.dart' as p;
 
 import '../../support/font_fetch_hold.dart';
 
-/// The four layouts the read view draws: iPhone and iPad, at 100% and 200%.
-const _layouts = <(String, bool, bool)>[
-  ('iPhone 100%', false, false),
-  ('iPad 100%', false, true),
-  ('iPhone 200%', true, false),
-  ('iPad 200%', true, true),
-];
-
 double _bodyHeight({required bool large, required bool wide}) => large
     ? 1.35
     : wide
@@ -55,8 +47,12 @@ Future<MobileMarkdownStyles> _stylesAt(
   return styles;
 }
 
+/// The code of lib/src/[path], its comment lines left out.
 String _read(String path) =>
-    File(p.join('lib', 'src', path)).readAsStringSync();
+    File(p.join('lib', 'src', path))
+        .readAsLinesSync()
+        .where((line) => !line.trimLeft().startsWith('//'))
+        .join('\n');
 
 /// Fails with [needle] named, without printing the whole file.
 void _has(String text, String needle) =>
@@ -70,10 +66,21 @@ void main() {
   holdFontFetches();
 
   group('AC2 heading styles', () {
-    for (final (name, large, wide) in _layouts) {
-      testWidgets('headings 1 to 6 equal the read view values on $name', (
-        tester,
-      ) async {
+    for (final (name, large, wide) in const <(String, bool, bool)>[
+      (
+        'headings 1 to 6 equal the read view values on iPhone 100%',
+        false,
+        false,
+      ),
+      ('headings 1 to 6 equal the read view values on iPad 100%', false, true),
+      (
+        'headings 1 to 6 equal the read view values on iPhone 200%',
+        true,
+        false,
+      ),
+      ('headings 1 to 6 equal the read view values on iPad 200%', true, true),
+    ]) {
+      testWidgets(name, (tester) async {
         final styles = MobileMarkdownStyles(large: large, wide: wide);
         final height = large ? 1.2 : 1.24;
         final sizes = <int, double>{
@@ -110,10 +117,17 @@ void main() {
   });
 
   group('AC1 body and paragraph', () {
-    for (final (name, large, wide) in _layouts) {
-      testWidgets('the body style equals the read view value on $name', (
-        tester,
-      ) async {
+    for (final (name, large, wide) in const <(String, bool, bool)>[
+      (
+        'the body style equals the read view value on iPhone 100%',
+        false,
+        false,
+      ),
+      ('the body style equals the read view value on iPad 100%', false, true),
+      ('the body style equals the read view value on iPhone 200%', true, false),
+      ('the body style equals the read view value on iPad 200%', true, true),
+    ]) {
+      testWidgets(name, (tester) async {
         final styles = MobileMarkdownStyles(large: large, wide: wide);
         expect(
           styles.body,
@@ -314,10 +328,13 @@ void main() {
       expect(MobileMarkdownStyles.taskGap, 12);
     });
 
-    for (final (name, large, wide) in _layouts) {
-      testWidgets('task text is fg0 open and fg2 done on $name', (
-        tester,
-      ) async {
+    for (final (name, large, wide) in const <(String, bool, bool)>[
+      ('task text is fg0 open and fg2 done on iPhone 100%', false, false),
+      ('task text is fg0 open and fg2 done on iPad 100%', false, true),
+      ('task text is fg0 open and fg2 done on iPhone 200%', true, false),
+      ('task text is fg0 open and fg2 done on iPad 200%', true, true),
+    ]) {
+      testWidgets(name, (tester) async {
         final styles = MobileMarkdownStyles(large: large, wide: wide);
         final body = OmType.sans(
           size: 17,
@@ -329,10 +346,31 @@ void main() {
         );
         expect(styles.taskText(done: true), body.copyWith(color: OmColors.fg2));
       });
+    }
 
-      testWidgets('marker and quote text styles equal the read view on $name', (
-        tester,
-      ) async {
+    for (final (name, large, wide) in const <(String, bool, bool)>[
+      (
+        'marker and quote text styles equal the read view on iPhone 100%',
+        false,
+        false,
+      ),
+      (
+        'marker and quote text styles equal the read view on iPad 100%',
+        false,
+        true,
+      ),
+      (
+        'marker and quote text styles equal the read view on iPhone 200%',
+        true,
+        false,
+      ),
+      (
+        'marker and quote text styles equal the read view on iPad 200%',
+        true,
+        true,
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
         final styles = MobileMarkdownStyles(large: large, wide: wide);
         final body = OmType.sans(
           size: 17,
@@ -419,10 +457,21 @@ void main() {
       },
     );
 
-    for (final (name, large, wide) in _layouts) {
-      testWidgets('code block text is mono 14 over 1.43 in fg1 on $name', (
-        tester,
-      ) async {
+    for (final (name, large, wide) in const <(String, bool, bool)>[
+      (
+        'code block text is mono 14 over 1.43 in fg1 on iPhone 100%',
+        false,
+        false,
+      ),
+      ('code block text is mono 14 over 1.43 in fg1 on iPad 100%', false, true),
+      (
+        'code block text is mono 14 over 1.43 in fg1 on iPhone 200%',
+        true,
+        false,
+      ),
+      ('code block text is mono 14 over 1.43 in fg1 on iPad 200%', true, true),
+    ]) {
+      testWidgets(name, (tester) async {
         final styles = MobileMarkdownStyles(large: large, wide: wide);
         expect(
           styles.codeBlockText,

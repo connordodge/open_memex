@@ -124,8 +124,12 @@ Future<_Rig> _pump(WidgetTester tester) async {
   return _Rig(tester, probe, selection, opener, showHost);
 }
 
+/// The code of lib/src/[path], its comment lines left out.
 String _read(String path) =>
-    File(p.join('lib', 'src', path)).readAsStringSync();
+    File(p.join('lib', 'src', path))
+        .readAsLinesSync()
+        .where((line) => !line.trimLeft().startsWith('//'))
+        .join('\n');
 
 /// Fails with [needle] named, without printing the whole file.
 void _has(String text, String needle) =>
