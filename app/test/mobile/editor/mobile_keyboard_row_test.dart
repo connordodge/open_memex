@@ -9,8 +9,11 @@
 // noteId. The rig's `keyboardDown` unfocuses the field; `hardwareKeyboard`
 // keeps it focused at inset 0 (an iPad keyboard with the shortcuts bar
 // hidden).
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/mobile/editor/accessory_bar.dart';
 import 'package:open_memex_app/src/mobile/editor/mobile_editor.dart';
@@ -586,6 +589,91 @@ void main() {
         expect(editor.activeNoteId, wi261TodayNote);
         expect(rig.read(mobileFocusedEditorProvider), wi261TodayNote);
         _wi308ExpectRow('holds the note again');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'the first edit of a day never shows the nav bar Done or the tab bar in any frame while the hardware keyboard is up',
+      (tester) async {
+        final rig = await pumpEditorApp(
+          tester,
+          todayNote: false,
+          setup: (r) => r.serveCreate(
+            wi261CreatedNote,
+            title: wi261Today,
+            body: 'Planted garlic',
+          ),
+        );
+        await rig.hardwareKeyboard(tester);
+        final frames = <String>[];
+        var recording = true;
+        tester.binding.addPersistentFrameCallback((_) {
+          if (!recording) return;
+          final tabs = _wi308TabBar().evaluate().length;
+          final rows = _wi308RowDone().evaluate().length;
+          final navs = _wi308NavDones();
+          frames.add(
+            'flag=${rig.read(mobileFocusedEditorProvider) != null} '
+            'tabs=$tabs row=$rows nav=$navs',
+          );
+        });
+
+        await rig.type(tester, 'Planted garlic');
+        await rig.advance(tester, const Duration(milliseconds: 500));
+        recording = false;
+
+        expect(rig.selection.state.todayNoteId, wi261CreatedNote);
+        expect(frames, isNotEmpty);
+        expect(
+          frames.where((f) => f != 'flag=true tabs=0 row=1 nav=0'),
+          isEmpty,
+          reason:
+              'every frame has the flag, the row and no tab bar or nav Done',
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a day change while focused clears the flag of the old note when the new note is still loading',
+      (tester) async {
+        const nextNote = '01M6B4NEXT0000000000000A04';
+        final rig = await pumpEditorApp(
+          tester,
+          setup: (r) => r
+            ..serveDays({wi261Today: wi261TodayNote, wi261Tomorrow: nextNote})
+            ..serveNote(
+              nextNote,
+              title: wi261Tomorrow,
+              body: 'Pruned the figs',
+              role: 'daily',
+            )
+            ..serveSave(nextNote),
+        );
+        await rig.hardwareKeyboard(tester);
+        expect(rig.read(mobileFocusedEditorProvider), wi261TodayNote);
+        rig.server.onRequest = (request) =>
+            request.url.path.endsWith('/notes/$nextNote')
+            ? Completer<http.Response>().future
+            : null;
+
+        rig.clock.advanceTo(DateTime(2026, 12, 1, 0, 5));
+        await settleMobile(tester);
+
+        expect(rig.selection.state.todayNoteId, nextNote, reason: 'rolled');
+        expect(
+          rig.read(editorControllerProvider.notifier).activeNoteId,
+          isNull,
+          reason: 'the new note is still loading',
+        );
+        expect(
+          rig.read(mobileFocusedEditorProvider),
+          isNull,
+          reason: 'the old note no longer holds the flag',
+        );
+        _wi308ExpectNav('the new note is loading');
+        expect(_wi308TabBar(), findsOneWidget, reason: 'tab bar shows');
       },
       variant: _ios,
     );
