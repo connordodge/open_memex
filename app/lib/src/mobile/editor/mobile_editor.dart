@@ -348,7 +348,9 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     // Holding the note or not changes whether the focused field takes
     // edits; this may run during a build, so the flag follows after it.
     if (_wasActive == wasActive) return;
-    if (_wasActive) {
+    if (_wasActive || !_resolving) {
+      // Before the next frame, so the row, the nav-bar Done and the tab bar
+      // go straight to their new state.
       scheduleMicrotask(_applyFocusFlag);
     } else {
       // Like the focus above, the flag is re-checked once the frame is
@@ -357,6 +359,17 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
       // would show the nav-bar Done and the tab bar for one frame.
       WidgetsBinding.instance.addPostFrameCallback((_) => _applyFocusFlag());
     }
+  }
+
+  /// True when this editor's virtual Today note just became its Daily note
+  /// (D9): the controller moved from it straight to a real note, which only
+  /// a create does; leaving it for another note or day loads null or a
+  /// virtual note first.
+  bool get _resolving {
+    final active = _editor.activeNoteId;
+    return VirtualTodayTab.dateOf(widget.noteId) != null &&
+        active != null &&
+        VirtualTodayTab.dateOf(active) == null;
   }
 
   /// [_sync]'s field work.
