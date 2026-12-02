@@ -1,8 +1,10 @@
+import 'package:flutter/services.dart' show TextInputFormatter;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../dates.dart';
 import '../../db.dart';
+import '../../editor/editor_rows.dart' show SegmentSelection;
 import '../../editor/segments.dart';
 import '../../state/app_lifecycle.dart';
 import '../../state/clock.dart';
@@ -23,6 +25,7 @@ import '../shell/mobile_chrome.dart';
 import 'accessory_bar.dart';
 import 'conflict_view.dart';
 import 'note_title_field.dart';
+import 'return_edits.dart';
 
 /// The Key of every "Done" that leaves the editor: the keyboard row's and
 /// the nav bar's (pack 261 "Keys": `mobile-editor-done`).
@@ -455,8 +458,7 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
             child: Align(alignment: Alignment.centerLeft, child: pill),
           ),
         // A Daily note never shows the conflict view (pack 264).
-        if (conflict != null && active && kind != _Kind.daily)
-          conflict(noteId),
+        if (conflict != null && active && kind != _Kind.daily) conflict(noteId),
         Expanded(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
@@ -476,6 +478,9 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
                 expands: true,
                 maxLines: null,
                 keyboardType: TextInputType.multiline,
+                // Return continues lists (Spec #296 Req 1-6): platform
+                // text input only, never programmatic controller writes.
+                inputFormatters: [_returnFormatter],
                 textAlignVertical: TextAlignVertical.top,
                 smartDashesType: SmartDashesType.disabled,
                 smartQuotesType: SmartQuotesType.disabled,
@@ -500,6 +505,33 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     );
   }
 }
+
+/// Continues a list on a platform Return (Spec #296 Req 4-6): the one
+/// final value [returnEdit] gives, else the update as sent.
+final _returnFormatter = TextInputFormatter.withFunction((oldValue, newValue) {
+  final composing = newValue.composing;
+  final result = returnEdit(
+    oldText: oldValue.text,
+    oldSelection: SegmentSelection(
+      baseOffset: oldValue.selection.baseOffset,
+      extentOffset: oldValue.selection.extentOffset,
+    ),
+    newText: newValue.text,
+    newSelection: SegmentSelection(
+      baseOffset: newValue.selection.baseOffset,
+      extentOffset: newValue.selection.extentOffset,
+    ),
+    composing: composing.isValid && !composing.isCollapsed,
+  );
+  if (result == null) return newValue;
+  return TextEditingValue(
+    text: result.text,
+    selection: TextSelection(
+      baseOffset: result.selection.baseOffset,
+      extentOffset: result.selection.extentOffset,
+    ),
+  );
+});
 
 /// The editor title: Newsreader 500 30/1.2, ls -0.3, `fg0` (pack 261).
 TextStyle _titleStyle() =>

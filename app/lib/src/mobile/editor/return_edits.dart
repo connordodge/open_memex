@@ -4,7 +4,10 @@
 // Pure Dart: no Flutter imports (like `editor/row_edits.dart`), so #293's
 // live-preview editor calls [returnEdit] unchanged.
 
+import 'dart:math' show min;
+
 import '../../editor/editor_rows.dart';
+import '../../editor/row_edits.dart';
 
 /// The field value after a continued Return: its text and selection.
 typedef ReturnEditResult = ({String text, SegmentSelection selection});
@@ -16,10 +19,52 @@ typedef ReturnEditResult = ({String text, SegmentSelection selection});
 /// The field held [oldText] with [oldSelection]; the update makes it
 /// [newText] with [newSelection]. [composing] is true when the update
 /// carries an active composing range (IME marked text).
+///
+/// The update is a Return when [newSelection] is a caret `c'` right after a
+/// `\n`, the text after `c'` equals the old text after the old selection,
+/// the text the update wrote before `c'` holds no other line break, and the
+/// update wrote something before `c'` (a deletion that leaves the caret
+/// after a line break is no Return, lead ruling R1). The result is
+/// `sourceEnter` on [newText] without that `\n`, with the caret where it
+/// was: for a plain Return, the same as `sourceEnter` on the old value.
 ReturnEditResult? returnEdit({
   required String oldText,
   required SegmentSelection oldSelection,
   required String newText,
   required SegmentSelection newSelection,
   required bool composing,
-}) => null;
+}) {
+  if (composing || !newSelection.isCollapsed) return null;
+  final caret = newSelection.extentOffset;
+  final a = oldSelection.start;
+  final b = oldSelection.end;
+  if (a < 0 || b > oldText.length) return null;
+  if (caret < 1 || caret > newText.length) return null;
+  if (newText.codeUnitAt(caret - 1) != _lf) return null;
+  // Nothing after the old selection changed.
+  if (newText.substring(caret) != oldText.substring(b)) return null;
+  // The update wrote nothing before the caret (Backspace, Cut, a no-op).
+  if (caret <= a &&
+      newText.substring(0, caret) == oldText.substring(0, caret)) {
+    return null;
+  }
+  // `p`: the common prefix of the old text before the selection end and the
+  // new text before the line break. The update wrote `[p, caret)`, and only
+  // its last unit may be a line break.
+  final limit = min(b, caret - 1);
+  var p = 0;
+  while (p < limit && oldText.codeUnitAt(p) == newText.codeUnitAt(p)) {
+    p++;
+  }
+  for (var i = p; i < caret - 1; i++) {
+    final unit = newText.codeUnitAt(i);
+    if (unit == _lf || unit == _cr) return null;
+  }
+  final base = newText.replaceRange(caret - 1, caret, '');
+  final edit = sourceEnter(base, SegmentSelection.collapsed(caret - 1));
+  if (edit == null) return null;
+  return (text: edit.apply(base), selection: edit.selection!);
+}
+
+const _lf = 0x0A;
+const _cr = 0x0D;
