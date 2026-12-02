@@ -422,6 +422,44 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'keyboard up');
     }, variant: _ios);
 
+    // WI #308 (Spec #299 Req 19): the keyboard row at inset 0.
+    for (final (name, size, topic) in [
+      (
+        'at text scale 2 the Today editor on iPhone lays out without overflow with a hardware keyboard and the keyboard row at the bottom',
+        MobileSize.iPhone,
+        false,
+      ),
+      (
+        'at text scale 2 the note editor on iPad lays out without overflow with a hardware keyboard and the keyboard row at the bottom',
+        MobileSize.iPad,
+        true,
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        tester.view.padding = const FakeViewPadding(bottom: 20);
+        final rig = await pumpEditorApp(tester, size: size, textScale: 2.0);
+        if (topic) await rig.editTopic(tester);
+
+        await rig.hardwareKeyboard(tester);
+
+        expect(tester.takeException(), isNull, reason: 'hardware keyboard');
+        expect(_done(), findsOneWidget, reason: 'one Done');
+        expect(_navDone(), findsNothing, reason: 'the keyboard row has it');
+        expect(
+          find.descendant(
+            of: find.byType(MobileEditor),
+            matching: find.byKey(mobileEditorDoneKey),
+          ),
+          findsOneWidget,
+          reason: 'the keyboard row is built at inset 0',
+        );
+        final done = tester.getRect(_done());
+        expect(done.bottom, closeTo(size.window.height - 20, 1));
+        expect(done.height, greaterThanOrEqualTo(44));
+        expect(rig.fieldFocused(tester), isTrue);
+      }, variant: _ios);
+    }
+
     testWidgets(
       'Done is at least 44 points with a VoiceOver label in the keyboard row and the nav bar at text scale 2',
       (tester) async {
