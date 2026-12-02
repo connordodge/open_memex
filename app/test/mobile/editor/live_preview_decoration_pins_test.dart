@@ -183,52 +183,83 @@ void main() {
   });
 
   group('AC10 the clamp acts inside every marker form', () {
-    for (final (name, lines, at) in [
-      ('a dash bullet', ['- Eggs here'], 0),
-      ('a star bullet', ['* Eggs here'], 0),
-      ('a plus bullet', ['+ Eggs here'], 0),
-      ('a quote', ['> Eggs here'], 0),
-      ('a numbered item', ['7. Eggs here'], 0),
-      ('a numbered item of zero and nine', ['09. Eggs here'], 0),
-      ('an open task', ['- [ ] Eggs here'], 0),
-      ('a done task', ['- [x] Eggs here'], 0),
-      ('a done task with a capital X', ['- [X] Eggs here'], 0),
-      ('a nested bullet', ['- Lead', '  - Eggs here'], 1),
-      ('a tab nested bullet', ['- Lead', '\t- Eggs here'], 1),
-      ('a nested numbered task', ['1. Lead', '   - [x] Eggs here'], 1),
+    for (final (name, lines) in [
+      (
+        'a caret written at any offset of the marker of a dash bullet goes to the item text start',
+        ['- Eggs here'],
+      ),
+      (
+        'a caret written at any offset of the marker of a star bullet goes to the item text start',
+        ['* Eggs here'],
+      ),
+      (
+        'a caret written at any offset of the marker of a plus bullet goes to the item text start',
+        ['+ Eggs here'],
+      ),
+      (
+        'a caret written at any offset of the marker of a quote goes to the item text start',
+        ['> Eggs here'],
+      ),
+      (
+        'a caret written at any offset of the marker of a numbered item goes to the item text start',
+        ['7. Eggs here'],
+      ),
+      (
+        'a caret written at any offset of the marker of a numbered item of zero and nine goes to the item text start',
+        ['09. Eggs here'],
+      ),
+      (
+        'a caret written at any offset of the marker of an open task goes to the item text start',
+        ['- [ ] Eggs here'],
+      ),
+      (
+        'a caret written at any offset of the marker of a done task goes to the item text start',
+        ['- [x] Eggs here'],
+      ),
+      (
+        'a caret written at any offset of the marker of a done task with a capital X goes to the item text start',
+        ['- [X] Eggs here'],
+      ),
+      (
+        'a caret written at any offset of the marker of a nested bullet goes to the item text start',
+        ['- Lead', '  - Eggs here'],
+      ),
+      (
+        'a caret written at any offset of the marker of a tab nested bullet goes to the item text start',
+        ['- Lead', '\t- Eggs here'],
+      ),
+      (
+        'a caret written at any offset of the marker of a nested numbered task goes to the item text start',
+        ['1. Lead', '   - [x] Eggs here'],
+      ),
     ]) {
-      testWidgets(
-        'a caret written at any offset of the marker of $name goes to the item text start',
-        (tester) async {
-          final person = ['Lead in', ...lines, 'Tail'].join('\n');
-          final rig = await pumpLivePreview(tester, person: person);
-          final controller = rig.controller(tester);
-          final marker = listMarkers(
-            person,
-          ).lastWhere((m) => person.substring(m.textStart).startsWith('Eggs'));
-          expect(marker.textStart - marker.start, greaterThan(1));
-          expect(
-            person.substring(marker.textStart),
-            startsWith('Eggs here'),
-            reason: 'the item is the one under test ($at)',
-          );
+      testWidgets(name, (tester) async {
+        final person = ['Lead in', ...lines, 'Tail'].join('\n');
+        final rig = await pumpLivePreview(tester, person: person);
+        final controller = rig.controller(tester);
+        final marker = listMarkers(person)
+            .lastWhere((m) => person.substring(m.textStart).startsWith('Eggs'));
+        expect(marker.textStart - marker.start, greaterThan(1));
+        expect(
+          person.substring(marker.textStart),
+          startsWith('Eggs here'),
+          reason: 'the item is the one under test',
+        );
 
-          for (var o = marker.start; o < marker.textStart; o++) {
-            controller.selection = const TextSelection.collapsed(offset: 0);
-            await tester.pump();
-            controller.selection = TextSelection.collapsed(offset: o);
-            await tester.pump();
-            expect(
-              controller.selection,
-              TextSelection.collapsed(offset: marker.textStart),
-              reason: 'a caret written at $o of ${marker.textStart}',
-            );
-          }
-          expect(controller.text, person);
-          expect(rig.contentChanges, isEmpty);
-        },
-        variant: _ios,
-      );
+        for (var o = marker.start; o < marker.textStart; o++) {
+          controller.selection = const TextSelection.collapsed(offset: 0);
+          await tester.pump();
+          controller.selection = TextSelection.collapsed(offset: o);
+          await tester.pump();
+          expect(
+            controller.selection,
+            TextSelection.collapsed(offset: marker.textStart),
+            reason: 'a caret written at $o of ${marker.textStart}',
+          );
+        }
+        expect(controller.text, person);
+        expect(rig.contentChanges, isEmpty);
+      }, variant: _ios);
     }
 
     testWidgets(
@@ -328,55 +359,59 @@ void main() {
   });
 
   group('AC4 a task checkbox is centred on its line', () {
-    for (final (label, size, scale) in [
-      ('on an iPad', MobileSize.iPad, null as double?),
-      ('at 200 percent text', MobileSize.iPhone, 2.0),
+    for (final (name, size, scale) in [
+      (
+        'a task first line holds its checkbox at the vertical centre on an iPad',
+        MobileSize.iPad,
+        null as double?,
+      ),
+      (
+        'a task first line holds its checkbox at the vertical centre at 200 percent text',
+        MobileSize.iPhone,
+        2.0,
+      ),
     ]) {
-      testWidgets(
-        'a task first line holds its checkbox at the vertical centre $label',
-        (tester) async {
-          const person =
-              'Lead\n'
-              'Top\n'
-              '- [ ] Task one\n'
-              '- [x] Task two\n'
-              '- [ ] Task three\n'
-              'End\n'
-              'Z\n';
-          final rig = await pumpLivePreview(
+      testWidgets(name, (tester) async {
+        const person =
+            'Lead\n'
+            'Top\n'
+            '- [ ] Task one\n'
+            '- [x] Task two\n'
+            '- [ ] Task three\n'
+            'End\n'
+            'Z\n';
+        final rig = await pumpLivePreview(
+          tester,
+          person: person,
+          size: size,
+          textScale: scale,
+        );
+        await rig.unfocus(tester);
+        double top(String needle) =>
+            wi305GlyphRect(tester, rig, wi305At(person, needle)).top;
+        final body = top('Z') - top('End');
+        final row = math.max(MobileMarkdownStyles.taskRowHeight, body);
+        final firstTop = wi305GlyphRect(tester, rig, wi305At(person, 'Top'));
+        for (final (k, needle) in [
+          (0, 'Task one'),
+          (1, 'Task two'),
+          (2, 'Task three'),
+        ]) {
+          final lineTop = firstTop.bottom + k * row;
+          final text = wi305GlyphRect(tester, rig, wi305At(person, needle));
+          final box = wi305RectOf(
             tester,
-            person: person,
-            size: size,
-            textScale: scale,
+            wi305ElementOnLine(tester, wi305Checkboxes(), text, 'checkbox'),
           );
-          await rig.unfocus(tester);
-          double top(String needle) =>
-              wi305GlyphRect(tester, rig, wi305At(person, needle)).top;
-          final body = top('Z') - top('End');
-          final row = math.max(MobileMarkdownStyles.taskRowHeight, body);
-          final firstTop = wi305GlyphRect(tester, rig, wi305At(person, 'Top'));
-          for (final (k, needle) in [
-            (0, 'Task one'),
-            (1, 'Task two'),
-            (2, 'Task three'),
-          ]) {
-            final lineTop = firstTop.bottom + k * row;
-            final text = wi305GlyphRect(tester, rig, wi305At(person, needle));
-            final box = wi305RectOf(
-              tester,
-              wi305ElementOnLine(tester, wi305Checkboxes(), text, 'checkbox'),
-            );
-            expect(
-              box.center.dy,
-              closeTo(lineTop + row / 2, wi305Eps),
-              reason: '$needle checkbox centred on its line $label',
-            );
-            final target = tester.getRect(find.byKey(wi305TaskKey(2 + k)));
-            expect(target.center.dy, closeTo(box.center.dy, wi305Eps));
-          }
-        },
-        variant: _ios,
-      );
+          expect(
+            box.center.dy,
+            closeTo(lineTop + row / 2, wi305Eps),
+            reason: '$needle checkbox centred on its line',
+          );
+          final target = tester.getRect(find.byKey(wi305TaskKey(2 + k)));
+          expect(target.center.dy, closeTo(box.center.dy, wi305Eps));
+        }
+      }, variant: _ios);
     }
   });
 
