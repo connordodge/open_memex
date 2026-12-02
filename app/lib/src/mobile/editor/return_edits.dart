@@ -17,8 +17,8 @@ typedef ReturnEditResult = ({String text, SegmentSelection selection});
 /// newline; the field then keeps the value the platform sent.
 ///
 /// The field held [oldText] with [oldSelection]; the update makes it
-/// [newText] with [newSelection]. [composing] is true when the update
-/// carries an active composing range (IME marked text).
+/// [newText] with [newSelection]. [composing] is true when the old or the
+/// new value carries an active composing range (IME marked text, ruling D6).
 ///
 /// The update is a Return when [newSelection] is a caret `c'` right after a
 /// `\n`, the text after `c'` equals the old text after the old selection,

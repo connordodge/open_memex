@@ -507,9 +507,9 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
 }
 
 /// Continues a list on a platform Return (Spec #296 Req 4-6): the one
-/// final value [returnEdit] gives, else the update as sent.
+/// final value [returnEdit] gives, else the update as sent. An update is
+/// left as sent while either value carries a composing range (ruling D6).
 final _returnFormatter = TextInputFormatter.withFunction((oldValue, newValue) {
-  final composing = newValue.composing;
   final result = returnEdit(
     oldText: oldValue.text,
     oldSelection: SegmentSelection(
@@ -521,7 +521,7 @@ final _returnFormatter = TextInputFormatter.withFunction((oldValue, newValue) {
       baseOffset: newValue.selection.baseOffset,
       extentOffset: newValue.selection.extentOffset,
     ),
-    composing: composing.isValid && !composing.isCollapsed,
+    composing: _composing(oldValue) || _composing(newValue),
   );
   if (result == null) return newValue;
   return TextEditingValue(
@@ -532,6 +532,10 @@ final _returnFormatter = TextInputFormatter.withFunction((oldValue, newValue) {
     ),
   );
 });
+
+/// Whether [value] carries an active (valid, non-empty) composing range.
+bool _composing(TextEditingValue value) =>
+    value.composing.isValid && !value.composing.isCollapsed;
 
 /// The editor title: Newsreader 500 30/1.2, ls -0.3, `fg0` (pack 261).
 TextStyle _titleStyle() =>
