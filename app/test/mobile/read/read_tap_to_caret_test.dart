@@ -611,6 +611,35 @@ void main() {
       },
       variant: _ios,
     );
+
+    // Lead ruling R6 (Spec #299 ledger L9): the excerpt card day header
+    // keeps opening its day (AC5); a tap on the excerpt text enters Edit
+    // with the caret at the end of the transclusion line.
+    testWidgets(
+      'a tap on an excerpt card text puts the caret at the end of the transclusion line',
+      (tester) async {
+        final rig = await pumpMobileRead(tester);
+        await rig.openNote(tester, readNoteId);
+        await rig.reveal(
+          tester,
+          find.textContaining(readExcerptText, findRichText: true),
+        );
+        final controller = MobileNoteController.maybeOf(
+          tester.element(shown(find.byKey(readViewKey))),
+        )!;
+
+        await tapText(tester, readExcerptText);
+
+        expect(find.byKey(editorStandInKey(readNoteId)), findsOneWidget);
+        const line = '![[2026-11-28#^b1]]';
+        expect(
+          controller.takeCaret()?.caret,
+          readNoteBody.indexOf(line) + line.length,
+        );
+        expect(rig.state.top?.noteId, readNoteId, reason: 'no day opened');
+      },
+      variant: _ios,
+    );
   });
 
   group('AC5 taps that act keep their action', () {

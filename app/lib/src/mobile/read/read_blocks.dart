@@ -3,6 +3,8 @@
 // `parseTable`, `split`/`splitNoteBody`/`splitDailyBody`,
 // `parseTransclusions`, `parseAttachmentReference`, `isInlineImageName`),
 // and the task toggle (`splitRows`, `toggleTask`). No Flutter imports.
+import 'dart:math';
+
 import '../../editor/attachment_ref.dart';
 import '../../editor/editor_rows.dart';
 import '../../editor/markdown_inline.dart';
@@ -71,7 +73,7 @@ enum ReadSpanKind {
 /// markdown (WI #309, D15): the offset of its first shown character's
 /// source, and the offset just past its last shown character's source, in
 /// the text [readSpans] read plus its `base`. They are not part of `==` or
-/// [hashCode].
+/// [hashCode], nor is [sourceOffsets].
 class ReadSpan {
   const ReadSpan(
     this.kind,
@@ -79,6 +81,7 @@ class ReadSpan {
     this.target,
     this.sourceStart = 0,
     this.sourceEnd = 0,
+    this.sourceOffsets,
   });
 
   final ReadSpanKind kind;
@@ -90,6 +93,14 @@ class ReadSpan {
 
   /// The source offset just past the span's last shown character.
   final int sourceEnd;
+
+  /// The source offset of each shown character of [text], when they do not
+  /// follow one another from [sourceStart] (an escape's backslash or a
+  /// paragraph's line break lies between two of them); null when they do.
+  final List<int>? sourceOffsets;
+
+  /// The source offset of shown character [index] of [text].
+  int sourceOffsetAt(int index) => sourceOffsets?[index] ?? sourceStart + index;
 
   @override
   bool operator ==(Object other) =>
@@ -182,7 +193,15 @@ class ReadBlock {
 /// read view draws it): the source offset of the shown character at
 /// [shown], or [ReadBlock.sourceEnd] once [shown] is at or past the shown
 /// text's end (WI #309, Spec #299 Req 17).
-int readSourceOffset(ReadBlock block, int shown) => 0;
+int readSourceOffset(ReadBlock block, int shown) {
+  var at = 0;
+  for (final span in block.spans) {
+    final length = span.text.length;
+    if (shown < at + length) return span.sourceOffsetAt(max(shown - at, 0));
+    at += length;
+  }
+  return block.sourceEnd;
+}
 
 /// The topics and tags of a note's footer, in order (Spec #248 Req 35).
 typedef ReadFooter = ({List<String> topics, List<String> tags});
@@ -217,9 +236,11 @@ List<ReadBlock> buildReadBlocks(String contentMd, {required bool isDaily}) {
           ReadBlock(
             kind: ReadBlockKind.heading,
             text: text,
-            spans: readSpans(text),
+            spans: readSpans(text, base: line.textStart),
             level: line.level,
             sourceRow: row,
+            sourceStart: line.textStart,
+            sourceEnd: line.contentEnd,
           ),
         );
         i++;
@@ -232,16 +253,25 @@ List<ReadBlock> buildReadBlocks(String contentMd, {required bool isDaily}) {
           ReadBlock(
             kind: _itemKinds[line.kind]!,
             text: text,
-            spans: readSpans(text),
+            spans: readSpans(text, base: line.textStart),
             number: line.number,
             done: line.done,
             sourceRow: row,
             indent: line.indent,
+            sourceStart: line.textStart,
+            sourceEnd: line.contentEnd,
           ),
         );
         i++;
       case MdLineKind.rule:
-        blocks.add(ReadBlock(kind: ReadBlockKind.rule, sourceRow: row));
+        blocks.add(
+          ReadBlock(
+            kind: ReadBlockKind.rule,
+            sourceRow: row,
+            sourceStart: line.start,
+            sourceEnd: line.contentEnd,
+          ),
+        );
         i++;
       case MdLineKind.fenceOpen || MdLineKind.fenceInside:
         // classifyLines always opens a fence before its inside lines.
@@ -263,6 +293,9 @@ List<ReadBlock> buildReadBlocks(String contentMd, {required bool isDaily}) {
             kind: ReadBlockKind.code,
             text: code.join('\n'),
             sourceRow: row,
+            sourceStart: line.start,
+            // The closing fence, else the last line the fence runs to.
+            sourceEnd: lines[closed ? j : j - 1].contentEnd,
           ),
         );
         i = closed ? j + 1 : j;
@@ -276,7 +309,7 @@ List<ReadBlock> buildReadBlocks(String contentMd, {required bool isDaily}) {
         final rowText = body.substring(line.start, lines[j - 1].contentEnd);
         final table = parseTable(rowText);
         if (table == null) {
-          blocks.add(_paragraph([content(line)], row));
+          blocks.add(_paragraph(body, [line], row));
           i++;
           continue;
         }
@@ -291,13 +324,15 @@ List<ReadBlock> buildReadBlocks(String contentMd, {required bool isDaily}) {
               for (final b in table.body) cells(b.cells),
             ],
             sourceRow: row,
+            sourceStart: line.start,
+            sourceEnd: lines[j - 1].contentEnd,
           ),
         );
         i = j;
       case MdLineKind.plain ||
           MdLineKind.tableDelimiter ||
           MdLineKind.tableBody:
-        final own = _lineBlock(content(line), row);
+        final own = _lineBlock(body, line, row);
         if (own != null) {
           blocks.add(own);
           i++;
@@ -305,15 +340,15 @@ List<ReadBlock> buildReadBlocks(String contentMd, {required bool isDaily}) {
         }
         // A paragraph: this line and the plain lines after it, up to a
         // blank line, another kind of line, or a card or Attachment line.
-        final text = <String>[content(line)];
+        final paragraph = <MdLine>[line];
         var j = i + 1;
         while (j < lines.length &&
             lines[j].kind == MdLineKind.plain &&
-            _lineBlock(content(lines[j]), j) == null) {
-          text.add(content(lines[j]));
+            _lineBlock(body, lines[j], j) == null) {
+          paragraph.add(lines[j]);
           j++;
         }
-        blocks.add(_paragraph(text, row));
+        blocks.add(_paragraph(body, paragraph, row));
         i = j;
     }
   }
@@ -327,20 +362,32 @@ const _itemKinds = {
   MdLineKind.quote: ReadBlockKind.quote,
 };
 
-ReadBlock _paragraph(List<String> lines, int row) {
-  final text = lines.join('\n');
+/// The paragraph of [lines] of [body]: their contents joined by `\n`, each
+/// shown line break mapped to the end of its source line (before a CRLF).
+ReadBlock _paragraph(String body, List<MdLine> lines, int row) {
+  final text = lines
+      .map((l) => body.substring(l.start, l.contentEnd))
+      .join('\n');
+  // The source offset of each code unit of [text], then of its end.
+  final offsets = <int>[
+    for (final line in lines)
+      for (var k = line.start; k <= line.contentEnd; k++) k,
+  ];
   return ReadBlock(
     kind: ReadBlockKind.paragraph,
     text: text,
-    spans: readSpans(text),
+    spans: _readSpans(text, (k) => offsets[k]),
     sourceRow: row,
+    sourceStart: lines.first.start,
+    sourceEnd: lines.last.contentEnd,
   );
 }
 
-/// The block a plain line [content] is on its own, or null: exactly one
+/// The block plain [line] of [body] is on its own, or null: exactly one
 /// transclusion token (trailing spaces and `\r` aside) is a card, exactly
 /// one Attachment reference (whitespace aside) an image or a file row.
-ReadBlock? _lineBlock(String content, int row) {
+ReadBlock? _lineBlock(String body, MdLine line, int row) {
+  final content = body.substring(line.start, line.contentEnd);
   final trimmed = _trimLineEnd(content);
   final tokens = parseTransclusions(trimmed);
   if (tokens.length == 1 &&
@@ -353,6 +400,8 @@ ReadBlock? _lineBlock(String content, int row) {
       from: t.from,
       to: t.to,
       sourceRow: row,
+      sourceStart: line.start,
+      sourceEnd: line.contentEnd,
     );
   }
   final ref = parseAttachmentReference(content.trim());
@@ -364,6 +413,8 @@ ReadBlock? _lineBlock(String content, int row) {
     path: ref.target.path,
     name: ref.target.name,
     sourceRow: row,
+    sourceStart: line.start,
+    sourceEnd: line.contentEnd,
   );
 }
 
@@ -404,22 +455,35 @@ String _trimLineEnd(String line) {
 ///
 /// Each span's [ReadSpan.sourceStart] and [ReadSpan.sourceEnd] are offsets
 /// into [text] plus [base].
-List<ReadSpan> readSpans(String text, {int base = 0}) {
+List<ReadSpan> readSpans(String text, {int base = 0}) =>
+    _readSpans(text, (k) => base + k);
+
+/// [readSpans] of [text], whose code unit `k` came from source offset
+/// `source(k)`.
+List<ReadSpan> _readSpans(String text, int Function(int k) source) {
   final tokens = tokenizeInline(text);
   final out = <ReadSpan>[];
   var i = 0;
 
-  void add(ReadSpanKind kind, String shown, String? target) {
+  List<int> range(int from, int to) => [
+    for (var k = from; k < to; k++) source(k),
+  ];
+
+  // [offsets]: the source offset of each code unit of [shown].
+  void add(ReadSpanKind kind, String shown, String? target, List<int> offsets) {
     if (shown.isEmpty) return;
     final last = out.lastOrNull;
     if (last != null &&
         last.kind == kind &&
         last.target == target &&
         _merges.contains(kind)) {
-      out[out.length - 1] = ReadSpan(kind, last.text + shown, target: target);
+      out[out.length - 1] = _spanOf(kind, last.text + shown, target, [
+        ..._offsetsOf(last),
+        ...offsets,
+      ]);
       return;
     }
-    out.add(ReadSpan(kind, shown, target: target));
+    out.add(_spanOf(kind, shown, target, offsets));
   }
 
   void walk(int from, int to, ReadSpanKind kind) {
@@ -427,21 +491,26 @@ List<ReadSpan> readSpans(String text, {int base = 0}) {
     while (i < tokens.length && tokens[i].start < to) {
       final t = tokens[i++];
       if (t.start < at) continue;
-      add(kind, text.substring(at, t.start), null);
+      add(kind, text.substring(at, t.start), null, range(at, t.start));
       final shown = t.content.of(text);
+      final shownAt = range(t.content.start, t.content.end);
       switch (t) {
         case WikilinkToken(:final target):
-          add(ReadSpanKind.wikilink, shown, target);
+          add(ReadSpanKind.wikilink, shown, target, shownAt);
         case TransclusionLinkToken(:final date):
-          add(ReadSpanKind.wikilink, date, date);
+          add(ReadSpanKind.wikilink, date, date, shownAt);
         case LinkToken(:final url):
-          add(ReadSpanKind.link, _plain(shown), url);
+          // The link's text with its inline markers left out.
+          final inner = _readSpans(shown, (k) => source(t.content.start + k));
+          add(ReadSpanKind.link, inner.map((s) => s.text).join(), url, [
+            for (final s in inner) ..._offsetsOf(s),
+          ]);
         case _ when t.kind == InlineTokenKind.codeSpan:
-          add(ReadSpanKind.code, shown, null);
+          add(ReadSpanKind.code, shown, null, shownAt);
         case _ when t.kind == InlineTokenKind.tag:
-          add(ReadSpanKind.tag, shown, null);
+          add(ReadSpanKind.tag, shown, null, shownAt);
         case _ when t.kind == InlineTokenKind.escape:
-          add(kind, shown, null);
+          add(kind, shown, null, shownAt);
         case _:
           walk(t.content.start, t.content.end, _emphasis[t.kind]!);
       }
@@ -451,12 +520,43 @@ List<ReadSpan> readSpans(String text, {int base = 0}) {
       }
       at = t.end;
     }
-    add(kind, text.substring(at, to), null);
+    add(kind, text.substring(at, to), null, range(at, to));
   }
 
   walk(0, text.length, ReadSpanKind.text);
   return out;
 }
+
+/// The span of [kind] showing [text] (not empty), whose code units came
+/// from source [offsets], one each.
+ReadSpan _spanOf(
+  ReadSpanKind kind,
+  String text,
+  String? target,
+  List<int> offsets,
+) {
+  final start = offsets.first;
+  var consecutive = true;
+  for (var k = 1; k < offsets.length; k++) {
+    if (offsets[k] != start + k) {
+      consecutive = false;
+      break;
+    }
+  }
+  return ReadSpan(
+    kind,
+    text,
+    target: target,
+    sourceStart: start,
+    sourceEnd: offsets.last + 1,
+    sourceOffsets: consecutive ? null : List.unmodifiable(offsets),
+  );
+}
+
+/// The source offset of each shown code unit of [span].
+List<int> _offsetsOf(ReadSpan span) => [
+  for (var k = 0; k < span.text.length; k++) span.sourceOffsetAt(k),
+];
 
 const _merges = {
   ReadSpanKind.text,
@@ -472,9 +572,6 @@ const _emphasis = {
   InlineTokenKind.boldItalic: ReadSpanKind.boldItalic,
   InlineTokenKind.strike: ReadSpanKind.strike,
 };
-
-/// [text] with its inline markers left out (a link's text).
-String _plain(String text) => readSpans(text).map((s) => s.text).join();
 
 /// The URL schemes a read view link tap opens (lead ruling Q4, as desktop).
 const Set<String> _openableSchemes = {'http', 'https', 'mailto'};
