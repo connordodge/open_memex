@@ -253,13 +253,12 @@ Future<void> removeSavedServer(
   if (!wasOpen) return _removeServer(container, server, open);
   // No vault is open from here until the reopen ends: the app root keeps
   // the shell up meanwhile, then shows a vault list if none opened (#291).
-  final restoring = container.read(mobileVaultRestoringProvider.notifier);
-  restoring.state = true;
+  final release = container.read(mobileVaultRestoringProvider.notifier).claim();
   try {
     await _removeServer(container, server, open);
     await _reopenAfterRemove(container);
   } finally {
-    restoring.state = false;
+    release();
   }
 }
 

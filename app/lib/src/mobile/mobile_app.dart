@@ -55,9 +55,7 @@ class _MobileAppState extends ConsumerState<MobileApp> {
     try {
       await _restoreLastVault();
     } finally {
-      if (mounted) {
-        ref.read(mobileVaultRestoringProvider.notifier).state = false;
-      }
+      if (mounted) ref.read(mobileVaultRestoringProvider.notifier).endLaunch();
     }
   }
 

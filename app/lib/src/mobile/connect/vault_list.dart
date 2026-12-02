@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +12,7 @@ import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../../vault_access/errors.dart';
 import '../../widgets/hosted/server_select.dart';
+import '../servers/server_sheet.dart';
 import 'connect_widgets.dart';
 import 'manual_entry.dart' show serverAuthority;
 
@@ -21,7 +24,8 @@ enum _ListState { loading, loaded, failed }
 /// and pops back to the app's first route (the shell). A vault that is
 /// gone, or a refused schema, shows its error and stays on the list. As the
 /// app's first route (a saved server and no vault open, #291) it has no
-/// Back and lists the vaults only once it is the top route.
+/// Back but a "Servers" button that opens the server sheet (ruling D23a),
+/// and lists the vaults only once it is the top route.
 class VaultListScreen extends ConsumerStatefulWidget {
   const VaultListScreen({super.key, required this.server});
 
@@ -135,6 +139,28 @@ class _VaultListScreenState extends ConsumerState<VaultListScreen> {
     }
   }
 
+  /// The server sheet this list opened is showing.
+  bool _sheetOpen = false;
+
+  /// The root list's way out (ruling D23a): the server sheet, which works
+  /// with no vault open (another server's vaults, Connect another server,
+  /// Edit server URL, Remove server). A list that failed loads again once
+  /// the sheet closes (its URL may have been edited).
+  Future<void> _openServers() async {
+    if (_sheetOpen || !(_route?.isCurrent ?? true)) return;
+    _sheetOpen = true;
+    try {
+      await showServerSheet(context);
+    } finally {
+      if (mounted) {
+        _sheetOpen = false;
+        if (_list == _ListState.failed && (_route?.isCurrent ?? true)) {
+          unawaited(_load());
+        }
+      }
+    }
+  }
+
   void _back() {
     if (!(_route?.isCurrent ?? true)) return;
     Navigator.of(context).pop();
@@ -162,7 +188,7 @@ class _VaultListScreenState extends ConsumerState<VaultListScreen> {
           children: [
             ConnectNavBar(
               // As the app's first route (no vault open, #291) there is
-              // nothing to go back to: no Back.
+              // nothing to go back to: Servers in place of Back (D23a).
               leading: (_route?.canPop ?? true)
                   ? ConnectNavButton(
                       key: const Key('mobile-vault-back'),
@@ -170,7 +196,12 @@ class _VaultListScreenState extends ConsumerState<VaultListScreen> {
                       icon: LucideIcons.chevronLeft,
                       onTap: _back,
                     )
-                  : null,
+                  : ConnectNavButton(
+                      key: const Key('mobile-vault-servers'),
+                      label: 'Servers',
+                      icon: LucideIcons.server,
+                      onTap: _openServers,
+                    ),
             ),
             if (openError != null)
               Padding(
