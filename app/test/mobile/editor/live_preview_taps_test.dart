@@ -541,6 +541,45 @@ void main() {
     );
   });
 
+  group('AC1 the follow itself sends the save', () {
+    testWidgets(
+      'a tap on a hidden wikilink sends the pending save before any note opens',
+      (tester) async {
+        const person =
+            'Plan the week\n'
+            'Order from the [[Seed catalogue]] soon\n'
+            '\n';
+        final (rig, _) = await _pump(tester, person);
+        final typed = await _typePending(tester, rig);
+        rig.contentChanges.clear();
+
+        // The unresolved title opens no note, so a navigation flush cannot
+        // stand in for the follow's own (Done first, D14).
+        await _tap(tester, _over(tester, rig, 'Seed'));
+
+        expect(find.byKey(mobileUnresolvedAlertKey), findsOneWidget);
+        expect(_top(rig), isNull, reason: 'no note opened');
+        expect(rig.editor.savedBodies(wi261TodayNote), [
+          typed,
+        ], reason: 'the save went out at the tap, before any debounce');
+        expect(
+          tester
+              .widget<EditableText>(find.byType(EditableText).first)
+              .focusNode
+              .hasFocus,
+          isFalse,
+          reason: 'the keyboard went down',
+        );
+        expect(rig.contentChanges, isEmpty, reason: 'D17: 0 content edits');
+        await tester.tap(find.text('Cancel'));
+        await settleMobile(tester);
+        await rig.editor.advance(tester, const Duration(seconds: 2));
+        expect(rig.editor.savedBodies(wi261TodayNote), hasLength(1));
+      },
+      variant: _ios,
+    );
+  });
+
   group('AC4 note Edit unresolved wikilink', () {
     testWidgets(
       'in a note Edit Create on the prompt of a hidden unresolved wikilink makes the note and opens it',
@@ -1040,8 +1079,15 @@ void main() {
         final before = rig.editor.fieldSelection(tester);
 
         // Stand-ins for #305's checkbox target and #306's image block,
-        // stacked over the field: the checkbox's 44x44 target reaches over
-        // the first shown character of the hidden wikilink.
+        // stacked over the field in the root overlay: the checkbox's 44x44
+        // target reaches over the first shown character of the hidden
+        // wikilink. They absorb the press before it reaches the editor, so
+        // this proves the stand-ins' own taps and the control tap (the same
+        // press follows once they are gone). The real composition (the
+        // targets sit outside LivePreviewGestures, which wraps the field
+        // only) is checked by the later lander of #305 and #306, which runs
+        // this test with their real mobile-editor-task and
+        // mobile-editor-image widgets.
         final link = _at(person, 'Sourdough');
         final linkPoint = _point(tester, rig, link, fx: 0.3);
         final imagePoint = _over(tester, rig, 'photo');
@@ -1091,6 +1137,66 @@ void main() {
         await tester.pump();
         await _tap(tester, linkPoint);
         expect(_top(rig), wi261TopicNote, reason: 'the control follows');
+        entry.dispose();
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC13 elsewhere presses', () {
+    testWidgets(
+      'a press on a widget over the focused field freezes the reveal until it lifts and changes no content',
+      (tester) async {
+        const person =
+            'Plan the week\n'
+            'Feed the [[Sourdough starter]] at noon\n'
+            '\n';
+        final (rig, opener) = await _pump(tester, person);
+        final link = _at(person, '[[');
+        await rig.focusAt(tester, person.length);
+        expect(rig.drawnStyleAt(tester, link).fontSize, 0, reason: 'hidden');
+        rig.contentChanges.clear();
+
+        // A stand-in for #305's checkbox target, over the first line.
+        final target = _over(tester, rig, 'Plan');
+        final taps = <String>[];
+        final entry = OverlayEntry(
+          builder: (_) => Positioned(
+            left: target.dx - 22,
+            top: target.dy - 22,
+            width: 44,
+            height: 44,
+            child: GestureDetector(
+              key: const Key('mobile-editor-task-0'),
+              behavior: HitTestBehavior.opaque,
+              onTap: () => taps.add('task'),
+            ),
+          ),
+        );
+        Overlay.of(tester.element(rig.field), rootOverlay: true).insert(entry);
+        await tester.pump();
+
+        final press = await tester.startGesture(target);
+        await tester.pump();
+        await rig.caret(tester, link + 5);
+        expect(
+          rig.drawnStyleAt(tester, link).fontSize,
+          0,
+          reason: 'frozen while the press is down: the link stays hidden',
+        );
+
+        await press.up();
+        await settleMobile(tester);
+        expect(taps, ['task'], reason: 'the stand-in did its own action');
+        expect(
+          rig.drawnStyleAt(tester, link).fontSize,
+          isNot(0),
+          reason: 'after the lift the reveal follows the caret',
+        );
+        expect(rig.contentChanges, isEmpty, reason: 'D17: 0 content edits');
+        expect(opener.opened, isEmpty);
+        expect(_top(rig), isNull, reason: 'nothing followed');
+        entry.remove();
         entry.dispose();
       },
       variant: _ios,
@@ -1272,6 +1378,136 @@ void main() {
         );
         await chrome.up();
         await tester.pump();
+      },
+      variant: _ios,
+    );
+  });
+
+  group('heading links', () {
+    const url = 'https://example.com/guide';
+    const person =
+        '## Read [[$_garden]] and [the guide]($url) first\n'
+        '\n';
+    final wiki = person.indexOf('[[');
+    final wikiEnd = person.indexOf(']]') + 2;
+    final link = person.indexOf('[the');
+    final linkEnd = person.indexOf(')') + 1;
+
+    testWidgets(
+      'a tap on a hidden link in a heading follows while the caret is elsewhere on the heading line',
+      (tester) async {
+        final (rig, opener) = await _pump(tester, person);
+        final caret = _at(person, 'first') + 2;
+
+        await rig.focusAt(tester, caret);
+        for (final at in [wiki, link]) {
+          expect(
+            rig.drawnStyleAt(tester, at).fontSize,
+            0,
+            reason: 'the heading line is revealed, its links still hide',
+          );
+        }
+        final before = rig.editor.fieldSelection(tester);
+        await _tap(tester, _over(tester, rig, 'guide'));
+        expect(opener.opened, [url], reason: 'the URL followed');
+        expect(rig.editor.fieldSelection(tester), before, reason: 'no caret');
+        expect(_top(rig), isNull);
+
+        await rig.focusAt(tester, caret);
+        await _tap(tester, _over(tester, rig, 'Garden'));
+        expect(_top(rig), _gardenNote, reason: 'the wikilink followed');
+        expect(rig.contentChanges, isEmpty, reason: 'D17: 0 content edits');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a tap on a link in a heading with the caret in it places the caret and follows nothing',
+      (tester) async {
+        final (rig, opener) = await _pump(tester, person);
+
+        for (final (caret, needle, start, end) in [
+          (link + 5, 'guide', link, linkEnd),
+          (wiki + 4, 'Garden', wiki, wikiEnd),
+        ]) {
+          await rig.focusAt(tester, caret);
+          expect(
+            rig.drawnStyleAt(tester, start).fontSize,
+            isNot(0),
+            reason: '$needle: the caret reveals its link',
+          );
+          await _tap(tester, _over(tester, rig, needle));
+          _expectCaretPlaced(
+            tester,
+            rig,
+            opener,
+            start: start,
+            end: end,
+            what: needle,
+          );
+        }
+        expect(rig.contentChanges, isEmpty);
+      },
+      variant: _ios,
+    );
+  });
+
+  group('follow state', () {
+    const person =
+        'Plan the week\n'
+        'See [[Sourdough starter]] and [the plan](https://example.com/plan)\n'
+        '\n';
+
+    /// Opens the garden note over Today and goes Back.
+    Future<void> openGardenAndBack(
+      WidgetTester tester,
+      LivePreviewRig rig,
+    ) async {
+      await rig.editor.selection.open(_gardenNote);
+      await settleMobile(tester);
+      expect(_top(rig), _gardenNote, reason: 'the garden note is on top');
+      await rig.editor.selection.pop();
+      await settleMobile(tester);
+      expect(_top(rig), isNull, reason: 'back at Today');
+    }
+
+    testWidgets(
+      'after a followed link Back shows Today with the keyboard down once and the next return to Today focuses the field',
+      (tester) async {
+        final (rig, _) = await _pump(tester, person);
+        await rig.unfocus(tester);
+
+        await _tap(tester, _over(tester, rig, 'Sourdough'));
+        expect(_top(rig), wi261TopicNote, reason: 'the link opened');
+        await rig.editor.selection.pop();
+        await settleMobile(tester);
+        expect(rig.field, findsOneWidget, reason: 'Today shows its editor');
+        expect(rig.focused(tester), isFalse, reason: 'Back: keyboard down');
+        expect(tester.testTextInput.isVisible, isFalse);
+
+        await openGardenAndBack(tester, rig);
+        expect(rig.focused(tester), isTrue, reason: 'next return: focused');
+        expect(tester.testTextInput.isVisible, isTrue, reason: 'keyboard up');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a link followed in Today does not keep a later return to Today from focusing the field once the field took the focus',
+      (tester) async {
+        final (rig, opener) = await _pump(tester, person);
+        await rig.unfocus(tester);
+
+        await _tap(tester, _over(tester, rig, 'plan'));
+        expect(opener.opened, ['https://example.com/plan']);
+        expect(rig.focused(tester), isFalse, reason: 'Done: keyboard down');
+
+        await rig.focusAt(tester, 3);
+        expect(rig.focused(tester), isTrue, reason: 'the user took the focus');
+        await rig.unfocus(tester);
+
+        await openGardenAndBack(tester, rig);
+        expect(rig.focused(tester), isTrue, reason: 'return: focused');
       },
       variant: _ios,
     );

@@ -427,6 +427,54 @@ void main() {
         expect(sel.end, lessThan(_person.indexOf('\n')), reason: 'line 0');
         _expectLink(tester, rig, hidden: true, when: 'after the lift');
         expect(rig.contentChanges, isEmpty);
+
+        // The thaw is done: a caret placed in the link reveals it at once,
+        // which a reveal still frozen at the drag start would not.
+        await rig.caret(tester, _linkStart + 5);
+        _expectLink(tester, rig, hidden: false, when: 'caret in the link');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a long press that focuses the field keeps the link at the old caret hidden until the lift and the reveal then follows the focus',
+      (tester) async {
+        // The caret sits at the end of the text, touching the wikilink.
+        final tail = _person.substring(0, _linkEnd);
+        final rig = await pumpLivePreview(
+          tester,
+          person: tail,
+          titles: const {wi261TopicNote: wi261TopicTitle},
+        );
+        await rig.focusAt(tester, tail.length);
+        _expectLink(tester, rig, hidden: false, when: 'focused at the end');
+        await rig.unfocus(tester);
+        expect(rig.focused(tester), isFalse);
+        _expectLink(tester, rig, hidden: true, when: 'unfocused');
+        final before = rig.allBoxes(tester);
+        rig.contentChanges.clear();
+
+        final press = await tester.startGesture(_over(tester, rig, 'beta'));
+        await tester.pump(const Duration(milliseconds: 700));
+        expect(rig.focused(tester), isTrue, reason: 'the long press focused');
+        _expectLink(tester, rig, hidden: true, when: 'focused, finger down');
+        _expectSameBoxes(tester, rig, before, 'focused, finger down');
+
+        await press.moveTo(_over(tester, rig, 'gamma'));
+        await tester.pump();
+        _expectLink(tester, rig, hidden: true, when: 'mid drag');
+        _expectSameBoxes(tester, rig, before, 'mid drag');
+
+        await press.up();
+        await settleMobile(tester);
+        expect(rig.focused(tester), isTrue);
+        _expectLink(tester, rig, hidden: true, when: 'after the lift');
+
+        // Thawed with the field's focus: a caret in the link reveals it.
+        await rig.caret(tester, _linkStart + 5);
+        _expectLink(tester, rig, hidden: false, when: 'caret in the link');
+        expect(rig.text(tester), tail);
+        expect(rig.contentChanges, isEmpty, reason: 'D17: freeze/thaw 0');
       },
       variant: _ios,
     );
