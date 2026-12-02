@@ -66,12 +66,30 @@ enum ReadSpanKind {
 
 /// One inline span: its [kind], the [text] it shows, and for a wikilink the
 /// note title it links to, for a link the URL as written ([target]).
+///
+/// [sourceStart] and [sourceEnd] are where the span came from in the
+/// markdown (WI #309, D15): the offset of its first shown character's
+/// source, and the offset just past its last shown character's source, in
+/// the text [readSpans] read plus its `base`. They are not part of `==` or
+/// [hashCode].
 class ReadSpan {
-  const ReadSpan(this.kind, this.text, {this.target});
+  const ReadSpan(
+    this.kind,
+    this.text, {
+    this.target,
+    this.sourceStart = 0,
+    this.sourceEnd = 0,
+  });
 
   final ReadSpanKind kind;
   final String text;
   final String? target;
+
+  /// The source offset of the span's first shown character.
+  final int sourceStart;
+
+  /// The source offset just past the span's last shown character.
+  final int sourceEnd;
 
   @override
   bool operator ==(Object other) =>
@@ -104,6 +122,8 @@ class ReadBlock {
     this.path,
     this.name,
     this.indent = 0,
+    this.sourceStart = 0,
+    this.sourceEnd = 0,
   });
 
   final ReadBlockKind kind;
@@ -144,7 +164,25 @@ class ReadBlock {
 
   /// An item's leading indentation in columns (a tab counts 4), else 0.
   final int indent;
+
+  /// The offset, in the body without its footer (the person section), where
+  /// the block's [text] starts: after an item's, a quote's or a heading's
+  /// marker; a paragraph's first line's start; any other block's first
+  /// line's start (WI #309, D15).
+  final int sourceStart;
+
+  /// The offset, in the body without its footer, just past the content of
+  /// the block's last line (before its line break): where "the end of the
+  /// block's last line" is (WI #309, D15).
+  final int sourceEnd;
 }
+
+/// The offset in the body without its footer (the person section) of
+/// position [shown] in [block]'s shown text (its spans' texts joined, as the
+/// read view draws it): the source offset of the shown character at
+/// [shown], or [ReadBlock.sourceEnd] once [shown] is at or past the shown
+/// text's end (WI #309, Spec #299 Req 17).
+int readSourceOffset(ReadBlock block, int shown) => 0;
 
 /// The topics and tags of a note's footer, in order (Spec #248 Req 35).
 typedef ReadFooter = ({List<String> topics, List<String> tags});
@@ -363,7 +401,10 @@ String _trimLineEnd(String line) {
 /// its text and targets its URL as written, a transclusion inside a line
 /// shows its date and targets it, an escape shows the escaped character.
 /// Adjacent text, emphasis or strike spans of one kind merge.
-List<ReadSpan> readSpans(String text) {
+///
+/// Each span's [ReadSpan.sourceStart] and [ReadSpan.sourceEnd] are offsets
+/// into [text] plus [base].
+List<ReadSpan> readSpans(String text, {int base = 0}) {
   final tokens = tokenizeInline(text);
   final out = <ReadSpan>[];
   var i = 0;

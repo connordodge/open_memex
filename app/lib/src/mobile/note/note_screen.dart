@@ -104,8 +104,11 @@ class MobileNoteController extends ChangeNotifier {
     _collapsedTitle.value = title;
   }
 
-  /// Shows the editor slot.
-  void edit() {
+  /// Shows the editor slot. [caret] (an offset in the person section) and
+  /// [lineTop] (the global y of the tapped line's top) come from a read view
+  /// tap (WI #309, D15): the editor opens with the caret there and that
+  /// line's top at [lineTop]. Null: the caret at the end of the text.
+  void edit({int? caret, double? lineTop}) {
     if (_editing) return;
     _editing = true;
     _collapsedTitle.value = null;
