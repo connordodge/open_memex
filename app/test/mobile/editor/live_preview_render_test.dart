@@ -47,6 +47,24 @@ int _at(String text, String needle, {int from = 0}) {
 double _unit(WidgetTester tester, LivePreviewRig rig, String plain) =>
     rig.widthOfText(tester, plain.substring(0, 1));
 
+/// #305 replaced #304's interim raw fg2 quote marker: the marker is laid out
+/// as the bar plus its inset and drawn transparent under the quote bar.
+void _expectQuoteMarkerHidden(WidgetTester tester, LivePreviewRig rig) {
+  expect(
+    rig.widthOf(tester, 0, 2),
+    closeTo(
+      MobileMarkdownStyles.quoteBarWidth + MobileMarkdownStyles.quoteInset,
+      0.5,
+    ),
+    reason: 'the quote marker takes the bar and its inset',
+  );
+  expect(
+    rig.drawnStyleAt(tester, 1).color?.a,
+    0,
+    reason: 'the quote marker is not drawn as text',
+  );
+}
+
 void _expectHidden(
   WidgetTester tester,
   LivePreviewRig rig,
@@ -326,8 +344,7 @@ void main() {
         _expectHidden(tester, rig, strikeEnd, strikeEnd + 2, 'closing ~~');
         _expectHidden(tester, rig, bold, boldText, 'the opening **');
         _expectHidden(tester, rig, boldEnd, boldEnd + 2, 'the closing **');
-        _expectShown(tester, rig, 0, 2, 'the quote marker', unit: unit * 0.5);
-        expect(rig.drawnStyleAt(tester, 0).color, OmColors.fg2);
+        _expectQuoteMarkerHidden(tester, rig);
 
         await rig.focusAt(tester, strikeText + 1);
         _expectShown(tester, rig, strike, strikeText, 'the ~~', unit: unit);
@@ -335,6 +352,7 @@ void main() {
         expect(rig.drawnStyleAt(tester, strike).color, OmColors.fg2);
         expect(rig.drawnStyleAt(tester, strikeEnd).color, OmColors.fg2);
         _expectHidden(tester, rig, bold, boldText, 'the other token stays');
+        _expectQuoteMarkerHidden(tester, rig);
       },
       variant: _ios,
     );
@@ -1000,8 +1018,10 @@ void main() {
 
   group('AC17 interim raw lines', () {
     testWidgets(
-      'until the decoration layer lands list and quote markers and fence rule image and transclusion lines draw as raw text in fg2',
+      'until the block painters land fence rule image and transclusion lines draw as raw text in fg2',
       (tester) async {
+        // List and quote markers left this interim test with #305, which
+        // hides them under drawn glyphs (live_preview_lists_test.dart).
         final image = '![photo.png](${_obj('photo.png')})';
         final person = [
           '- bullet with **bold**',
@@ -1022,24 +1042,6 @@ void main() {
         await rig.unfocus(tester);
         final unit = _unit(tester, rig, 'P') * 0.5;
 
-        for (final raw in ['- ', '1. ', '- [ ] ', '- [x] ', '> ']) {
-          final at = _at(person, raw == '- ' ? '- bullet' : raw);
-          for (var i = at; i < at + raw.length; i++) {
-            expect(
-              rig.drawnStyleAt(tester, i).color,
-              OmColors.fg2,
-              reason: 'marker "$raw" at $i',
-            );
-          }
-          _expectShown(
-            tester,
-            rig,
-            at,
-            at + raw.length,
-            'marker $raw',
-            unit: unit,
-          );
-        }
         final bold = _at(person, '**bold**');
         _expectHidden(
           tester,

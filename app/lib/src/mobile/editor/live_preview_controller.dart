@@ -17,6 +17,8 @@ import '../../state/note_title_lookup.dart';
 import '../../theme/colors.dart';
 import '../markdown/markdown_styles.dart';
 import '../read/read_blocks.dart' show ReadSpanKind;
+import 'live_preview_decorations.dart'
+    show ListLineStyles, clampMarkerSelection;
 import 'live_preview_model.dart';
 
 /// Hidden markup: zero width, its characters kept. A run at font size 0 adds
@@ -27,7 +29,7 @@ const TextStyle _hiddenStyle = TextStyle(
   wordSpacing: 0,
 );
 
-/// Revealed markup, list and quote markers and the interim raw lines: `fg2`.
+/// Revealed markup and the interim raw lines: `fg2`.
 const TextStyle _fg2 = TextStyle(color: OmColors.fg2);
 
 /// A table header cell's text: bold.
@@ -63,6 +65,14 @@ class LivePreviewController extends TextEditingController {
 
   List<NoteTitle>? _titleList;
   NoteTitleLookup _titles = NoteTitleLookup.unloaded;
+
+  /// Every write, programmatic ones included, keeps the selection out of
+  /// list and quote markers (D8, #305): selection only, skipped while the
+  /// IME composes.
+  @override
+  set value(TextEditingValue newValue) {
+    super.value = clampMarkerSelection(value, newValue);
+  }
 
   /// Whether the field has focus (D7: the editor's focus listener sets it).
   /// Without focus nothing is revealed. A change notifies listeners with the
@@ -172,10 +182,11 @@ class LivePreviewController extends TextEditingController {
         ? _clamped(_frozenSelection, text.length)
         : _selection();
     final layers = <_Layer>[];
+    final markers = ListLineStyles(context, style, text);
 
     // Line constructs, then each styled line's tokens.
     for (final line in _model.lines) {
-      _addLine(layers, line, styles);
+      _addLine(layers, line, styles, markers);
     }
 
     // Revealed markup: fg2 at normal width.
@@ -202,7 +213,7 @@ class LivePreviewController extends TextEditingController {
     }
 
     // Hidden markup, on the lines that render (the interim raw lines show
-    // theirs until #305 and #306 draw them).
+    // theirs until #306 draws them).
     final hidden = _model.hiddenRanges(selection: selection, focused: _focused);
     var at = 0;
     for (final h in hidden) {
@@ -229,15 +240,16 @@ class LivePreviewController extends TextEditingController {
     List<_Layer> layers,
     PreviewLine line,
     MobileMarkdownStyles styles,
+    ListLineStyles markers,
   ) {
     switch (line.kind) {
       case PreviewLineKind.heading:
         // The terminator too: the line takes the heading's height.
         layers.add(_Layer(line.start, line.end, styles.heading(line.md.level)));
       case PreviewLineKind.listItem || PreviewLineKind.quote:
-        // Interim until #305 draws the markers: the raw marker in fg2.
-        if (line.md.textStart > line.start) {
-          layers.add(_Layer(line.start, line.md.textStart, _fg2));
+        // The marker hidden under its drawn glyph (#305).
+        for (final r in markers.runsOf(line.md)) {
+          layers.add(_Layer(r.start, r.end, r.style));
         }
       case PreviewLineKind.fenceOpen ||
           PreviewLineKind.fenceClose ||
@@ -245,7 +257,7 @@ class LivePreviewController extends TextEditingController {
           PreviewLineKind.imageLine ||
           PreviewLineKind.transclusionLine ||
           PreviewLineKind.tableDelimiter:
-        // Interim raw lines (until #305 and #306) and a table's delimiter
+        // Interim raw lines (until #306) and a table's delimiter
         // line: the raw text in fg2.
         if (line.contentEnd > line.start) {
           layers.add(_Layer(line.start, line.contentEnd, _fg2));
