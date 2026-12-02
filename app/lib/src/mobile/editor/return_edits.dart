@@ -27,9 +27,13 @@ typedef ReturnEditResult = ({String text, SegmentSelection selection});
 /// changes no text, that leaves the caret after a line break is no Return,
 /// lead ruling R1). Over a range selection the written text starts no later
 /// than the selection start, so a paste of two line breaks over a selected
-/// line break is no Return (Req 5). The result is
-/// `sourceEnter` on [newText] without that `\n`, with the caret where it
-/// was: for a plain Return, the same as `sourceEnter` on the old value.
+/// line break is no Return (Req 5). The written text must start after the
+/// start of the line its `\n` ends: an update that writes from a line start
+/// (a pasted or dictated line ending in a line break) is no Return; a Return
+/// at a line start gives a plain newline under `sourceEnter` anyway. The
+/// result is `sourceEnter` on [newText] without that `\n`, with the caret
+/// where it was: for a plain Return, the same as `sourceEnter` on the old
+/// value.
 ReturnEditResult? returnEdit({
   required String oldText,
   required SegmentSelection oldSelection,
@@ -68,6 +72,11 @@ ReturnEditResult? returnEdit({
     final unit = newText.codeUnitAt(i);
     if (unit == _lf || unit == _cr) return null;
   }
+  // The line the `\n` ends must have started before the update's first
+  // change: an update that writes from a line start (a pasted or dictated
+  // whole line ending in a line break, or a whole-text write) is no Return
+  // (review r2, finding 1).
+  if (p == 0 || newText.codeUnitAt(p - 1) == _lf) return null;
   final base = newText.replaceRange(caret - 1, caret, '');
   final edit = sourceEnter(base, SegmentSelection.collapsed(caret - 1));
   if (edit == null) return null;
