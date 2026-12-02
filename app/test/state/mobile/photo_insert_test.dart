@@ -342,6 +342,94 @@ String _applied(String body, AttachmentInsertPlan plan) =>
     body.replaceRange(plan.start, plan.end, plan.replacement);
 
 void main() {
+  // WI #306 (ruling D18, Spec #299 Req 14): a photo added with the caret at
+  // the end of the note ends its group with a line break and leaves the
+  // caret on the new empty line, so the live-preview editor draws the
+  // picture at once (the caret no longer touches the image line). Other
+  // insert positions keep #265's plan (pinned in AC5 below).
+  group('WI306 D18 a photo at the end of the note', () {
+    test('a photo added with the caret at the end of the note ends with a line break and leaves the caret on the new empty line', () async {
+      final rig = await _rig();
+      rig.server.holdAttachmentUploads = true;
+      final controller = _field('Starter at 9am:|');
+      final seen = <String>[];
+      controller.addListener(() {
+        if (seen.isEmpty || seen.last != controller.text) {
+          seen.add(controller.text);
+        }
+      });
+
+      final photos = await rig.add(controller, [wi265Jpeg(shade: 1)]);
+      expect(photos, hasLength(1), reason: 'one photo queued');
+
+      final line = attachmentMarkdown(photos.single.name, photos.single.sha256);
+      final text = 'Starter at 9am:\n\n$line\n';
+      expect(controller.text, text);
+      expect(controller.selection.isCollapsed, isTrue);
+      expect(
+        controller.selection.extentOffset,
+        text.length,
+        reason: 'the caret is on the new empty line',
+      );
+      expect(seen, hasLength(1), reason: 'one text change');
+    });
+
+    test('a photo added with the caret on an empty last line ends with a line break and leaves the caret on the new empty line', () async {
+      final rig = await _rig();
+      rig.server.holdAttachmentUploads = true;
+      final controller = _field('Starter at 9am:\n|');
+
+      final photos = await rig.add(controller, [wi265Jpeg(shade: 2)]);
+      expect(photos, hasLength(1), reason: 'one photo queued');
+
+      final line = attachmentMarkdown(photos.single.name, photos.single.sha256);
+      final text = 'Starter at 9am:\n\n$line\n';
+      expect(controller.text, text);
+      expect(controller.selection.isCollapsed, isTrue);
+      expect(controller.selection.extentOffset, text.length);
+    });
+
+    test('two photos added at the end of the note go on their own lines followed by one line break with the caret after it', () async {
+      final rig = await _rig();
+      rig.server.holdAttachmentUploads = true;
+      final controller = _field('Feed the starter\nBake at noon|');
+      final seen = <String>[];
+      controller.addListener(() {
+        if (seen.isEmpty || seen.last != controller.text) {
+          seen.add(controller.text);
+        }
+      });
+
+      final photos = await rig.add(controller, [
+        wi265Jpeg(shade: 3),
+        wi265Jpeg(shade: 4),
+      ]);
+      expect(photos, hasLength(2), reason: 'two photos queued');
+
+      final a = attachmentMarkdown(photos[0].name, photos[0].sha256);
+      final b = attachmentMarkdown(photos[1].name, photos[1].sha256);
+      final text = 'Feed the starter\nBake at noon\n\n$a\n$b\n';
+      expect(controller.text, text);
+      expect(controller.selection.isCollapsed, isTrue);
+      expect(controller.selection.extentOffset, text.length);
+      expect(seen, hasLength(1), reason: 'one text change');
+    });
+
+    test('a photo added to an empty note is its line and a line break with the caret after it', () async {
+      final rig = await _rig();
+      rig.server.holdAttachmentUploads = true;
+      final controller = _field('|');
+
+      final photos = await rig.add(controller, [wi265Jpeg(shade: 5)]);
+      expect(photos, hasLength(1), reason: 'one photo queued');
+
+      final line = attachmentMarkdown(photos.single.name, photos.single.sha256);
+      expect(controller.text, '$line\n');
+      expect(controller.selection.isCollapsed, isTrue);
+      expect(controller.selection.extentOffset, line.length + 1);
+    });
+  });
+
   group('AC4 photo names', () {
     test('names come from the clock in local time with -2 and -3 for the same second', () {
       final clock = FakeClock(DateTime(2026, 11, 30, 9, 15));
