@@ -257,6 +257,11 @@ void main() {
       tester,
     ) async {
       final rig = await pumpPhotoEditor(tester);
+      // TEST-CHANGE (#298): with the fallback test font "Done" is 96 wide
+      // and the scrolled eight-button bar puts Add photo under it; scroll
+      // it into view (the shipped fonts fit all eight, #298 AC7).
+      await tester.ensureVisible(find.byKey(wi265AddPhotoKey));
+      await tester.pump();
       final button = shown(find.byKey(wi265AddPhotoKey));
       expect(button, findsOneWidget);
       // Both presses land before the next frame, on the button as laid out.

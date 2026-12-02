@@ -14,6 +14,10 @@ The single unit of content in a vault: a title, a markdown body, and frontmatter
 A typed link between two notes written in a note body as `[[Title~kind|alias]]`. The only linking mechanism in the vault; the graph, backlinks, and canvas all render wikilinks.
 _Avoid_: symlink, reference, edge
 
+**Web link**:
+A markdown link `[text](url)` in a note body whose target is a URL, not a note. Web links are not wikilinks: they join no notes in the graph.
+_Avoid_: hyperlink, external link, URL link
+
 **Block**:
 One paragraph, list item, or heading of a daily note, carrying a stable id that survives edits to its text. Block ids live in the vault database, not in the note body.
 _Avoid_: chunk, span, line
