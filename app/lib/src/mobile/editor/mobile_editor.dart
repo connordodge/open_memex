@@ -22,12 +22,15 @@ import '../../state/vault_access_state.dart';
 import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
+import '../../vault_access/vault_scoped.dart';
+import '../markdown/markdown_styles.dart';
 import '../photos/add_photo_sheet.dart' show addPhotoFlowProvider;
 import '../note/note_screen.dart' show MobileNoteController;
 import '../photos/photo_strip.dart';
 import '../shell/mobile_chrome.dart';
 import 'accessory_bar.dart';
 import 'conflict_view.dart';
+import 'live_preview_controller.dart';
 import 'note_title_field.dart';
 import 'return_edits.dart';
 
@@ -194,7 +197,7 @@ String _updatedAgo(int unixMs, DateTime now) {
 /// The Mobile app's plain markdown editor of note [noteId] (Req 38): a
 /// plain multiline field in Inter Tight 17 holding the note's person
 /// section (`split`/`join`: the footer is never shown and never dropped),
-/// tinted but never laid out differently ([buildTextSpan]).
+/// drawn in live preview ([LivePreviewController], Spec #299).
 ///
 /// It drives the one shared `EditorController`: any change of the field's
 /// text (typing, or a slot writing to its controller, D19) saves after the
@@ -218,7 +221,7 @@ class MobileEditor extends ConsumerStatefulWidget {
 }
 
 class _MobileEditorState extends ConsumerState<MobileEditor> {
-  final _text = _MarkdownTintController();
+  final _text = LivePreviewController();
   final _focus = FocusNode(debugLabel: 'mobile-editor');
 
   /// True while the controller held [MobileEditor.noteId] at the last sync.
@@ -248,6 +251,7 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   void initState() {
     super.initState();
     _text.addListener(_onText);
+    _focus.addListener(_revealOnFocus);
     ref.listenManual(editorControllerProvider, (_, _) => _sync());
     ref.listenManual(appLifecycleProvider, (_, next) {
       if (next == AppLifecycleState.inactive ||
@@ -266,6 +270,7 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
 
   @override
   void dispose() {
+    _focus.removeListener(_revealOnFocus);
     _text.dispose();
     _focus.dispose();
     super.dispose();
@@ -410,6 +415,12 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     _onChanged(text);
   }
 
+  /// The field's focus changed: the controller reveals markup only with
+  /// focus (D7). Named apart from other focus listeners on [_focus].
+  void _revealOnFocus() {
+    if (mounted) _text.focused = _focus.hasFocus;
+  }
+
   void _onChanged(String person) {
     if (!_active) return;
     final body = _bodyWith(
@@ -514,6 +525,11 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     final strip = ref.watch(mobilePhotoStripSlotProvider);
     final accessory = ref.watch(mobileAccessoryBarSlotProvider);
     final readOnly = ref.watch(mobileEditorReadOnlyProvider(noteId));
+    // Wikilinks resolve as in the read view (Spec #299 Req 4).
+    _text.noteTitles = currentVaultData(
+      ref.watch(noteTitlesAsyncProvider),
+      ref.watch(currentVaultProvider),
+    )?.value;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -534,28 +550,45 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
                 cursorColor: OmColors.accent,
                 selectionColor: OmColors.selection,
               ),
-              child: TextField(
-                key: _fieldKey,
-                controller: _text,
-                focusNode: _focus,
-                // Typing reaches the controller through [_onText]. While
-                // the controller does not hold the note (it is loading) the
-                // field takes no typing, which would be lost.
-                readOnly: !active || readOnly,
-                expands: true,
-                maxLines: null,
-                keyboardType: TextInputType.multiline,
-                // Return continues lists (Spec #296 Req 1-6): platform
-                // text input only, never programmatic controller writes.
-                inputFormatters: [_returnFormatter],
-                textAlignVertical: TextAlignVertical.top,
-                smartDashesType: SmartDashesType.disabled,
-                smartQuotesType: SmartQuotesType.disabled,
-                style: mobileBodyStyle(),
-                cursorColor: OmColors.accent,
-                cursorWidth: 2,
-                cursorHeight: 21,
-                decoration: const InputDecoration.collapsed(hintText: null),
+              // The caret's height follows the line it is on (Req 6).
+              child: ListenableBuilder(
+                listenable: _text,
+                builder: (context, _) {
+                  // The read view's body style for this layout (iPhone,
+                  // iPad, 200%), so every body line sits where the read
+                  // view draws it (Req 3).
+                  final body = MobileMarkdownStyles.of(context).body;
+                  return TextField(
+                    key: _fieldKey,
+                    controller: _text,
+                    focusNode: _focus,
+                    // Typing reaches the controller through [_onText]. While
+                    // the controller does not hold the note (it is loading)
+                    // the field takes no typing, which would be lost.
+                    readOnly: !active || readOnly,
+                    expands: true,
+                    maxLines: null,
+                    keyboardType: TextInputType.multiline,
+                    // Return continues lists (Spec #296 Req 1-6): platform
+                    // text input only, never programmatic controller writes.
+                    inputFormatters: [_returnFormatter],
+                    textAlignVertical: TextAlignVertical.top,
+                    // Autocorrect and suggestions on, no spell-check
+                    // configuration (its underline would replace the live
+                    // preview span), smart punctuation off (Req 18).
+                    smartDashesType: SmartDashesType.disabled,
+                    smartQuotesType: SmartQuotesType.disabled,
+                    style: body,
+                    // No strut: each line takes its own runs' height, so a
+                    // heading line is as tall as the read view's and hidden
+                    // markup (font size 0) adds none (Req 4, 6).
+                    strutStyle: StrutStyle.disabled,
+                    cursorColor: OmColors.accent,
+                    cursorWidth: 2,
+                    cursorHeight: _text.caretHeight(context, body),
+                    decoration: const InputDecoration.collapsed(hintText: null),
+                  );
+                },
               ),
             ),
           ),
@@ -801,90 +834,4 @@ class _DoneButton extends StatelessWidget {
       ),
     ),
   );
-}
-
-/// Markers (list, task, heading, quote) in `fg2` at a line's start.
-final _marker = RegExp(
-  r'^(?:#{1,6}(?= |$) ?|[ \t]*(?:[-*+] \[[ xX]\] |[-*+] |\d{1,9}[.)] |> ))',
-);
-
-/// Wikilinks (and transclusions) and tags in `accent`. A tag's `#` starts
-/// the text or follows a space or "(".
-final _inline = RegExp(
-  r'!?\[\[[^\[\]\n]+\]\]|(?<![^\s(])#[\p{L}\p{N}_\-/]+',
-  unicode: true,
-);
-
-/// The tinted runs of [text] (pack 261 tint ruling): markers `fg2`,
-/// wikilinks and tags `accent`, the rest unstyled (the field's `fg0`).
-/// Only colours change, so the metrics are the field's.
-List<TextSpan> _tint(String text) {
-  final spans = <TextSpan>[];
-  final run = StringBuffer();
-  Color? runColor;
-  void add(String s, Color? color) {
-    if (s.isEmpty) return;
-    if (color != runColor && run.isNotEmpty) {
-      spans.add(
-        TextSpan(
-          text: run.toString(),
-          style: runColor == null ? null : TextStyle(color: runColor),
-        ),
-      );
-      run.clear();
-    }
-    runColor = color;
-    run.write(s);
-  }
-
-  var start = 0;
-  while (true) {
-    final newline = text.indexOf('\n', start);
-    final end = newline < 0 ? text.length : newline;
-    final line = text.substring(start, end);
-    var at = 0;
-    final marker = _marker.firstMatch(line);
-    if (marker != null && marker.end > 0) {
-      add(marker[0]!, OmColors.fg2);
-      at = marker.end;
-    }
-    for (final m in _inline.allMatches(line, at)) {
-      add(line.substring(at, m.start), null);
-      add(m[0]!, OmColors.accent);
-      at = m.end;
-    }
-    add(line.substring(at), null);
-    if (newline < 0) break;
-    add('\n', null);
-    start = newline + 1;
-  }
-  if (run.isNotEmpty) {
-    spans.add(
-      TextSpan(
-        text: run.toString(),
-        style: runColor == null ? null : TextStyle(color: runColor),
-      ),
-    );
-  }
-  return spans;
-}
-
-/// The field's controller: draws the text tinted ([_tint]) unless the
-/// input method is composing.
-class _MarkdownTintController extends TextEditingController {
-  @override
-  TextSpan buildTextSpan({
-    required BuildContext context,
-    TextStyle? style,
-    required bool withComposing,
-  }) {
-    if (withComposing && value.isComposingRangeValid) {
-      return super.buildTextSpan(
-        context: context,
-        style: style,
-        withComposing: withComposing,
-      );
-    }
-    return TextSpan(style: style, children: _tint(text));
-  }
 }

@@ -1,15 +1,15 @@
 // WI #261 (B4, Req 38, pack 261 "Conflicts / notes"): the mobile editor
 // edits only the person section of a note. The field shows the text above
 // the footer (`split`), saving puts the footer back (`join`) byte for
-// byte, transclusion lines are plain editable text, and the field tints
-// markers, wikilinks and tags through `buildTextSpan` with no metric change.
+// byte, transclusion lines are plain editable text, and the field draws its
+// markdown in live preview through `buildTextSpan` (#304).
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/mobile/editor/mobile_editor.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 
 import '../../support/font_fetch_hold.dart';
-import '../../support/mobile_editor_rig.dart';
+import '../../support/mobile_live_preview_rig.dart';
 
 final _ios = TargetPlatformVariant.only(TargetPlatform.iOS);
 
@@ -134,9 +134,14 @@ void main() {
     );
 
     testWidgets(
-      'the Today field tints list markers fg2 and wikilinks and tags accent with the same metrics',
+      'the Today field draws list markers fg2 and wikilink titles and tags accent in live preview',
       (tester) async {
-        final rig = await pumpEditorApp(tester);
+        final rig = await pumpEditorApp(
+          tester,
+          setup: (r) => serveNoteTitles(r, {
+            '01M6B6SRDGH0000000000000A3': 'Sourdough starter',
+          }),
+        );
         expect(rig.fieldText(tester), wi261TodayPerson);
 
         final field = rig.fieldWidget(tester);
@@ -147,7 +152,7 @@ void main() {
           withComposing: false,
         );
         final runs = styledRuns(span);
-        expect(runs.map((r) => r.text).join(), wi261TodayPerson);
+        expect(span.toPlainText(), wi261TodayPerson);
         Color? colorAt(int i) => styleAt(runs, i).color;
         const text = wi261TodayPerson;
 
@@ -155,10 +160,9 @@ void main() {
         expect(colorAt(3), OmColors.fg2, reason: 'the "x" of "[x]"');
         expect(colorAt(text.indexOf('Feed')), OmColors.fg0);
         final link = text.indexOf('[[Sourdough starter]]');
-        expect(colorAt(link), OmColors.accent, reason: 'wikilink brackets');
         expect(colorAt(link + 2), OmColors.accent, reason: 'wikilink title');
         expect(
-          colorAt(link + '[[Sourdough starter]]'.length - 1),
+          colorAt(link + '[[Sourdough starter'.length - 1),
           OmColors.accent,
         );
         final open = text.indexOf('- [ ] Order');
@@ -168,45 +172,52 @@ void main() {
         expect(colorAt(tag), OmColors.accent, reason: 'the tag "#"');
         expect(colorAt(tag + 1), OmColors.accent, reason: 'the tag name');
         expect(colorAt(text.indexOf('library')), OmColors.fg0);
-
-        for (final r in runs) {
-          expect(r.style.fontSize, style.fontSize, reason: r.text);
-          expect(r.style.height, style.height, reason: r.text);
-          expect(r.style.letterSpacing, style.letterSpacing, reason: r.text);
-          expect(r.style.fontFamily, style.fontFamily, reason: r.text);
-          expect(r.style.fontWeight, style.fontWeight, reason: r.text);
-        }
       },
       variant: _ios,
     );
 
-    testWidgets('a heading marker is tinted fg2 and never read as a tag', (
-      tester,
-    ) async {
-      final rig = await pumpEditorApp(tester);
-      await rig.editTopic(tester);
+    testWidgets(
+      'a heading marker draws as a heading off its line and never as a tag',
+      (tester) async {
+        final rig = await pumpEditorApp(tester);
+        await rig.editTopic(tester);
 
-      final field = rig.fieldWidget(tester);
-      final span = field.controller!.buildTextSpan(
-        context: tester.element(rig.field),
-        style: field.style,
-        withComposing: false,
-      );
-      final runs = styledRuns(span);
-      expect(styleAt(runs, 0).color, OmColors.fg2, reason: 'the first "#"');
-      expect(styleAt(runs, 1).color, OmColors.fg2, reason: 'the second "#"');
-      expect(
-        styleAt(runs, wi261TopicPerson.indexOf('Feeding')).color,
-        OmColors.fg0,
-        reason: 'heading text',
-      );
-      final bullet = wi261TopicPerson.indexOf('- 50 g');
-      expect(styleAt(runs, bullet).color, OmColors.fg2, reason: 'bullet');
-      expect(
-        styleAt(runs, wi261TopicPerson.indexOf('starter,')).color,
-        OmColors.fg0,
-      );
-    }, variant: _ios);
+        final field = rig.fieldWidget(tester);
+        final span = field.controller!.buildTextSpan(
+          context: tester.element(rig.field),
+          style: field.style,
+          withComposing: false,
+        );
+        final runs = styledRuns(span);
+        expect(span.toPlainText(), wi261TopicPerson);
+        expect(
+          styleAt(runs, 0).color,
+          isNot(OmColors.accent),
+          reason: 'the first "#"',
+        );
+        expect(
+          styleAt(runs, 1).color,
+          isNot(OmColors.accent),
+          reason: 'the second "#"',
+        );
+        expect(styleAt(runs, 0).fontSize, 0, reason: 'the first "#" is hidden');
+        expect(
+          styleAt(runs, 1).fontSize,
+          0,
+          reason: 'the second "#" is hidden',
+        );
+        final heading = styleAt(runs, wi261TopicPerson.indexOf('Feeding'));
+        expect(heading.color, isNot(OmColors.accent), reason: 'heading text');
+        expect(heading.fontWeight, FontWeight.w600, reason: 'heading text');
+        final bullet = wi261TopicPerson.indexOf('- 50 g');
+        expect(styleAt(runs, bullet).color, OmColors.fg2, reason: 'bullet');
+        expect(
+          styleAt(runs, wi261TopicPerson.indexOf('starter,')).color,
+          OmColors.fg0,
+        );
+      },
+      variant: _ios,
+    );
   });
 
   group('AC2 footer never in the field', () {
