@@ -26,6 +26,7 @@ import '../shell/mobile_chrome.dart';
 import 'accessory_bar.dart';
 import 'conflict_view.dart';
 import 'live_preview_controller.dart';
+import 'live_preview_decorations.dart';
 import 'note_title_field.dart';
 import 'return_edits.dart';
 
@@ -475,45 +476,58 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
         // A Daily note never shows the conflict view (pack 264).
         if (conflict != null && active && kind != _Kind.daily) conflict(noteId),
         Expanded(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-            child: TextSelectionTheme(
-              data: TextSelectionThemeData(
-                cursorColor: OmColors.accent,
-                selectionColor: OmColors.selection,
-              ),
-              // The caret's height follows the line it is on (Req 6).
-              child: ListenableBuilder(
-                listenable: _text,
-                builder: (context, _) => TextField(
-                  key: _fieldKey,
-                  controller: _text,
-                  focusNode: _focus,
-                  // Typing reaches the controller through [_onText]. While
-                  // the controller does not hold the note (it is loading)
-                  // the field takes no typing, which would be lost.
-                  readOnly: !active || readOnly,
-                  expands: true,
-                  maxLines: null,
-                  keyboardType: TextInputType.multiline,
-                  // Return continues lists (Spec #296 Req 1-6): platform
-                  // text input only, never programmatic controller writes.
-                  inputFormatters: [_returnFormatter],
-                  textAlignVertical: TextAlignVertical.top,
-                  // Autocorrect and suggestions on, no spell-check
-                  // configuration (its underline would replace the live
-                  // preview span), smart punctuation off (Req 18).
-                  smartDashesType: SmartDashesType.disabled,
-                  smartQuotesType: SmartQuotesType.disabled,
-                  style: mobileBodyStyle(),
-                  // No strut: each line takes its own runs' height, so a
-                  // heading line is as tall as the read view's and hidden
-                  // markup (font size 0) adds none (Req 4, 6).
-                  strutStyle: StrutStyle.disabled,
+          // The field under its decoration layer (Spec #299, D11, D16): a
+          // checkbox tap edits only while the field would take typing.
+          child: LivePreviewDecorations(
+            controller: _text,
+            canToggle: () =>
+                _active &&
+                !ref.read(mobileEditorReadOnlyProvider(widget.noteId)),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+              child: TextSelectionTheme(
+                data: TextSelectionThemeData(
                   cursorColor: OmColors.accent,
-                  cursorWidth: 2,
-                  cursorHeight: _text.caretHeight(context, mobileBodyStyle()),
-                  decoration: const InputDecoration.collapsed(hintText: null),
+                  selectionColor: OmColors.selection,
+                ),
+                // The caret's height follows the line it is on (Req 6).
+                child: ListenableBuilder(
+                  listenable: _text,
+                  builder: (context, _) => TextField(
+                    key: _fieldKey,
+                    controller: _text,
+                    focusNode: _focus,
+                    // Typing reaches the controller through [_onText]. While
+                    // the controller does not hold the note (it is loading)
+                    // the field takes no typing, which would be lost.
+                    readOnly: !active || readOnly,
+                    expands: true,
+                    maxLines: null,
+                    keyboardType: TextInputType.multiline,
+                    // Return continues lists (Spec #296 Req 1-6): platform
+                    // text input only, never programmatic controller writes.
+                    // [1]: Backspace at an item's text start removes its
+                    // whole marker (Spec #299 Req 11, D6).
+                    inputFormatters: [
+                      _returnFormatter,
+                      markerBackspaceFormatter,
+                    ],
+                    textAlignVertical: TextAlignVertical.top,
+                    // Autocorrect and suggestions on, no spell-check
+                    // configuration (its underline would replace the live
+                    // preview span), smart punctuation off (Req 18).
+                    smartDashesType: SmartDashesType.disabled,
+                    smartQuotesType: SmartQuotesType.disabled,
+                    style: mobileBodyStyle(),
+                    // No strut: each line takes its own runs' height, so a
+                    // heading line is as tall as the read view's and hidden
+                    // markup (font size 0) adds none (Req 4, 6).
+                    strutStyle: StrutStyle.disabled,
+                    cursorColor: OmColors.accent,
+                    cursorWidth: 2,
+                    cursorHeight: _text.caretHeight(context, mobileBodyStyle()),
+                    decoration: const InputDecoration.collapsed(hintText: null),
+                  ),
                 ),
               ),
             ),
