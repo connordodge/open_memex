@@ -1425,4 +1425,172 @@ void main() {
       expect(model.tokens.single.toString(), contains('bold'));
     });
   });
+
+  group('bare URL precedence (fix round 1)', () {
+    test('a URL used as link text stays part of the link and follows the link target', () {
+      const text = '[https://a.example](https://b.example)';
+      final model = _model(text);
+      expect(_kinds(model.tokens), {PreviewTokenKind.link});
+      for (final o in [0, 1, 3, 10, 17, 18, 30]) {
+        final hit = model.tokenAt(o);
+        expect(hit?.kind, PreviewTokenKind.link, reason: 'offset $o');
+        expect(hit?.target, 'https://b.example', reason: 'offset $o');
+        expect(hit?.followable, isTrue, reason: 'offset $o');
+      }
+    });
+
+    test('a URL used as the text of a link that is not followable never makes it followable', () {
+      for (final (text, kind, offset) in [
+        ('[https://a.example](ftp://h/x)', PreviewTokenKind.link, 3),
+        ('[mailto:x@y.example](ftp://h/x)', PreviewTokenKind.link, 3),
+        (
+          '[https://a.example](${_obj('x.pdf')})',
+          PreviewTokenKind.attachment,
+          3,
+        ),
+        (
+          '![https://a.example](${_obj('p.png')}) z',
+          PreviewTokenKind.attachment,
+          5,
+        ),
+        (
+          'x ![https://a.example](${_obj('p.png')}) z',
+          PreviewTokenKind.attachment,
+          7,
+        ),
+      ]) {
+        final model = _model(text);
+        expect(_kinds(model.tokens), {kind}, reason: text);
+        final at = model.tokenAt(offset);
+        expect(at?.kind, kind, reason: text);
+        expect(at?.followable, isFalse, reason: text);
+      }
+    });
+
+    test('a URL beside a link is still its own followable token', () {
+      const text = '[t](https://b.example) https://a.example';
+      final model = _model(text);
+      expect(_kinds(model.tokens), {
+        PreviewTokenKind.link,
+        PreviewTokenKind.bareUrl,
+      });
+      final url = _one(model, PreviewTokenKind.bareUrl);
+      expect(url.span.of(text), 'https://a.example');
+      expect(model.tokenAt(text.length - 2)?.kind, PreviewTokenKind.bareUrl);
+    });
+
+    test('emphasis or strike markers inside a bare URL leave the whole URL as one token', () {
+      for (final (text, url) in [
+        (
+          'see https://e.com/pkg/__init__.py now',
+          'https://e.com/pkg/__init__.py',
+        ),
+        ('https://e.com/wiki/_Foo_', 'https://e.com/wiki/_Foo_'),
+        ('https://e.com/~~x~~', 'https://e.com/~~x~~'),
+        ('https://e.com/a**b**', 'https://e.com/a**b**'),
+        ('go https://e.com/*a*/b', 'https://e.com/*a*/b'),
+      ]) {
+        final model = _model(text);
+        expect(_kinds(model.tokens), {PreviewTokenKind.bareUrl}, reason: text);
+        final token = _one(model, PreviewTokenKind.bareUrl);
+        expect(token.span.of(text), url, reason: text);
+        expect(token.target, url, reason: text);
+        expect(token.followable, isTrue, reason: text);
+        expect(model.hiddenRanges(focused: false), isEmpty, reason: text);
+        expect(_shows(model, text, focused: false), text, reason: text);
+      }
+    });
+
+    test(
+      'emphasis that opens before a URL still cuts the URL at its closer',
+      () {
+        for (final (text, kind, url) in [
+          ('**https://x.com**', PreviewTokenKind.bold, 'https://x.com'),
+          ('*see https://y.com*', PreviewTokenKind.italic, 'https://y.com'),
+          (
+            '**https://x.com/a_b_c**',
+            PreviewTokenKind.bold,
+            'https://x.com/a_b_c',
+          ),
+        ]) {
+          final model = _model(text);
+          expect(_kinds(model.tokens), {kind, PreviewTokenKind.bareUrl});
+          final token = _one(model, PreviewTokenKind.bareUrl);
+          expect(token.span.of(text), url, reason: text);
+          expect(token.followable, isTrue, reason: text);
+          expect(_one(model, kind).span, InlineRange(0, text.length));
+        }
+      },
+    );
+
+    test('a URL used as link text in a heading list item or quote keeps the link target', () {
+      for (final line in [
+        '## [https://a.example](https://b.example)',
+        '- [https://a.example](https://b.example)',
+        '> [https://a.example](https://b.example)',
+      ]) {
+        final model = _model(line);
+        final hit = model.tokenAt(line.indexOf('https://a') + 2);
+        expect(hit?.kind, PreviewTokenKind.link, reason: line);
+        expect(hit?.target, 'https://b.example', reason: line);
+      }
+    });
+  });
+
+  group('table cells and line rules (fix round 1)', () {
+    const table =
+        'intro\n'
+        '| Name | **Qty** |\n'
+        '| --- | --- |\n'
+        '| [[Pear]] | _3_ https://e.com/a |\n'
+        'outro';
+
+    test('tokens in table cells are line offset tokens that keep their hidden ranges but never hide', () {
+      final model = _model(table);
+      final bold = _one(model, PreviewTokenKind.bold);
+      expect(bold.span.of(table), '**Qty**');
+      expect(bold.hidden, [
+        InlineRange(bold.span.start, bold.span.start + 2),
+        InlineRange(bold.span.end - 2, bold.span.end),
+      ]);
+      expect(bold.shown.of(table), 'Qty');
+      final link = _one(model, PreviewTokenKind.wikilink);
+      expect(link.span.of(table), '[[Pear]]');
+      expect(link.target, 'Pear');
+      expect(link.followable, isTrue);
+      expect(_one(model, PreviewTokenKind.italic).span.of(table), '_3_');
+      final url = _one(model, PreviewTokenKind.bareUrl);
+      expect(url.span.of(table), 'https://e.com/a');
+      expect(url.followable, isTrue);
+      // The delimiter line has no tokens; the cells' tokens are on their lines.
+      expect(model.lines[2].tokens, isEmpty);
+      expect(model.lines[1].tokens.map((t) => t.kind), [PreviewTokenKind.bold]);
+      expect(model.lines[3].tokens, hasLength(3));
+      // The hit lookup finds a cell token; the table still hides nothing.
+      expect(model.tokenAt(bold.span.start + 3)?.kind, PreviewTokenKind.bold);
+      expect(model.tokenAt(link.span.start)?.kind, PreviewTokenKind.wikilink);
+      for (final focused in [true, false]) {
+        expect(
+          model.hiddenRanges(selection: _caret(0), focused: focused),
+          isEmpty,
+        );
+      }
+    });
+
+    test('a transclusion with text or a space before it is not a transclusion line', () {
+      for (final text in [
+        ' ![[2026-11-30#^abc12]]',
+        'x ![[2026-11-30#^abc12]]',
+      ]) {
+        final model = _model(text);
+        expect(model.lines.single.kind, PreviewLineKind.plain, reason: text);
+        expect(model.lines.single.hidden, isEmpty, reason: text);
+        expect(
+          _one(model, PreviewTokenKind.transclusion).followable,
+          isTrue,
+          reason: text,
+        );
+      }
+    });
+  });
 }

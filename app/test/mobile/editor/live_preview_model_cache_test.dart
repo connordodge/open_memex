@@ -7,6 +7,8 @@
 // Invented note text only (the #120 long-note fixtures).
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/editor/editor_rows.dart';
+import 'package:open_memex_app/src/editor/markdown_lines.dart'
+    show debugClassifyLinesCalls;
 import 'package:open_memex_app/src/mobile/editor/live_preview_model.dart';
 
 import '../../support/long_note_fixtures.dart';
@@ -110,6 +112,60 @@ void main() {
       final model = LivePreviewModel();
       expect(_parse(model, _tenLines), 10);
       expect(_parse(model, _tenLines), 0);
+    });
+
+    for (final (name, kind) in [
+      (
+        'updating with unchanged text does not classify again on the prose long note',
+        LongNoteKind.n1Plain120k,
+      ),
+      (
+        'updating with unchanged text does not classify again on the bullets long note',
+        LongNoteKind.n2Bullets120k,
+      ),
+    ]) {
+      test(name, () {
+        final note = longNote(kind);
+        final model = LivePreviewModel();
+        model.update(note.text);
+        final lines = model.lines;
+        final tokens = model.tokens;
+        final base = model.hiddenRanges(focused: false);
+        final before = debugClassifyLinesCalls;
+        model.update(String.fromCharCodes(note.text.codeUnits));
+        model.update(note.text);
+        expect(debugClassifyLinesCalls, before);
+        // The derived answers are the same objects, not rebuilt.
+        expect(identical(model.lines, lines), isTrue);
+        expect(identical(model.tokens, tokens), isTrue);
+        expect(identical(model.hiddenRanges(focused: false), base), isTrue);
+        // The control: a change does classify, and rebuilds the answers.
+        model.update('${note.text}x');
+        expect(debugClassifyLinesCalls, before + 1);
+        expect(identical(model.lines, lines), isFalse);
+      });
+    }
+
+    test('the first update with empty text still builds an empty model', () {
+      final model = LivePreviewModel();
+      final before = debugClassifyLinesCalls;
+      model.update('');
+      expect(debugClassifyLinesCalls, before + 1);
+      expect(model.text, '');
+      expect(_snapshot(model), _fresh(''));
+    });
+
+    test('the same new line typed twice in one update parses once', () {
+      final model = LivePreviewModel();
+      expect(_parse(model, _tenLines), 10);
+      const added = 'A fresh **line** with [[Pear]]';
+      final text = '$added\n$_tenLines\n$added';
+      expect(_parse(model, text), 1);
+      expect(_snapshot(model), _fresh(text));
+      // From an empty model the same duplicate lines parse once, too.
+      final empty = LivePreviewModel();
+      expect(_parse(empty, 'same **b**\nsame **b**\nsame **b**'), 1);
+      expect(empty.tokens, hasLength(3));
     });
   });
 
