@@ -23,8 +23,11 @@ typedef ReturnEditResult = ({String text, SegmentSelection selection});
 /// The update is a Return when [newSelection] is a caret `c'` right after a
 /// `\n`, the text after `c'` equals the old text after the old selection,
 /// the text the update wrote before `c'` holds no other line break, and the
-/// update wrote something before `c'` (a deletion that leaves the caret
-/// after a line break is no Return, lead ruling R1). The result is
+/// update wrote something before `c'` (a deletion, or an update that
+/// changes no text, that leaves the caret after a line break is no Return,
+/// lead ruling R1). Over a range selection the written text starts no later
+/// than the selection start, so a paste of two line breaks over a selected
+/// line break is no Return (Req 5). The result is
 /// `sourceEnter` on [newText] without that `\n`, with the caret where it
 /// was: for a plain Return, the same as `sourceEnter` on the old value.
 ReturnEditResult? returnEdit({
@@ -43,15 +46,20 @@ ReturnEditResult? returnEdit({
   if (newText.codeUnitAt(caret - 1) != _lf) return null;
   // Nothing after the old selection changed.
   if (newText.substring(caret) != oldText.substring(b)) return null;
-  // The update wrote nothing before the caret (Backspace, Cut, a no-op).
+  // The update wrote nothing (a selection change alone) or nothing before
+  // the caret (Backspace, Cut).
+  if (newText == oldText) return null;
   if (caret <= a &&
       newText.substring(0, caret) == oldText.substring(0, caret)) {
     return null;
   }
-  // `p`: the common prefix of the old text before the selection end and the
-  // new text before the line break. The update wrote `[p, caret)`, and only
-  // its last unit may be a line break.
-  final limit = min(b, caret - 1);
+  // `p`: the common prefix of the old text before the selection start and
+  // the new text before the line break. The update wrote `[p, caret)`, and
+  // only its last unit may be a line break. For a caret (`a == b`) this is
+  // the old text before the selection end, as Req 4 states; a range is
+  // replaced from its start, so text that happens to match the selected
+  // text is still written.
+  final limit = min(a, caret - 1);
   var p = 0;
   while (p < limit && oldText.codeUnitAt(p) == newText.codeUnitAt(p)) {
     p++;
