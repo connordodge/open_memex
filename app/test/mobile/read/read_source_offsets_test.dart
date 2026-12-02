@@ -103,6 +103,25 @@ void main() {
       expect(spans.map((s) => s.sourceEnd).toList(), [102, 107, 110]);
     });
 
+    test('a span whose characters follow one another keeps no offsets list and a span with a gap lists each offset', () {
+      final plain = readSpans('Feed the starter');
+      expect(plain, hasLength(1));
+      expect(
+        plain.single.sourceOffsets,
+        isNull,
+        reason: 'consecutive characters need no list',
+      );
+      expect(plain.single.sourceOffsetAt(5), 5);
+
+      // The escape's backslash lies between "x" and the star.
+      final gap = readSpans('x\\*y');
+      expect(gap.map((s) => s.text).join(), 'x*y');
+      final listed = gap.where((s) => s.sourceOffsets != null).toList();
+      expect(listed, hasLength(1), reason: 'the merged span has a gap');
+      expect(listed.single.sourceOffsets, [0, 2, 3]);
+      expect(listed.single.sourceOffsetAt(1), 2);
+    });
+
     test('a word after an escaped character maps past the backslash', () {
       final body = ['Price \\*not\\* final today\n'].join();
       final block = _only(
