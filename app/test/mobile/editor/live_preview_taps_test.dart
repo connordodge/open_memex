@@ -34,6 +34,7 @@ import 'package:open_memex_app/src/state/url_opener.dart';
 import '../../support/font_fetch_hold.dart';
 import '../../support/mobile_live_preview_rig.dart';
 import '../../support/mobile_shell_rig.dart' show readStandInKey, shown;
+import '../../support/wi305_list_decorations.dart' show wi305TaskKey;
 
 final _ios = TargetPlatformVariant.only(TargetPlatform.iOS);
 
@@ -1138,6 +1139,50 @@ void main() {
         await _tap(tester, linkPoint);
         expect(_top(rig), wi261TopicNote, reason: 'the control follows');
         entry.dispose();
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      "a tap on #305's real task checkbox target beside a hidden link toggles the task and does not follow or move the caret",
+      (tester) async {
+        // D11 later-lander check: #305's checkbox target sits in the
+        // decoration layer, outside LivePreviewGestures (which wraps the
+        // field only), so it owns its press. The tap lands on the target's
+        // point nearest the hidden wikilink, at the link's height.
+        const person = '- [ ] [[Sourdough starter]] feed\nTail\n';
+        final (rig, opener) = await _pump(tester, person);
+        await rig.unfocus(tester);
+        final before = rig.editor.fieldSelection(tester);
+        final link = _at(person, 'Sourdough');
+        final linkPoint = _point(tester, rig, link, fx: 0.3);
+        final task = find.byKey(wi305TaskKey(0));
+        expect(task, findsOneWidget, reason: "#305's checkbox target");
+        final box = tester.getRect(task);
+        final taskPoint = Offset(
+          box.right - 1,
+          linkPoint.dy.clamp(box.top + 1, box.bottom - 1),
+        );
+        expect(
+          tester.getRect(rig.field).contains(taskPoint),
+          isTrue,
+          reason: 'the checkbox target lies over the field',
+        );
+        rig.contentChanges.clear();
+
+        await _tap(tester, taskPoint);
+
+        const toggled = '- [x] [[Sourdough starter]] feed\nTail\n';
+        expect(rig.text(tester), toggled, reason: 'the task toggled');
+        expect(rig.contentChanges, [toggled], reason: 'one content change');
+        expect(opener.opened, isEmpty);
+        expect(_top(rig), isNull, reason: 'no follow');
+        expect(rig.editor.fieldSelection(tester), before, reason: 'no caret');
+        expect(rig.focused(tester), isFalse, reason: 'no focus');
+
+        // Control: a tap on the link itself, beside the target, follows.
+        await _tap(tester, linkPoint);
+        expect(_top(rig), wi261TopicNote, reason: 'the control follows');
       },
       variant: _ios,
     );
