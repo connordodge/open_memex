@@ -403,6 +403,13 @@ void main() {
       expect(MobileMarkdownStyles.numberedMarker(12), '12.');
     });
 
+    testWidgets('a numbered item written with a leading zero keeps it', (
+      tester,
+    ) async {
+      expect(MobileMarkdownStyles.numberedMarker('007'), '007.');
+      expect(MobileMarkdownStyles.numberedMarker('03'), '03.');
+    });
+
     testWidgets('a list item is inset 22 per two columns up to 4 levels', (
       tester,
     ) async {
