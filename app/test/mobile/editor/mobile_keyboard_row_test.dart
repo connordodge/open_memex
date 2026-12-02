@@ -679,6 +679,60 @@ void main() {
     );
 
     testWidgets(
+      'a day change while focused never shows a frame with no keyboard row no nav bar Done and no tab bar',
+      (tester) async {
+        const nextNote = '01M6B4NEXT0000000000000A04';
+        final rig = await pumpEditorApp(
+          tester,
+          setup: (r) => r
+            ..serveDays({wi261Today: wi261TodayNote, wi261Tomorrow: nextNote})
+            ..serveNote(
+              nextNote,
+              title: wi261Tomorrow,
+              body: 'Pruned the figs',
+              role: 'daily',
+            )
+            ..serveSave(nextNote),
+        );
+        await rig.hardwareKeyboard(tester);
+        rig.server.onRequest = (request) =>
+            request.url.path.endsWith('/notes/$nextNote')
+            ? Completer<http.Response>().future
+            : null;
+        final frames = <String>[];
+        var recording = true;
+        tester.binding.addPersistentFrameCallback((_) {
+          if (!recording) return;
+          final tabs = _wi308TabBar().evaluate().length;
+          final rows = _wi308RowDone().evaluate().length;
+          final navs = _wi308NavDones();
+          frames.add(
+            'flag=${rig.read(mobileFocusedEditorProvider) != null} '
+            'tabs=$tabs row=$rows nav=$navs',
+          );
+        });
+
+        rig.clock.advanceTo(DateTime(2026, 12, 1, 0, 5));
+        await settleMobile(tester);
+        recording = false;
+
+        expect(rig.selection.state.todayNoteId, nextNote, reason: 'rolled');
+        expect(frames, isNotEmpty);
+        expect(
+          frames.where((f) => f.contains('tabs=0 row=0 nav=0')),
+          isEmpty,
+          reason: 'no frame without the row, the nav bar Done and the tab bar',
+        );
+        expect(
+          frames.last,
+          'flag=false tabs=1 row=0 nav=1',
+          reason: 'ends on the nav bar Done and the tab bar',
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
       'the first edit of a day moves the focus flag from the virtual note to the created note and the row stays until the keyboard goes down',
       (tester) async {
         final rig = await pumpEditorApp(
