@@ -8,6 +8,8 @@
 // Offsets are UTF-16 code units into the field's text.
 
 import '../../editor/editor_rows.dart';
+import '../../editor/markdown_lines.dart';
+import '../../editor/row_edits.dart';
 
 /// The kind of an item line's marker.
 enum ListMarkerKind {
@@ -70,7 +72,50 @@ typedef MarkerFieldValue = ({
 });
 
 /// The marker of every item line of [text], in line order.
-List<ListMarker> listMarkers(String text) => const [];
+List<ListMarker> listMarkers(String text) => [
+  for (final line in classifyLines(text, atSegmentStart: true))
+    if (line.isItem)
+      ListMarker(
+        start: line.start,
+        end: line.textStart,
+        textStart: line.textStart,
+        kind: _kindOf(line),
+        indent: line.indent,
+        number: line.number,
+      ),
+];
+
+ListMarkerKind _kindOf(MdLine line) => switch (line.kind) {
+  MdLineKind.numbered => ListMarkerKind.numbered,
+  MdLineKind.task =>
+    line.done ? ListMarkerKind.taskChecked : ListMarkerKind.taskUnchecked,
+  MdLineKind.quote => ListMarkerKind.quote,
+  _ => ListMarkerKind.bullet,
+};
+
+/// The marker of [markers] (in line order) whose range holds [offset]:
+/// `[start, end)` when [atLineStart], else only its inside `(start, end)`.
+/// Null when none does.
+ListMarker? _markerAt(
+  List<ListMarker> markers,
+  int offset, {
+  required bool atLineStart,
+}) {
+  for (final m in markers) {
+    if (offset < m.start) return null;
+    if (offset < m.end && (atLineStart || offset > m.start)) return m;
+  }
+  return null;
+}
+
+/// The end of the content of the line above the one starting at
+/// [lineStart] (before its `\n` or `\r\n`). [lineStart] must be above 0.
+int _endOfLineAbove(String text, int lineStart) {
+  final lf = lineStart - 1;
+  return lf > 0 && text.codeUnitAt(lf - 1) == _cr ? lf - 1 : lf;
+}
+
+const _cr = 0x0D;
 
 /// The caret clamp of Spec #299 Req 11 (D8): [next] with any edge that
 /// falls in a marker moved out of it; [old] is the selection before the
@@ -80,11 +125,46 @@ SegmentSelection clampSelection(
   SegmentSelection old,
   SegmentSelection next, {
   required bool composing,
-}) => next;
+}) {
+  if (composing) return next;
+  final markers = listMarkers(text);
+  if (next.isCollapsed) {
+    final m = _markerAt(markers, next.extentOffset, atLineStart: true);
+    if (m == null) return next;
+    // Moving left from this item's text start: to the end of the line
+    // above; on the first line the caret stays at the text start.
+    final movingLeft = old.isCollapsed && old.extentOffset == m.textStart;
+    if (movingLeft && m.start > 0) {
+      return SegmentSelection.collapsed(_endOfLineAbove(text, m.start));
+    }
+    return SegmentSelection.collapsed(m.textStart);
+  }
+  // A range: a start edge inside a marker goes to the line start, an end
+  // edge inside a marker to the text start; an edge at either boundary
+  // stays. The selection keeps its direction.
+  final start =
+      _markerAt(markers, next.start, atLineStart: false)?.start ?? next.start;
+  final end =
+      _markerAt(markers, next.end, atLineStart: false)?.textStart ?? next.end;
+  return next.baseOffset < next.extentOffset
+      ? SegmentSelection(baseOffset: start, extentOffset: end)
+      : SegmentSelection(baseOffset: end, extentOffset: start);
+}
 
 /// The marker Backspace of Spec #299 Req 11 (D6): when [next] is [old] with
 /// the one code unit before a collapsed caret at an item's text start
 /// removed, `backspaceAtStart` on [old]'s text. Null otherwise, and when
 /// either value has a non-collapsed composing range.
-SegmentEdit? markerBackspace(MarkerFieldValue old, MarkerFieldValue next) =>
-    null;
+SegmentEdit? markerBackspace(MarkerFieldValue old, MarkerFieldValue next) {
+  if (!old.composing.isCollapsed || !next.composing.isCollapsed) return null;
+  if (!old.selection.isCollapsed || !next.selection.isCollapsed) return null;
+  final caret = old.selection.extentOffset;
+  if (caret < 1 || caret > old.text.length) return null;
+  if (next.selection.extentOffset != caret - 1) return null;
+  if (next.text.length != old.text.length - 1) return null;
+  if (next.text != old.text.replaceRange(caret - 1, caret, '')) return null;
+  final rows = splitRows(old.text, atSegmentStart: true);
+  final row = rows.indexWhere((r) => r.isItem && r.textStart == caret);
+  if (row < 0) return null;
+  return backspaceAtStart(old.text, rows, row);
+}
