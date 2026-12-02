@@ -260,6 +260,18 @@ void main() {
       _expectClamp('- \n- |b', '- \n-| b', '- |\n- b');
     });
 
+    test('clampSelection moves a caret left from the text start to a blank first line', () {
+      // The line above is the empty first line of the text.
+      _expectClamp('\n- |a', '\n-| a', '|\n- a');
+      _expectClamp('\r\n- |a', '\r\n-| a', '|\r\n- a');
+    });
+
+    test('clampSelection treats a caret leaving a range as a tap', () {
+      // The old selection is a range ending at the text start, not a caret.
+      _expectClamp('x\n^- |a', 'x\n-| a', 'x\n- |a');
+      _expectClamp('x\n- |a^', 'x\n-| a', 'x\n- |a');
+    });
+
     test('clampSelection keeps the caret at the text start moving left on the first line', () {
       _expectClamp('- |a', '-| a', '- |a');
       _expectClamp('  - [ ] |a\nx', '  - [ ]| a\nx', '  - [ ] |a\nx');
@@ -439,6 +451,21 @@ void main() {
       ]) {
         expect(markerBackspace(_value(old), _value(next)), isNull, reason: old);
       }
+    });
+
+    test('markerBackspace returns null for a caret outside the old text', () {
+      // A stale selection past the end of the old text is no Backspace.
+      const old = (
+        text: 'ab',
+        selection: SegmentSelection.collapsed(5),
+        composing: _noComposing,
+      );
+      const next = (
+        text: 'a',
+        selection: SegmentSelection.collapsed(4),
+        composing: _noComposing,
+      );
+      expect(markerBackspace(old, next), isNull);
     });
 
     test('markerBackspace returns null for a Return already continued by returnEdit', () {
