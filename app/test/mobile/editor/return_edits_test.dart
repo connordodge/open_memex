@@ -389,6 +389,29 @@ void main() {
     });
   });
 
+  group('Detecting a Return, no written text and range writes (round 1)', () {
+    test('returnEdit treats an update that changes no text as no Return even over a range', () {
+      // Control: a Return that replaces a range with a line break continues.
+      expect(_wi297Shown(_wi297Update('- a|\nx|', '- a\n|')), '- a\n- |');
+      // A range ending after a line break collapses to its end, no text
+      // written: not a Return.
+      expect(_wi297Update('|- a\n|', '- a\n|'), isNull);
+      expect(_wi297Update('- a|\n|x', '- a\n|x', backward: true), isNull);
+    });
+
+    test('returnEdit treats a two line paste over a range that matches the range as no Return', () {
+      // The paste `\n- foo\n` over the selected `\n- foo`: two line breaks
+      // written from the range start, so a paste.
+      expect(_wi297Update('- a|\n- foo|', '- a\n- foo\n|'), isNull);
+      expect(
+        _wi297Update('- a|\n- foo|', '- a\n- foo\n|', backward: true),
+        isNull,
+      );
+      // Control: one line break over the same range continues.
+      expect(_wi297Shown(_wi297Update('- a|\n- foo|', '- a\n|')), '- a\n- |');
+    });
+  });
+
   group('Detecting a Return, edges (D6 round)', () {
     test('returnEdit counts a carriage return written before the caret as a line break', () {
       // Control: one written line feed continues.
