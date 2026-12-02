@@ -35,7 +35,7 @@ The one note per calendar day the person types into. Its title is the ISO date, 
 _Avoid_: journal, day page, log
 
 **Live preview**:
-The note editor's way of showing a note body with its markdown formatting rendered inline while the person types, and the markup hidden except on the lines the caret or selection touches. The saved body is still the plain markdown.
+The note editor's way of showing a note body with its markdown formatting rendered inline while the person types, and the markup hidden except around the caret or selection: on the desktop app, the lines they touch; on the mobile app, the tokens and heading lines they touch. The saved body is still the plain markdown.
 _Avoid_: WYSIWYG, rich text, preview pane, rendered mode
 
 **Editor row**:

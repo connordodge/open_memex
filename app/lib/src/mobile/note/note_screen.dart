@@ -105,16 +105,34 @@ class MobileNoteController extends ChangeNotifier {
     _collapsedTitle.value = title;
   }
 
-  /// Shows the editor slot.
-  void edit() {
+  /// Shows the editor slot. [caret] (an offset in the person section) and
+  /// [lineTop] (the global y of the tapped line's top) come from a read view
+  /// tap (WI #309, D15): the editor opens with the caret there and that
+  /// line's top at [lineTop]. Null: the caret at the end of the text.
+  void edit({int? caret, double? lineTop}) {
     if (_editing) return;
     _editing = true;
+    _caret = caret == null ? null : (caret: caret, lineTop: lineTop);
     _collapsedTitle.value = null;
     notifyListeners();
   }
 
+  /// The caret and line top of the last [edit] call, until the editor
+  /// takes them.
+  MobileEditCaret? _caret;
+
+  /// The caret and line top the last [edit] call gave, once: the editor
+  /// takes them when it opens, and a later call returns null (WI #309,
+  /// D15). Null: [edit] gave no caret (the caret at the end of the text).
+  MobileEditCaret? takeCaret() {
+    final caret = _caret;
+    _caret = null;
+    return caret;
+  }
+
   /// Shows the read view slot.
   void done() {
+    _caret = null;
     if (!_editing) return;
     _editing = false;
     notifyListeners();
@@ -134,7 +152,17 @@ class MobileNoteController extends ChangeNotifier {
   static MobileNoteController? maybeOf(BuildContext context) => context
       .dependOnInheritedWidgetOfExactType<_MobileNoteScope>()
       ?.controller;
+
+  /// [maybeOf] without making [context] depend on the note screen, so a
+  /// State can read it from `initState` (the editor takes its caret there).
+  static MobileNoteController? readOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_MobileNoteScope>()?.controller;
 }
+
+/// A caret offset in the person section and the global y the top of its
+/// line had in the read view (null: none), given by
+/// [MobileNoteController.edit] (WI #309, D15).
+typedef MobileEditCaret = ({int caret, double? lineTop});
 
 /// Gives a note screen's slot content its [MobileNoteController].
 class _MobileNoteScope extends InheritedWidget {

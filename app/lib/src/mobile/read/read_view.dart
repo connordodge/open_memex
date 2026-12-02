@@ -1,9 +1,10 @@
 // WI #260 (B3, Spec #248 Req 31-37): the read view of a note.
 import 'dart:async';
-import 'dart:math' show min;
+import 'dart:math' show max;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/rendering.dart'
+    show RenderAbstractViewport, RenderParagraph;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -15,25 +16,39 @@ import '../../state/clock.dart';
 import '../../state/editor_controller.dart';
 import '../../state/mobile/mobile_selection.dart';
 import '../../state/note_title_lookup.dart';
-import '../../state/url_opener.dart';
 import '../../state/vault_access_state.dart';
 import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../../vault_access/vault_scoped.dart';
-import '../lists/tags_list.dart';
+import '../lists/tags_list.dart' show mobileEditedAgo;
+import '../markdown/link_actions.dart';
+import '../markdown/markdown_styles.dart';
 import '../note/note_screen.dart';
-import '../shell/mobile_chrome.dart';
 import 'read_blocks.dart';
 import 'read_footer.dart';
 import 'read_image.dart';
-import 'unresolved_link_alert.dart';
 
 /// The read view's root Key (pack 260 "Keys").
 const _readViewKey = Key('mobile-read-view');
 
 /// The Key of the part of the read view a tap on enters Edit.
 const _readBodyKey = Key('mobile-read-body');
+
+/// The read view's space above its first line.
+const double _topInset = 4;
+
+/// The side margins of each part of the read view (pack 260).
+const _sides = EdgeInsets.symmetric(horizontal: 20);
+
+/// How far a task's 44 x 44 checkbox tap target reaches left of its 22 px
+/// circle ([MarkdownCheckbox]), so the target is centred on the circle and
+/// stays clear of the task text (lead ruling R5).
+const double _taskOutset = (MobileMarkdownStyles.taskRowHeight - 22) / 2;
+
+/// A task row's side margins: its tap target starts [_taskOutset] into the
+/// left margin, and the row puts the circle back in its place.
+const _taskSides = EdgeInsets.only(left: 20 - _taskOutset, right: 20);
 
 /// The read view of note [noteId] (frozen constructor `ReadView(noteId:)`).
 /// It renders `editorControllerProvider.contentMd` of the loaded, visible
@@ -46,9 +61,10 @@ const _readBodyKey = Key('mobile-read-body');
 /// footer topics and tags, backlinks and excerpt days open notes through
 /// `MobileSelection` (D8); http, https and mailto links through
 /// `urlOpenerProvider` (any other scheme does nothing, ruling Q4); a
-/// task's checkbox row toggles it through the editor controller's save
+/// task's checkbox toggles it through the editor controller's save
 /// path (`onContentChanged`, then `flushPendingSave`). A tap on any other
-/// part of the body enters Edit (Req 33a, 37).
+/// part of the body enters Edit (Req 33a, 37), with the caret on the
+/// tapped character (WI #309, Spec #299 Req 17).
 class ReadView extends ConsumerStatefulWidget {
   const ReadView({
     super.key,
@@ -80,9 +96,6 @@ class _ReadViewState extends ConsumerState<ReadView> {
   /// same frame toggles nothing.
   bool _toggleBusy = false;
 
-  /// True while the unresolved Wikilink prompt is up.
-  bool _prompting = false;
-
   List<NoteTitle>? _titlesFor;
   NoteTitleLookup _lookup = NoteTitleLookup.unloaded;
 
@@ -91,6 +104,23 @@ class _ReadViewState extends ConsumerState<ReadView> {
 
   /// The title of the last build.
   String _title = '';
+
+  /// The blocks of the last build, and by index the Keys of their widgets
+  /// and of their text (a body tap maps to a caret through them, WI #309).
+  List<ReadBlock> _blocks = const [];
+  final List<GlobalKey> _blockKeys = [];
+  final List<GlobalKey> _textKeys = [];
+
+  /// Follows the links tapped in the body and the footer.
+  late final MobileLinkActions _links = MobileLinkActions(
+    this,
+    lookup: () => _lookup,
+    create: () => (
+      enabled: widget.createEnabled,
+      disabledHint: widget.createDisabledHint,
+      onCreate: widget.onCreateFromUnresolved,
+    ),
+  );
 
   @override
   void initState() {
@@ -161,29 +191,51 @@ class _ReadViewState extends ConsumerState<ReadView> {
 
   void _edit() => MobileNoteController.maybeOf(context)?.edit();
 
-  /// Opens the note titled [title], or prompts to create it when no note
-  /// has that title. While the titles are not known (not loaded, or at
-  /// their cap) nothing happens.
-  void _openTitle(String title) {
-    final id = _lookup.ids?[title];
-    if (id != null) {
-      unawaited(_selection.open(id));
-    } else if (!_lookup.resolves(title)) {
-      unawaited(_promptCreate(title));
+  /// Enters Edit with the caret where the body tap at [details] landed
+  /// (WI #309, Spec #299 Req 17): on a block's text, the tapped character's
+  /// offset in the markdown, with that line's top; on a block with no text
+  /// position (a table, a code block, an image, an excerpt card's text) or
+  /// on the blank space below a block, the end of that block's last line;
+  /// above the first block, the end of the text.
+  void _editAt(TapUpDetails details) {
+    final controller = MobileNoteController.maybeOf(context);
+    if (controller == null) return;
+    final tap = details.globalPosition;
+    int? index;
+    RenderBox? box;
+    for (var i = 0; i < _blocks.length; i++) {
+      final b = _blockKeys[i].currentContext?.findRenderObject();
+      if (b is! RenderBox || !b.hasSize) continue;
+      if (b.localToGlobal(Offset.zero).dy > tap.dy) break;
+      index = i;
+      box = b;
     }
-  }
-
-  Future<void> _promptCreate(String title) async {
-    if (_prompting) return;
-    _prompting = true;
-    final create = await showUnresolvedLinkAlert(
-      context,
-      title: title,
-      createEnabled: widget.createEnabled,
-      disabledHint: widget.createDisabledHint,
+    if (index == null || box == null) {
+      controller.edit();
+      return;
+    }
+    final block = _blocks[index];
+    final text = _paragraphOf(_textKeys[index]);
+    final top = box.localToGlobal(Offset.zero).dy;
+    final bottom = top + box.size.height;
+    if (text != null && tap.dy < bottom) {
+      final position = text.getPositionForOffset(text.globalToLocal(tap));
+      controller.edit(
+        caret: readSourceOffset(block, position.offset),
+        lineTop: _lineTop(text, position),
+      );
+      return;
+    }
+    final style = MobileMarkdownStyles.of(context).body;
+    final lineHeight =
+        MediaQuery.textScalerOf(context).scale(style.fontSize ?? 17) *
+        (style.height ?? 1);
+    controller.edit(
+      caret: block.sourceEnd,
+      lineTop: text != null
+          ? _lineTop(text, TextPosition(offset: text.text.toPlainText().length))
+          : max(top, bottom - lineHeight),
     );
-    _prompting = false;
-    if (create && mounted) widget.onCreateFromUnresolved?.call(title);
   }
 
   /// Opens the daily note of [date], looked up through the daily domain as
@@ -203,22 +255,6 @@ class _ReadViewState extends ConsumerState<ReadView> {
     if (noteId == null || !mounted) return;
     if (ref.read(mobileSelectionProvider).visibleNoteId != visible) return;
     unawaited(_selection.open(noteId));
-  }
-
-  /// Opens [url] exactly as written through `urlOpenerProvider` when its
-  /// scheme is http, https or mailto (lead ruling Q4); any other scheme does
-  /// nothing, with no error UI. The tap is still the link's, so it never
-  /// enters Edit.
-  void _openUrl(String url) {
-    if (!isOpenableUrl(url)) return;
-    unawaited(ref.read(urlOpenerProvider).open(url));
-  }
-
-  /// Shows the Tags root's tag notes screen of [tag] (WI #259), whatever
-  /// the Tags stack held.
-  void _openTag(String tag) {
-    ref.read(mobileSelectedTagProvider.notifier).state = tag;
-    unawaited(_selection.showTabRoot(MobileTab.tags));
   }
 
   /// Toggles the task on body line [sourceRow] of the controller's current
@@ -263,78 +299,128 @@ class _ReadViewState extends ConsumerState<ReadView> {
     final body = shown.contentMd;
     _title = shown.title;
     final blocks = buildReadBlocks(body, isDaily: isDaily);
-    final large = mobileLargeText(context);
-    final wide = MediaQuery.sizeOf(context).width >= mobileTwoColumnMinWidth;
+    final styles = MobileMarkdownStyles.of(context);
+    final large = styles.large;
+    final wide = styles.wide;
     // Sizes are the 100% boards'; the system text scale scales them. The
     // 200% layouts (A7.2) set the board's 200% sizes over a 2x scale:
     // title 52/1.12, meta 24/1.33, h2 40/1.2, body 34/1.35.
-    final style = OmType.sans(
-      size: 17,
-      height: large
-          ? 1.35
-          : wide
-          ? 1.59
-          : 1.53,
-    );
+    final style = styles.body;
 
     final children = <Widget>[
-      Text(_meta(note, shown, large: large), style: _metaStyle(large)),
+      Padding(
+        padding: _sides,
+        child: Text(_meta(note, shown, large: large), style: _metaStyle(large)),
+      ),
       const SizedBox(height: 2),
-      Text(
-        shown.title,
-        key: _titleKey,
-        style: large
-            ? OmType.serif(size: 26, height: 1.12, letterSpacing: -0.3)
-            : wide
-            ? OmType.serif(size: 40, height: 1.15, letterSpacing: -0.5)
-            : OmType.serif(size: 32, height: 1.19, letterSpacing: -0.4),
+      Padding(
+        padding: _sides,
+        child: Text(
+          shown.title,
+          key: _titleKey,
+          style: large
+              ? OmType.serif(size: 26, height: 1.12, letterSpacing: -0.3)
+              : wide
+              ? OmType.serif(size: 40, height: 1.15, letterSpacing: -0.5)
+              : OmType.serif(size: 32, height: 1.19, letterSpacing: -0.4),
+        ),
       ),
       const SizedBox(height: 14),
     ];
+    _blocks = blocks;
+    while (_blockKeys.length < blocks.length) {
+      _blockKeys.add(GlobalKey());
+      _textKeys.add(GlobalKey());
+    }
     ReadBlock? previous;
-    for (final block in blocks) {
+    for (final (i, block) in blocks.indexed) {
       final gap = _gapBefore(previous, block);
       if (gap > 0) children.add(SizedBox(height: gap));
-      children.add(_block(block, style, large: large));
+      children.add(
+        KeyedSubtree(
+          key: _blockKeys[i],
+          child: Padding(
+            // A task row starts its checkbox's tap target in the margin, so
+            // the target is centred on the circle (lead ruling R5).
+            padding: block.kind == ReadBlockKind.task ? _taskSides : _sides,
+            child: _block(block, styles, _textKeys[i]),
+          ),
+        ),
+      );
       previous = block;
     }
+
+    final content = DefaultTextStyle.merge(
+      style: style,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            container: true,
+            explicitChildNodes: true,
+            onTap: _edit,
+            hint: 'Edit',
+            // The body spans the margins, so a tap beside a line maps to it.
+            child: GestureDetector(
+              key: _readBodyKey,
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              onTapUp: _editAt,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: children,
+              ),
+            ),
+          ),
+          Padding(
+            padding: _sides,
+            child: ReadFooterSection(
+              footer: readFooterOf(body, isDaily: isDaily),
+              onTopic: _links.openTitle,
+              onTag: _links.openTag,
+            ),
+          ),
+          Padding(
+            padding: _sides,
+            child: ReadBacklinks(
+              noteId: widget.noteId,
+              title: shown.title,
+              onOpen: (id) => unawaited(_selection.open(id)),
+            ),
+          ),
+          const SizedBox(height: 32),
+        ],
+      ),
+    );
 
     return KeyedSubtree(
       key: _readViewKey,
       child: NotificationListener<ScrollNotification>(
         onNotification: _onScroll,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
-          child: DefaultTextStyle.merge(
-            style: style,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: LayoutBuilder(
+          builder: (context, viewport) => SingleChildScrollView(
+            padding: const EdgeInsets.only(top: _topInset),
+            child: Stack(
+              fit: StackFit.passthrough,
               children: [
-                Semantics(
-                  container: true,
-                  explicitChildNodes: true,
-                  onTap: _edit,
-                  hint: 'Edit',
+                // The blank space no part of the note takes (below the last
+                // block, under the backlinks, the empty screen below a short
+                // note): a tap there enters Edit with the caret at the end
+                // of the text (WI #309, Spec #299 Req 17).
+                Positioned.fill(
                   child: GestureDetector(
-                    key: _readBodyKey,
                     behavior: HitTestBehavior.opaque,
                     excludeFromSemantics: true,
                     onTap: _edit,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: children,
-                    ),
                   ),
                 ),
-                ReadFooterSection(
-                  footer: readFooterOf(body, isDaily: isDaily),
-                  onTopic: _openTitle,
-                  onTag: _openTag,
-                ),
-                ReadBacklinks(
-                  noteId: widget.noteId,
-                  title: shown.title,
-                  onOpen: (id) => unawaited(_selection.open(id)),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: viewport.hasBoundedHeight
+                        ? max(0, viewport.maxHeight - _topInset)
+                        : 0,
+                  ),
+                  child: content,
                 ),
               ],
             ),
@@ -387,56 +473,52 @@ class _ReadViewState extends ConsumerState<ReadView> {
     return 10;
   }
 
-  Widget _block(ReadBlock block, TextStyle style, {required bool large}) {
+  Widget _block(ReadBlock block, MobileMarkdownStyles styles, Key textKey) {
+    final style = styles.body;
     switch (block.kind) {
       case ReadBlockKind.heading:
-        return _rich(block.spans, _headingStyle(block.level, large: large));
+        return _rich(block.spans, styles.heading(block.level), textKey);
       case ReadBlockKind.paragraph:
-        return _rich(block.spans, style);
+        return _rich(block.spans, style, textKey);
       case ReadBlockKind.bullet || ReadBlockKind.numbered:
         final marker = block.kind == ReadBlockKind.bullet
-            ? '•'
-            : '${block.number}.';
+            ? MobileMarkdownStyles.bulletGlyph
+            : MobileMarkdownStyles.numberedMarker(block.number!);
         return Padding(
-          padding: EdgeInsets.only(left: _indent(block)),
+          padding: EdgeInsets.only(
+            left: MobileMarkdownStyles.listInset(block.indent),
+          ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               ConstrainedBox(
-                constraints: const BoxConstraints(minWidth: 12),
+                constraints: const BoxConstraints(
+                  minWidth: MobileMarkdownStyles.markerBoxWidth,
+                ),
                 child: Text(
                   marker,
                   textAlign: TextAlign.center,
-                  style: style.copyWith(color: OmColors.fg2),
+                  style: styles.marker,
                 ),
               ),
-              SizedBox(width: large ? 14 : 10),
-              Expanded(child: _rich(block.spans, style)),
+              SizedBox(width: styles.markerGap),
+              Expanded(child: _rich(block.spans, style, textKey)),
             ],
           ),
         );
       case ReadBlockKind.task:
-        return _task(block, style);
+        return _task(block, styles, textKey);
       case ReadBlockKind.quote:
         return Container(
-          padding: const EdgeInsets.only(left: 12),
-          decoration: BoxDecoration(
-            border: Border(left: BorderSide(color: OmColors.line3, width: 3)),
-          ),
-          child: _rich(block.spans, style.copyWith(color: OmColors.fg1)),
+          padding: const EdgeInsets.only(left: MobileMarkdownStyles.quoteInset),
+          decoration: MobileMarkdownStyles.quoteDecoration,
+          child: _rich(block.spans, styles.quoteText, textKey),
         );
       case ReadBlockKind.code:
         return Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: OmColors.surface3,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: OmColors.line2),
-          ),
-          child: Text(
-            block.text,
-            style: OmType.mono(size: 14, height: 1.43, color: OmColors.fg1),
-          ),
+          padding: const EdgeInsets.all(MobileMarkdownStyles.codeBlockPadding),
+          decoration: MobileMarkdownStyles.codeBlockDecoration,
+          child: Text(block.text, style: styles.codeBlockText),
         );
       case ReadBlockKind.rule:
         return Divider(height: 1, thickness: 1, color: OmColors.line2);
@@ -460,140 +542,96 @@ class _ReadViewState extends ConsumerState<ReadView> {
     }
   }
 
-  /// An item's left inset: 22 per two columns of indentation, at most 4
-  /// levels.
-  double _indent(ReadBlock block) => min(block.indent ~/ 2, 4) * 22.0;
-
-  /// A heading's style: h2 Inter Tight 600 21/1.24 (pack 260; 40/1.2 in
-  /// the 200% layouts), h1 larger, h3 and below smaller.
-  TextStyle _headingStyle(int level, {required bool large}) {
-    final size = switch (level) {
-      1 => 25.0,
-      2 => large ? 20.0 : 21.0,
-      3 => 19.0,
-      _ => 17.0,
-    };
-    return OmType.sans(
-      size: size,
-      height: large ? 1.2 : 1.24,
-      weight: FontWeight.w600,
-    );
-  }
-
-  /// A task row (pack 260): the whole row, at least 44 high, toggles the
-  /// task; a 22 px circle (checked: `accentSoft` with a check) and the
-  /// text (`fg2` when checked). One VoiceOver checkbox labelled by its
-  /// text.
-  Widget _task(ReadBlock block, TextStyle style) {
+  /// A task row (pack 260), at least 44 high: a 22 px circle (checked:
+  /// `accentSoft` with a check) and the text (`fg2` when checked). A 44 x
+  /// 44 box centred on the circle toggles the task; a tap on the text
+  /// enters Edit like any body text (lead ruling R5). One VoiceOver
+  /// checkbox labelled by its text.
+  Widget _task(ReadBlock block, MobileMarkdownStyles styles, Key textKey) {
     final row = block.sourceRow!;
     void toggle() => _toggleTask(row);
+    const target = MobileMarkdownStyles.taskRowHeight;
     return Padding(
-      padding: EdgeInsets.only(left: _indent(block)),
+      padding: EdgeInsets.only(
+        left: MobileMarkdownStyles.listInset(block.indent),
+      ),
       child: Semantics(
         container: true,
         checked: block.done,
         label: block.spans.map((s) => s.text).join(),
         excludeSemantics: true,
         onTap: toggle,
-        child: GestureDetector(
-          key: Key('mobile-task-$row'),
-          behavior: HitTestBehavior.opaque,
-          onTap: toggle,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 44),
-            child: Row(
-              children: [
-                _Checkbox(done: block.done),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _rich(
-                    block.spans,
-                    style.copyWith(
-                      color: block.done ? OmColors.fg2 : OmColors.fg0,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: target),
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              Row(
+                children: [
+                  // The margin the tap target reaches into ([_taskSides]),
+                  // then the checkbox's place; it is drawn in its target.
+                  const SizedBox(width: _taskOutset),
+                  Visibility.maintain(
+                    visible: false,
+                    child: MarkdownCheckbox(done: block.done),
+                  ),
+                  const SizedBox(width: MobileMarkdownStyles.taskGap),
+                  Expanded(
+                    child: _rich(
+                      block.spans,
+                      styles.taskText(done: block.done),
+                      textKey,
+                    ),
+                  ),
+                ],
+              ),
+              // The checkbox in its 44 x 44 tap target, centred on it:
+              // it ends before the text starts.
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: target,
+                child: Center(
+                  child: GestureDetector(
+                    key: Key('mobile-task-$row'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: toggle,
+                    child: SizedBox.square(
+                      dimension: target,
+                      child: Center(child: MarkdownCheckbox(done: block.done)),
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  /// [spans] as one RichText in [style]: links tappable (TextSpan
-  /// recognizers, so each is a VoiceOver link), code in mono.
-  Widget _rich(List<ReadSpan> spans, TextStyle style) => Text.rich(
+  /// [spans] as one RichText in [style] under [key]: links tappable
+  /// (TextSpan recognizers, so each is a VoiceOver link), code in mono.
+  Widget _rich(List<ReadSpan> spans, TextStyle style, Key key) => Text.rich(
     TextSpan(children: [for (final s in spans) _span(s)]),
+    key: key,
     style: style,
   );
 
   InlineSpan _span(ReadSpan span) {
-    switch (span.kind) {
-      case ReadSpanKind.wikilink:
-        final target = span.target ?? span.text;
-        final resolved = _lookup.resolves(target);
-        return TextSpan(
-          text: span.text,
-          style: resolved
-              ? const TextStyle(color: OmColors.accent)
-              : const TextStyle(
-                  color: OmColors.fg2,
-                  decoration: TextDecoration.underline,
-                  decorationColor: OmColors.fg2,
-                ),
-          recognizer: _tap(() => _openTitle(target)),
-        );
-      case ReadSpanKind.link:
-        final url = span.target ?? span.text;
-        return TextSpan(
-          text: span.text,
-          style: const TextStyle(
-            color: OmColors.info,
-            decoration: TextDecoration.underline,
-            decorationColor: OmColors.info,
-          ),
-          recognizer: _tap(() => _openUrl(url)),
-        );
-      case ReadSpanKind.code:
-        return TextSpan(
-          text: span.text,
-          style: OmType.mono(
-            size: 15,
-            color: OmColors.fg1,
-          ).copyWith(backgroundColor: OmColors.surface3),
-        );
-      case ReadSpanKind.bold:
-        return TextSpan(
-          text: span.text,
-          style: const TextStyle(fontWeight: FontWeight.w700),
-        );
-      case ReadSpanKind.italic:
-        return TextSpan(
-          text: span.text,
-          style: const TextStyle(fontStyle: FontStyle.italic),
-        );
-      case ReadSpanKind.boldItalic:
-        return TextSpan(
-          text: span.text,
-          style: const TextStyle(
-            fontWeight: FontWeight.w700,
-            fontStyle: FontStyle.italic,
-          ),
-        );
-      case ReadSpanKind.strike:
-        return TextSpan(
-          text: span.text,
-          style: const TextStyle(decoration: TextDecoration.lineThrough),
-        );
-      case ReadSpanKind.tag:
-        return TextSpan(
-          text: span.text,
-          style: const TextStyle(color: OmColors.accent),
-        );
-      case ReadSpanKind.text:
-        return TextSpan(text: span.text);
-    }
+    final target = span.target ?? span.text;
+    final resolved =
+        span.kind == ReadSpanKind.wikilink && _lookup.resolves(target);
+    return TextSpan(
+      text: span.text,
+      style: MobileMarkdownStyles.span(span.kind, resolved: resolved),
+      recognizer: switch (span.kind) {
+        ReadSpanKind.wikilink => _tap(() => _links.openTitle(target)),
+        ReadSpanKind.link => _tap(() => _links.openUrl(target)),
+        _ => null,
+      },
+    );
   }
 
   /// A table (A2.2): a sideways-scrolling grid, r8, ring `line2`; header
@@ -660,6 +698,21 @@ final _readSaveTimesProvider = Provider<Map<String, ({int version, int at})>>((
   return {};
 });
 
+/// The text laid out under [key]'s widget, or null when it shows none.
+RenderParagraph? _paragraphOf(GlobalKey key) {
+  RenderObject? node = key.currentContext?.findRenderObject();
+  while (node != null && node is! RenderParagraph) {
+    RenderObject? child;
+    node.visitChildren((c) => child ??= c);
+    node = child;
+  }
+  return node is RenderParagraph && node.hasSize ? node : null;
+}
+
+/// The global y of the top of [text]'s line at [position].
+double _lineTop(RenderParagraph text, TextPosition position) =>
+    text.localToGlobal(text.getOffsetForCaret(position, Rect.zero)).dy;
+
 const _listKinds = {
   ReadBlockKind.bullet,
   ReadBlockKind.numbered,
@@ -675,28 +728,6 @@ String _shortAgo(int updatedAt, DateTime now) {
   if (ago.inDays < 1) return '${ago.inHours} h ago';
   if (ago.inDays < 7) return '${ago.inDays} d ago';
   return '${ago.inDays ~/ 7} w ago';
-}
-
-/// A task's 22 px checkbox circle: unchecked a 1.75 `fg2` ring, checked
-/// filled `accentSoft` with a 16 px `accentFg` check.
-class _Checkbox extends StatelessWidget {
-  const _Checkbox({required this.done});
-
-  final bool done;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: 22,
-    height: 22,
-    decoration: BoxDecoration(
-      shape: BoxShape.circle,
-      color: done ? OmColors.accentSoft : null,
-      border: done ? null : Border.all(color: OmColors.fg2, width: 1.75),
-    ),
-    child: done
-        ? const Icon(LucideIcons.check, size: 16, color: OmColors.accentFg)
-        : null,
-  );
 }
 
 /// A transclusion's rendered text and whether its blocks are gone.

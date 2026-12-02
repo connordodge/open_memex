@@ -1,6 +1,7 @@
 import 'dart:async' show scheduleMicrotask;
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart' show RenderEditable;
 import 'package:flutter/services.dart' show TextInputFormatter;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,12 +24,19 @@ import '../../state/vault_access_state.dart';
 import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
+import '../../vault_access/vault_scoped.dart';
+import '../markdown/markdown_styles.dart';
 import '../photos/add_photo_sheet.dart' show addPhotoFlowProvider;
+import '../note/note_screen.dart' show MobileNoteController;
 import '../photos/photo_strip.dart';
 import '../shell/mobile_chrome.dart';
 import 'accessory_bar.dart';
 import 'conflict_view.dart';
 import 'hardware_keys.dart';
+import 'live_preview_controller.dart';
+import 'live_preview_decorations.dart';
+import 'live_preview_gestures.dart';
+import 'live_preview_model.dart' show PreviewToken;
 import 'note_title_field.dart';
 import 'return_edits.dart';
 
@@ -195,7 +203,7 @@ String _updatedAgo(int unixMs, DateTime now) {
 /// The Mobile app's plain markdown editor of note [noteId] (Req 38): a
 /// plain multiline field in Inter Tight 17 holding the note's person
 /// section (`split`/`join`: the footer is never shown and never dropped),
-/// tinted but never laid out differently ([buildTextSpan]).
+/// drawn in live preview ([LivePreviewController], Spec #299).
 ///
 /// It drives the one shared `EditorController`: any change of the field's
 /// text (typing, or a slot writing to its controller, D19) saves after the
@@ -219,7 +227,7 @@ class MobileEditor extends ConsumerStatefulWidget {
 }
 
 class _MobileEditorState extends ConsumerState<MobileEditor> {
-  final _text = _MarkdownTintController();
+  final _text = LivePreviewController();
   final _focus = FocusNode(debugLabel: 'mobile-editor');
 
   /// True while the controller held [MobileEditor.noteId] at the last sync.
@@ -248,6 +256,14 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   /// The note's read-only state (D22) at the last build.
   bool _readOnlySeen = false;
 
+  /// True from a link followed from the field (D4) until the note is held
+  /// again (Back) or the field takes the focus: the note held again comes
+  /// back once as Done left it, with the keyboard down.
+  bool _followed = false;
+
+  /// Follows the links tapped in the field (#307).
+  late final _links = LivePreviewLinks(this);
+
   EditorController get _editor => ref.read(editorControllerProvider.notifier);
 
   bool get _active => _editor.activeNoteId == widget.noteId;
@@ -258,6 +274,8 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     _text.addListener(_onText);
     _focusFlag = ref.read(mobileFocusedEditorProvider.notifier);
     _focus.addListener(_onFocus);
+    _focus.addListener(_revealOnFocus);
+    _focus.addListener(_clearFollowOnFocus);
     ref.listenManual(editorControllerProvider, (_, _) => _sync());
     ref.listenManual(appLifecycleProvider, (_, next) {
       if (next == AppLifecycleState.inactive ||
@@ -288,6 +306,8 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
 
   @override
   void dispose() {
+    _focus.removeListener(_revealOnFocus);
+    _focus.removeListener(_clearFollowOnFocus);
     _text.dispose();
     _focus
       ..removeListener(_onFocus)
@@ -335,7 +355,8 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   };
 
   /// Brings the field in line with the controller while it holds the note:
-  /// a newly held note fills the field with the caret at the end and takes
+  /// a newly held note fills the field with the caret at the end (or where
+  /// a read view tap put it, [MobileNoteController.takeCaret]) and takes
   /// the focus; a body that changed elsewhere (a server write, a merge)
   /// replaces the text, keeping the selection. A virtual Today note that
   /// became its Daily note under this editor (D9) is the same note going
@@ -399,26 +420,99 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     if (!opened && shown.contentMd == _body) return;
     _body = shown.contentMd;
     final person = _personOf(shown.contentMd);
+    // A read view tap (WI #309, D15) opens with the caret on the tapped
+    // character and its line where it was; else the caret is at the end.
+    final tapped = opened
+        ? MobileNoteController.readOf(context)?.takeCaret()
+        : null;
+    final caret = tapped?.caret.clamp(0, person.length) ?? person.length;
     if (_text.text != person) {
       final old = _text.selection;
       _seen = person;
       _text.value = TextEditingValue(
         text: person,
         selection: opened || !old.isValid
-            ? TextSelection.collapsed(offset: person.length)
+            ? TextSelection.collapsed(offset: caret)
             : TextSelection(
                 baseOffset: old.baseOffset.clamp(0, person.length),
                 extentOffset: old.extentOffset.clamp(0, person.length),
               ),
       );
-    } else if (opened && !_text.selection.isValid) {
-      _text.selection = TextSelection.collapsed(offset: person.length);
+    } else if (opened && (tapped != null || !_text.selection.isValid)) {
+      _text.selection = TextSelection.collapsed(offset: caret);
     }
-    if (opened) {
+    // Not after a link followed (#307, D4): Back shows what Done left,
+    // once.
+    final followed = _followed;
+    if (opened) _followed = false;
+    if (opened && !followed) {
+      final lineTop = tapped?.lineTop;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _active) _focus.requestFocus();
+        if (!mounted || !_active) return;
+        if (lineTop != null) _keepCaretLineAt(caret, lineTop);
+        _focus.requestFocus();
       });
     }
+  }
+
+  /// The field took the focus: a link followed earlier (#307) no longer
+  /// holds the editor back from focusing. Named apart from other focus
+  /// listeners on [_focus].
+  void _clearFollowOnFocus() {
+    if (mounted && _focus.hasFocus) _followed = false;
+  }
+
+  /// Scrolls the field so the top of the line of [caret] is at global y
+  /// [lineTop], as far as its scroll range allows, then again after each
+  /// of the next [frames] frames while nothing else scrolled it: the header
+  /// above the field settles in the frames after the editor opens.
+  void _keepCaretLineAt(int caret, double lineTop, [int frames = 12]) {
+    final pixels = _scrollCaretLineTo(caret, lineTop);
+    if (pixels == null || frames == 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_active || _fieldScroll?.pixels != pixels) return;
+      _keepCaretLineAt(caret, lineTop, frames - 1);
+    });
+  }
+
+  /// The field's laid out text, or null before it is laid out.
+  RenderEditable? get _fieldText {
+    final field = _focus.context
+        ?.findAncestorStateOfType<EditableTextState>()
+        ?.renderEditable;
+    return field != null && field.hasSize ? field : null;
+  }
+
+  /// The field's scroll position, or null before it is laid out.
+  ScrollPosition? get _fieldScroll {
+    final position = _fieldText?.offset;
+    return position is ScrollPosition && position.hasContentDimensions
+        ? position
+        : null;
+  }
+
+  /// Scrolls the field so the top of the line of [caret] is at global y
+  /// [lineTop], as far as its scroll range allows and never outside the
+  /// field's own rect: the keyboard rising shrinks the field, and the caret
+  /// line stays above it. Returns the scroll offset it set, or null while
+  /// the field is not laid out.
+  double? _scrollCaretLineTo(int caret, double lineTop) {
+    final field = _fieldText;
+    final position = _fieldScroll;
+    if (field == null || position == null) return null;
+    // The caret is centred on its line, which is a body line high.
+    final at = field.getLocalRectForCaret(TextPosition(offset: caret));
+    final line = math.max(at.height, field.preferredLineHeight);
+    final fieldTop = field.localToGlobal(Offset.zero).dy;
+    final top = fieldTop + at.center.dy - line / 2;
+    final lowest = math.max(fieldTop, fieldTop + field.size.height - line);
+    position.jumpTo(
+      (position.pixels + top - lineTop.clamp(fieldTop, lowest)).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      ),
+    );
+    return position.pixels;
   }
 
   /// The field's controller changed: a text other than [_seen] is an edit.
@@ -427,6 +521,12 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     if (text == _seen) return;
     _seen = text;
     _onChanged(text);
+  }
+
+  /// The field's focus changed: the controller reveals markup only with
+  /// focus (D7). Named apart from other focus listeners on [_focus].
+  void _revealOnFocus() {
+    if (mounted) _text.focused = _focus.hasFocus;
   }
 
   void _onChanged(String person) {
@@ -443,6 +543,13 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     mobileSaveNow(ref);
     _focus.unfocus();
     widget.onDone();
+  }
+
+  /// A tap on a hidden link in the field (#307, D14): Done, then the link.
+  void _follow(PreviewToken token) {
+    _followed = true;
+    _done();
+    _links.follow(token);
   }
 
   void _addPhoto() {
@@ -550,6 +657,11 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
       // holds the flag (after this build), so the keyboard row goes.
       scheduleMicrotask(_applyFocusFlag);
     }
+    // Wikilinks resolve as in the read view (Spec #299 Req 4).
+    _text.noteTitles = currentVaultData(
+      ref.watch(noteTitlesAsyncProvider),
+      ref.watch(currentVaultProvider),
+    )?.value;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -563,38 +675,82 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
         // A Daily note never shows the conflict view (pack 264).
         if (conflict != null && active && kind != _Kind.daily) conflict(noteId),
         Expanded(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-            child: TextSelectionTheme(
-              data: TextSelectionThemeData(
-                cursorColor: OmColors.accent,
-                selectionColor: OmColors.selection,
-              ),
-              child: MobileHardwareKeys(
-                controller: _text,
-                editable: active && !readOnly,
-                child: TextField(
-                  key: _fieldKey,
+          // The field under its decoration layer (Spec #299, D11, D16): a
+          // checkbox tap edits only while the field would take typing.
+          child: LivePreviewDecorations(
+            controller: _text,
+            canToggle: () =>
+                _active &&
+                !ref.read(mobileEditorReadOnlyProvider(widget.noteId)),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+              child: TextSelectionTheme(
+                data: TextSelectionThemeData(
+                  cursorColor: OmColors.accent,
+                  selectionColor: OmColors.selection,
+                ),
+                // Taps on hidden links follow them; drags freeze the
+                // reveal (#307).
+                child: LivePreviewGestures(
                   controller: _text,
                   focusNode: _focus,
-                  // Typing reaches the controller through [_onText]. While
-                  // the controller does not hold the note (it is loading) the
-                  // field takes no typing, which would be lost.
-                  readOnly: !active || readOnly,
-                  expands: true,
-                  maxLines: null,
-                  keyboardType: TextInputType.multiline,
-                  // Return continues lists (Spec #296 Req 1-6): platform
-                  // text input only, never programmatic controller writes.
-                  inputFormatters: [_returnFormatter],
-                  textAlignVertical: TextAlignVertical.top,
-                  smartDashesType: SmartDashesType.disabled,
-                  smartQuotesType: SmartQuotesType.disabled,
-                  style: mobileBodyStyle(),
-                  cursorColor: OmColors.accent,
-                  cursorWidth: 2,
-                  cursorHeight: 21,
-                  decoration: const InputDecoration.collapsed(hintText: null),
+                  onFollow: _follow,
+                  // Tab and Shift-Tab indent and outdent list items with a
+                  // hardware keyboard (WI #308, D10); the decoration layer
+                  // stays outside it (D11).
+                  child: MobileHardwareKeys(
+                    controller: _text,
+                    editable: active && !readOnly,
+                    // The caret's height follows the line it is on (Req 6).
+                    child: ListenableBuilder(
+                      listenable: _text,
+                      builder: (context, _) {
+                        // The read view's body style for this layout (iPhone,
+                        // iPad, 200%), so every body line sits where the read
+                        // view draws it (Req 3).
+                        final body = MobileMarkdownStyles.of(context).body;
+                        return TextField(
+                          key: _fieldKey,
+                          controller: _text,
+                          focusNode: _focus,
+                          // Typing reaches the controller through [_onText].
+                          // While the controller does not hold the note (it is
+                          // loading) the field takes no typing, which would be
+                          // lost.
+                          readOnly: !active || readOnly,
+                          expands: true,
+                          maxLines: null,
+                          keyboardType: TextInputType.multiline,
+                          // Return continues lists (Spec #296 Req 1-6): platform
+                          // text input only, never programmatic controller
+                          // writes.
+                          // [1]: Backspace at an item's text start removes its
+                          // whole marker (Spec #299 Req 11, D6).
+                          inputFormatters: [
+                            _returnFormatter,
+                            markerBackspaceFormatter,
+                          ],
+                          textAlignVertical: TextAlignVertical.top,
+                          // Autocorrect and suggestions on, no spell-check
+                          // configuration (its underline would replace the live
+                          // preview span), smart punctuation off (Req 18).
+                          smartDashesType: SmartDashesType.disabled,
+                          smartQuotesType: SmartQuotesType.disabled,
+                          style: body,
+                          // No strut: each line takes its own runs' height, so a
+                          // heading line is as tall as the read view's and hidden
+                          // markup (font size 0) adds none (Req 4, 6).
+                          strutStyle: StrutStyle.disabled,
+                          cursorColor: OmColors.accent,
+                          cursorWidth: 2,
+                          cursorHeight: _text.caretHeight(context, body),
+                          decoration: const InputDecoration.collapsed(
+                            hintText: null,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -841,90 +997,4 @@ class _DoneButton extends StatelessWidget {
       ),
     ),
   );
-}
-
-/// Markers (list, task, heading, quote) in `fg2` at a line's start.
-final _marker = RegExp(
-  r'^(?:#{1,6}(?= |$) ?|[ \t]*(?:[-*+] \[[ xX]\] |[-*+] |\d{1,9}[.)] |> ))',
-);
-
-/// Wikilinks (and transclusions) and tags in `accent`. A tag's `#` starts
-/// the text or follows a space or "(".
-final _inline = RegExp(
-  r'!?\[\[[^\[\]\n]+\]\]|(?<![^\s(])#[\p{L}\p{N}_\-/]+',
-  unicode: true,
-);
-
-/// The tinted runs of [text] (pack 261 tint ruling): markers `fg2`,
-/// wikilinks and tags `accent`, the rest unstyled (the field's `fg0`).
-/// Only colours change, so the metrics are the field's.
-List<TextSpan> _tint(String text) {
-  final spans = <TextSpan>[];
-  final run = StringBuffer();
-  Color? runColor;
-  void add(String s, Color? color) {
-    if (s.isEmpty) return;
-    if (color != runColor && run.isNotEmpty) {
-      spans.add(
-        TextSpan(
-          text: run.toString(),
-          style: runColor == null ? null : TextStyle(color: runColor),
-        ),
-      );
-      run.clear();
-    }
-    runColor = color;
-    run.write(s);
-  }
-
-  var start = 0;
-  while (true) {
-    final newline = text.indexOf('\n', start);
-    final end = newline < 0 ? text.length : newline;
-    final line = text.substring(start, end);
-    var at = 0;
-    final marker = _marker.firstMatch(line);
-    if (marker != null && marker.end > 0) {
-      add(marker[0]!, OmColors.fg2);
-      at = marker.end;
-    }
-    for (final m in _inline.allMatches(line, at)) {
-      add(line.substring(at, m.start), null);
-      add(m[0]!, OmColors.accent);
-      at = m.end;
-    }
-    add(line.substring(at), null);
-    if (newline < 0) break;
-    add('\n', null);
-    start = newline + 1;
-  }
-  if (run.isNotEmpty) {
-    spans.add(
-      TextSpan(
-        text: run.toString(),
-        style: runColor == null ? null : TextStyle(color: runColor),
-      ),
-    );
-  }
-  return spans;
-}
-
-/// The field's controller: draws the text tinted ([_tint]) unless the
-/// input method is composing.
-class _MarkdownTintController extends TextEditingController {
-  @override
-  TextSpan buildTextSpan({
-    required BuildContext context,
-    TextStyle? style,
-    required bool withComposing,
-  }) {
-    if (withComposing && value.isComposingRangeValid) {
-      return super.buildTextSpan(
-        context: context,
-        style: style,
-        withComposing: withComposing,
-      );
-    }
-    return TextSpan(style: style, children: _tint(text));
-  }
 }
