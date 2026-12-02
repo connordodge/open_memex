@@ -561,9 +561,16 @@ void main() {
           lines: [line],
           daily: false,
         );
-        expect(controller.text, _applied('Starter at 9am:', plan));
+        // D18a: the group ends the person section, so a line break follows
+        // it; the photo still goes after the caret line, not into the word.
+        expect(controller.text, '${_applied('Starter at 9am:', plan)}\n');
         expect(controller.text, startsWith('Starter at 9am:\n'));
-        expect(controller.text, endsWith(line));
+        expect(controller.text, endsWith('$line\n'));
+        expect(
+          controller.selection.extentOffset,
+          controller.text.length,
+          reason: 'the caret goes on the new empty line, from mid-word too',
+        );
       },
     );
 
@@ -589,9 +596,15 @@ void main() {
           lines: [line],
           daily: false,
         );
-        expect(controller.text, _applied(text, plan));
+        // D18a: the group ends the person section, so a line break follows.
+        expect(controller.text, '${_applied(text, plan)}\n');
         expect(controller.text, startsWith(text));
-        expect(controller.text.trimRight(), endsWith(line));
+        expect(controller.text, endsWith('$line\n'));
+        expect(
+          controller.selection.extentOffset,
+          controller.text.length,
+          reason: 'with no caret the caret still lands on the new empty line',
+        );
       },
     );
 

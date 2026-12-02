@@ -460,6 +460,7 @@ void main() {
         const person =
             'Top words here\n'
             'Above the excerpt\n'
+            'Second plain line\n'
             '$resolved\n'
             'Between excerpts\n'
             '$unresolved\n'
@@ -471,17 +472,27 @@ void main() {
         );
         await rig.unfocus(tester);
         final field = wi306EditableRect(tester, rig);
-        final pitch = wi306Pitch(tester, rig, 0);
+        // Measured between two plain lines below the first (line 0's glyph
+        // box has no leading above it, so its pitch reads shorter).
+        final pitch = wi306Pitch(tester, rig, 1);
 
         for (final (line, raw, color, underline) in [
-          (2, resolved, OmColors.accent, false),
-          (4, unresolved, OmColors.fg2, true),
+          (3, resolved, OmColors.accent, false),
+          (5, unresolved, OmColors.fg2, true),
         ]) {
           final start = _at(person, raw);
           final title = start + 3;
           final hash = start + raw.indexOf('#^');
           final end = start + raw.length;
-          _expectHidden(tester, rig, start, title, 'the ![[ of line $line');
+          // The `[` right before the title is hidden but carries the glyph's
+          // room through its letter spacing (Spec #299 Technical Decisions);
+          // the `![` before it takes no width.
+          _expectHidden(tester, rig, start, title - 1, 'the ![ of line $line');
+          expect(
+            rig.widthOf(tester, title - 1, title),
+            greaterThan(16),
+            reason: 'the [ before the title of line $line holds the glyph room',
+          );
           _expectHidden(tester, rig, hash, end, 'the #^id and ]] of $line');
           _expectShown(tester, rig, title, hash, 'the title of line $line');
           for (var i = title; i < hash; i++) {
@@ -557,13 +568,13 @@ void main() {
         );
         // The other line stays hidden.
         final other = _at(person, unresolved);
-        _expectHidden(tester, rig, other, other + 3, 'the other ![[');
+        _expectHidden(tester, rig, other, other + 2, 'the other ![');
 
         // At the line start too, and off the line it hides again.
         await rig.caret(tester, start);
         _expectShown(tester, rig, start, start + 3, 'the ![[ at line start');
         await rig.caret(tester, _at(person, 'Below') + 2);
-        _expectHidden(tester, rig, start, start + 3, 'the ![[ off the line');
+        _expectHidden(tester, rig, start, start + 2, 'the ![ off the line');
 
         expect(rig.text(tester), person);
         expect(rig.contentChanges, isEmpty);
