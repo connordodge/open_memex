@@ -412,6 +412,62 @@ void main() {
     });
   });
 
+  group('Detecting a Return, whole line writes (round 2)', () {
+    test('returnEdit leaves a whole line inserted at a line start after a task as sent', () {
+      // Control: a Return at the end of the same task continues.
+      expect(
+        _wi297Shown(_wi297Update('- [ ] a|', '- [ ] a\n|')),
+        '- [ ] a\n- [ ] |',
+      );
+      // The line written at the start of the empty line below it (the
+      // mobile editor test rig types this way, as does a pasted line).
+      expect(_wi297Update('- [ ] a\n|', '- [ ] a\n- [ ] b\n|'), isNull);
+      // A line written at the start of a line with text after the caret.
+      expect(
+        _wi297Update('- [ ] a\n|- [ ] z', '- [ ] a\n- [ ] b\n|- [ ] z'),
+        isNull,
+      );
+      // A whole line written after a line that ends in CRLF.
+      expect(_wi297Update('- a\r\n|', '- a\r\n- b\n|'), isNull);
+      // A numbered item pasted as a line.
+      expect(_wi297Update('1. a\n|', '1. a\n2. b\n|'), isNull);
+    });
+
+    test('returnEdit leaves a two line paste at a line start as sent', () {
+      expect(_wi297Update('- a\n|', '- a\n- b\n- c\n|'), isNull);
+      expect(_wi297Update('- a\n|- z', '- a\n- b\n- c\n|- z'), isNull);
+      // Two lines pasted over a selected line.
+      expect(_wi297Update('- a\n|- x|\n', '- a\n- b\n- c\n|\n'), isNull);
+      // A two line paste ending in a line break after a line end.
+      expect(_wi297Update('- a|', '- a\n- b\n|'), isNull);
+    });
+
+    test('returnEdit leaves a write that starts at offset 0 as sent', () {
+      // The first change is the very first character: no line has started.
+      expect(_wi297Update('|', '- a\n|'), isNull);
+      expect(_wi297Update('x|', '- a\n|'), isNull);
+      expect(_wi297Update('- a|', '* a\n|'), isNull);
+      // Control: a change after the first character continues.
+      expect(_wi297Shown(_wi297Update('- a|', '- a\n|')), '- a\n- |');
+      expect(_wi297Shown(_wi297Update('- ab|', '- ac\n|')), '- ac\n- |');
+    });
+
+    test('returnEdit continues a Return on an empty item and after an autocorrect on a later line', () {
+      // The marker alone: the line started before the write.
+      expect(_wi297Shown(_wi297Update('- a\n- |', '- a\n- \n|')), '- a\n|');
+      // Autocorrect of the last word plus the break, on the second line.
+      expect(
+        _wi297Shown(_wi297Update('- a\n- teh|', '- a\n- the\n|')),
+        '- a\n- the\n- |',
+      );
+      // Return on the second of two items in a nested list.
+      expect(
+        _wi297Shown(_wi297Update('- a\n  - b|', '- a\n  - b\n|')),
+        '- a\n  - b\n  - |',
+      );
+    });
+  });
+
   group('Detecting a Return, edges (D6 round)', () {
     test('returnEdit counts a carriage return written before the caret as a line break', () {
       // Control: one written line feed continues.

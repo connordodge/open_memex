@@ -262,6 +262,28 @@ void main() {
     variant: _ios,
   );
   testWidgets(
+    'a platform update that writes a whole line after a task is left as sent in the mobile editor',
+    (tester) async {
+      final rig = await pumpEditorApp(tester);
+      await rig.editTopic(tester);
+      await _wi297Attach(tester, rig);
+      const person = wi261TopicPerson;
+      await _wi297Send(tester, person, person.length);
+
+      // One update writes the whole line `- [ ] Bake on Sunday` and its
+      // line break at the start of the empty line below the task (a paste,
+      // a dictation, or the test rig typing).
+      const pasted = '$person- [ ] Bake on Sunday\n';
+      await _wi297Send(tester, pasted, pasted.length);
+
+      _wi297ExpectField(tester, rig, pasted, pasted.length);
+      await rig.advance(tester, _debounce);
+      expect(rig.savedBodies(wi261TopicNote), ['$pasted$wi261TopicFooter']);
+    },
+    variant: _ios,
+  );
+
+  testWidgets(
     'a platform Return right after a composing range was committed is left as sent in the mobile editor',
     (tester) async {
       final rig = await pumpEditorApp(tester);
