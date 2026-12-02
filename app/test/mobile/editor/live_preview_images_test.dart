@@ -424,6 +424,82 @@ void main() {
       },
       variant: _ios,
     );
+
+    testWidgets(
+      'a fling up past unloaded pictures keeps the rows in view moving one way when they load',
+      (tester) async {
+        final buffer = StringBuffer();
+        for (var i = 0; i < 40; i++) {
+          buffer.writeln(wi306ImageLine('IMG_up_$i.jpg'));
+          for (var k = 0; k < 4; k++) {
+            buffer.writeln('Row $i $k words');
+          }
+        }
+        final person = buffer.toString();
+        final images = Wi306Images()..answer = (_) => AttachmentBytes(_picture);
+        final rig = await pumpLivePreview(
+          tester,
+          person: person,
+          overrides: [images.override],
+        );
+        await rig.unfocus(tester);
+        final scrollable = tester.state<ScrollableState>(
+          find.descendant(of: rig.field, matching: find.byType(Scrollable)),
+        );
+        final text = rig.text(tester);
+        for (var i = 0; i < 60; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        final start = scrollable.position.pixels;
+        final view = tester.getRect(rig.field);
+
+        // A ballistic scroll: its ticks set absolute positions, so a
+        // correction applied outside layout would be overwritten.
+        await tester.flingFrom(view.center, const Offset(0, 300), 3000);
+        var previous = <int, double>{};
+        var jumps = 0;
+        var fell = 0;
+        for (var frame = 0; frame < 120; frame++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+          final now = <int, double>{};
+          for (var line = 1; line < 200; line++) {
+            if (line % 5 == 0) continue;
+            final rect = wi305GlyphRect(
+              tester,
+              rig,
+              wi306LineStart(text, line),
+            );
+            if (rect.top > view.top && rect.bottom < view.bottom) {
+              now[line] = rect.top;
+            }
+          }
+          for (final MapEntry(key: line, value: top) in now.entries) {
+            final before = previous[line];
+            if (before == null) continue;
+            // The fling carries the text down: a row never moves up.
+            if (top < before - 0.5) jumps++;
+            if (top > before + 0.5) fell++;
+          }
+          previous = now;
+        }
+        expect(
+          scrollable.position.pixels,
+          lessThan(start - 100),
+          reason: 'the fling scrolled up through unloaded pictures',
+        );
+        expect(fell, greaterThan(0), reason: 'rows were seen moving');
+        expect(jumps, 0, reason: 'no row jumps up when pictures load');
+        expect(rig.text(tester), person);
+        expect(rig.contentChanges, isEmpty);
+      },
+      variant: _ios,
+    );
   });
 
   group('AC5 a failed image and Retry', () {
