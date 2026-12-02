@@ -275,9 +275,10 @@ double _measure(
 
 /// [next] with its selection clamped out of list and quote markers by
 /// #303's `clampSelection` ([old] is the value before the write): selection
-/// only, never the text; unchanged while [next] composes and when the write
-/// changes neither text nor selection. A caret the clamp leaves at an
-/// item's text start is downstream.
+/// only, never the text; unchanged while [next] composes. The write that
+/// ends a composing range is clamped, so a caret the IME left inside a
+/// marker leaves it once composing is over (Req 9, 11). A caret the clamp
+/// leaves at an item's text start is downstream.
 TextEditingValue clampMarkerSelection(
   TextEditingValue old,
   TextEditingValue next,
@@ -285,9 +286,12 @@ TextEditingValue clampMarkerSelection(
   final s = next.selection;
   final text = next.text;
   if (!s.isValid || s.end > text.length) return next;
-  // A write that moves nothing keeps the selection as it was (such as the
-  // selection echo that ends a composing range).
-  if (s == old.selection && text == old.text) return next;
+  // A write that moves nothing after a write that was itself clamped keeps
+  // the selection as it was. After a composing write it is clamped: that
+  // write skipped the clamp.
+  if (s == old.selection && text == old.text && old.composing.isCollapsed) {
+    return next;
+  }
   if (!_mayBeInMarker(text, s.baseOffset) &&
       !_mayBeInMarker(text, s.extentOffset)) {
     return next;
