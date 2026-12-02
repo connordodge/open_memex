@@ -98,7 +98,15 @@ void main() {
     /// Today's note names the queued photo [name] (content [bytes]); the
     /// store also holds an unreferenced one. The app pumps offline with
     /// the queue restored from the store.
-    Future<({PhotoRig rig, UnsentPhoto photo, Uint8List bytes})> restored(
+    Future<
+      ({
+        PhotoRig rig,
+        UnsentPhoto photo,
+        Uint8List bytes,
+        int readsBeforeRestore,
+      })
+    >
+    restored(
       WidgetTester tester, {
       String name = 'IMG-20261129-101500.jpg',
     }) async {
@@ -128,11 +136,17 @@ void main() {
         ),
         overrides: [unsentStoreProvider.overrideWithValue(store)],
       );
+      final readsBeforeRestore = rig.attachmentReads.length;
       await tester.runAsync(
         () => rig.read(pendingSaveQueueProvider.notifier).restore(),
       );
       await rig.settleUntil(tester);
-      return (rig: rig, photo: photo, bytes: bytes);
+      return (
+        rig: rig,
+        photo: photo,
+        bytes: bytes,
+        readsBeforeRestore: readsBeforeRestore,
+      );
     }
 
     testWidgets(
@@ -157,7 +171,15 @@ void main() {
           find.byKey(wi265ItemKey('IMG-20261129-101600.jpg')),
           findsNothing,
         );
-        expect(rig.attachmentReads, isEmpty, reason: 'no server request');
+        // The editor's image block for the note's own photo line reads the
+        // server before the late restore() below (in the app the queue is
+        // restored before runApp, so the first frame already has it). Only
+        // reads after the restore count: the strip adds none.
+        expect(
+          rig.attachmentReads.length,
+          r.readsBeforeRestore,
+          reason: 'no server request once the photo is restored',
+        );
       },
       variant: _ios,
     );

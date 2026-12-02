@@ -26,15 +26,20 @@ import 'package:open_memex_app/src/mobile/editor/mobile_editor.dart'
     show mobileEditorReadOnlyProvider;
 import 'package:open_memex_app/src/mobile/lists/tags_list.dart'
     show mobileSelectedTagProvider;
+import 'package:open_memex_app/src/mobile/read/read_image.dart'
+    show mobileReadImageRetryKey;
 import 'package:open_memex_app/src/mobile/read/unresolved_link_alert.dart';
 import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
 import 'package:open_memex_app/src/state/mobile/note_actions_state.dart';
 import 'package:open_memex_app/src/state/url_opener.dart';
+import 'package:open_memex_app/src/vault_access/attachments_access.dart';
 
 import '../../support/font_fetch_hold.dart';
 import '../../support/mobile_live_preview_rig.dart';
 import '../../support/mobile_shell_rig.dart' show readStandInKey, shown;
+import '../../support/mobile_photos_rig.dart' show wi265Jpeg;
 import '../../support/wi305_list_decorations.dart' show wi305TaskKey;
+import '../../support/wi306_blocks.dart';
 
 final _ios = TargetPlatformVariant.only(TargetPlatform.iOS);
 
@@ -1069,29 +1074,26 @@ void main() {
 
   group('AC13 presses owned by widgets over the field', () {
     testWidgets(
-      'a tap on a task checkbox target or an image block over the field does their own action not a follow or a caret move',
+      'a tap on a task checkbox target over the field does its own action not a follow or a caret move',
       (tester) async {
-        final person =
+        const person =
             '- [ ] [[Sourdough starter]] feed\n'
-            '![photo.png](${_obj('photo.png')})\n'
+            'Tail\n'
             '\n';
         final (rig, opener) = await _pump(tester, person);
         await rig.unfocus(tester);
         final before = rig.editor.fieldSelection(tester);
 
-        // Stand-ins for #305's checkbox target and #306's image block,
-        // stacked over the field in the root overlay: the checkbox's 44x44
-        // target reaches over the first shown character of the hidden
-        // wikilink. They absorb the press before it reaches the editor, so
-        // this proves the stand-ins' own taps and the control tap (the same
-        // press follows once they are gone). The real composition (the
-        // targets sit outside LivePreviewGestures, which wraps the field
-        // only) is checked by the later lander of #305 and #306, which runs
-        // this test with their real mobile-editor-task and
-        // mobile-editor-image widgets.
+        // A stand-in for #305's checkbox target, stacked over the field in
+        // the root overlay: its 44x44 target reaches over the first shown
+        // character of the hidden wikilink. It absorbs the press before it
+        // reaches the editor, so this proves the stand-in's own tap and the
+        // control tap (the same press follows once it is gone). The real
+        // composition (the targets sit outside LivePreviewGestures, which
+        // wraps the field only) is the two tests below, with the real
+        // mobile-editor-task and mobile-editor-image widgets.
         final link = _at(person, 'Sourdough');
         final linkPoint = _point(tester, rig, link, fx: 0.3);
-        final imagePoint = _over(tester, rig, 'photo');
         final taps = <String>[];
         final entry = OverlayEntry(
           builder: (_) => Stack(
@@ -1107,17 +1109,6 @@ void main() {
                   onTap: () => taps.add('task'),
                 ),
               ),
-              Positioned(
-                left: 0,
-                right: 0,
-                top: imagePoint.dy - 20,
-                height: 40,
-                child: GestureDetector(
-                  key: const Key('mobile-editor-image-1'),
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => taps.add('image'),
-                ),
-              ),
             ],
           ),
         );
@@ -1125,9 +1116,8 @@ void main() {
         await tester.pump();
 
         await _tap(tester, linkPoint);
-        await _tap(tester, imagePoint);
 
-        expect(taps, ['task', 'image'], reason: 'each did its own action');
+        expect(taps, ['task'], reason: 'it did its own action');
         expect(opener.opened, isEmpty);
         expect(_top(rig), isNull, reason: 'no follow');
         expect(rig.editor.fieldSelection(tester), before, reason: 'no caret');
@@ -1181,6 +1171,77 @@ void main() {
         expect(rig.focused(tester), isFalse, reason: 'no focus');
 
         // Control: a tap on the link itself, beside the target, follows.
+        await _tap(tester, linkPoint);
+        expect(_top(rig), wi261TopicNote, reason: 'the control follows');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a tap on the real image block or its Retry beside a hidden link does their own action and does not follow',
+      (tester) async {
+        // D11 later-lander check for #306: the image block sits in the
+        // decoration layer, outside LivePreviewGestures, so it owns its
+        // press; the hidden wikilink above it still follows.
+        const name = 'IMG_pond.jpg';
+        final person =
+            'Feed the [[Sourdough starter]] at noon\n'
+            '${wi306ImageLine(name)}\n'
+            'Tail\n';
+        final images = Wi306Images()..answer = (_) => wi306Failed;
+        final (rig, opener) = await _pump(
+          tester,
+          person,
+          overrides: [images.override],
+        );
+        await rig.unfocus(tester);
+        final before = rig.editor.fieldSelection(tester);
+        final linkPoint = _point(
+          tester,
+          rig,
+          _at(person, 'Sourdough'),
+          fx: 0.3,
+        );
+        final block = wi306Block(1);
+        expect(block, findsOneWidget, reason: "#306's image block");
+        final retry = find.descendant(
+          of: block,
+          matching: find.byKey(mobileReadImageRetryKey),
+        );
+        expect(retry, findsOneWidget, reason: 'the failed block has Retry');
+        expect(images.loadsOf(name), 1);
+        rig.contentChanges.clear();
+
+        // Retry owns its press: a load again, no follow, no caret, no focus.
+        images.answer = (_) =>
+            AttachmentBytes(wi265Jpeg(width: 80, height: 40));
+        final retryPoint = tester.getCenter(retry);
+        expect(wi306Hits(tester, retry, retryPoint), isTrue);
+        await _tap(tester, retryPoint);
+        expect(images.loadsOf(name), 2, reason: 'Retry loaded again');
+        expect(opener.opened, isEmpty, reason: 'no URL opened');
+        expect(_top(rig), isNull, reason: 'no follow');
+        expect(rig.editor.fieldSelection(tester), before, reason: 'no caret');
+        expect(rig.focused(tester), isFalse, reason: 'no focus');
+
+        // The picture owns its press: the caret goes to the end of its
+        // line, the field takes focus, nothing follows.
+        await wi306Decode(tester, wi306Block(1));
+        final rect = tester.getRect(wi306Block(1));
+        await _tap(tester, Offset(rect.left + 4, rect.center.dy));
+        final end = wi306LineEnd(person, 1);
+        _expectCaretPlaced(
+          tester,
+          rig,
+          opener,
+          start: end,
+          end: end,
+          what: 'image',
+        );
+        expect(rig.contentChanges, isEmpty, reason: 'no content change');
+
+        // Control: a tap on the link itself, beside the block, follows.
+        await rig.unfocus(tester);
         await _tap(tester, linkPoint);
         expect(_top(rig), wi261TopicNote, reason: 'the control follows');
       },

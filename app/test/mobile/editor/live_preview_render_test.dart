@@ -1016,66 +1016,9 @@ void main() {
     );
   });
 
-  group('AC17 interim raw lines', () {
-    testWidgets(
-      'until the block painters land fence rule image and transclusion lines draw as raw text in fg2',
-      (tester) async {
-        // List and quote markers left this interim test with #305, which
-        // hides them under drawn glyphs (live_preview_lists_test.dart).
-        final image = '![photo.png](${_obj('photo.png')})';
-        final person = [
-          '- bullet with **bold**',
-          '1. numbered',
-          '- [ ] open task',
-          '- [x] done task',
-          '> quoted words',
-          '```',
-          'let x = 1;',
-          '```',
-          '---',
-          image,
-          '![[2026-11-29#^q1w2e3]]',
-          'Plain end',
-          '',
-        ].join('\n');
-        final rig = await pumpLivePreview(tester, person: person);
-        await rig.unfocus(tester);
-        final unit = _unit(tester, rig, 'P') * 0.5;
-
-        final bold = _at(person, '**bold**');
-        _expectHidden(
-          tester,
-          rig,
-          bold,
-          bold + 2,
-          'item text tokens still hide',
-        );
-
-        for (final line in ['```', '---', image, '![[2026-11-29#^q1w2e3]]']) {
-          final at = _at(person, '$line\n');
-          for (var i = at; i < at + line.length; i++) {
-            expect(
-              rig.drawnStyleAt(tester, i).color,
-              OmColors.fg2,
-              reason: 'line "$line" at $i',
-            );
-          }
-          _expectShown(tester, rig, at, at + line.length, line, unit: unit);
-        }
-        final close = _at(person, '```\n', from: _at(person, 'let x'));
-        expect(rig.drawnStyleAt(tester, close).color, OmColors.fg2);
-        _expectShown(
-          tester,
-          rig,
-          close,
-          close + 3,
-          'closing fence',
-          unit: unit,
-        );
-      },
-      variant: _ios,
-    );
-  });
+  // AC17 interim raw lines: removed by #306 (TEST-CHANGE). Fence, rule,
+  // image and transclusion lines now draw as blocks; their pins are in
+  // live_preview_blocks_test.dart and live_preview_images_test.dart.
 
   group('AC18 existing edits through the new controller', () {
     testWidgets(

@@ -7,6 +7,12 @@
 // tokens, hidden ranges and revealed set into one TextSpan in the read view's
 // styles (`markdown_styles.dart`, #301). Hidden markup keeps its characters
 // at zero width, so the span's text is always the field's text.
+//
+// WI #306 (Reqs 4, 8, 14-16): fenced code lines draw in the read view's code
+// text; fence, rule, image and transclusion lines hide their markup (the
+// decoration layer draws the code box, rule, image block and excerpt
+// glyph); an image line's first code unit reserves its block's height and a
+// transclusion's last `[` the room of its glyph.
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -18,7 +24,7 @@ import '../../theme/colors.dart';
 import '../markdown/markdown_styles.dart';
 import '../read/read_blocks.dart' show ReadSpanKind;
 import 'live_preview_decorations.dart'
-    show ListLineStyles, clampMarkerSelection;
+    show ListLineStyles, clampMarkerSelection, excerptGlyphRoom;
 import 'live_preview_model.dart';
 
 /// Hidden markup: zero width, its characters kept. A run at font size 0 adds
@@ -29,7 +35,7 @@ const TextStyle _hiddenStyle = TextStyle(
   wordSpacing: 0,
 );
 
-/// Revealed markup and the interim raw lines: `fg2`.
+/// Revealed markup and a table's delimiter line: `fg2`.
 const TextStyle _fg2 = TextStyle(color: OmColors.fg2);
 
 /// A table header cell's text: bold.
@@ -42,6 +48,10 @@ const TextDecoration _composingUnderline = TextDecoration.underline;
 /// caret the 17 pt body has always had (Req 6: the caret's height follows
 /// its line's text size).
 const double _caretPerFontSize = 21 / 17;
+
+/// The height an image block's line takes before the block has reported
+/// its own: the read view's loading fill (pack 260).
+const double mobileImageLoadingHeight = 236;
 
 /// The mobile editor field's controller (Spec #299 Req 1): draws the field's
 /// markdown rendered in place, with markup hidden (zero width, its
@@ -65,6 +75,10 @@ class LivePreviewController extends TextEditingController {
 
   List<NoteTitle>? _titleList;
   NoteTitleLookup _titles = NoteTitleLookup.unloaded;
+
+  /// The laid-out height of each image block, by its Attachment's path, as
+  /// the decoration layer last measured it.
+  final Map<String, double> _imageHeights = {};
 
   /// Every write, programmatic ones included, keeps the selection out of
   /// list and quote markers (D8, #305): selection only, skipped while the
@@ -112,6 +126,45 @@ class LivePreviewController extends TextEditingController {
     _frozenSelection = null;
     notifyListeners();
   }
+
+  /// The model's lines of the current text, in order (the decoration
+  /// layer's block lines, #306).
+  List<PreviewLine> get previewLines {
+    _model.update(text);
+    return _model.lines;
+  }
+
+  /// The indices of the lines whose line markup the field shows now (Req
+  /// 8): the lines [buildTextSpan] reveals, a frozen reveal included.
+  Set<int> get revealedLines {
+    final text = this.text;
+    _model.update(text);
+    return _model.revealedLines(
+      selection: _revealSelection(text.length),
+      focused: _focused,
+    );
+  }
+
+  /// The height the line of an image block of the Attachment at [path]
+  /// takes while the block shows: the block's last reported height, else
+  /// [mobileImageLoadingHeight].
+  double imageBlockHeight(String path) =>
+      _imageHeights[path] ?? mobileImageLoadingHeight;
+
+  /// Records the laid-out [height] of the image block of the Attachment at
+  /// [path] (its picture loaded, failed or changed width). When it differs
+  /// from the height its line takes, listeners are notified with the value
+  /// unchanged so the line takes the new height; the text, selection and
+  /// composing range never change.
+  void reportImageBlockHeight(String path, double height) {
+    if ((imageBlockHeight(path) - height).abs() < 0.01) return;
+    _imageHeights[path] = height;
+    notifyListeners();
+  }
+
+  /// The selection the reveal follows: the frozen one while frozen.
+  SegmentSelection? _revealSelection(int length) =>
+      _frozen ? _clamped(_frozenSelection, length) : _selection();
 
   /// The current selection as the model takes it; null when invalid.
   SegmentSelection? _selection() {
@@ -178,9 +231,7 @@ class LivePreviewController extends TextEditingController {
     final text = this.text;
     _model.update(text);
     final styles = MobileMarkdownStyles.of(context);
-    final selection = _frozen
-        ? _clamped(_frozenSelection, text.length)
-        : _selection();
+    final selection = _revealSelection(text.length);
     final layers = <_Layer>[];
     final markers = ListLineStyles(context, style, text);
 
@@ -201,28 +252,41 @@ class LivePreviewController extends TextEditingController {
       }
     }
     final lines = _model.lines;
-    for (final i in _model.revealedLines(
+    final revealed = _model.revealedLines(
       selection: selection,
       focused: _focused,
-    )) {
+    );
+    for (final i in revealed) {
       final line = lines[i];
-      if (line.kind != PreviewLineKind.heading) continue;
+      if (!_revealsInFg2(line.kind)) continue;
       for (final h in line.hidden) {
         layers.add(_Layer(h.start, h.end, _fg2));
       }
     }
 
-    // Hidden markup, on the lines that render (the interim raw lines show
-    // theirs until #306 draws them).
+    // Hidden markup, on the lines that hide theirs.
     final hidden = _model.hiddenRanges(selection: selection, focused: _focused);
     var at = 0;
     for (final h in hidden) {
       while (at < lines.length - 1 && lines[at].end <= h.start) {
         at++;
       }
-      if (_styled(lines[at].kind)) {
+      if (_hides(lines[at].kind)) {
         layers.add(_Layer(h.start, h.end, _hiddenStyle));
       }
+    }
+
+    // The room of the drawn blocks, over their hidden markup (#306): an
+    // image block's height, an excerpt glyph's width.
+    final scaler = MediaQuery.textScalerOf(context);
+    for (final (i, line) in lines.indexed) {
+      if (line.kind != PreviewLineKind.imageLine &&
+          line.kind != PreviewLineKind.transclusionLine) {
+        continue;
+      }
+      if (revealed.contains(i)) continue;
+      final run = _blockRun(line, scaler);
+      if (run != null) layers.add(run);
     }
 
     // The composing range, underlined (Req 18).
@@ -251,17 +315,15 @@ class LivePreviewController extends TextEditingController {
         for (final r in markers.runsOf(line.md)) {
           layers.add(_Layer(r.start, r.end, r.style));
         }
-      case PreviewLineKind.fenceOpen ||
-          PreviewLineKind.fenceClose ||
-          PreviewLineKind.rule ||
-          PreviewLineKind.imageLine ||
-          PreviewLineKind.transclusionLine ||
-          PreviewLineKind.tableDelimiter:
-        // Interim raw lines (until #306) and a table's delimiter
-        // line: the raw text in fg2.
+      case PreviewLineKind.tableDelimiter:
+        // A table's delimiter line: the raw text in fg2.
         if (line.contentEnd > line.start) {
           layers.add(_Layer(line.start, line.contentEnd, _fg2));
         }
+      case PreviewLineKind.fenceInside:
+        // The read view's code text; the terminator too, so the line takes
+        // the code text's height.
+        layers.add(_Layer(line.start, line.end, styles.codeBlockText));
       case PreviewLineKind.tableHeader:
         for (final c in line.cells) {
           if (!c.isEmpty) layers.add(_Layer(c.start, c.end, _bold));
@@ -271,8 +333,14 @@ class LivePreviewController extends TextEditingController {
         _addPipes(layers, line);
       case PreviewLineKind.plain ||
           PreviewLineKind.blank ||
-          PreviewLineKind.fenceInside ||
+          PreviewLineKind.fenceOpen ||
+          PreviewLineKind.fenceClose ||
+          PreviewLineKind.rule ||
+          PreviewLineKind.imageLine ||
+          PreviewLineKind.transclusionLine ||
           PreviewLineKind.frontmatter:
+        // Block lines' markup hides (the decoration layer draws the block);
+        // the others draw as typed.
         break;
     }
     if (!_styled(line.kind)) return;
@@ -281,6 +349,41 @@ class LivePreviewController extends TextEditingController {
       if (shown.isEmpty) continue;
       layers.add(_Layer(shown.start, shown.end, _tokenStyle(token)));
     }
+  }
+
+  /// The run over hidden block line [line] that takes its drawn block's
+  /// room (null when there is none): an image line's first code unit is
+  /// transparent and as tall as its block, so the line takes the block's
+  /// height; a transclusion's last `[` is as wide as the excerpt glyph and
+  /// its gap, so the title starts after the glyph.
+  _Layer? _blockRun(PreviewLine line, TextScaler scaler) {
+    if (line.kind == PreviewLineKind.imageLine) {
+      final image = line.image;
+      if (image == null || line.contentEnd <= line.start) return null;
+      final height = imageBlockHeight(image.target.path);
+      return _Layer(
+        line.start,
+        line.start + 1,
+        TextStyle(
+          fontSize: 1,
+          height: height / scaler.scale(1),
+          letterSpacing: 0,
+          wordSpacing: 0,
+          color: Colors.transparent,
+        ),
+      );
+    }
+    for (final token in line.tokens) {
+      if (token.kind != PreviewTokenKind.transclusion) continue;
+      final title = token.shown;
+      if (title.isEmpty || title.start <= token.span.start) return null;
+      return _Layer(
+        title.start - 1,
+        title.start,
+        _hiddenStyle.copyWith(letterSpacing: excerptGlyphRoom(scaler)),
+      );
+    }
+    return null;
   }
 
   void _addPipes(List<_Layer> layers, PreviewLine line) {
@@ -311,13 +414,35 @@ class LivePreviewController extends TextEditingController {
 }
 
 /// Whether a line of [kind] renders its tokens and hides their markup (the
-/// rest draw raw: tables per Req 5, the interim raw lines, fenced code and
-/// frontmatter).
+/// rest draw raw: tables per Req 5, fenced code and frontmatter; an image
+/// line's markdown shows in the body style once revealed, Req 15).
 bool _styled(PreviewLineKind kind) => switch (kind) {
   PreviewLineKind.plain ||
   PreviewLineKind.heading ||
   PreviewLineKind.listItem ||
-  PreviewLineKind.quote => true,
+  PreviewLineKind.quote ||
+  PreviewLineKind.transclusionLine => true,
+  _ => false,
+};
+
+/// Whether a line of [kind] draws its hidden markup at zero width: the
+/// styled lines, and the block lines the decoration layer draws.
+bool _hides(PreviewLineKind kind) => switch (kind) {
+  PreviewLineKind.fenceOpen ||
+  PreviewLineKind.fenceClose ||
+  PreviewLineKind.rule ||
+  PreviewLineKind.imageLine => true,
+  _ => _styled(kind),
+};
+
+/// Whether a revealed line of [kind] draws its line markup in `fg2` (an
+/// image line's markdown keeps the body style, Req 15).
+bool _revealsInFg2(PreviewLineKind kind) => switch (kind) {
+  PreviewLineKind.heading ||
+  PreviewLineKind.rule ||
+  PreviewLineKind.fenceOpen ||
+  PreviewLineKind.fenceClose ||
+  PreviewLineKind.transclusionLine => true,
   _ => false,
 };
 
