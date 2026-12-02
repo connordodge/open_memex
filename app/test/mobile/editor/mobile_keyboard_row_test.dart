@@ -15,9 +15,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/mobile/editor/accessory_bar.dart';
 import 'package:open_memex_app/src/mobile/editor/mobile_editor.dart';
 import 'package:open_memex_app/src/mobile/editor/web_link_dialog.dart';
+import 'package:open_memex_app/src/state/editor_controller.dart'
+    show editorControllerProvider;
 import 'package:open_memex_app/src/state/mobile/editor_focus.dart';
 import 'package:open_memex_app/src/state/mobile/mobile_selection.dart'
     show MobileTab;
+import 'package:open_memex_app/src/state/mobile/note_actions_state.dart'
+    show mobileDeletedNotesProvider;
 
 import '../../support/font_fetch_hold.dart';
 import '../../support/mobile_accessory_rig.dart';
@@ -500,6 +504,123 @@ void main() {
         expect(wi262FieldFocused(tester), isTrue, reason: 'focus back');
         expect(find.byType(AccessoryBar), findsOneWidget, reason: 'row back');
         expect(tester.takeException(), isNull);
+      },
+      variant: _ios,
+    );
+  });
+
+  group('the focus flag follows an editor that takes edits', () {
+    for (final (name, soft) in [
+      (
+        'a note deleted elsewhere while focused with a hardware keyboard unmounts the keyboard row and shows the nav bar Done and sends no save',
+        false,
+      ),
+      (
+        'a note deleted elsewhere while focused after the soft keyboard went down unmounts the keyboard row and shows the nav bar Done and sends no save',
+        true,
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        final rig = await _wi308Pump(tester, size: MobileSize.iPhone);
+        if (soft) {
+          await rig.keyboardUp(tester);
+          await tester.showKeyboard(_wi308Editable());
+          await settleMobile(tester);
+          tester.view.viewInsets = FakeViewPadding.zero;
+          await settleMobile(tester);
+          expect(rig.fieldFocused(tester), isTrue, reason: 'focus survives');
+        } else {
+          await rig.hardwareKeyboard(tester);
+        }
+        _wi308ExpectRow('focused and editable');
+        expect(rig.read(mobileFocusedEditorProvider), wi261TodayNote);
+        final before = rig.patches(wi261TodayNote).length;
+
+        rig.read(mobileDeletedNotesProvider.notifier).state = {wi261TodayNote};
+        await settleMobile(tester);
+
+        expect(rig.fieldFocused(tester), isTrue, reason: 'field keeps focus');
+        expect(rig.read(mobileFocusedEditorProvider), isNull);
+        _wi308ExpectNav('deleted while focused');
+        expect(_wi308TabBar(), findsOneWidget, reason: 'tab bar is back');
+        await rig.advance(tester, const Duration(seconds: 3));
+        expect(rig.patches(wi261TodayNote), hasLength(before), reason: 'save');
+
+        rig.read(mobileDeletedNotesProvider.notifier).state = {};
+        await settleMobile(tester);
+
+        expect(rig.read(mobileFocusedEditorProvider), wi261TodayNote);
+        _wi308ExpectRow('no longer deleted');
+        expect(_wi308TabBar(), findsNothing, reason: 'the row shows again');
+      }, variant: _ios);
+    }
+
+    testWidgets(
+      'a field focused while the editor holds no note shows no keyboard row at inset 0 and the row comes back once it holds the note',
+      (tester) async {
+        final rig = await _wi308Pump(tester, size: MobileSize.iPhone);
+        await rig.hardwareKeyboard(tester);
+        _wi308ExpectRow('focused and editable');
+
+        final editor = rig.read(editorControllerProvider.notifier);
+        editor.loadNote(null);
+        await settleMobile(tester);
+        expect(editor.activeNoteId, isNull);
+        tester.widget<EditableText>(_wi308Editable()).focusNode.requestFocus();
+        await settleMobile(tester);
+
+        expect(rig.fieldFocused(tester), isTrue, reason: 'loading, focused');
+        expect(rig.read(mobileFocusedEditorProvider), isNull);
+        _wi308ExpectNav('focused while loading');
+        expect(_wi308TabBar(), findsOneWidget, reason: 'tab bar shows');
+
+        final reload = rig.selection.selectTab(MobileTab.days);
+        await settleMobile(tester);
+        await reload;
+        final back = rig.selection.selectTab(MobileTab.today);
+        await settleMobile(tester);
+        await back;
+        await tester.showKeyboard(_wi308Editable());
+        await settleMobile(tester);
+
+        expect(editor.activeNoteId, wi261TodayNote);
+        expect(rig.read(mobileFocusedEditorProvider), wi261TodayNote);
+        _wi308ExpectRow('holds the note again');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'the first edit of a day moves the focus flag from the virtual note to the created note and the row stays until the keyboard goes down',
+      (tester) async {
+        final rig = await pumpEditorApp(
+          tester,
+          todayNote: false,
+          setup: (r) => r.serveCreate(
+            wi261CreatedNote,
+            title: wi261Today,
+            body: 'Planted garlic',
+          ),
+        );
+        await rig.hardwareKeyboard(tester);
+        final virtual = rig.read(mobileFocusedEditorProvider);
+        expect(virtual, isNotNull, reason: 'the virtual note holds the flag');
+        expect(virtual, isNot(wi261CreatedNote));
+
+        await rig.type(tester, 'Planted garlic');
+        await rig.advance(tester, const Duration(milliseconds: 500));
+
+        expect(rig.selection.state.todayNoteId, wi261CreatedNote);
+        expect(rig.fieldFocused(tester), isTrue, reason: 'still typing');
+        expect(rig.read(mobileFocusedEditorProvider), wi261CreatedNote);
+        _wi308ExpectRow('after the create');
+        expect(_wi308TabBar(), findsNothing, reason: 'the row shows');
+
+        await rig.keyboardDown(tester);
+
+        expect(rig.read(mobileFocusedEditorProvider), isNull);
+        _wi308ExpectNav('keyboard down after the create');
+        expect(_wi308TabBar(), findsOneWidget, reason: 'tab bar is back');
       },
       variant: _ios,
     );

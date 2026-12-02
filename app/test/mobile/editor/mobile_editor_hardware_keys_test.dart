@@ -356,6 +356,38 @@ void main() {
     );
 
     testWidgets(
+      'Tab in an editor that holds no note is consumed and changes neither the field nor the content',
+      (tester) async {
+        final rig = await pumpEditorApp(tester, size: MobileSize.iPad);
+        final caret = TextSelection.collapsed(
+          offset: _wi308After(_wi308Flat, '- Proof'),
+        );
+        await _wi308Hold(tester, rig, _wi308Flat, caret);
+        expect(_wi308Indent(_wi308Flat, caret), isNotNull, reason: 'fixture');
+        final editor = rig.read(editorControllerProvider.notifier);
+        editor.loadNote(null);
+        await settleMobile(tester);
+        expect(editor.activeNoteId, isNull);
+        tester
+            .widget<EditableText>(_wi308Editable(rig))
+            .focusNode
+            .requestFocus();
+        await settleMobile(tester);
+        expect(rig.fieldFocused(tester), isTrue, reason: 'loading, focused');
+        final before = rig.fieldText(tester);
+        final changes = _wi308Record(tester, rig);
+
+        expect(await _wi308Tab(tester), isTrue, reason: 'still consumed');
+        expect(await _wi308Tab(tester, shift: true), isTrue);
+
+        expect(changes.fieldTexts, isEmpty, reason: 'no field write');
+        expect(changes.contents, isEmpty, reason: 'no content change');
+        expect(rig.fieldText(tester), before);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
       'Control-Tab and Alt-Tab are not consumed and make no content change',
       (tester) async {
         final rig = await pumpEditorApp(tester, size: MobileSize.iPad);
