@@ -415,6 +415,11 @@ void main() {
         addTearDown(tester.view.resetViewInsets);
         await settleMobile(tester);
         expect(shown(find.byKey(stripKey)), findsOneWidget, reason: 'strip');
+        // TEST-CHANGE (#298): with the fallback test font "Done" is 96 wide
+        // and the scrolled eight-button bar puts Add photo under it; scroll
+        // it into view (the shipped fonts fit all eight, #298 AC7).
+        await tester.ensureVisible(find.byKey(photoKey));
+        await tester.pump();
         await tapShown(tester, find.byKey(photoKey));
         expect(added, [wi263Sourdough], reason: 'add photo works');
 
@@ -424,6 +429,8 @@ void main() {
         expect(shown(find.byKey(wi263DeletedBannerKey)), findsOneWidget);
 
         expect(find.byKey(stripKey), findsNothing, reason: 'strip hidden');
+        await tester.ensureVisible(find.byKey(photoKey));
+        await tester.pump();
         expect(shown(find.byKey(photoKey)), findsOneWidget);
         await tapShown(tester, find.byKey(photoKey));
         expect(added, [wi263Sourdough], reason: 'no second photo');

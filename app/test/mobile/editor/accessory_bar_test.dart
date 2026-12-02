@@ -111,18 +111,24 @@ FontWeight _weight(TextStyle style) => style.fontWeight ?? FontWeight.w400;
 
 void main() {
   holdFontFetches();
+  // #298: eight 39-wide buttons fit beside "Done" only in the shipped font.
+  wi298UseShippedFonts();
 
-  group('AC1 seven buttons', () {
+  group('AC1 eight buttons', () {
+    // TEST-CHANGE (#298, Spec #296 Req 9-10, L4): Web link is the eighth
+    // button, second, and at text scale 1.0 every button is 39 wide (was
+    // seven buttons, each 44 points square).
     testWidgets(
-      'the bar shows seven buttons in the board order each 44 points square',
+      'the bar shows eight buttons in the board order each 39 by 44 points',
       (tester) async {
         await pumpAccessoryEditor(tester);
+        expect(wi262Buttons, hasLength(8));
         Rect? previous;
         for (final (key, label) in wi262Buttons) {
           final button = shown(find.byKey(key));
           expect(button, findsOneWidget, reason: label);
           final box = tester.getRect(button);
-          expect(box.width, closeTo(44, 0.5), reason: label);
+          expect(box.width, closeTo(39, 0.5), reason: label);
           expect(box.height, closeTo(44, 0.5), reason: label);
           if (previous == null) {
             expect(box.left, closeTo(2, 0.5), reason: 'pad h2: $label');

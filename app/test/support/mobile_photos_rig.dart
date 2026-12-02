@@ -169,6 +169,11 @@ class PhotoRig {
   /// Taps B5's add-photo button (the keyboard must be up) and lets the
   /// sheet open.
   Future<void> tapAddPhoto(WidgetTester tester) async {
+    // TEST-CHANGE (#298): eight bar buttons now; with the fallback test font
+    // "Done" is 96 wide and the scrolled bar puts Add photo under it (with
+    // the shipped fonts all eight fit, #298 AC7). Scroll it into view.
+    await tester.ensureVisible(find.byKey(wi265AddPhotoKey));
+    await tester.pump();
     final button = shown(find.byKey(wi265AddPhotoKey));
     expect(button, findsOneWidget, reason: 'the add photo button is shown');
     await tester.tap(button);
