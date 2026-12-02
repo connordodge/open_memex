@@ -266,6 +266,23 @@ void main() {
       _expectClamp('\r\n- |a', '\r\n-| a', '|\r\n- a');
     });
 
+    test('clampSelection treats a tap on its own items marker as a tap', () {
+      // The old caret is at this item's text start; a tap lands anywhere in
+      // its marker but one unit before the text start, and goes to the text
+      // start (Req 11), not to the line above.
+      _expectClamp('x\n- |a', 'x\n|- a', 'x\n- |a');
+      _expectClamp('x\n  - |a', 'x\n | - a', 'x\n  - |a');
+      _expectClamp('x\n  - |a', 'x\n|  - a', 'x\n  - |a');
+      _expectClamp('x\n\t- |a', 'x\n\t|- a', 'x\n\t- |a');
+      _expectClamp('x\n- [ ] |a', 'x\n- [ |] a', 'x\n- [ ] |a');
+      _expectClamp('x\n- [ ] |a', 'x\n|- [ ] a', 'x\n- [ ] |a');
+      _expectClamp('x\n12. |a', 'x\n12|. a', 'x\n12. |a');
+      _expectClamp('x\n> |a', 'x\n|> a', 'x\n> |a');
+      _expectClamp('- |a', '|- a', '- |a');
+      // Control: one unit before the text start is a left arrow.
+      _expectClamp('x\n- [ ] |a', 'x\n- [ ]| a', 'x|\n- [ ] a');
+    });
+
     test('clampSelection treats a caret leaving a range as a tap', () {
       // The old selection is a range ending at the text start, not a caret.
       _expectClamp('x\n^- |a', 'x\n-| a', 'x\n- |a');
@@ -322,6 +339,19 @@ void main() {
       _expectClamp('x|\n- a\nb', 'x\n^- a\nb|', 'x\n^- a\nb|');
       _expectClamp('x|\n- a\nb', 'x\n- ^a\nb|', 'x\n- ^a\nb|');
       _expectClamp('x|\n- a', '^x\n- |a', '^x\n- |a');
+    });
+  });
+
+  group('caret clamp: range edge at an item line start', () {
+    test('clampSelection leaves a range end edge at an item line start', () {
+      // Control: an end edge one unit inside the marker moves.
+      _expectClamp('x|\n- a', '^x\n-| a', '^x\n- |a');
+      _expectClamp('x|\n- a', '^x\n|- a', '^x\n|- a');
+      _expectClamp('x|\n- a\n- b', '^x\n- a\n|- b', '^x\n- a\n|- b');
+      _expectClamp('x|\n  - a', '^x\n|  - a', '^x\n|  - a');
+      // A backward selection: its base is the end edge.
+      _expectClamp('x|\n- a', '|x\n^- a', '|x\n^- a');
+      _expectClamp('x|\r\n- a', '^x\r\n|- a', '^x\r\n|- a');
     });
   });
 
@@ -414,29 +444,24 @@ void main() {
       }
     });
 
-    test(
-      'markerBackspace returns null for a deletion of more than one code unit',
-      () {
-        // Control: the qualifying Backspace next to these cases.
-        _expectMarkerBackspace('x\n- |a', 'x\n-|a', 'x\n|a');
-        for (final (old, next) in const [
-          ('x\n- |a', 'x\n|a'),
-          ('x\n- |a', 'x|a'),
-          ('- [ ] |a', '- [|a'),
-          // A selected range deleted (the old selection is no caret).
-          ('- ^a|b', '- |b'),
-          ('-^ a|', '-|'),
-          // A forward delete at the text start.
-          ('- |ab', '- |b'),
-        ]) {
-          expect(
-            markerBackspace(_value(old), _value(next)),
-            isNull,
-            reason: old,
-          );
-        }
-      },
-    );
+    test('markerBackspace returns null for a deletion of more than one code unit', () {
+      // Control: the qualifying Backspace next to these cases.
+      _expectMarkerBackspace('x\n- |a', 'x\n-|a', 'x\n|a');
+      for (final (old, next) in const [
+        ('x\n- |a', 'x\n|a'),
+        ('x\n- |a', 'x|a'),
+        ('- [ ] |a', '- [|a'),
+        // A selected range deleted (the collapsed-selection guards are pinned
+        // by the range selection test).
+        ('- ^a|b', '- |b'),
+        ('-^ a|', '-|'),
+        // A forward delete at the text start (the caret guard is pinned by the
+        // forward delete of the separator test).
+        ('- |ab', '- |b'),
+      ]) {
+        expect(markerBackspace(_value(old), _value(next)), isNull, reason: old);
+      }
+    });
 
     test('markerBackspace returns null for an insertion or a selection-only update', () {
       // Control: the qualifying Backspace next to these cases.
@@ -452,6 +477,56 @@ void main() {
         expect(markerBackspace(_value(old), _value(next)), isNull, reason: old);
       }
     });
+
+    test(
+      'markerBackspace returns null for a forward delete of the separator',
+      () {
+        // An item whose text starts with a space: a Backspace and a forward
+        // delete at the text start give the same text; only the caret differs.
+        _expectMarkerBackspace('- | a', '-| a', '| a');
+        _expectMarkerBackspace('- [ ] | a', '- [ ]| a', '| a');
+        for (final (old, next) in const [
+          ('- | a', '- |a'),
+          ('- [ ] | a', '- [ ] |a'),
+          ('x\n> | a', 'x\n> |a'),
+        ]) {
+          expect(
+            markerBackspace(_value(old), _value(next)),
+            isNull,
+            reason: old,
+          );
+        }
+      },
+    );
+
+    test(
+      'markerBackspace returns null for a range selection on either value',
+      () {
+        // Control: the qualifying Backspace on the same text.
+        _expectMarkerBackspace('- |a', '-|a', '|a');
+        // The old selection is a range whose extent is the item's text start.
+        expect(markerBackspace(_value('-^ |a'), _value('-|a')), isNull);
+        // The new selection is a range ending one unit before the caret.
+        expect(markerBackspace(_value('- |a'), _value('^-|a')), isNull);
+      },
+    );
+
+    test(
+      'markerBackspace returns null for a caret before the old text start',
+      () {
+        const old = (
+          text: '- a',
+          selection: SegmentSelection.collapsed(0),
+          composing: _noComposing,
+        );
+        const next = (
+          text: '-a',
+          selection: SegmentSelection.collapsed(-1),
+          composing: _noComposing,
+        );
+        expect(markerBackspace(old, next), isNull);
+      },
+    );
 
     test('markerBackspace returns null for a caret outside the old text', () {
       // A stale selection past the end of the old text is no Backspace.
@@ -507,6 +582,40 @@ void main() {
         )),
         isNull,
       );
+    });
+  });
+
+  group('marker Backspace then clamp (D6, D8)', () {
+    test('clampSelection keeps the caret of a marker Backspace on an item that starts with a marker', () {
+      // The controller clamps the new value after the formatter chain:
+      // the old caret (an offset in the old text) can equal the new text
+      // start by accident; the caret must stay at the new item's text start.
+      for (final (old, next, want) in const [
+        ('x\n> |> x', 'x\n>|> x', 'x\n> |x'),
+        ('x\n> |- x', 'x\n>|- x', 'x\n- |x'),
+        ('x\n- |- x', 'x\n-|- x', 'x\n- |x'),
+        ('x\n- [ ] |- x', 'x\n- [ ]|- x', 'x\n- |x'),
+        ('x\n  - |- x', 'x\n  -|- x', 'x\n- |x'),
+        // The first line has no line above.
+        ('> |> x', '>|> x', '> |x'),
+      ]) {
+        final oldValue = _value(old);
+        final edit = markerBackspace(oldValue, _value(next));
+        expect(edit, isNotNull, reason: old);
+        final text = edit!.apply(oldValue.text);
+        final (wantText, wantSel) = _parse(want);
+        expect(text, wantText, reason: old);
+        expect(
+          clampSelection(
+            text,
+            oldValue.selection,
+            edit.selection!,
+            composing: false,
+          ),
+          wantSel,
+          reason: old,
+        );
+      }
     });
   });
 
