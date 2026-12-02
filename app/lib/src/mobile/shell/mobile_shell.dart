@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../state/app_lifecycle.dart';
 import '../../state/editor_controller.dart';
 import '../../state/hosted_connection_state.dart';
+import '../../state/mobile/editor_focus.dart';
 import '../../state/mobile/mobile_selection.dart';
 import '../../state/revision_poller.dart';
 import '../../state/tabs_state.dart' show VirtualTodayTab;
@@ -163,7 +164,12 @@ class _MobileShellState extends ConsumerState<MobileShell> {
 
   Widget _oneColumn(BuildContext context, MobileSelectionState selection) {
     final top = selection.top;
-    final keyboardUp = MediaQuery.viewInsetsOf(context).bottom > 0;
+    // The tab bar hides while the keyboard row shows (ruling D9).
+    final keyboardRow = mobileKeyboardRowShown(
+      active: true,
+      bottomInset: MediaQuery.viewInsetsOf(context).bottom,
+      editorFocused: ref.watch(mobileFocusedEditorProvider) != null,
+    );
     return Column(
       children: [
         Expanded(
@@ -186,7 +192,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             ],
           ),
         ),
-        if (!keyboardUp) const MobileTabBar(),
+        if (!keyboardRow) const MobileTabBar(),
       ],
     );
   }

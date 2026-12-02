@@ -1,3 +1,6 @@
+import 'dart:async' show scheduleMicrotask;
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart' show TextInputFormatter;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +13,7 @@ import '../../state/app_lifecycle.dart';
 import '../../state/clock.dart';
 import '../../state/daily_state.dart';
 import '../../state/editor_controller.dart';
+import '../../state/mobile/editor_focus.dart';
 import '../../state/mobile/mobile_selection.dart';
 import '../../state/mobile/note_actions_state.dart';
 import '../../state/mobile/photo_insert.dart' show photoPillSuffix;
@@ -24,6 +28,7 @@ import '../photos/photo_strip.dart';
 import '../shell/mobile_chrome.dart';
 import 'accessory_bar.dart';
 import 'conflict_view.dart';
+import 'hardware_keys.dart';
 import 'note_title_field.dart';
 import 'return_edits.dart';
 
@@ -236,6 +241,10 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   /// until a save succeeds; null when none.
   String? _refused;
 
+  /// The focused editor flag (WI #308, ruling D9): set while [_focus] has
+  /// the focus.
+  late final MobileFocusedEditor _focusFlag;
+
   EditorController get _editor => ref.read(editorControllerProvider.notifier);
 
   bool get _active => _editor.activeNoteId == widget.noteId;
@@ -244,6 +253,8 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   void initState() {
     super.initState();
     _text.addListener(_onText);
+    _focusFlag = ref.read(mobileFocusedEditorProvider.notifier);
+    _focus.addListener(_onFocus);
     ref.listenManual(editorControllerProvider, (_, _) => _sync());
     ref.listenManual(appLifecycleProvider, (_, next) {
       if (next == AppLifecycleState.inactive ||
@@ -257,14 +268,40 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   @override
   void didUpdateWidget(MobileEditor old) {
     super.didUpdateWidget(old);
-    if (old.noteId != widget.noteId) _sync();
+    if (old.noteId != widget.noteId) {
+      _sync();
+      // The focused field now edits the new note (after this build).
+      if (_focus.hasFocus) {
+        final oldId = old.noteId;
+        scheduleMicrotask(() {
+          _focusFlag.lost(oldId);
+          if (mounted && _focus.hasFocus) _focusFlag.gained(widget.noteId);
+        });
+      }
+    }
   }
 
   @override
   void dispose() {
     _text.dispose();
-    _focus.dispose();
+    _focus
+      ..removeListener(_onFocus)
+      ..dispose();
+    // A disposed node may not report its loss; clear the flag after this
+    // frame's tree work, only while it still holds this note.
+    final noteId = widget.noteId;
+    final flag = _focusFlag;
+    scheduleMicrotask(() => flag.lost(noteId));
     super.dispose();
+  }
+
+  /// Sets or clears the focused editor flag as [_focus] gains or loses it.
+  void _onFocus() {
+    if (_focus.hasFocus) {
+      _focusFlag.gained(widget.noteId);
+    } else {
+      _focusFlag.lost(widget.noteId);
+    }
   }
 
   String _personOf(String body) => switch (_kind) {
@@ -443,7 +480,18 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
 
     final conflict = ref.watch(mobileEditorConflictSlotProvider);
     final insets = MediaQuery.viewInsetsOf(context).bottom;
-    final keyboardUp = insets > 0 && active;
+    // The keyboard row (ruling D9): on the iOS keyboard, or at the bottom
+    // above the safe area with a hardware keyboard (focused at inset 0).
+    final keyboardRow = mobileKeyboardRowShown(
+      active: active,
+      bottomInset: insets,
+      editorFocused: ref.watch(mobileFocusedEditorProvider) != null,
+    );
+    // Under the row: the keyboard, or at inset 0 the bottom safe area (the
+    // tab bar that pads it is hidden while the row shows).
+    final bottom = keyboardRow
+        ? math.max(insets, MediaQuery.paddingOf(context).bottom)
+        : insets;
     final strip = ref.watch(mobilePhotoStripSlotProvider);
     final accessory = ref.watch(mobileAccessoryBarSlotProvider);
     final readOnly = ref.watch(mobileEditorReadOnlyProvider(noteId));
@@ -467,40 +515,44 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
                 cursorColor: OmColors.accent,
                 selectionColor: OmColors.selection,
               ),
-              child: TextField(
-                key: _fieldKey,
+              child: MobileHardwareKeys(
                 controller: _text,
-                focusNode: _focus,
-                // Typing reaches the controller through [_onText]. While
-                // the controller does not hold the note (it is loading) the
-                // field takes no typing, which would be lost.
-                readOnly: !active || readOnly,
-                expands: true,
-                maxLines: null,
-                keyboardType: TextInputType.multiline,
-                // Return continues lists (Spec #296 Req 1-6): platform
-                // text input only, never programmatic controller writes.
-                inputFormatters: [_returnFormatter],
-                textAlignVertical: TextAlignVertical.top,
-                smartDashesType: SmartDashesType.disabled,
-                smartQuotesType: SmartQuotesType.disabled,
-                style: mobileBodyStyle(),
-                cursorColor: OmColors.accent,
-                cursorWidth: 2,
-                cursorHeight: 21,
-                decoration: const InputDecoration.collapsed(hintText: null),
+                editable: active && !readOnly,
+                child: TextField(
+                  key: _fieldKey,
+                  controller: _text,
+                  focusNode: _focus,
+                  // Typing reaches the controller through [_onText]. While
+                  // the controller does not hold the note (it is loading) the
+                  // field takes no typing, which would be lost.
+                  readOnly: !active || readOnly,
+                  expands: true,
+                  maxLines: null,
+                  keyboardType: TextInputType.multiline,
+                  // Return continues lists (Spec #296 Req 1-6): platform
+                  // text input only, never programmatic controller writes.
+                  inputFormatters: [_returnFormatter],
+                  textAlignVertical: TextAlignVertical.top,
+                  smartDashesType: SmartDashesType.disabled,
+                  smartQuotesType: SmartQuotesType.disabled,
+                  style: mobileBodyStyle(),
+                  cursorColor: OmColors.accent,
+                  cursorWidth: 2,
+                  cursorHeight: 21,
+                  decoration: const InputDecoration.collapsed(hintText: null),
+                ),
               ),
             ),
           ),
         ),
         if (strip != null && active && !readOnly && vault is HostedVaultRef)
           strip(vault, noteId),
-        if (keyboardUp)
+        if (keyboardRow)
           _KeyboardRow(
             accessory: accessory?.call(_text, _addPhoto),
             onDone: _done,
           ),
-        SizedBox(height: insets),
+        SizedBox(height: bottom),
       ],
     );
   }

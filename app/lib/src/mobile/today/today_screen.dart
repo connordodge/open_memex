@@ -7,6 +7,7 @@ import '../../dates.dart';
 import '../../state/app_lifecycle.dart';
 import '../../state/clock.dart';
 import '../../state/daily_state.dart';
+import '../../state/mobile/editor_focus.dart';
 import '../../state/mobile/mobile_selection.dart';
 import '../../state/tabs_state.dart' show VirtualTodayTab;
 import '../../state/vault_state.dart';
@@ -113,15 +114,23 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
   }
 }
 
-/// Today's nav bar "Done" (Key `mobile-editor-done`) while the keyboard is
-/// down (pack 261, A1.9): saves at once and leaves the field. While the
-/// keyboard is up "Done" is the keyboard row's.
+/// Today's nav bar "Done" (Key `mobile-editor-done`) while the keyboard row
+/// is hidden (pack 261, A1.9): saves at once and leaves the field. While
+/// the row shows ([mobileKeyboardRowShown]: the keyboard is up, or an
+/// editor field has the focus with a hardware keyboard) "Done" is the
+/// row's (ruling D9).
 class TodayNavDone extends ConsumerWidget {
   const TodayNavDone({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (MediaQuery.viewInsetsOf(context).bottom > 0) {
+    // The nav bar sits over Today's shown editor: the complement of its
+    // keyboard row.
+    if (mobileKeyboardRowShown(
+      active: true,
+      bottomInset: MediaQuery.viewInsetsOf(context).bottom,
+      editorFocused: ref.watch(mobileFocusedEditorProvider) != null,
+    )) {
       return const SizedBox.shrink();
     }
     return MobileNavTextButton(

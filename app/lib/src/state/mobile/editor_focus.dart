@@ -15,10 +15,12 @@ class MobileFocusedEditor extends Notifier<String?> {
   String? build() => null;
 
   /// The field of note [noteId]'s editor gained the focus.
-  void gained(String noteId) {}
+  void gained(String noteId) => state = noteId;
 
   /// The field of note [noteId]'s editor lost the focus.
-  void lost(String noteId) {}
+  void lost(String noteId) {
+    if (state == noteId) state = null;
+  }
 }
 
 /// Whether the keyboard row shows (D9): the editor is [active] and either
@@ -30,4 +32,4 @@ bool mobileKeyboardRowShown({
   required bool active,
   required double bottomInset,
   required bool editorFocused,
-}) => false;
+}) => active && (bottomInset > 0 || editorFocused);
