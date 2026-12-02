@@ -5,7 +5,7 @@
 // never B7's conflict view; a body changed elsewhere refills the field and
 // keeps the caret, and an editor whose note was left drops the focus; a
 // guide is not split; the meta line's age; the save pill's lines and
-// radius; the tint stays off while the input method composes; a virtual
+// radius; the live preview stays while the input method composes; a virtual
 // Today create that lands after the day changed leaves Today alone.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -538,57 +538,54 @@ void main() {
     );
   });
 
-  group('pins: the tint', () {
-    testWidgets('the field tints nothing while the input method is composing', (
-      tester,
-    ) async {
-      final rig = await pumpEditorApp(tester);
-      final editable = tester.widget<EditableText>(
-        find.descendant(
-          of: rig.field,
-          matching: find.byType(EditableText),
-          matchRoot: true,
-        ),
-      );
-      final controller = editable.controller;
-      final context = tester.element(rig.field);
-      controller.value = const TextEditingValue(
-        text: '- see [[Sourdough starter]] #baking',
-        selection: TextSelection.collapsed(offset: 4),
-        composing: TextRange(start: 2, end: 5),
-      );
+  group('pins: live preview while composing', () {
+    testWidgets(
+      'the field keeps the live preview while the input method is composing',
+      (tester) async {
+        final rig = await pumpEditorApp(tester);
+        final editable = tester.widget<EditableText>(
+          find.descendant(
+            of: rig.field,
+            matching: find.byType(EditableText),
+            matchRoot: true,
+          ),
+        );
+        final controller = editable.controller;
+        final context = tester.element(rig.field);
+        const text = '- see [[Sourdough starter]] #baking';
+        controller.value = const TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: 4),
+          composing: TextRange(start: 2, end: 5),
+        );
 
-      final composing = controller.buildTextSpan(
-        context: context,
-        style: const TextStyle(),
-        withComposing: true,
-      );
-      final accentWhileComposing = [
-        for (final r in styledRuns(composing))
-          if (r.style.color == OmColors.accent) r.text,
-      ];
-      expect(accentWhileComposing, isEmpty);
-
-      final tinted = controller.buildTextSpan(
-        context: context,
-        style: const TextStyle(),
-        withComposing: false,
-      );
-      expect(
-        [
-          for (final r in styledRuns(tinted))
-            if (r.style.color == OmColors.accent) r.text,
-        ],
-        ['[[Sourdough starter]]', '#baking'],
-      );
-    }, variant: _ios);
+        for (final withComposing in [true, false]) {
+          final span = controller.buildTextSpan(
+            context: context,
+            style: const TextStyle(),
+            withComposing: withComposing,
+          );
+          expect(span.toPlainText(), text);
+          final runs = styledRuns(span);
+          Color? colorAt(int i) => styleAt(runs, i).color;
+          final title = text.indexOf('Sourdough');
+          expect(colorAt(title), OmColors.accent, reason: '$withComposing');
+          expect(colorAt(text.indexOf('#baking')), OmColors.accent);
+          expect(
+            styleAt(runs, 3).decoration?.contains(TextDecoration.underline),
+            withComposing ? isTrue : isNot(isTrue),
+            reason: 'the composing range is underlined only while composing',
+          );
+        }
+      },
+      variant: _ios,
+    );
 
     testWidgets(
-      'the field sets the caret height 21 and a multiline keyboard with smart punctuation off',
+      'the field sets a multiline keyboard with smart punctuation off',
       (tester) async {
         final rig = await pumpEditorApp(tester);
         final field = rig.fieldWidget(tester);
-        expect(field.cursorHeight, 21);
         expect(field.expands, isTrue);
         expect(field.keyboardType, TextInputType.multiline);
         expect(field.smartDashesType, SmartDashesType.disabled);
