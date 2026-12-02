@@ -3,6 +3,45 @@
   <channel>
     <title>Open Memex</title>
     <item>
+      <title>Open Memex 0.10.0</title>
+      <sparkle:version>12</sparkle:version>
+      <sparkle:shortVersionString>0.10.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[## Highlights
+
+Open Memex 0.10.0 brings a live-preview editor to the mobile app: the iPhone and iPad editor now shows your notes styled as you type, the way the desktop editor does.
+
+- **Live preview.** Headings, bold, italic, strikethrough and code, links and wikilinks, tags, tables, list bullets and numbers, task checkboxes, quote bars, code blocks, horizontal rules, images and excerpt (transclusion) lines are styled in place. The markdown shows only around the caret. Today and Edit both use it. Tap a task's checkbox in the editor to tick it. Tap a link to follow it; if you are in Edit, the note is saved and you return to the read view first. Copy gives the raw markdown. Autocorrect, predictive text and dictation work as before.
+- **Return continues lists.** Return at the end of a task, bullet or numbered item starts the next one with the same marker and indentation, and numbers count up. Return on an empty item ends the list. Backspace at the start of an item's text removes the whole marker.
+- **Web link button.** A new button on the keyboard bar, "Web link", opens "Add web link" with Text and URL fields and inserts `[text](url)`. Selected text or a selected URL pre-fills the fields. The bar's buttons are slightly narrower, so all eight fit beside Done on an iPhone, and they are 44 pt wide again at large text sizes.
+- **iPad with a hardware keyboard.** Tab and Shift-Tab indent and outdent list items. The keyboard bar shows at the bottom of the screen even when no on-screen keyboard is up.
+- **Read view.** Tap a word to open the editor with the caret there. This changes one habit: tapping a task's text now opens the editor, and only the checkbox ticks the task.
+- **Photos.** A photo added at the end of a note now shows at once, with the caret on a new line below it.
+- **Desktop app and vault server.** Unchanged apart from the version number.
+
+Known issues:
+
+- A web link added right after `!` becomes an image link.
+- Tapping inside a code block in the read view puts the caret at the end of the block, not at the tapped character.
+
+## Upgrade
+
+No vault changes. Vaults at schema V9 open as they are.
+
+Self-update offers 0.10.0 to 0.9.0 installs. The desktop app and the vault server are unchanged apart from the version, so the server you already run needs no update. The mobile app is distributed through TestFlight, not through Self-update.
+
+### Rolling back
+
+Nothing in a vault or on a vault server changed, so 0.9.0 can be reinstalled.
+
+## Requirements
+
+Apple silicon Mac, macOS 14 or later (desktop app). The mobile app needs an iPhone or iPad and a vault server that the phone can reach, at home or over Tailscale. The vault server image needs a 64-bit x86 or ARM Linux host with Docker.
+]]></description>
+      <link>https://github.com/connordodge/open_memex/releases/tag/v0.10.0</link>
+      <enclosure url="https://github.com/connordodge/open_memex/releases/download/v0.10.0/Open-Memex-0.10.0-arm64.dmg" sparkle:edSignature="u+IhMO/a730gPc07dzb5EXiXkriqIfZ7BDiAi/qFCZkTH/tC632aHdtxzgkdLEybKzr2kukSmLPCxk/TnFXGCA==" length="39611372" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Open Memex 0.9.0</title>
       <sparkle:version>11</sparkle:version>
       <sparkle:shortVersionString>0.9.0</sparkle:shortVersionString>
