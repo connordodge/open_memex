@@ -2,12 +2,14 @@
 // the focus, and when the keyboard row (accessory bar and Done) shows.
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// The noteId of the mobile editor whose field holds the focus; null while
-/// no editor field has it.
+/// The noteId of the mobile editor whose field holds the focus and takes
+/// edits (its editor holds the note, which is not read-only, D22); null
+/// while no such field has it.
 final mobileFocusedEditorProvider =
     NotifierProvider<MobileFocusedEditor, String?>(MobileFocusedEditor.new);
 
-/// Set when an editor field gains the focus; cleared when it loses it only
+/// Set when an editor field gains the focus (or its focused field starts
+/// taking edits); cleared when it loses it (or stops taking edits) only
 /// while it still holds that editor's noteId (switching the iPad's right
 /// column does not drop the new note's focus).
 class MobileFocusedEditor extends Notifier<String?> {

@@ -242,8 +242,11 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   String? _refused;
 
   /// The focused editor flag (WI #308, ruling D9): set while [_focus] has
-  /// the focus.
+  /// the focus and the field takes edits ([_applyFocusFlag]).
   late final MobileFocusedEditor _focusFlag;
+
+  /// The note's read-only state (D22) at the last build.
+  bool _readOnlySeen = false;
 
   EditorController get _editor => ref.read(editorControllerProvider.notifier);
 
@@ -275,7 +278,7 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
         final oldId = old.noteId;
         scheduleMicrotask(() {
           _focusFlag.lost(oldId);
-          if (mounted && _focus.hasFocus) _focusFlag.gained(widget.noteId);
+          _applyFocusFlag();
         });
       }
     }
@@ -296,8 +299,21 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   }
 
   /// Sets or clears the focused editor flag as [_focus] gains or loses it.
-  void _onFocus() {
-    if (_focus.hasFocus) {
+  void _onFocus() => _applyFocusFlag();
+
+  /// Sets the focused editor flag to this note while [_focus] has the focus
+  /// and the field takes edits: the controller holds the note and it is not
+  /// read-only (D22, deleted elsewhere). Otherwise clears it, only while it
+  /// holds this note. A field that keeps the focus while it takes no edits
+  /// (loading, or deleted elsewhere, where the keyboard goes down) shows no
+  /// keyboard row, so the accessory bar cannot edit it and the nav-bar Done
+  /// and the tab bar show. Never call it during a build (it writes a
+  /// provider).
+  void _applyFocusFlag() {
+    if (!mounted) return;
+    final editable =
+        _active && !ref.read(mobileEditorReadOnlyProvider(widget.noteId));
+    if (_focus.hasFocus && editable) {
       _focusFlag.gained(widget.noteId);
     } else {
       _focusFlag.lost(widget.noteId);
@@ -325,6 +341,15 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   /// focus (after "Done" the keyboard stays down).
   void _sync() {
     if (!mounted) return;
+    final wasActive = _wasActive;
+    _syncField();
+    // Holding the note or not changes whether the focused field takes
+    // edits; this may run during a build, so the flag follows after it.
+    if (_wasActive != wasActive) scheduleMicrotask(_applyFocusFlag);
+  }
+
+  /// [_sync]'s field work.
+  void _syncField() {
     if (!_active) {
       if (_wasActive) {
         _wasActive = false;
@@ -495,6 +520,12 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     final strip = ref.watch(mobilePhotoStripSlotProvider);
     final accessory = ref.watch(mobileAccessoryBarSlotProvider);
     final readOnly = ref.watch(mobileEditorReadOnlyProvider(noteId));
+    if (readOnly != _readOnlySeen) {
+      _readOnlySeen = readOnly;
+      // A note deleted elsewhere takes no edits: its focused field no longer
+      // holds the flag (after this build), so the keyboard row goes.
+      scheduleMicrotask(_applyFocusFlag);
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
