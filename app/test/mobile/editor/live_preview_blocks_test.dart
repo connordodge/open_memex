@@ -22,6 +22,8 @@
 // (wi306_blocks.dart), geometry from the pumped field's own boxes.
 //
 // Invented note text only.
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/mobile/markdown/markdown_styles.dart';
@@ -249,6 +251,62 @@ void main() {
       },
       variant: _ios,
     );
+
+    testWidgets('the code box reaches 12 px past the text on each side', (
+      tester,
+    ) async {
+      final rig = await pumpLivePreview(tester, person: _fenced);
+      await rig.unfocus(tester);
+      final field = wi306EditableRect(tester, rig);
+      final glyph = wi305GlyphRect(tester, rig, _at(_fenced, 'let y') + 2);
+      final boxes = [
+        for (final op in _codeFills(wi306Paint(tester)))
+          if (wi306Covers(op.rect, glyph)) op.rect,
+      ];
+      expect(boxes, hasLength(1), reason: 'the code box is drawn');
+      expect(
+        boxes.single.left,
+        closeTo(field.left - 12, 1),
+        reason: 'the box starts 12 px left of the text',
+      );
+      expect(
+        boxes.single.right,
+        closeTo(field.right + 12, 1),
+        reason: 'the box ends 12 px right of the text',
+      );
+    }, variant: _ios);
+
+    testWidgets(
+      'a code block closed on the last line without a line break keeps its bottom padding',
+      (tester) async {
+        const person =
+            'Top words here\n'
+            'Before the code\n'
+            '```\n'
+            'let x = 1;\n'
+            'let y = 2;\n'
+            '```';
+        final rig = await pumpLivePreview(tester, person: person);
+        await rig.unfocus(tester);
+        final last = wi305GlyphRect(tester, rig, _at(person, 'let y'));
+        final boxes = [
+          for (final op in _codeFills(wi306Paint(tester)))
+            if (wi306Covers(op.rect, last)) op.rect,
+        ];
+        expect(boxes, hasLength(1), reason: 'the code box is drawn');
+        expect(
+          boxes.single.bottom,
+          greaterThanOrEqualTo(last.bottom + 8),
+          reason: 'the box keeps its bottom padding below the last code line',
+        );
+        expect(
+          boxes.single.bottom,
+          lessThanOrEqualTo(last.bottom + 20),
+          reason: 'and no more than a padding and a line below it',
+        );
+      },
+      variant: _ios,
+    );
   });
 
   group('AC2 fence lines reveal from any line of the block', () {
@@ -336,15 +394,27 @@ void main() {
         final dash = _at(person, '---');
         final under = _at(person, '___');
 
-        void expectRule(int at, String above, String below, String what) {
+        List<Wi306Op> rulesBetween(String above, String below) {
           final top = wi305GlyphRect(tester, rig, _at(person, above));
           final bottom = wi305GlyphRect(tester, rig, _at(person, below));
-          final rules = [
+          return [
             for (final op in _rules(wi306Paint(tester), field.width * 0.8))
               if (op.rect.center.dy >= top.bottom - wi306Eps &&
                   op.rect.center.dy <= bottom.top + wi306Eps)
                 op,
           ];
+        }
+
+        void expectNoRule(String above, String below, String what) {
+          expect(
+            rulesBetween(above, below),
+            isEmpty,
+            reason: 'no rule is drawn through the revealed $what',
+          );
+        }
+
+        void expectRule(int at, String above, String below, String what) {
+          final rules = rulesBetween(above, below);
           expect(rules, hasLength(1), reason: 'one rule drawn for $what');
           final rule = rules.single;
           expect(
@@ -369,18 +439,50 @@ void main() {
         _expectShown(tester, rig, dash, dash + 3, 'the --- characters');
         _expectFg2(rig, tester, dash, dash + 3);
         _expectHidden(tester, rig, under, under + 3, 'the other rule');
+        // The rule is not drawn through the characters; the other stays.
+        expectNoRule('Above', 'Between', 'the --- line');
+        expectRule(under, 'Between', 'Below', 'the ___ line');
 
         await rig.caret(tester, under + 3);
         _expectShown(tester, rig, under, under + 3, 'the ___ characters');
         _expectHidden(tester, rig, dash, dash + 3, 'the --- characters again');
+        expectNoRule('Between', 'Below', 'the ___ line');
+        expectRule(dash, 'Above', 'Between', 'the --- line again');
 
-        // Off the line, hidden again.
+        // Off the line, hidden again, both rules back.
         await rig.caret(tester, _at(person, 'Below') + 2);
         _expectHidden(tester, rig, dash, dash + 3, 'the --- characters');
         _expectHidden(tester, rig, under, under + 3, 'the ___ characters');
+        expectRule(dash, 'Above', 'Between', 'the --- line back');
+        expectRule(under, 'Between', 'Below', 'the ___ line back');
 
         expect(rig.text(tester), person);
         expect(rig.contentChanges, isEmpty);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a rule on the last line without a line break is drawn on its row',
+      (tester) async {
+        const person = 'Top words here\nAbove the rule\n---';
+        final rig = await pumpLivePreview(tester, person: person);
+        await rig.unfocus(tester);
+        final field = wi306EditableRect(tester, rig);
+        final above = wi305GlyphRect(tester, rig, _at(person, 'Above'));
+        final rules = _rules(wi306Paint(tester), field.width * 0.8);
+        expect(rules, hasLength(1), reason: 'the rule is drawn');
+        final y = rules.single.rect.center.dy;
+        expect(
+          y,
+          greaterThanOrEqualTo(above.bottom + 4),
+          reason: 'the rule is in its own row, not on the line above',
+        );
+        expect(
+          y,
+          lessThanOrEqualTo(above.bottom + 11),
+          reason: 'about the middle of a body line below it',
+        );
       },
       variant: _ios,
     );
@@ -578,6 +680,45 @@ void main() {
 
         expect(rig.text(tester), person);
         expect(rig.contentChanges, isEmpty);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a transclusion line at 200 percent text leaves room for the scaled excerpt glyph before its title',
+      (tester) async {
+        const raw = '![[2026-11-29#^q1w2e3]]';
+        const person =
+            'Top words here\nAbove the excerpt\nSecond line\n$raw\nBelow\n';
+        final rig = await pumpLivePreview(tester, person: person, textScale: 2);
+        await rig.unfocus(tester);
+        final field = wi306EditableRect(tester, rig);
+        final title = _at(person, raw) + 3;
+        final titleGlyph = wi305GlyphRect(tester, rig, title);
+        final ops = wi306Paint(tester);
+        final glyphs = _drawnLeftOf(
+          ops,
+          wi306FieldParagraph(ops, titleGlyph),
+          titleGlyph,
+          left: field.left,
+          right: titleGlyph.left,
+        );
+        expect(glyphs, isNotEmpty, reason: 'the excerpt glyph is drawn');
+        final width = glyphs.map((g) => g.rect.width).reduce(math.max);
+        final right = glyphs.map((g) => g.rect.right).reduce(math.max);
+        // The 16 point glyph is 32 at 200 percent, and its room is the
+        // glyph and its 6 point gap.
+        expect(width, closeTo(32, 3), reason: 'the glyph is scaled to 200%');
+        expect(
+          right,
+          lessThanOrEqualTo(titleGlyph.left + wi306Eps),
+          reason: 'the glyph ends before the title',
+        );
+        expect(
+          titleGlyph.left - field.left,
+          closeTo(32 + 6, 3),
+          reason: 'the title starts after the scaled glyph and its gap',
+        );
       },
       variant: _ios,
     );

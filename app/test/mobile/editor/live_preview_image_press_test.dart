@@ -81,7 +81,10 @@ void main() {
         final gesture = await tester.startGesture(
           tester.getCenter(wi306Block(_line)),
         );
-        await gesture.up(timeStamp: kLongPressTimeout);
+        // Let the clock run, so the field's own long press recognizer fires
+        // when nothing on the picture stops it.
+        await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+        await gesture.up();
         await tester.pump();
         await tester.pump();
 

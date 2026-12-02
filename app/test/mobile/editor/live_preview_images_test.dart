@@ -30,8 +30,11 @@ import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/mobile/editor/mobile_editor.dart'
+    show mobileEditorReadOnlyProvider;
 import 'package:open_memex_app/src/mobile/read/read_image.dart'
     show mobileReadImageRetryKey;
+import 'package:open_memex_app/src/state/mobile/note_actions_state.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 import 'package:open_memex_app/src/vault_access/attachments_access.dart';
 
@@ -223,6 +226,206 @@ void main() {
     );
   });
 
+  group('AC4 two image lines in a row', () {
+    testWidgets(
+      'two image lines in a row each show their own block with its line as tall as the block',
+      (tester) async {
+        const names = ['IMG_first.jpg', 'IMG_second.png'];
+        final person = [
+          'Alpha words here',
+          'Bravo words here',
+          'Delta words here',
+          for (final n in names) wi306ImageLine(n),
+          'Charlie words here',
+          '',
+        ].join('\n');
+        final images = Wi306Images();
+        final rig = await pumpLivePreview(
+          tester,
+          person: person,
+          overrides: [images.override],
+        );
+        await rig.unfocus(tester);
+        final text = rig.text(tester);
+        final above = wi305GlyphRect(tester, rig, wi306LineStart(text, 2));
+        final below = wi305GlyphRect(tester, rig, wi306LineStart(text, 5));
+
+        final first = tester.getRect(wi306Block(3));
+        final second = tester.getRect(wi306Block(4));
+        expect(first.height, closeTo(wi306LoadingHeight, 0.5));
+        expect(second.height, closeTo(wi306LoadingHeight, 0.5));
+        expect(
+          second.top,
+          closeTo(first.bottom, wi306Eps),
+          reason: 'the second block starts where the first ends',
+        );
+        expect(first.top, greaterThanOrEqualTo(above.bottom - wi306Eps));
+        expect(second.bottom, lessThanOrEqualTo(below.top + wi306Eps));
+        expect(
+          below.top - above.bottom,
+          closeTo(2 * wi306LoadingHeight, 2 * wi306Eps),
+          reason: 'the two lines take exactly their blocks height',
+        );
+        expect(images.loadsOf(names[0]), 1);
+        expect(images.loadsOf(names[1]), 1);
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC4 image blocks at 200 percent text', () {
+    testWidgets(
+      'an image line at 200 percent text is as tall as its block while loading and once loaded',
+      (tester) async {
+        const name = 'IMG_scaled.jpg';
+        final person = _note(name);
+        final images = Wi306Images();
+        final rig = await pumpLivePreview(
+          tester,
+          person: person,
+          textScale: 2,
+          overrides: [images.override],
+        );
+        await rig.focusAt(tester, 2);
+        final pitch = _pitch(tester, rig);
+        final plain = wi306Pitch(tester, rig, 1);
+        expect(
+          plain,
+          greaterThan(30),
+          reason: 'the body lines are scaled to 200 percent',
+        );
+
+        final loading = _expectBlockInLine(
+          tester,
+          rig,
+          _line,
+          pitch: pitch,
+          what: 'the loading block at 200 percent',
+        );
+        expect(
+          loading.height,
+          closeTo(wi306LoadingHeight, 0.5),
+          reason: 'the loading block is 236 high whatever the text scale',
+        );
+
+        images.complete(name, AttachmentBytes(_picture));
+        await tester.pump();
+        await wi306Decode(tester, wi306Block(_line));
+
+        final loaded = _expectBlockInLine(
+          tester,
+          rig,
+          _line,
+          pitch: pitch,
+          what: 'the loaded picture at 200 percent',
+        );
+        expect(
+          loaded.height,
+          closeTo(loaded.width / 2, wi306Eps),
+          reason: 'the 2:1 picture keeps its aspect',
+        );
+        _expectCaret(tester, rig, 2);
+        expect(rig.text(tester), person);
+        expect(rig.contentChanges, isEmpty);
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC4 pictures loading above the view', () {
+    testWidgets(
+      'scrolling up past unloaded pictures keeps the text in view where it is when they load',
+      (tester) async {
+        final buffer = StringBuffer();
+        for (var i = 0; i < 40; i++) {
+          buffer.writeln(wi306ImageLine('IMG_up_$i.jpg'));
+          for (var k = 0; k < 4; k++) {
+            buffer.writeln('Row $i $k words');
+          }
+        }
+        final person = buffer.toString();
+        final images = Wi306Images()..answer = (_) => AttachmentBytes(_picture);
+        final rig = await pumpLivePreview(
+          tester,
+          person: person,
+          overrides: [images.override],
+        );
+        await rig.unfocus(tester);
+        final scrollable = tester.state<ScrollableState>(
+          find.descendant(of: rig.field, matching: find.byType(Scrollable)),
+        );
+        final view = tester.getRect(rig.field);
+        final text = rig.text(tester);
+
+        // Lets every picture laid out decode and the heights apply.
+        Future<void> settle() async {
+          for (var i = 0; i < 60; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 10)),
+            );
+            await tester.pump();
+          }
+          for (var i = 0; i < 4; i++) {
+            await tester.pump();
+          }
+        }
+
+        /// The first plain row fully inside the view whose picture starts
+        /// above the view: its offset and top. Only pictures above it move
+        /// it, and those are the ones the field has to absorb.
+        (int, double)? marker() {
+          for (var line = 0; line < 200; line++) {
+            if (line % 5 == 0) continue;
+            final at = wi306LineStart(text, line);
+            final rect = wi305GlyphRect(tester, rig, at);
+            final image = wi305GlyphRect(
+              tester,
+              rig,
+              wi306LineStart(text, line - line % 5),
+            );
+            if (rect.top >= view.top + 4 &&
+                rect.bottom <= view.bottom - 4 &&
+                image.top < view.top) {
+              return (at, rect.top);
+            }
+          }
+          return null;
+        }
+
+        await settle();
+        var corrected = 0.0;
+        var checked = 0;
+        for (var step = 0; step < 8; step++) {
+          final target = math.max(0.0, scrollable.position.pixels - 330);
+          scrollable.position.jumpTo(target);
+          // One frame: the pictures now near are built, still at their
+          // reserved height.
+          await tester.pump();
+          final found = marker();
+          await settle();
+          corrected += (scrollable.position.pixels - target).abs();
+          if (found == null) continue;
+          checked++;
+          final (at, top) = found;
+          expect(
+            wi305GlyphRect(tester, rig, at).top,
+            closeTo(top, wi306Eps),
+            reason: 'the row in view stays put when pictures above it load',
+          );
+        }
+        expect(checked, greaterThanOrEqualTo(4), reason: 'steps checked');
+        expect(
+          corrected,
+          greaterThan(wi306Eps),
+          reason: 'pictures above the view changed height and were absorbed',
+        );
+        expect(rig.text(tester), person);
+        expect(rig.contentChanges, isEmpty);
+      },
+      variant: _ios,
+    );
+  });
+
   group('AC5 a failed image and Retry', () {
     testWidgets(
       'an image that fails to load shows Couldnt load and Retry and a tap on Retry loads it again without moving the caret or changing the text',
@@ -379,6 +582,43 @@ void main() {
   });
 
   group('AC8 a tap on a picture', () {
+    testWidgets('a tap on a picture does nothing while the note is read only', (
+      tester,
+    ) async {
+      const name = 'IMG_readonly.jpg';
+      final person = _note(name);
+      final images = Wi306Images()..answer = (_) => AttachmentBytes(_picture);
+      final rig = await pumpLivePreview(
+        tester,
+        person: person,
+        overrides: [images.override],
+      );
+      await rig.focusAt(tester, 2);
+      await wi306Decode(tester, wi306Block(_line));
+      rig.editor.read(mobileDeletedNotesProvider.notifier).state = {
+        wi261TodayNote,
+      };
+      await settleMobile(tester);
+      expect(
+        rig.editor.read(mobileEditorReadOnlyProvider(wi261TodayNote)),
+        isTrue,
+      );
+      final before = rig.editor.fieldSelection(tester);
+      rig.contentChanges.clear();
+
+      await tester.tap(wi306Block(_line));
+      await tester.pump();
+      await tester.pump();
+
+      expect(
+        rig.editor.fieldSelection(tester),
+        before,
+        reason: 'the caret stays where it was',
+      );
+      expect(rig.text(tester), person);
+      expect(rig.contentChanges, isEmpty);
+    }, variant: _ios);
+
     testWidgets(
       'a tap on a picture puts the caret at the end of its line and focuses the field with no content change',
       (tester) async {
