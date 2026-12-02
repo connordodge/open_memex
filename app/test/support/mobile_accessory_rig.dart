@@ -4,6 +4,9 @@
 // note titles and tags served through `noteTitlesAsyncProvider` and
 // `tagsAsyncProvider`, and the keyboard up; or the bar alone over a field.
 // Field texts are written with `|` for the caret.
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,6 +23,7 @@ import 'mobile_shell_rig.dart' show shown;
 
 /// Pack 262 "Keys", in the bar's left-to-right order.
 const wi262LinkKey = Key('mobile-accessory-link');
+const wi262WebLinkKey = Key('mobile-accessory-web-link'); // #298
 const wi262TagKey = Key('mobile-accessory-tag');
 const wi262ChecklistKey = Key('mobile-accessory-checklist');
 const wi262BulletKey = Key('mobile-accessory-bullet');
@@ -32,9 +36,11 @@ const wi262TagPanelKey = Key('mobile-tag-suggestions');
 /// The Key of row [index] of the "LINK TO NOTE" panel.
 Key wi262LinkRowKey(int index) => Key('mobile-link-suggestion-$index');
 
-/// The bar's buttons left to right with their VoiceOver labels (pack 262).
+/// The bar's buttons left to right with their VoiceOver labels (pack 262;
+/// Spec #296 Req 9 adds Web link second).
 const wi262Buttons = <(Key, String)>[
   (wi262LinkKey, 'Link to note'),
+  (wi262WebLinkKey, 'Web link'),
   (wi262TagKey, 'Tag'),
   (wi262ChecklistKey, 'Checklist'),
   (wi262BulletKey, 'Bullet list'),
@@ -250,4 +256,39 @@ Future<MobileRig> pumpBareBar(
       ),
     ),
   );
+}
+
+/// google_fonts' file-name weight words, by weight (#298).
+const _wi298Weights = {
+  400: 'Regular',
+  500: 'Medium',
+  600: 'SemiBold',
+  700: 'Bold',
+};
+
+/// Registers the bundled weights of [family] under the names google_fonts
+/// gives its TextStyles (`<family>_regular`, `<family>_500`, ...).
+Future<void> _wi298LoadFamily(String family) async {
+  for (final MapEntry(key: weight, value: word) in _wi298Weights.entries) {
+    final file = File('assets/google_fonts/$family-$word.ttf');
+    if (!file.existsSync()) continue;
+    final name = weight == 400 ? '${family}_regular' : '${family}_$weight';
+    final loader = FontLoader(name)
+      ..addFont(Future.value(ByteData.sublistView(file.readAsBytesSync())));
+    await loader.load();
+  }
+}
+
+/// WI #298: lays the file's text out in the shipped Inter Tight and
+/// JetBrains Mono (as `widgets/version_label_fit_test.dart` does), so the
+/// keyboard row's "Done" is its real 68.5 wide and the eight 39-wide bar
+/// buttons fit beside it on a 390 phone (Spec #296 Req 10: 2 + 8 x 39 +
+/// 68.5 = 382.5). The fallback test font draws every glyph a full em wide,
+/// which makes "Done" 96 wide and puts Add photo under it. Call once at the
+/// top of `main()`, after `holdFontFetches()`.
+void wi298UseShippedFonts() {
+  setUpAll(() async {
+    await _wi298LoadFamily('InterTight');
+    await _wi298LoadFamily('JetBrainsMono');
+  });
 }
