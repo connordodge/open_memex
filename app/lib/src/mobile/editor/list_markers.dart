@@ -132,8 +132,15 @@ SegmentSelection clampSelection(
     final m = _markerAt(markers, next.extentOffset, atLineStart: true);
     if (m == null) return next;
     // Moving left from this item's text start: to the end of the line
-    // above; on the first line the caret stays at the text start.
-    final movingLeft = old.isCollapsed && old.extentOffset == m.textStart;
+    // above; on the first line the caret stays at the text start. A left
+    // arrow moves exactly one unit (the unit before a text start is always
+    // one ASCII unit), so any other offset in the marker is a tap, as is
+    // a caret placed by an edit (a marker Backspace puts it at the line
+    // start, at least two units back).
+    final movingLeft =
+        old.isCollapsed &&
+        old.extentOffset == m.textStart &&
+        next.extentOffset == m.textStart - 1;
     if (movingLeft && m.start > 0) {
       return SegmentSelection.collapsed(_endOfLineAbove(text, m.start));
     }
