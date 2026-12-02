@@ -717,37 +717,68 @@ const String _urlTrailing = '.,;:!?';
 
 /// The tokens of `[from, to)` of the line [content], line-local, sorted by
 /// start (an outer token before the tokens nested in it): `tokenizeInline`'s
-/// tokens (escapes left out) and the bare URLs of `bareUrlRanges`. A bare
-/// URL never starts inside another token's markup or inside a code span,
-/// wikilink, transclusion or tag, and is cut short where one starts.
+/// tokens (escapes left out) and the bare URLs of `bareUrlRanges`.
+///
+/// A bare URL never starts inside another token's markup or inside a code
+/// span, wikilink, transclusion, tag, link or attachment reference (so a URL
+/// used as link text is part of the link, never a token of its own). It wins
+/// over emphasis and strike: one whose opening marker falls inside the URL
+/// is left out, and the URL keeps its whole target. It is cut short where
+/// any other token starts, or where an emphasis or strike that opened before
+/// it closes.
 List<PreviewToken> _inline(String content, int from, int to) {
   if (from >= to) return const [];
   final stretch = content.substring(from, to);
-  final out = <PreviewToken>[];
-  // Line-local ranges a bare URL may not enter.
+  final all = <PreviewToken>[
+    for (final t in tokenizeInline(
+      stretch,
+      before: unitBeforeInLine(content, from),
+    ))
+      ?_token(t, stretch, from),
+  ];
+  if (!stretch.contains(':')) return all;
+  final found = bareUrlRanges(stretch);
+  if (found.isEmpty) return all;
+  // Line-local ranges a bare URL may not enter, first from every token but
+  // emphasis and strike.
   final blocks = <InlineRange>[];
-  for (final t in tokenizeInline(
-    stretch,
-    before: unitBeforeInLine(content, from),
-  )) {
-    final token = _token(t, stretch, from);
-    if (token == null) continue;
-    out.add(token);
+  for (final token in all) {
+    if (_isEmphasis(token.kind)) continue;
     blocks.addAll(token.hidden);
     if (token.kind
         case PreviewTokenKind.code ||
             PreviewTokenKind.wikilink ||
             PreviewTokenKind.transclusion ||
-            PreviewTokenKind.tag) {
+            PreviewTokenKind.tag ||
+            PreviewTokenKind.link ||
+            PreviewTokenKind.attachment) {
       blocks.add(token.span);
     }
   }
-  if (!stretch.contains(':')) return out;
-  var urls = false;
-  for (final url in bareUrlRanges(stretch)) {
+  // The stretch of each URL those leave it, line-local.
+  final claimed = <InlineRange>[];
+  for (final url in found) {
     final start = url.start + from;
     if (blocks.any((b) => b.start <= start && start < b.end)) continue;
     var end = url.end + from;
+    for (final b in blocks) {
+      if (start < b.start && b.start < end) end = b.start;
+    }
+    claimed.add(InlineRange(start, end));
+  }
+  final out = <PreviewToken>[];
+  for (final token in all) {
+    if (_isEmphasis(token.kind)) {
+      final opener = token.span.start;
+      if (claimed.any((u) => u.start <= opener && opener < u.end)) continue;
+      blocks.addAll(token.hidden);
+    }
+    out.add(token);
+  }
+  var urls = false;
+  for (final url in claimed) {
+    final start = url.start;
+    var end = url.end;
     for (final b in blocks) {
       if (start < b.start && b.start < end) end = b.start;
     }
@@ -779,6 +810,13 @@ List<PreviewToken> _inline(String content, int from, int to) {
   }
   return out;
 }
+
+/// Whether [kind] is emphasis or strike, which a bare URL wins over.
+bool _isEmphasis(PreviewTokenKind kind) =>
+    kind == PreviewTokenKind.bold ||
+    kind == PreviewTokenKind.italic ||
+    kind == PreviewTokenKind.boldItalic ||
+    kind == PreviewTokenKind.strike;
 
 /// The preview token of the inline token [t] of [stretch], shifted by
 /// [by]; null for an escape.
