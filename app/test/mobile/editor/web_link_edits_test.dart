@@ -437,6 +437,67 @@ void main() {
     });
   });
 
+  group('AC1 a selection of only whitespace', () {
+    test(
+      'a selection of only whitespace pre-fills nothing and focuses Text',
+      () {
+        for (final marked in [
+          'Buy«   »today',
+          'Buy«\n»today',
+          'Buy«\r\n»today',
+          'Buy«\t  »today',
+          'Buy »   « today',
+        ]) {
+          expect(_prefill(marked), (
+            text: '',
+            url: '',
+            focus: WebLinkField.text,
+          ), reason: marked);
+        }
+      },
+    );
+  });
+
+  group('AC2 whitespace other than a space in the URL', () {
+    for (final (name, url, written) in [
+      (
+        'a tab in the URL is percent-encoded',
+        'https://example.com/a\tb',
+        'https://example.com/a%09b',
+      ),
+      (
+        'a line break in the URL is percent-encoded',
+        'https://example.com/a\nb',
+        'https://example.com/a%0Ab',
+      ),
+      (
+        'a no-break space in the URL is percent-encoded',
+        'https://example.com/a b',
+        'https://example.com/a%C2%A0b',
+      ),
+      (
+        'a line separator in the URL is percent-encoded',
+        'https://example.com/a b',
+        'https://example.com/a%E2%80%A8b',
+      ),
+      (
+        'an ideographic space in the URL is percent-encoded',
+        'https://example.com/a　b',
+        'https://example.com/a%E3%80%80b',
+      ),
+    ]) {
+      test(name, () {
+        final markdown = webLinkMarkdown('Docs', url);
+        expect(markdown, '[Docs]($written)', reason: url);
+        // The grammar reads it as one link ending at the closing bracket.
+        final links = tokenizeInline(markdown).whereType<LinkToken>().toList();
+        expect(links, hasLength(1), reason: markdown);
+        expect(links.single.url, written, reason: markdown);
+        expect(links.single.span.end, markdown.length, reason: markdown);
+      });
+    }
+  });
+
   test('the web link edits import no Flutter library', () {
     final source = File('lib/src/mobile/editor/web_link_edits.dart')
         .readAsStringSync();

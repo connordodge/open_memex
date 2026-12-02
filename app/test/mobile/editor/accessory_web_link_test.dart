@@ -23,6 +23,7 @@ import 'package:open_memex_app/src/mobile/editor/mobile_editor.dart';
 import 'package:open_memex_app/src/mobile/editor/web_link_dialog.dart';
 import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/mobile/note_actions_state.dart';
+import 'package:open_memex_app/src/state/tabs_state.dart' show VirtualTodayTab;
 import 'package:open_memex_app/src/theme/colors.dart';
 
 import '../../support/font_fetch_hold.dart';
@@ -82,6 +83,17 @@ Future<EditorRig> _editorWith(
   await wi262Select(tester, rig, selection);
   expect(wi262Field(tester, rig), wi262Mark(text, selection));
   return rig;
+}
+
+/// Types [marked] into the editor field and selects what it marks.
+Future<void> _typeAndSelect(
+  WidgetTester tester,
+  EditorRig rig,
+  String marked,
+) async {
+  final (text, selection) = _parse(marked);
+  await wi262Type(tester, rig, text);
+  await wi262Select(tester, rig, selection);
 }
 
 /// The dialog (Key `mobile-web-link-dialog`): it holds the title, both
@@ -947,6 +959,184 @@ void main() {
         }
         expect(_button('Cancel').getSemanticsData().label, 'Cancel');
         semantics.dispose();
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC9 one dialog at a time from Web link', () {
+    testWidgets('two taps on Web link in the same frame open one dialog', (
+      tester,
+    ) async {
+      await _editorWith(tester, 'Buy «flour» today\n');
+      final webLink = tester.getCenter(shown(find.byKey(wi262WebLinkKey)));
+      await tester.tapAt(webLink);
+      await tester.tapAt(webLink);
+      await settleMobile(tester);
+
+      expect(_dialog(), findsOneWidget, reason: 'one dialog');
+      await tester.tap(shown(find.byKey(mobileWebLinkCancelKey)));
+      await settleMobile(tester);
+      expect(_dialog(), findsNothing, reason: 'no second dialog below it');
+    }, variant: _ios);
+
+    testWidgets('Web link opens a dialog again after the last one closed', (
+      tester,
+    ) async {
+      await _editorWith(tester, 'Buy «flour» today\n');
+      await _open(tester);
+      await tester.tap(shown(find.byKey(mobileWebLinkCancelKey)));
+      await settleMobile(tester);
+      expect(_dialog(), findsNothing);
+
+      await _open(tester);
+      expect(_textOf(tester, mobileWebLinkTextFieldKey), 'flour');
+    }, variant: _ios);
+  });
+
+  group('AC14 a virtual Today note that became its Daily note', () {
+    /// The Mobile app's Today editor before today's Daily note exists (a
+    /// virtual Today note), holding [marked], with the create served.
+    Future<EditorRig> virtualToday(WidgetTester tester, String marked) async {
+      final (text, _) = _parse(marked);
+      final rig = await pumpEditorApp(
+        tester,
+        todayNote: false,
+        setup: (r) =>
+            r.serveCreate(wi261CreatedNote, title: wi261Today, body: text),
+        overrides: wi262Sources(),
+      );
+      await rig.keyboardUp(tester);
+      await _typeAndSelect(tester, rig, marked);
+      expect(
+        VirtualTodayTab.dateOf(
+          rig.read(editorControllerProvider.notifier).activeNoteId,
+        ),
+        wi261Today,
+        reason: 'the editor holds the virtual Today note',
+      );
+      return rig;
+    }
+
+    testWidgets(
+      'Add still inserts the link after Today became its Daily note while the dialog was open',
+      (tester) async {
+        final rig = await virtualToday(tester, 'Buy «flour» today');
+        await _open(tester);
+        await _fill(tester, mobileWebLinkUrlFieldKey, 'example.com/flour');
+        // The first edit's create lands while the dialog is open.
+        await rig.advance(tester, const Duration(milliseconds: 500));
+        await rig.advance(tester, const Duration(seconds: 3));
+        expect(
+          rig.read(editorControllerProvider.notifier).activeNoteId,
+          wi261CreatedNote,
+          reason: 'Today is the Daily note now',
+        );
+
+        await _add(tester);
+
+        expect(
+          wi262Field(tester, rig),
+          'Buy [flour](https://example.com/flour)| today',
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'when that Daily note became read only while the dialog was open Add closes it and changes nothing',
+      (tester) async {
+        final rig = await virtualToday(tester, 'Buy «flour» today');
+        await _open(tester);
+        await _fill(tester, mobileWebLinkUrlFieldKey, 'example.com/flour');
+        await rig.advance(tester, const Duration(milliseconds: 500));
+        await rig.advance(tester, const Duration(seconds: 3));
+        rig.read(mobileDeletedNotesProvider.notifier).state = {
+          wi261CreatedNote,
+        };
+        await settleMobile(tester);
+        expect(
+          rig.read(mobileEditorReadOnlyProvider(wi261CreatedNote)),
+          isTrue,
+        );
+
+        await _add(tester);
+
+        expect(_dialog(), findsNothing, reason: 'closed');
+        expect(wi262Controller(tester).text, 'Buy flour today');
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC11 the focus after the dialog closes', () {
+    testWidgets('the field has the focus back after Cancel and after Add', (
+      tester,
+    ) async {
+      await _editorWith(tester, 'Buy «flour» today\n');
+      await _open(tester);
+      expect(wi262FieldFocused(tester), isFalse, reason: 'the dialog has it');
+      await tester.tap(shown(find.byKey(mobileWebLinkCancelKey)));
+      await settleMobile(tester);
+      expect(wi262FieldFocused(tester), isTrue, reason: 'after Cancel');
+
+      await _open(tester);
+      await _fill(tester, mobileWebLinkUrlFieldKey, 'example.com/flour');
+      await _add(tester);
+      expect(wi262FieldFocused(tester), isTrue, reason: 'after Add');
+    }, variant: _ios);
+
+    testWidgets(
+      'a field that did not have the focus at the tap does not take it when the dialog closes',
+      (tester) async {
+        final controller = TextEditingController(text: 'Buy flour today');
+        addTearDown(controller.dispose);
+        await pumpBareBar(tester, controller: controller, onAddPhoto: () {});
+        await tester.tap(shown(find.byKey(wi262WebLinkKey)));
+        await settleMobile(tester);
+        expect(_dialog(), findsOneWidget);
+
+        await tester.tap(shown(find.byKey(mobileWebLinkCancelKey)));
+        await settleMobile(tester);
+
+        expect(_dialog(), findsNothing);
+        expect(tester.takeException(), isNull);
+        final field = tester.widget<EditableText>(find.byType(EditableText));
+        expect(field.focusNode.hasFocus, isFalse, reason: 'not focused');
+        expect(controller.text, 'Buy flour today');
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC11 a field selection that is not valid', () {
+    testWidgets(
+      'a field with no valid selection counts as a caret at its end',
+      (tester) async {
+        final rig = await _editorWith(tester, 'Buy flour| today\n');
+        // A field that holds the focus puts its own caret in place of an
+        // invalid selection; the keyboard row stays while it has none.
+        FocusManager.instance.primaryFocus!.unfocus();
+        await settleMobile(tester);
+        expect(wi262FieldFocused(tester), isFalse, reason: 'field unfocused');
+        expect(find.byType(AccessoryBar), findsOneWidget, reason: 'bar stays');
+        final field = wi262Controller(tester);
+        field.value = TextEditingValue(text: field.text);
+        expect(field.selection.isValid, isFalse, reason: 'no valid selection');
+
+        await _open(tester);
+        expect(_textOf(tester, mobileWebLinkTextFieldKey), '', reason: 'text');
+        expect(_textOf(tester, mobileWebLinkUrlFieldKey), '', reason: 'url');
+        expect(_focused(tester, mobileWebLinkTextFieldKey), isTrue);
+        await _fill(tester, mobileWebLinkUrlFieldKey, 'example.com/flour');
+
+        await _add(tester);
+
+        expect(
+          wi262Field(tester, rig),
+          'Buy flour today\n'
+          '[https://example.com/flour](https://example.com/flour)|',
+        );
       },
       variant: _ios,
     );

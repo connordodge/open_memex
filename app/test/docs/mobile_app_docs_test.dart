@@ -42,6 +42,13 @@ const _services = [
   'open-memex-testflight-key-p8-base64',
 ];
 
+/// [glossary] without its "Web link" entry (Spec #296, WI #298): the term,
+/// its definition, its _Avoid_ line and the blank line after them.
+String _withoutWebLinkEntry(String glossary) => glossary.replaceFirst(
+  RegExp(r'\*\*Web link\*\*:\n[^\n]+\n_Avoid_:[^\n]*\n\n'),
+  '',
+);
+
 String _read(String rel) {
   final f = File('${repoRoot()}/$rel');
   expect(f.existsSync(), isTrue, reason: '$rel exists');
@@ -812,18 +819,17 @@ void main() {
       if (ref.exitCode == 0) {
         final base = await git(['merge-base', 'origin/main', 'HEAD']);
         expect(base.exitCode, 0, reason: '${base.stderr}');
-        final diff = await git([
-          'diff',
-          '--stat',
-          (base.stdout as String).trim(),
-          '--',
-          _glossary,
+        final before = await git([
+          'show',
+          '${(base.stdout as String).trim()}:$_glossary',
         ]);
-        expect(diff.exitCode, 0, reason: '${diff.stderr}');
+        expect(before.exitCode, 0, reason: '${before.stderr}');
+        // The docs add nothing: GLOSSARY.md is main's apart from the Web
+        // link entry Spec #296 (WI #298) adds.
         expect(
-          (diff.stdout as String).trim(),
-          isEmpty,
-          reason: 'GLOSSARY.md differs from main:\n${diff.stdout}',
+          _withoutWebLinkEntry(_read(_glossary)),
+          _withoutWebLinkEntry(before.stdout as String),
+          reason: 'GLOSSARY.md differs from main (Web link entry aside)',
         );
       }
       // The pinned heading order holds either way (the cargo and Dart
