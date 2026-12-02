@@ -218,6 +218,9 @@ void main() {
         _api('/titles?limit=1000'),
         json: {'titles': titles},
       );
+      // The Today editor (live preview, #304) loads the titles while the app
+      // pumps, before this route exists: load them again from it.
+      rig.container.invalidate(noteTitlesAsyncProvider);
     }
 
     testWidgets(
