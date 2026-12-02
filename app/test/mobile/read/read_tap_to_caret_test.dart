@@ -810,6 +810,9 @@ void main() {
         await _tapWord(tester, 'young', at: 1);
         _expectCaret(tester, rig, _inlineBody.indexOf('young') + 1);
 
+        // The focused field at inset 0 shows the keyboard row, which hides
+        // the tab bar (#308, D9): the keyboard goes down first.
+        await unfocusTextField(tester);
         await rig.tapTab(tester, MobileTab.today);
 
         expect(rig.state.tab, MobileTab.today);

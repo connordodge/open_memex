@@ -756,7 +756,9 @@ void main() {
         await tester.pump();
         expect(rig.fieldText(tester), continued.text);
 
-        // The arrows are the field's own.
+        // The arrows are the field's own: from the new item's text start
+        // they step over its hidden marker (#305, Spec #299) to the end of
+        // the line above and back.
         final end = continued.text.length;
         expect(
           rig.fieldSelection(tester),
@@ -766,7 +768,7 @@ void main() {
         await tester.pump();
         expect(
           rig.fieldSelection(tester),
-          TextSelection.collapsed(offset: end - 1),
+          const TextSelection.collapsed(offset: indented.length),
         );
         expect(
           await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight),
@@ -781,9 +783,11 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
         await tester.pump();
+        // The extent one left lands in the hidden marker, which the live
+        // preview clamps out of to the line start (#305 clampMarkerSelection).
         expect(
           rig.fieldSelection(tester),
-          TextSelection(baseOffset: end, extentOffset: end - 1),
+          TextSelection(baseOffset: end, extentOffset: indented.length + 1),
           reason: 'Shift-arrow selects natively',
         );
         expect(await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp), isTrue);
