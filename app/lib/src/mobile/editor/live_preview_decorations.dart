@@ -260,8 +260,49 @@ void _hookFonts() {
   PaintingBinding.instance.systemFonts.addListener(() {
     _widths.clear();
     _shifts.clear();
+    _depths.clear();
   });
 }
+
+/// How far below the bottom of the line above's terminator box a hidden
+/// line's terminator box ends, in the field drawn in [field] at [scaler]
+/// with [boxStyle] (the field's selection box style): measured once per
+/// style on a probe laid out like the field, a plain line then a hidden
+/// one (the first line is laid out apart, so it is never measured).
+double _hiddenLineDepth(
+  TextStyle field,
+  TextScaler scaler,
+  ui.BoxHeightStyle boxStyle,
+) {
+  _hookFonts();
+  if (_depths.length > 64) _depths.clear();
+  return _depths.putIfAbsent((field, scaler, boxStyle), () {
+    final painter = TextPainter(
+      text: TextSpan(
+        style: field,
+        children: const [
+          TextSpan(text: 'x\nx\n'),
+          TextSpan(text: '-', style: _hidden),
+          TextSpan(text: '\nx'),
+        ],
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: scaler,
+      strutStyle: StrutStyle.disabled,
+    )..layout();
+    List<TextBox> boxOf(int offset) => painter.getBoxesForSelection(
+      TextSelection(baseOffset: offset, extentOffset: offset + 1),
+      boxHeightStyle: boxStyle,
+    );
+    final above = boxOf(3);
+    final hidden = boxOf(5);
+    painter.dispose();
+    if (above.isEmpty || hidden.isEmpty) return 0;
+    return math.max(hidden.last.bottom - above.last.bottom, 0);
+  });
+}
+
+final Map<(TextStyle, TextScaler, ui.BoxHeightStyle), double> _depths = {};
 
 /// The drawn width of [text] in [style] at [scaler], as a Text lays it out.
 double _advance(String text, TextStyle style, TextScaler scaler) =>
@@ -491,6 +532,10 @@ class _LivePreviewDecorationsState extends State<LivePreviewDecorations> {
   /// The GlobalKey of the read view image of each Attachment path laid out
   /// (#306): its picture survives the line numbers above it changing.
   final Map<String, GlobalKey> _imageKeys = {};
+
+  /// The image block heights laid out this frame, by Attachment path, to
+  /// apply after it.
+  final Map<String, double> _sized = {};
 
   /// The excerpt glyph, laid out at its last size (the painted picture
   /// keeps its paragraph, so it lives until the size changes).
@@ -816,7 +861,7 @@ class _LivePreviewDecorationsState extends State<LivePreviewDecorations> {
               ? _imageKeys.putIfAbsent(path, GlobalKey.new)
               : null;
           picture = _ReportSize(
-            onSize: (size) => live.reportImageBlockHeight(path, size.height),
+            onSize: (size) => _imageSized(path, size.height),
             child: ReadImage(
               key: key,
               noteId: noteId,
@@ -854,10 +899,59 @@ class _LivePreviewDecorationsState extends State<LivePreviewDecorations> {
     _imageKeys.removeWhere((path, _) => !used.contains(path));
   }
 
+  /// The image block of the Attachment at [path] was laid out [height]
+  /// tall (its picture loaded, failed or changed width). Called during
+  /// layout: the heights of a frame are applied together after it.
+  void _imageSized(String path, double height) {
+    final first = _sized.isEmpty;
+    _sized[path] = height;
+    if (first) SchedulerBinding.instance.addPostFrameCallback(_applySizes);
+  }
+
+  /// Gives the image lines the block heights laid out in the frame. The
+  /// field's scroll offset moves by the change of each such line starting
+  /// above its view (never above the start of the text), so the text below
+  /// those lines stays where it is on screen.
+  void _applySizes(Duration _) {
+    final sized = Map.of(_sized);
+    _sized.clear();
+    final live = widget.controller;
+    if (!mounted || live is! LivePreviewController) return;
+    final re = _findEditable();
+    if (re != null && re.attached && re.hasSize && re.offset.hasPixels) {
+      final lines = live.previewLines;
+      final geometry = _LineGeometry(re, lines, live.revealedLines, live);
+      final viewTop = re.getPositionForPoint(re.localToGlobal(Offset.zero));
+      final last = math.min(
+        _lineIndexAt(lines, viewTop.offset),
+        lines.length - 1,
+      );
+      var correction = 0.0;
+      for (var i = 0; i <= last; i++) {
+        final path = lines[i].image?.target.path;
+        final height = sized[path];
+        if (path == null || height == null) continue;
+        final delta = height - live.imageBlockHeight(path);
+        if (delta.abs() < 0.01 || geometry._reserved(i) == null) continue;
+        final top = geometry.top(i);
+        if (top == null || top >= 0) continue;
+        correction += delta;
+      }
+      // Never above the start of the text.
+      correction = math.max(correction, -re.offset.pixels);
+      if (correction != 0) re.offset.correctBy(correction);
+    }
+    for (final MapEntry(key: path, value: height) in sized.entries) {
+      live.reportImageBlockHeight(path, height);
+    }
+  }
+
   /// A tap on an image block: the caret at [offset] (its line's end) and
   /// the focus to the field, which reveals the line (Req 15). The text
-  /// never changes.
+  /// never changes. Does nothing while [LivePreviewDecorations.canToggle]
+  /// is false (the note loading or read-only).
   void _tapImage(int offset) {
+    if (!widget.canToggle()) return;
     final controller = widget.controller;
     controller.selection = TextSelection.collapsed(
       offset: math.min(offset, controller.text.length),
@@ -1105,11 +1199,26 @@ class _LineGeometry {
     final line = lines[i];
     if (i + 1 < lines.length || line.end > line.contentEnd) return top(i + 1);
     // The last line, with no terminator: its lowest box.
-    var bottom = top(i);
+    final lineTop = top(i);
+    var bottom = lineTop;
     for (final b in re.getBoxesForSelection(
       TextSelection(baseOffset: line.start, extentOffset: line.end),
     )) {
       bottom = math.max(bottom ?? b.bottom, b.bottom);
+    }
+    // A hidden closing fence or rule there lays out no height of its own:
+    // it takes the height it has with a terminator.
+    if (lineTop != null &&
+        bottom != null &&
+        !revealed.contains(i) &&
+        (line.kind == PreviewLineKind.fenceClose ||
+            line.kind == PreviewLineKind.rule)) {
+      final depth = _hiddenLineDepth(
+        re.text?.style ?? const TextStyle(),
+        re.textScaler,
+        re.selectionHeightStyle,
+      );
+      bottom = math.max(bottom, lineTop + depth);
     }
     return bottom;
   }
@@ -1159,7 +1268,7 @@ class _RenderHitThrough extends RenderProxyBox {
 
 /// An image line's block (D11): [child] (the read view's image) at the
 /// field's width, taking the presses on it. A tap (not on Retry, not a long
-/// press, not a drag) calls [onTap].
+/// press, not a drag) calls [onTap]; a long press does nothing.
 class _ImageBlock extends StatefulWidget {
   const _ImageBlock({super.key, required this.onTap, required this.child});
 
@@ -1226,11 +1335,17 @@ class _ImageBlockState extends State<_ImageBlock> {
     onPointerMove: _pointerMove,
     onPointerUp: _pointerUp,
     onPointerCancel: _pointerCancel,
-    child: widget.child,
+    // A long press on the block is its own and is no tap: it wins over the
+    // field's (whose recognizer joins the arena after it), so it never
+    // moves the caret or starts a selection.
+    child: GestureDetector(onLongPress: _longPress, child: widget.child),
   );
+
+  void _longPress() => _pointer = null;
 }
 
-/// Reports its child's laid-out size after each frame it changed in.
+/// Reports its child's laid-out size, during layout, each time it changes:
+/// [onSize] must change nothing laid out.
 class _ReportSize extends SingleChildRenderObjectWidget {
   const _ReportSize({required this.onSize, super.child});
 
@@ -1257,9 +1372,7 @@ class _RenderReportSize extends RenderProxyBox {
     final laidOut = size;
     if (laidOut == _reported) return;
     _reported = laidOut;
-    SchedulerBinding.instance.addPostFrameCallback((_) {
-      if (attached) onSize(laidOut);
-    });
+    onSize(laidOut);
   }
 }
 
