@@ -797,6 +797,25 @@ void main() {
   });
 
   group('glossary', () {
+    test('GLOSSARY.md defines Web link right after Wikilink', () {
+      const entry =
+          '**Web link**:\n'
+          'A markdown link `[text](url)` in a note body whose target is a URL, '
+          'not a note. Web links are not wikilinks: they join no notes in the '
+          'graph.\n'
+          '_Avoid_: hyperlink, external link, URL link\n\n';
+      final glossary = _read(_glossary);
+      expect(glossary, contains(entry));
+      final wikilink = glossary.indexOf('**Wikilink**:');
+      expect(wikilink, isNonNegative);
+      final nextTerm = glossary.indexOf('\n\n**', wikilink);
+      expect(
+        glossary.indexOf(entry),
+        nextTerm + 2,
+        reason: 'Web link is the entry right after Wikilink',
+      );
+    });
+
     test('GLOSSARY.md is unchanged by the docs', () async {
       final root = repoRoot();
       final env = <String, String>{

@@ -9,6 +9,7 @@
 // only or is no longer open takes no link. Nothing reads the clipboard.
 // Field texts are written with `|` for the caret and `«`/`»` around a
 // selection.
+import 'dart:async' show unawaited;
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/semantics.dart';
@@ -22,6 +23,8 @@ import 'package:open_memex_app/src/mobile/editor/accessory_bar.dart';
 import 'package:open_memex_app/src/mobile/editor/mobile_editor.dart';
 import 'package:open_memex_app/src/mobile/editor/web_link_dialog.dart';
 import 'package:open_memex_app/src/state/editor_controller.dart';
+import 'package:open_memex_app/src/state/mobile/mobile_selection.dart'
+    show MobileTab;
 import 'package:open_memex_app/src/state/mobile/note_actions_state.dart';
 import 'package:open_memex_app/src/state/tabs_state.dart' show VirtualTodayTab;
 import 'package:open_memex_app/src/theme/colors.dart';
@@ -1039,6 +1042,41 @@ void main() {
           wi262Field(tester, rig),
           'Buy [flour](https://example.com/flour)| today',
         );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'when another note opened while the dialog was open over a virtual Today note Add closes it and changes nothing',
+      (tester) async {
+        final rig = await virtualToday(tester, 'Buy «flour» today');
+        final field = wi262Controller(tester);
+        final before = field.text;
+        await _open(tester);
+        await _fill(tester, mobileWebLinkUrlFieldKey, 'example.com/flour');
+        // The person goes to the Topics tab and opens a topic note while
+        // the dialog is up (the Today create is still unsent).
+        unawaited(rig.selection.selectTab(MobileTab.topics));
+        await settleMobile(tester);
+        unawaited(rig.selection.openFromList(wi261TopicNote));
+        await settleMobile(tester);
+        expect(
+          rig.read(editorControllerProvider.notifier).activeNoteId,
+          wi261TopicNote,
+          reason: 'the topic note is open',
+        );
+
+        await _add(tester);
+
+        expect(_dialog(), findsNothing, reason: 'closed');
+        expect(field.text, before, reason: 'the old field is unchanged');
+        await rig.advance(tester, const Duration(seconds: 3));
+        for (final body in [
+          ...rig.savedBodies(wi261CreatedNote),
+          ...rig.savedBodies(wi261TopicNote),
+        ]) {
+          expect(body, isNot(contains('example.com')), reason: 'no link sent');
+        }
       },
       variant: _ios,
     );

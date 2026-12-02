@@ -43,7 +43,7 @@ WebLinkPrefill _prefill(String marked) {
 /// [escaped] link text with its backslash escapes of `\`, `[` and `]`
 /// removed.
 String _unescape(String escaped) =>
-    escaped.replaceAllMapped(RegExp(r'\\([\\\[\]])'), (m) => m[1]!);
+    escaped.replaceAllMapped(RegExp(r'\\([\\\[\]`])'), (m) => m[1]!);
 
 void main() {
   group('AC1 webLinkPrefill', () {
@@ -215,6 +215,31 @@ void main() {
         'https://example.com/a%5Cb%5C',
       ),
       (
+        'a backtick in the URL becomes percent 60',
+        'https://example.com/a`b`c',
+        'https://example.com/a%60b%60c',
+      ),
+      (
+        'a double open bracket in the URL has its second bracket written percent 5B',
+        'https://example.com/[[x]]',
+        'https://example.com/[%5Bx]]',
+      ),
+      (
+        'a lone bracket and a closing bracket in the URL are kept',
+        'http://[::1]/a[1]',
+        'http://[::1]/a[1]',
+      ),
+      (
+        'a third open bracket in a row in the URL has every bracket after the first written percent 5B',
+        'https://example.com/[[[x',
+        'https://example.com/[%5B%5Bx',
+      ),
+      (
+        'an image embed opener in the URL is written without a double open bracket',
+        'https://example.com/![[2024-01-01#^a]]',
+        'https://example.com/![%5B2024-01-01#^a]]',
+      ),
+      (
         'a URL without a scheme with a space and parentheses gets both rules',
         'example.com/docs (v2)',
         'https://example.com/docs%20%28v2%29',
@@ -250,6 +275,11 @@ void main() {
         'a CRLF line break in the link text becomes one space',
         'line one\r\nline two',
         'line one line two',
+      ),
+      (
+        'a backtick in the link text is escaped',
+        'run `ls` now',
+        r'run \`ls\` now',
       ),
       (
         'parentheses and markup in the link text are kept',
@@ -343,6 +373,43 @@ void main() {
           'https://example.com/a[1]',
         ),
         ('!', 'https://example.com/#top', '!', 'https://example.com/#top'),
+        (
+          'code',
+          'https://example.com/a`b`c',
+          'code',
+          'https://example.com/a%60b%60c',
+        ),
+        ('a`b', 'https://example.com/y`', 'a`b', 'https://example.com/y%60'),
+        (
+          '`code` and `more`',
+          'example.com/`x`',
+          '`code` and `more`',
+          'https://example.com/%60x%60',
+        ),
+        (
+          '',
+          'https://example.com/y`',
+          'https://example.com/y%60',
+          'https://example.com/y%60',
+        ),
+        (
+          'Docs',
+          'https://example.com/[[x]]',
+          'Docs',
+          'https://example.com/[%5Bx]]',
+        ),
+        (
+          'Docs',
+          'https://example.com/![[2024-01-01#^a]]',
+          'Docs',
+          'https://example.com/![%5B2024-01-01#^a]]',
+        ),
+        (
+          '',
+          'https://example.com/[[x]]',
+          'https://example.com/[%5Bx]]',
+          'https://example.com/[%5Bx]]',
+        ),
       ]) {
         final written = webLinkMarkdown(text, url);
         final links = tokenizeInline(written).whereType<LinkToken>().toList();
@@ -362,6 +429,48 @@ void main() {
           reason: written,
         );
       }
+    });
+  });
+
+  group('AC4 generated inputs', () {
+    test('webLinkMarkdown parses as exactly one link for every pair of short pieces the grammar treats specially', () {
+      const pieces = [
+        '`',
+        '[',
+        ']',
+        '[[',
+        ']]',
+        '![[',
+        '(',
+        ')',
+        '\\',
+        '!',
+        'a',
+        ' ',
+        '#^',
+        '*',
+      ];
+      final strings = <String>[
+        '',
+        ...pieces,
+        for (final a in pieces)
+          for (final b in pieces) '$a$b',
+      ];
+      var checked = 0;
+      for (final text in strings) {
+        for (final url in strings) {
+          if (url.trim().isEmpty) continue;
+          final written = webLinkMarkdown(text, url);
+          final links = tokenizeInline(written).whereType<LinkToken>().toList();
+          final reason = 'text "$text" url "$url" gives "$written"';
+          expect(links, hasLength(1), reason: reason);
+          expect(links.single.image, isFalse, reason: reason);
+          expect(links.single.span.start, 0, reason: reason);
+          expect(links.single.span.end, written.length, reason: reason);
+          checked++;
+        }
+      }
+      expect(checked, greaterThan(30000));
     });
   });
 
