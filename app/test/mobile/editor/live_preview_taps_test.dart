@@ -17,6 +17,7 @@
 // tap that missed its token can't pass as "nothing followed".
 //
 // Invented note text only.
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -83,6 +84,7 @@ Offset _point(
   LivePreviewRig rig,
   int offset, {
   double fx = 0.5,
+  double fy = 0.5,
 }) {
   final boxes = rig.boxes(tester, offset, offset + 1);
   expect(boxes, isNotEmpty, reason: 'the code unit at $offset is laid out');
@@ -90,7 +92,7 @@ Offset _point(
   expect(b.right - b.left, greaterThan(1), reason: 'it is drawn, not hidden');
   final local = Offset(
     b.left + (b.right - b.left) * fx,
-    (b.top + b.bottom) / 2,
+    b.top + (b.bottom - b.top) * fy,
   );
   return rig.renderEditable(tester).localToGlobal(local);
 }
@@ -412,7 +414,15 @@ void main() {
         expect(_top(rig), wi261TopicNote, reason: 'the target opened');
         expect(rig.contentChanges, isEmpty, reason: 'D17: 0 content edits');
 
-        // Back: Today stays in its editor with the keyboard down.
+        // Back: Today stays in its editor with the keyboard down. The server
+        // now answers with the body the save stored.
+        rig.editor.serveNote(
+          wi261TodayNote,
+          title: wi261Today,
+          body: typed,
+          role: 'daily',
+          version: 2,
+        );
         await rig.editor.selection.pop();
         await settleMobile(tester);
         expect(_top(rig), isNull, reason: 'back at Today');
@@ -444,10 +454,18 @@ void main() {
         expect(find.byKey(mobileUnresolvedAlertKey), findsOneWidget);
         expect(find.text('No note called Seed catalogue.'), findsOneWidget);
         expect(find.text('Create it?'), findsOneWidget);
-        expect(rig.focused(tester), isFalse, reason: 'no focus, no keyboard');
+        expect(
+          tester
+              .widget<EditableText>(find.byType(EditableText).first)
+              .focusNode
+              .hasFocus,
+          isFalse,
+          reason: 'no focus, no keyboard',
+        );
 
         await tester.tap(find.text('Cancel'));
         await settleMobile(tester);
+        expect(rig.focused(tester), isFalse, reason: 'still no focus');
 
         expect(find.byKey(mobileUnresolvedAlertKey), findsNothing);
         expect(rig.editor.creates, isEmpty, reason: 'nothing created');
@@ -518,6 +536,90 @@ void main() {
         );
         expect(rig.editor.creates, isEmpty, reason: 'nothing created');
         expect(_top(rig), isNull);
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC4 note Edit unresolved wikilink', () {
+    testWidgets(
+      'in a note Edit Create on the prompt of a hidden unresolved wikilink makes the note and opens it',
+      (tester) async {
+        const person =
+            '## Seeds\n'
+            'Order from the [[Seed catalogue]] soon\n'
+            'Then rest\n';
+        final rig = await pumpEditorApp(
+          tester,
+          setup: (r) {
+            r.serveNote(
+              wi261TopicNote,
+              title: wi261TopicTitle,
+              body: '$person$wi261TopicFooter',
+              role: 'topic',
+            );
+            r.serveNote(
+              _createdNote,
+              title: 'Seed catalogue',
+              body: '',
+              role: 'note',
+            );
+            r.server.route(
+              'POST',
+              wi261Path('/notes'),
+              json: {
+                'adopted': false,
+                'note_id': _createdNote,
+                'tags': const <String>[],
+                'title': 'Seed catalogue',
+              },
+            );
+            final json = {
+              'titles': [
+                for (final e in _titles.entries)
+                  {'id': e.key, 'title': e.value, 'updated_at': 1795000000000},
+              ],
+            };
+            for (final limit in ['1000', '1073741824']) {
+              r.server.route(
+                'GET',
+                wi261Path('/titles?limit=$limit'),
+                json: json,
+              );
+            }
+          },
+        );
+        await settleMobile(tester);
+        await rig.editTopic(tester);
+        expect(rig.field, findsOneWidget, reason: 'the topic is in Edit');
+        final editable = find.descendant(
+          of: rig.field,
+          matching: find.byType(EditableText),
+        );
+        final state = tester.state<EditableTextState>(editable);
+        final link = _at(rig.fieldText(tester), 'catalogue');
+        final b = state.renderEditable
+            .getBoxesForSelection(
+              TextSelection(baseOffset: link + 2, extentOffset: link + 3),
+            )
+            .first;
+
+        await tester.tapAt(
+          state.renderEditable.localToGlobal(b.toRect().center),
+        );
+        await settleMobile(tester);
+        expect(find.byKey(mobileUnresolvedAlertKey), findsOneWidget);
+        await tester.tap(find.byKey(mobileUnresolvedCreateKey));
+        await settleMobile(tester);
+        await settleMobile(tester);
+
+        expect(rig.creates, hasLength(1), reason: 'one create');
+        expect(rig.creates.single['title'], 'Seed catalogue');
+        expect(
+          rig.read(mobileSelectionProvider).top?.noteId,
+          _createdNote,
+          reason: 'the new note opened',
+        );
       },
       variant: _ios,
     );
@@ -1019,6 +1121,157 @@ void main() {
           isNot(0),
           reason: 'nothing froze: the caret reveals the link at once',
         );
+      },
+      variant: _ios,
+    );
+  });
+
+  group('tap pins', () {
+    const url = 'https://example.com/guide';
+    const person =
+        'Read [the guide]($url) first\n'
+        'More plain words below\n'
+        '\n';
+
+    testWidgets(
+      'a press that moves exactly the touch slop before the lift is still a tap and follows and one that moves further follows nothing',
+      (tester) async {
+        final (rig, opener) = await _pump(tester, person);
+        await rig.unfocus(tester);
+
+        final within = await tester.startGesture(_over(tester, rig, 'guide'));
+        await within.moveBy(const Offset(0, kTouchSlop));
+        await within.up();
+        await settleMobile(tester);
+        expect(opener.opened, [url], reason: 'exactly the slop is a tap');
+
+        await rig.unfocus(tester);
+        final beyond = await tester.startGesture(_over(tester, rig, 'guide'));
+        await beyond.moveBy(const Offset(0, kTouchSlop + 3));
+        await beyond.up();
+        await settleMobile(tester);
+        expect(opener.opened, [url], reason: 'past the slop is no tap');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'taps on the upper and lower parts of a hidden link glyph box follow',
+      (tester) async {
+        final (rig, opener) = await _pump(tester, person);
+        final guide = _at(person, 'guide');
+
+        for (final fy in [0.1, 0.9]) {
+          await rig.unfocus(tester);
+          final before = opener.opened.length;
+          await _tap(tester, _point(tester, rig, guide + 1, fy: fy));
+          expect(opener.opened, hasLength(before + 1), reason: 'fy $fy');
+          expect(opener.opened.last, url, reason: 'fy $fy');
+        }
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a press with the secondary mouse button on a hidden link follows nothing and a primary click follows',
+      (tester) async {
+        final (rig, opener) = await _pump(tester, person);
+        await rig.unfocus(tester);
+
+        final right = await tester.startGesture(
+          _over(tester, rig, 'guide'),
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await right.up();
+        await settleMobile(tester);
+        expect(opener.opened, isEmpty, reason: 'a right click is no tap');
+
+        await rig.unfocus(tester);
+        final left = await tester.startGesture(
+          _over(tester, rig, 'guide'),
+          kind: PointerDeviceKind.mouse,
+        );
+        await left.up();
+        await settleMobile(tester);
+        expect(opener.opened, [url], reason: 'the control follows');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a second finger tapping a hidden link while another finger rests on the field follows nothing',
+      (tester) async {
+        final (rig, opener) = await _pump(tester, person);
+        await rig.unfocus(tester);
+
+        final rest = await tester.startGesture(_over(tester, rig, 'plain'));
+        await tester.pump();
+        final second = await tester.startGesture(_over(tester, rig, 'guide'));
+        await second.up();
+        await tester.pump();
+        await rest.up();
+        await settleMobile(tester);
+
+        expect(opener.opened, isEmpty, reason: 'one finger follows nothing');
+        expect(_top(rig), isNull);
+
+        await rig.unfocus(tester);
+        await _tap(tester, _over(tester, rig, 'guide'));
+        expect(opener.opened, [url], reason: 'the control follows');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a tap on a transclusion line the caret is on places the caret and follows nothing',
+      (tester) async {
+        const trans =
+            '![[$_day#^q1w2e3]]\n'
+            'Plain words\n'
+            '![[$_garden]]\n'
+            '\n';
+        final (rig, _) = await _pump(tester, trans);
+        final first = _at(trans, _day);
+        final second = _at(trans, _garden);
+
+        for (final (at, what) in [(first, 'line 0'), (second, 'line 2')]) {
+          await rig.focusAt(tester, at);
+          rig.contentChanges.clear();
+          await _tap(
+            tester,
+            _over(tester, rig, what == 'line 0' ? _day : _garden),
+          );
+          expect(_top(rig), isNull, reason: '$what: the caret is on the line');
+          expect(rig.focused(tester), isTrue, reason: '$what: focus stays');
+          expect(rig.contentChanges, isEmpty, reason: what);
+        }
+
+        // Control: with the caret on another line the tap follows.
+        await rig.focusAt(tester, _at(trans, 'Plain'));
+        await _tap(tester, _over(tester, rig, _garden));
+        expect(_top(rig), _gardenNote, reason: 'the control follows');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a press on the chrome while the field has no focus does not freeze the reveal',
+      (tester) async {
+        final (rig, _) = await _pump(tester, person);
+        await rig.unfocus(tester);
+        final start = person.indexOf('[');
+
+        final chrome = await tester.startGesture(const Offset(1, 1));
+        await tester.pump();
+        await rig.focusAt(tester, start + 5);
+        expect(
+          rig.drawnStyleAt(tester, start).fontSize,
+          isNot(0),
+          reason: 'the caret in the link reveals it at once',
+        );
+        await chrome.up();
+        await tester.pump();
       },
       variant: _ios,
     );

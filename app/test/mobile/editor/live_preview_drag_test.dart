@@ -265,6 +265,36 @@ void main() {
       },
       variant: _ios,
     );
+
+    testWidgets(
+      'a second finger lifting elsewhere while a long press drag continues leaves the reveal frozen until the drag lifts',
+      (tester) async {
+        final rig = await _pump(tester);
+        await rig.focusAt(tester, _person.length);
+        final before = rig.allBoxes(tester);
+        rig.contentChanges.clear();
+
+        final press = await tester.startGesture(_over(tester, rig, 'Last'));
+        await tester.pump(const Duration(milliseconds: 700));
+        await press.moveTo(_over(tester, rig, 'Sourdough'));
+        await tester.pump();
+        _expectLink(tester, rig, hidden: true, when: 'mid drag');
+
+        final second = await tester.startGesture(const Offset(1, 1));
+        await tester.pump();
+        await second.up();
+        await tester.pump();
+
+        _expectLink(tester, rig, hidden: true, when: 'after the second lift');
+        _expectSameBoxes(tester, rig, before, 'after the second lift');
+
+        await press.up();
+        await settleMobile(tester);
+        _expectLink(tester, rig, hidden: false, when: 'after the last lift');
+        expect(rig.contentChanges, isEmpty, reason: 'D17: freeze/thaw 0');
+      },
+      variant: _ios,
+    );
   });
 
   group('AC12 copy and cut take the raw markdown', () {
