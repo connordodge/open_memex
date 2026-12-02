@@ -273,12 +273,14 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     super.didUpdateWidget(old);
     if (old.noteId != widget.noteId) {
       _sync();
-      // The focused field now edits the new note (after this build).
+      // The focused field now edits the new note (after this build). The
+      // new note takes the flag before the old one lets go of it, so it is
+      // never empty in between.
       if (_focus.hasFocus) {
         final oldId = old.noteId;
         scheduleMicrotask(() {
-          _focusFlag.lost(oldId);
           _applyFocusFlag();
+          _focusFlag.lost(oldId);
         });
       }
     }
@@ -345,7 +347,16 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     _syncField();
     // Holding the note or not changes whether the focused field takes
     // edits; this may run during a build, so the flag follows after it.
-    if (_wasActive != wasActive) scheduleMicrotask(_applyFocusFlag);
+    if (_wasActive == wasActive) return;
+    if (_wasActive) {
+      scheduleMicrotask(_applyFocusFlag);
+    } else {
+      // Like the focus above, the flag is re-checked once the frame is
+      // built: a virtual Today note that becomes its Daily note moves this
+      // editor onto that note in that frame, and clearing the flag first
+      // would show the nav-bar Done and the tab bar for one frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _applyFocusFlag());
+    }
   }
 
   /// [_sync]'s field work.
