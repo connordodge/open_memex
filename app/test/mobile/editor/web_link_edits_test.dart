@@ -607,6 +607,52 @@ void main() {
     }
   });
 
+  group('AC2 the general punctuation space range in the URL', () {
+    // U+2000 to U+200A are whitespace to the grammar: both ends of the range
+    // are encoded, and the code units just outside it are kept as written.
+    for (final (name, url, written) in [
+      (
+        'an en quad U+2000 at the start of the range is percent-encoded',
+        'https://example.com/a b',
+        'https://example.com/a%E2%80%80b',
+      ),
+      (
+        'a hair space U+200A at the end of the range is percent-encoded',
+        'https://example.com/a b',
+        'https://example.com/a%E2%80%8Ab',
+      ),
+      (
+        'a thin space U+2009 inside the range is percent-encoded',
+        'https://example.com/a b',
+        'https://example.com/a%E2%80%89b',
+      ),
+    ]) {
+      test(name, () {
+        final markdown = webLinkMarkdown('Docs', url);
+        expect(markdown, '[Docs]($written)', reason: url);
+        final links = tokenizeInline(markdown).whereType<LinkToken>().toList();
+        expect(links, hasLength(1), reason: markdown);
+        expect(links.single.url, written, reason: markdown);
+        expect(links.single.span.end, markdown.length, reason: markdown);
+      });
+    }
+
+    for (final (name, url) in [
+      (
+        'a code unit just below the range U+1FFF is kept as written',
+        'https://example.com/a῿b',
+      ),
+      (
+        'a code unit just above the range U+200B is kept as written',
+        'https://example.com/a​b',
+      ),
+    ]) {
+      test(name, () {
+        expect(webLinkMarkdown('Docs', url), '[Docs]($url)', reason: url);
+      });
+    }
+  });
+
   test('the web link edits import no Flutter library', () {
     final source = File('lib/src/mobile/editor/web_link_edits.dart')
         .readAsStringSync();

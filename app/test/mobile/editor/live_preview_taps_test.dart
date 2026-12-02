@@ -1468,6 +1468,34 @@ void main() {
     );
 
     testWidgets(
+      'a tap on a transclusion line with the caret in its trailing spaces places the caret and follows nothing',
+      (tester) async {
+        // The caret sits on the line but outside the token (the token ends
+        // at the trimmed end): only the line reveal keeps the tap from
+        // following.
+        const trans =
+            'Plain words\n'
+            '![[$_day#^q1w2e3]]   \n'
+            '\n';
+        final (rig, _) = await _pump(tester, trans);
+        final lineEnd = _at(trans, '   \n') + 3;
+
+        await rig.focusAt(tester, lineEnd);
+        rig.contentChanges.clear();
+        await _tap(tester, _over(tester, rig, _day));
+        expect(_top(rig), isNull, reason: 'the caret is on the line');
+        expect(rig.focused(tester), isTrue, reason: 'focus stays');
+        expect(rig.contentChanges, isEmpty);
+
+        // Control: with the caret on another line the tap follows.
+        await rig.focusAt(tester, _at(trans, 'Plain'));
+        await _tap(tester, _over(tester, rig, _day));
+        expect(_top(rig), _dayNote, reason: 'the control follows');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
       'a press on the chrome while the field has no focus does not freeze the reveal',
       (tester) async {
         final (rig, _) = await _pump(tester, person);

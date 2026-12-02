@@ -5,6 +5,7 @@
 // (pack 260 "VoiceOver"; AC 6, 7, 9, 10, 11).
 import 'dart:ui' show CheckedState;
 
+import 'package:flutter/rendering.dart' show RenderSemanticsAnnotations;
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -117,6 +118,47 @@ void main() {
         await settleMobile(tester);
 
         expect(shown(find.byKey(editorStandInKey(readNoteId))), findsOneWidget);
+        semantics.dispose();
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'the read body Edit node is a semantics container that keeps its children as separate nodes',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final rig = await pumpMobileRead(tester);
+        await rig.openNote(tester, readNoteId);
+
+        final edit = find.byWidgetPredicate(
+          (w) => w is Semantics && w.properties.hint == 'Edit',
+        );
+        expect(
+          edit,
+          findsOneWidget,
+          reason: 'one Semantics with the Edit hint',
+        );
+        final render = tester.renderObject<RenderSemanticsAnnotations>(edit);
+        expect(
+          render.container,
+          isTrue,
+          reason: 'its own node, never merged into an ancestor',
+        );
+        expect(
+          render.explicitChildNodes,
+          isTrue,
+          reason: 'each text block and control keeps its own node',
+        );
+
+        final body = find.semantics
+            .byPredicate((n) => n.getSemanticsData().hint == 'Edit')
+            .evaluate()
+            .single;
+        expect(
+          body.childrenCount,
+          greaterThan(1),
+          reason: 'the blocks are children of the body node',
+        );
         semantics.dispose();
       },
       variant: _ios,

@@ -709,7 +709,8 @@ void main() {
       }
       expect(photos, hasLength(2));
       // Online: both uploaded, so both left the queue.
-      expect(rig.uploads, [wi265Name1, wi265Name2]);
+      // Uploads finish in any order; the pick order is pinned by retry.calls.
+      expect(rig.uploads, unorderedEquals([wi265Name1, wi265Name2]));
       expect(rig.queue.photos, isEmpty);
     });
 
