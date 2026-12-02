@@ -367,9 +367,11 @@ void main() {
 
       expect(_wi249Opens(rig).asked.whereType<LocalVaultRef>(), isEmpty);
       expect(rig.read(currentVaultProvider), isNot(isA<LocalVaultRef>()));
+      // #291: a vault list root (no hosted vault to restore) counts too.
       expect(
         find.byKey(_firstLaunch).evaluate().length +
-            find.byKey(_shell).evaluate().length,
+            find.byKey(_shell).evaluate().length +
+            find.byKey(const Key('mobile-vault-list')).evaluate().length,
         1,
         reason: 'the Mobile app root still shows one of its placeholders',
       );

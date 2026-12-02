@@ -11,6 +11,7 @@ import '../theme/app_theme.dart';
 import 'connect/connect_flow.dart';
 import 'connect/connect_link_confirm.dart';
 import 'connect/first_launch.dart';
+import 'connect/vault_list.dart';
 import 'shell/mobile_shell.dart';
 
 /// The Mobile app root (D1): a dark `MaterialApp` with launch routing.
@@ -21,6 +22,8 @@ import 'shell/mobile_shell.dart';
 ///   `vaultOpenControllerProvider` and shows the shell ([MobileShell], Key
 ///   `mobile-shell`).
 /// - A local last vault is never opened (Req 5).
+/// - A saved server and no vault open, none being restored: that server's
+///   vault list (#291).
 class MobileApp extends ConsumerStatefulWidget {
   const MobileApp({super.key});
 
@@ -44,8 +47,21 @@ class _MobileAppState extends ConsumerState<MobileApp> {
   /// Opens the saved hosted last vault once, at launch. A last vault whose
   /// server is no longer saved, or a local one, is left closed. One whose
   /// server can't be reached opens offline (Req 46a).
+  ///
+  /// While it runs, `mobileVaultRestoringProvider` keeps the shell up; once
+  /// it ends with no vault open, the app root shows a vault list (#291).
   Future<void> _launchOpen() async {
     if (!mounted) return;
+    try {
+      await _restoreLastVault();
+    } finally {
+      if (mounted) {
+        ref.read(mobileVaultRestoringProvider.notifier).state = false;
+      }
+    }
+  }
+
+  Future<void> _restoreLastVault() async {
     final settings = ref.read(settingsProvider);
     final last = settings.lastVaultRef;
     if (last is! HostedVaultRef) return;
@@ -73,18 +89,23 @@ class _MobileAppState extends ConsumerState<MobileApp> {
   }
 }
 
-/// Launch routing: first launch with no saved server, else the shell.
+/// Launch routing: first launch with no saved server; the shell while a
+/// vault is open or being restored; else the vault list of
+/// [mobileListedServer], the app's first route, so it has no Back: never a
+/// shell with no vault, whose chip (and so the server sheet) would be
+/// missing (#291).
 class _MobileRouter extends ConsumerWidget {
   const _MobileRouter();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final noServer = ref.watch(
-      settingsProvider.select((s) => s.savedServers.isEmpty),
-    );
-    if (noServer) {
+    final listed = ref.watch(settingsProvider.select(mobileListedServer));
+    if (listed == null) {
       return const FirstLaunchScreen(key: Key('mobile-first-launch'));
     }
-    return const MobileShell(key: Key('mobile-shell'));
+    final open = ref.watch(currentVaultProvider.select((v) => v != null));
+    final restoring = ref.watch(mobileVaultRestoringProvider);
+    if (open || restoring) return const MobileShell(key: Key('mobile-shell'));
+    return VaultListScreen(key: ValueKey(listed.id), server: listed);
   }
 }
