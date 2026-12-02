@@ -191,6 +191,20 @@ class LivePreviewRig {
   }
 }
 
+/// Serves the vault's note-titles list ([titles] is note id to title) for a
+/// pump's setup: a wikilink resolves when its title is one of them.
+void serveNoteTitles(Wi261Routes r, Map<String, String> titles) {
+  final json = {
+    'titles': [
+      for (final e in titles.entries)
+        {'id': e.key, 'title': e.value, 'updated_at': 1795000000000},
+    ],
+  };
+  for (final limit in ['1000', '1073741824']) {
+    r.server.route('GET', wi261Path('/titles?limit=$limit'), json: json);
+  }
+}
+
 /// Pumps the Mobile app on Today with person section [person] in the
 /// live-preview editor (focused, the caret at the end, as Today opens).
 /// [titles] (note id to title) is the vault's note-titles list: a wikilink
@@ -216,15 +230,7 @@ Future<LivePreviewRig> pumpLivePreview(
         body: livePreviewTodayBody(person),
         role: 'daily',
       );
-      final json = {
-        'titles': [
-          for (final e in titles.entries)
-            {'id': e.key, 'title': e.value, 'updated_at': 1795000000000},
-        ],
-      };
-      for (final limit in ['1000', '1073741824']) {
-        r.server.route('GET', wi261Path('/titles?limit=$limit'), json: json);
-      }
+      serveNoteTitles(r, titles);
     },
     overrides: [
       editorControllerProvider.overrideWith(

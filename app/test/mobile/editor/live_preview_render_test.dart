@@ -936,6 +936,11 @@ void main() {
         expect(rig.text(tester), '- [ ] Eggs', reason: 'the bar edit landed');
         expect(rig.drawnSpan(tester).toPlainText(), '- [ ] Eggs');
 
+        // The keyboard row scrolls sideways: bring the button into view.
+        await tester.ensureVisible(
+          find.byKey(const Key('mobile-accessory-photo')),
+        );
+        await tester.pump();
         await tester.tap(find.byKey(const Key('mobile-accessory-photo')));
         await tester.pump();
         expect(identical(photoController, controller), isTrue);
