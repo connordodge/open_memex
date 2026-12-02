@@ -838,8 +838,10 @@ void main() {
 
   group('AC17 interim raw lines', () {
     testWidgets(
-      'until the decoration layer lands list and quote markers and fence rule image and transclusion lines draw as raw text in fg2',
+      'until the block painters land fence rule image and transclusion lines draw as raw text in fg2',
       (tester) async {
+        // List and quote markers left this interim test with #305, which
+        // hides them under drawn glyphs (live_preview_lists_test.dart).
         final image = '![photo.png](${_obj('photo.png')})';
         final person = [
           '- bullet with **bold**',
@@ -860,24 +862,6 @@ void main() {
         await rig.unfocus(tester);
         final unit = _unit(tester, rig, 'P') * 0.5;
 
-        for (final raw in ['- ', '1. ', '- [ ] ', '- [x] ', '> ']) {
-          final at = _at(person, raw == '- ' ? '- bullet' : raw);
-          for (var i = at; i < at + raw.length; i++) {
-            expect(
-              rig.drawnStyleAt(tester, i).color,
-              OmColors.fg2,
-              reason: 'marker "$raw" at $i',
-            );
-          }
-          _expectShown(
-            tester,
-            rig,
-            at,
-            at + raw.length,
-            'marker $raw',
-            unit: unit,
-          );
-        }
         final bold = _at(person, '**bold**');
         _expectHidden(
           tester,
