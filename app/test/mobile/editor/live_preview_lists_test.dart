@@ -545,7 +545,7 @@ void main() {
         const person =
             'Intro\n'
             '- Eggs\n'
-            '  > Quote\n'
+            '> Quote\n'
             'Tail\n';
         final rig = await pumpLivePreview(tester, person: person);
         final eggs = _markerOf(person, 'Eggs');
@@ -586,7 +586,7 @@ void main() {
         // stays.
         controller.selection = TextSelection(
           baseOffset: eggs.start + 1,
-          extentOffset: quote.start + 3,
+          extentOffset: quote.start + 1,
         );
         await tester.pump();
         expect(
@@ -595,7 +595,7 @@ void main() {
           reason: 'forward range',
         );
         controller.selection = TextSelection(
-          baseOffset: quote.start + 3,
+          baseOffset: quote.start + 1,
           extentOffset: eggs.start + 1,
         );
         await tester.pump();
