@@ -57,8 +57,13 @@ bool _isSpace(int unit) =>
 /// The URL [url] gives in a link (Req 14.1): trimmed, `https://` in front
 /// when it holds no `://` and does not start with `mailto:` or `tel:`, and
 /// each space, `(`, `)` and `\` percent-encoded (`%20`, `%28`, `%29`,
-/// `%5C`), as is any other whitespace the grammar would stop at. Every
-/// other character is kept as written.
+/// `%5C`), as is any other whitespace the grammar would stop at.
+///
+/// So that the result is always one link (AC4), each backtick is written
+/// `%60` (a code span would swallow the URL), and a `[` right after a `[` is
+/// written `%5B` (a `[[` would open a wikilink or transclusion inside it).
+/// Every other character, a lone `[` or any `]` included, is kept as
+/// written.
 String _linkUrl(String url) {
   final trimmed = url.trim();
   final lower = trimmed.toLowerCase();
@@ -69,16 +74,20 @@ String _linkUrl(String url) {
       ? trimmed
       : 'https://$trimmed';
   final out = StringBuffer();
+  var previous = -1;
   for (final rune in full.runes) {
     final written = switch (rune) {
       0x20 => '%20',
       0x28 => '%28',
       0x29 => '%29',
       0x5c => '%5C',
+      0x60 => '%60',
+      0x5b when previous == 0x5b => '%5B',
       _ when _isSpace(rune) => Uri.encodeComponent(String.fromCharCode(rune)),
       _ => String.fromCharCode(rune),
     };
     out.write(written);
+    previous = rune;
   }
   return out.toString();
 }
@@ -88,13 +97,14 @@ String _linkUrl(String url) {
 ///
 /// The URL as [_linkUrl] writes it. The text is [text] with each line break
 /// made one space, trimmed, or the written URL when that is blank; each
-/// `\`, `[` and `]` in it is backslash-escaped. The result always parses as
-/// one link.
+/// `\`, `[` and `]` in it is backslash-escaped, and so is each backtick, so
+/// that no code span opens in the text. The result always parses as one
+/// link.
 String webLinkMarkdown(String text, String url) {
   final written = _linkUrl(url);
   final shown = text.replaceAll(_lineBreak, ' ').trim();
   final escaped = (shown.isEmpty ? written : shown).replaceAllMapped(
-    RegExp(r'[\\\[\]]'),
+    RegExp(r'[\\\[\]`]'),
     (m) => '\\${m[0]}',
   );
   return '[$escaped]($written)';
