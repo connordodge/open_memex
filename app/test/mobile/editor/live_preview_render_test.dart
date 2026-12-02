@@ -74,6 +74,34 @@ void _expectShown(
   );
 }
 
+/// Puts the caret at [caret] inside a token whose markup `[hiddenStart,
+/// hiddenEnd)` then shows (checked), takes the focus away and checks the
+/// field keeps that caret: Flutter keeps a field's selection when it loses
+/// focus, so only the controller's focus flag hides the markup again.
+Future<void> _unfocusedWithCaretIn(
+  WidgetTester tester,
+  LivePreviewRig rig, {
+  required int caret,
+  required int hiddenStart,
+  required int hiddenEnd,
+  required String what,
+}) async {
+  await rig.focusAt(tester, caret);
+  expect(rig.focused(tester), isTrue, reason: 'focused for $what');
+  expect(
+    rig.widthOf(tester, hiddenStart, hiddenEnd),
+    greaterThan(_zero),
+    reason: '$what shows while the caret is in its token',
+  );
+  await rig.unfocus(tester);
+  expect(rig.focused(tester), isFalse, reason: 'unfocused for $what');
+  expect(
+    rig.editor.fieldSelection(tester),
+    TextSelection.collapsed(offset: caret),
+    reason: 'the unfocused field keeps its caret for $what',
+  );
+}
+
 /// Whether [style] is underlined.
 bool _underlined(TextStyle style) =>
     style.decoration?.contains(TextDecoration.underline) ?? false;
@@ -164,11 +192,18 @@ void main() {
           '',
         ].join('\n');
         final rig = await pumpLivePreview(tester, person: person);
-        await rig.unfocus(tester);
         final styles = rig.styles(tester);
         for (var level = 1; level <= 6; level++) {
           final line = _at(person, '${'#' * level} Level $level');
           final text = line + level + 1;
+          await _unfocusedWithCaretIn(
+            tester,
+            rig,
+            caret: text + 2,
+            hiddenStart: line,
+            hiddenEnd: text,
+            what: 'the h$level hashes',
+          );
           final expected = styles.heading(level);
           final drawn = rig.drawnStyleAt(tester, text);
           expect(drawn.fontSize, expected.fontSize, reason: 'h$level size');
@@ -196,7 +231,6 @@ void main() {
             'Mix **bold** then _ital_ then ***both*** then ~~gone~~ '
             'then `code` end\n';
         final rig = await pumpLivePreview(tester, person: person);
-        await rig.unfocus(tester);
         final unit = _unit(tester, rig, 'M');
 
         // (markup, content, read view span kind)
@@ -210,6 +244,14 @@ void main() {
           final start = _at(person, '$open$content$close');
           final text = start + open.length;
           final end = text + content.length;
+          await _unfocusedWithCaretIn(
+            tester,
+            rig,
+            caret: text + 1,
+            hiddenStart: start,
+            hiddenEnd: text,
+            what: 'the opening $open',
+          );
           final expected = MobileMarkdownStyles.span(kind)!;
           final drawn = rig.drawnStyleAt(tester, text);
           if (expected.fontWeight != null) {
@@ -251,12 +293,19 @@ void main() {
       (tester) async {
         const person = 'Read [the guide](https://example.org/guide) today\n';
         final rig = await pumpLivePreview(tester, person: person);
-        await rig.unfocus(tester);
         final link = MobileMarkdownStyles.span(ReadSpanKind.link)!;
         final open = _at(person, '[the guide]');
         final text = open + 1;
         final close = _at(person, '](https');
         final end = _at(person, ') today') + 1;
+        await _unfocusedWithCaretIn(
+          tester,
+          rig,
+          caret: text + 4,
+          hiddenStart: close,
+          hiddenEnd: end,
+          what: 'the ](url)',
+        );
 
         final drawn = rig.drawnStyleAt(tester, text);
         expect(drawn.color, link.color, reason: 'info');
@@ -317,11 +366,18 @@ void main() {
           person: person,
           titles: _titles,
         );
-        await rig.unfocus(tester);
         final unit = _unit(tester, rig, 'S') * 0.5;
 
         // Resolved, title shown.
         final plain = _at(person, '[[Garden plan]]');
+        await _unfocusedWithCaretIn(
+          tester,
+          rig,
+          caret: plain + 5,
+          hiddenStart: plain,
+          hiddenEnd: plain + 2,
+          what: 'the [[ of a resolved title',
+        );
         var drawn = rig.drawnStyleAt(tester, plain + 2);
         expect(drawn.color, OmColors.accent, reason: 'resolved title');
         expect(_underlined(drawn), isFalse, reason: 'resolved');
@@ -332,6 +388,14 @@ void main() {
         // Resolved, alias shown; title, kind and pipe hidden.
         final alias = _at(person, '[[Garden plan~about|the plan]]');
         final aliasText = _at(person, 'the plan');
+        await _unfocusedWithCaretIn(
+          tester,
+          rig,
+          caret: aliasText + 2,
+          hiddenStart: alias,
+          hiddenEnd: aliasText,
+          what: 'the markup before an alias',
+        );
         drawn = rig.drawnStyleAt(tester, aliasText);
         expect(drawn.color, OmColors.accent, reason: 'resolved alias');
         _expectHidden(tester, rig, alias, aliasText, '[[Garden plan~about|');
@@ -347,12 +411,28 @@ void main() {
 
         // Resolved with a kind and no alias: the kind hidden.
         final kind = _at(person, '[[Garden plan~about]]');
+        await _unfocusedWithCaretIn(
+          tester,
+          rig,
+          caret: kind + 5,
+          hiddenStart: kind + 13,
+          hiddenEnd: kind + 21,
+          what: 'the ~about]]',
+        );
         _expectHidden(tester, rig, kind, kind + 2, 'the [[');
         _expectHidden(tester, rig, kind + 13, kind + 21, 'the ~about]]');
         expect(rig.drawnStyleAt(tester, kind + 2).color, OmColors.accent);
 
         // Unresolved.
         final missing = _at(person, '[[Missing note]]');
+        await _unfocusedWithCaretIn(
+          tester,
+          rig,
+          caret: missing + 5,
+          hiddenStart: missing,
+          hiddenEnd: missing + 2,
+          what: 'the [[ of an unresolved title',
+        );
         drawn = rig.drawnStyleAt(tester, missing + 2);
         expect(drawn.color, OmColors.fg2, reason: 'unresolved');
         expect(_underlined(drawn), isTrue, reason: 'unresolved underline');
@@ -374,7 +454,6 @@ void main() {
           '',
         ].join('\n');
         final rig = await pumpLivePreview(tester, person: person);
-        await rig.unfocus(tester);
         final link = MobileMarkdownStyles.span(ReadSpanKind.link)!;
         final unit = _unit(tester, rig, 'S') * 0.5;
 
@@ -387,6 +466,14 @@ void main() {
           final text = start + open.length;
           final close = text + name.length;
           final end = _at(person, ')', from: close) + 1;
+          await _unfocusedWithCaretIn(
+            tester,
+            rig,
+            caret: text + 2,
+            hiddenStart: close,
+            hiddenEnd: end,
+            what: 'the path of $name',
+          );
           final drawn = rig.drawnStyleAt(tester, text);
           expect(drawn.color, link.color, reason: name);
           expect(_underlined(drawn), isTrue, reason: name);
@@ -449,7 +536,14 @@ void main() {
           }
         }
 
-        await rig.unfocus(tester);
+        await _unfocusedWithCaretIn(
+          tester,
+          rig,
+          caret: _at(person, 'Bake') + 1,
+          hiddenStart: _at(person, '**Bake**'),
+          hiddenEnd: _at(person, '**Bake**') + 2,
+          what: 'the bold markup of the cell',
+        );
         await expectTable('without focus');
         await rig.focusAt(tester, _at(person, 'Bake') + 1);
         await expectTable('with the caret in a bold cell');
@@ -936,6 +1030,11 @@ void main() {
         expect(rig.text(tester), '- [ ] Eggs', reason: 'the bar edit landed');
         expect(rig.drawnSpan(tester).toPlainText(), '- [ ] Eggs');
 
+        // The keyboard row scrolls sideways: bring the button into view.
+        await tester.ensureVisible(
+          find.byKey(const Key('mobile-accessory-photo')),
+        );
+        await tester.pump();
         await tester.tap(find.byKey(const Key('mobile-accessory-photo')));
         await tester.pump();
         expect(identical(photoController, controller), isTrue);

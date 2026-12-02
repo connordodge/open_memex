@@ -20,8 +20,7 @@ import 'package:open_memex_app/src/theme/colors.dart';
 import '../../support/fake_clock.dart';
 import '../../support/fake_vault_server.dart';
 import '../../support/font_fetch_hold.dart';
-import '../../support/mobile_editor_rig.dart';
-import '../../support/mobile_pump.dart';
+import '../../support/mobile_live_preview_rig.dart';
 import '../../support/mobile_shell_rig.dart'
     show readStandInKey, shown, shownNavBar;
 
@@ -542,7 +541,12 @@ void main() {
     testWidgets(
       'the field keeps the live preview while the input method is composing',
       (tester) async {
-        final rig = await pumpEditorApp(tester);
+        final rig = await pumpEditorApp(
+          tester,
+          setup: (r) => serveNoteTitles(r, {
+            '01M6B6SRDGH0000000000000A3': 'Sourdough starter',
+          }),
+        );
         final editable = tester.widget<EditableText>(
           find.descendant(
             of: rig.field,

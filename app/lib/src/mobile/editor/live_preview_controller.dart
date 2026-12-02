@@ -7,6 +7,8 @@
 // tokens, hidden ranges and revealed set into one TextSpan in the read view's
 // styles (`markdown_styles.dart`, #301). Hidden markup keeps its characters
 // at zero width, so the span's text is always the field's text.
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../db.dart' show NoteTitle;
@@ -111,6 +113,16 @@ class LivePreviewController extends TextEditingController {
     );
   }
 
+  /// [s] with both ends at most [length]: a reveal frozen before the text
+  /// changed (an edit during a freeze) stays inside the new text.
+  static SegmentSelection? _clamped(SegmentSelection? s, int length) =>
+      s == null
+      ? null
+      : SegmentSelection(
+          baseOffset: math.min(s.baseOffset, length),
+          extentOffset: math.min(s.extentOffset, length),
+        );
+
   /// The caret's height for [context]'s text scale: the scaled font size of
   /// the line the selection's extent is on (a heading's, else [style]'s)
   /// times the body's caret ratio (Req 6). Taller on a heading line larger
@@ -156,7 +168,9 @@ class LivePreviewController extends TextEditingController {
     final text = this.text;
     _model.update(text);
     final styles = MobileMarkdownStyles.of(context);
-    final selection = _frozen ? _frozenSelection : _selection();
+    final selection = _frozen
+        ? _clamped(_frozenSelection, text.length)
+        : _selection();
     final layers = <_Layer>[];
 
     // Line constructs, then each styled line's tokens.

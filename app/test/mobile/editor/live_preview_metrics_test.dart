@@ -57,8 +57,14 @@ void main() {
           person: person,
           titles: const {'01M6304GARDEN00000000000A1': 'Garden plan'},
         );
-        await rig.unfocus(tester);
         final bold = _at(person, '**bold**');
+        await rig.focusAt(tester, bold + 4);
+        expect(
+          rig.widthOf(tester, bold, bold + 2),
+          greaterThan(_zero),
+          reason: 'markup shows while the caret is in its token',
+        );
+        await rig.unfocus(tester);
         expect(
           rig.widthOf(tester, bold, bold + 2),
           lessThan(_zero),
@@ -82,9 +88,17 @@ void main() {
   });
 
   group('AC11 line heights', () {
-    testWidgets(
-      'a line holding hidden markup is as tall as the same line without markup',
-      (tester) async {
+    for (final (scale, name) in [
+      (
+        null,
+        'a line holding hidden markup is as tall as the same line without markup',
+      ),
+      (
+        2.0,
+        'a line holding hidden markup is as tall as the same line without markup at 200 percent text scale',
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
         // Each marked-up line is followed by its text without markup, then
         // a body line, so both pitches are read between body glyphs.
         const pairs = [
@@ -92,7 +106,8 @@ void main() {
           ('Hi _you_', 'Hi you'),
           ('A `code` x', 'A code x'),
           ('[Go](https://example.org)', 'Go'),
-          ('[[Garden plan]]', 'Garden plan'),
+          // Short: never wraps, even at 200 percent text scale.
+          ('[[Garden]]', 'Garden'),
           ('~~Old~~ new', 'Old new'),
         ];
         final person = [
@@ -105,10 +120,17 @@ void main() {
         final rig = await pumpLivePreview(
           tester,
           person: person,
-          titles: const {'01M6304GARDEN00000000000A1': 'Garden plan'},
+          titles: const {'01M6304GARDEN00000000000A1': 'Garden'},
+          textScale: scale,
+        );
+        final stars = _at(person, '**Hi**');
+        await rig.focusAt(tester, stars + 3);
+        expect(
+          rig.widthOf(tester, stars, stars + 2),
+          greaterThan(_zero),
+          reason: 'the markup shows while the caret is in its token',
         );
         await rig.unfocus(tester);
-        final stars = _at(person, '**Hi**');
         expect(
           rig.widthOf(tester, stars, stars + 2),
           lessThan(_zero),
@@ -138,13 +160,20 @@ void main() {
             reason: '"${pairs[p].$1}" is as tall as "${pairs[p].$2}"',
           );
         }
-      },
-      variant: _ios,
-    );
+      }, variant: _ios);
+    }
 
-    testWidgets(
-      'a heading line is as tall as the read view heading line of its level',
-      (tester) async {
+    for (final (scale, name) in [
+      (
+        null,
+        'a heading line is as tall as the read view heading line of its level',
+      ),
+      (
+        2.0,
+        'a heading line is as tall as the read view heading line of its level at 200 percent text scale',
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
         final person = [
           'Lead', // the first line is laid out shorter; never measured
           'A0',
@@ -156,7 +185,11 @@ void main() {
           'Z',
           '',
         ].join('\n');
-        final rig = await pumpLivePreview(tester, person: person);
+        final rig = await pumpLivePreview(
+          tester,
+          person: person,
+          textScale: scale,
+        );
         await rig.unfocus(tester);
         final styles = rig.styles(tester);
         final scaler = MediaQuery.textScalerOf(tester.element(rig.editable));
@@ -185,9 +218,8 @@ void main() {
           readView.dispose();
           previous = next;
         }
-      },
-      variant: _ios,
-    );
+      }, variant: _ios);
+    }
   });
 
   group('AC12 caret height', () {

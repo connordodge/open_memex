@@ -20,6 +20,7 @@ import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../../vault_access/vault_scoped.dart';
+import '../markdown/markdown_styles.dart';
 import '../photos/add_photo_sheet.dart' show addPhotoFlowProvider;
 import '../photos/photo_strip.dart';
 import '../shell/mobile_chrome.dart';
@@ -256,7 +257,8 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   void initState() {
     super.initState();
     _text.addListener(_onText);
-    _focus.addListener(_onFocus);
+    _focus.addListener(_revealOnFocus);
+    _focus.addListener(_clearFollowOnFocus);
     ref.listenManual(editorControllerProvider, (_, _) => _sync());
     ref.listenManual(appLifecycleProvider, (_, next) {
       if (next == AppLifecycleState.inactive ||
@@ -275,7 +277,8 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
 
   @override
   void dispose() {
-    _focus.removeListener(_onFocus);
+    _focus.removeListener(_revealOnFocus);
+    _focus.removeListener(_clearFollowOnFocus);
     _text.dispose();
     _focus.dispose();
     super.dispose();
@@ -350,12 +353,11 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     }
   }
 
-  /// The field's focus changed: the controller reveals markup only with
-  /// focus (D7).
-  void _onFocus() {
-    if (!mounted) return;
-    if (_focus.hasFocus) _followed = false;
-    _text.focused = _focus.hasFocus;
+  /// The field took the focus: a link followed earlier (#307) no longer
+  /// holds the editor back from focusing. Named apart from other focus
+  /// listeners on [_focus].
+  void _clearFollowOnFocus() {
+    if (mounted && _focus.hasFocus) _followed = false;
   }
 
   /// The field's controller changed: a text other than [_seen] is an edit.
@@ -364,6 +366,12 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     if (text == _seen) return;
     _seen = text;
     _onChanged(text);
+  }
+
+  /// The field's focus changed: the controller reveals markup only with
+  /// focus (D7). Named apart from other focus listeners on [_focus].
+  void _revealOnFocus() {
+    if (mounted) _text.focused = _focus.hasFocus;
   }
 
   void _onChanged(String person) {
@@ -510,36 +518,44 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
                 // The caret's height follows the line it is on (Req 6).
                 child: ListenableBuilder(
                   listenable: _text,
-                  builder: (context, _) => TextField(
-                    key: _fieldKey,
-                    controller: _text,
-                    focusNode: _focus,
-                    // Typing reaches the controller through [_onText]. While
-                    // the controller does not hold the note (it is loading)
-                    // the field takes no typing, which would be lost.
-                    readOnly: !active || readOnly,
-                    expands: true,
-                    maxLines: null,
-                    keyboardType: TextInputType.multiline,
-                    // Return continues lists (Spec #296 Req 1-6): platform
-                    // text input only, never programmatic controller writes.
-                    inputFormatters: [_returnFormatter],
-                    textAlignVertical: TextAlignVertical.top,
-                    // Autocorrect and suggestions on, no spell-check
-                    // configuration (its underline would replace the live
-                    // preview span), smart punctuation off (Req 18).
-                    smartDashesType: SmartDashesType.disabled,
-                    smartQuotesType: SmartQuotesType.disabled,
-                    style: mobileBodyStyle(),
-                    // No strut: each line takes its own runs' height, so a
-                    // heading line is as tall as the read view's and hidden
-                    // markup (font size 0) adds none (Req 4, 6).
-                    strutStyle: StrutStyle.disabled,
-                    cursorColor: OmColors.accent,
-                    cursorWidth: 2,
-                    cursorHeight: _text.caretHeight(context, mobileBodyStyle()),
-                    decoration: const InputDecoration.collapsed(hintText: null),
-                  ),
+                  builder: (context, _) {
+                    // The read view's body style for this layout (iPhone,
+                    // iPad, 200%), so every body line sits where the read
+                    // view draws it (Req 3).
+                    final body = MobileMarkdownStyles.of(context).body;
+                    return TextField(
+                      key: _fieldKey,
+                      controller: _text,
+                      focusNode: _focus,
+                      // Typing reaches the controller through [_onText]. While
+                      // the controller does not hold the note (it is loading)
+                      // the field takes no typing, which would be lost.
+                      readOnly: !active || readOnly,
+                      expands: true,
+                      maxLines: null,
+                      keyboardType: TextInputType.multiline,
+                      // Return continues lists (Spec #296 Req 1-6): platform
+                      // text input only, never programmatic controller writes.
+                      inputFormatters: [_returnFormatter],
+                      textAlignVertical: TextAlignVertical.top,
+                      // Autocorrect and suggestions on, no spell-check
+                      // configuration (its underline would replace the live
+                      // preview span), smart punctuation off (Req 18).
+                      smartDashesType: SmartDashesType.disabled,
+                      smartQuotesType: SmartQuotesType.disabled,
+                      style: body,
+                      // No strut: each line takes its own runs' height, so a
+                      // heading line is as tall as the read view's and hidden
+                      // markup (font size 0) adds none (Req 4, 6).
+                      strutStyle: StrutStyle.disabled,
+                      cursorColor: OmColors.accent,
+                      cursorWidth: 2,
+                      cursorHeight: _text.caretHeight(context, body),
+                      decoration: const InputDecoration.collapsed(
+                        hintText: null,
+                      ),
+                    );
+                  },
                 ),
               ),
             ),

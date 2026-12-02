@@ -9,7 +9,7 @@ import 'package:open_memex_app/src/mobile/editor/mobile_editor.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 
 import '../../support/font_fetch_hold.dart';
-import '../../support/mobile_editor_rig.dart';
+import '../../support/mobile_live_preview_rig.dart';
 
 final _ios = TargetPlatformVariant.only(TargetPlatform.iOS);
 
@@ -136,7 +136,12 @@ void main() {
     testWidgets(
       'the Today field draws list markers fg2 and wikilink titles and tags accent in live preview',
       (tester) async {
-        final rig = await pumpEditorApp(tester);
+        final rig = await pumpEditorApp(
+          tester,
+          setup: (r) => serveNoteTitles(r, {
+            '01M6B6SRDGH0000000000000A3': 'Sourdough starter',
+          }),
+        );
         expect(rig.fieldText(tester), wi261TodayPerson);
 
         final field = rig.fieldWidget(tester);
