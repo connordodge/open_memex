@@ -4,8 +4,12 @@
 // shell with no vault. A cold launch with a remembered vault goes straight
 // to the shell, online and offline (ruling D21), and the vault list is never
 // in the tree on the way.
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/mobile/servers/remove_server_confirm.dart';
+import 'package:open_memex_app/src/state/vault_open_controller.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
 
 import '../support/fake_vault_server.dart';
@@ -34,6 +38,10 @@ void _listVaults(FakeVaultServer server, List<String> vaults) => server.route(
     ],
   },
 );
+
+/// A third saved server (invented).
+const _labId = 'srv-lab';
+const _labUrl = 'http://lab.local:7878';
 
 /// Records, after every frame from its creation, whether the vault list was
 /// in the tree (onstage or not).
@@ -181,6 +189,133 @@ void main() {
         expect(rig.read(currentVaultProvider), mobileHomeRef);
         _expectShellWithChip(mobileVaultName);
         expect(watch.seen, isFalse, reason: 'no vault list flash');
+      },
+      variant: _ios,
+    );
+  });
+
+  group('#291 ruling D23a: servers from the root vault list', () {
+    testWidgets(
+      'removing the last saved server from the root list Servers sheet shows first launch',
+      (tester) async {
+        final nas = mobileServer();
+        _listVaults(nas.server, const [mobileVaultName]);
+        final rig = await pumpMobileApp(tester, servers: [nas]);
+        expect(find.byKey(_vaultList).hitTestable(), findsOneWidget);
+
+        Future<void> tap(Key key) async {
+          expect(find.byKey(key).hitTestable(), findsOneWidget, reason: '$key');
+          await tester.tap(find.byKey(key).hitTestable());
+          await settleMobile(tester);
+        }
+
+        await tap(const Key('mobile-vault-servers'));
+        await tap(Key('mobile-server-remove-${nas.id}'));
+        await tap(const Key('mobile-remove-confirm-remove'));
+
+        expect(rig.settings.savedServers, isEmpty);
+        expect(
+          find.byKey(const Key('mobile-first-launch')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(find.byKey(_vaultList), findsNothing);
+        expect(find.byKey(const Key('mobile-server-sheet')), findsNothing);
+      },
+      variant: _ios,
+    );
+  });
+
+  group('#291 the restoring flag', () {
+    testWidgets(
+      'remove-server keeps the shell up while it reopens a vault on another server: the vault list never enters the tree',
+      (tester) async {
+        final nas = mobileServer();
+        final office = mobileServer(
+          id: _officeId,
+          name: 'office',
+          url: _officeUrl,
+        );
+        const officeRef = HostedVaultRef(_officeId, mobileVaultName);
+        final rig = await pumpMobileApp(
+          tester,
+          servers: [nas, office],
+          recents: const [mobileHomeRef, officeRef],
+          lastVault: mobileHomeRef,
+        );
+        expect(rig.read(currentVaultProvider), mobileHomeRef);
+
+        // The reopen of office's vault waits on office's answers.
+        final watch = _ListWatch(tester);
+        office.server.hold();
+        unawaited(removeSavedServer(rig.container, nas.saved));
+        await settleMobile(tester);
+
+        expect(rig.read(currentVaultProvider), isNull, reason: 'still opening');
+        expect(find.byKey(_shell), findsOneWidget);
+
+        office.server.release();
+        await settleMobile(tester);
+
+        expect(rig.read(currentVaultProvider), officeRef);
+        _expectShellWithChip(mobileVaultName);
+        expect(watch.seen, isFalse, reason: 'no vault list flash');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a superseded launch open that ends during remove-server reopen leaves the shell up: no vault list flash',
+      (tester) async {
+        final nas = mobileServer();
+        final office = mobileServer(
+          id: _officeId,
+          name: 'office',
+          url: _officeUrl,
+        );
+        final lab = mobileServer(id: _labId, name: 'lab', url: _labUrl);
+        const officeRef = HostedVaultRef(_officeId, mobileVaultName);
+        const labRef = HostedVaultRef(_labId, mobileVaultName);
+        for (final s in [nas, office, lab]) {
+          _listVaults(s.server, const [mobileVaultName]);
+        }
+        // The launch restore of nas's vault waits on nas.
+        nas.server.hold();
+        final rig = await pumpMobileApp(
+          tester,
+          servers: [nas, office, lab],
+          // lab's vault is more recent than nas's, so remove-server's
+          // reopen picks it; the launch restores the last vault, nas's.
+          recents: const [labRef, mobileHomeRef],
+          lastVault: mobileHomeRef,
+        );
+        expect(rig.read(currentVaultProvider), isNull);
+        expect(find.byKey(_shell), findsOneWidget, reason: 'restoring');
+
+        // Another open wins over the launch restore (a connect link, say).
+        await tester.runAsync(
+          () => rig.read(vaultOpenControllerProvider).openVault(officeRef),
+        );
+        await settleMobile(tester);
+        expect(rig.read(currentVaultProvider), officeRef);
+
+        // Remove office: its reopen of lab's vault waits on lab.
+        final watch = _ListWatch(tester);
+        lab.server.hold();
+        unawaited(removeSavedServer(rig.container, office.saved));
+        await settleMobile(tester);
+        expect(rig.read(currentVaultProvider), isNull);
+
+        // The superseded launch open ends while the reopen still runs.
+        nas.server.release();
+        await settleMobile(tester);
+        expect(find.byKey(_shell), findsOneWidget);
+        expect(watch.seen, isFalse, reason: 'the launch ended only its claim');
+
+        lab.server.release();
+        await settleMobile(tester);
+        expect(rig.read(currentVaultProvider), labRef);
+        _expectShellWithChip(mobileVaultName);
+        expect(watch.seen, isFalse);
       },
       variant: _ios,
     );

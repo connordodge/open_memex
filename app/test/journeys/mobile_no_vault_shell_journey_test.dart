@@ -3,11 +3,15 @@
 // strand the user on an empty Today with no vault chip: with a server saved
 // and no vault open (none being restored), the app's root is that server's
 // vault list, with no Back, so a vault can still be picked, and the shell
-// then shows the vault chip.
+// then shows the vault chip. That root list is never a dead end (ruling
+// D23a): its "Servers" button opens the server sheet with no vault open, so
+// another saved server's vaults and "Connect another server" stay
+// reachable when the listed server can't be.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
 
+import '../support/fake_vault_server.dart';
 import '../support/font_fetch_hold.dart';
 import '../support/hosted_harness.dart';
 import '../support/mobile_connect_rig.dart';
@@ -17,6 +21,13 @@ const _vaultList = Key('mobile-vault-list');
 const _vaultBack = Key('mobile-vault-back');
 const _shell = Key('mobile-shell');
 const _chip = Key('mobile-vault-chip');
+const _servers = Key('mobile-vault-servers');
+const _sheet = Key('mobile-server-sheet');
+
+/// A second saved server (invented) whose vaults can be listed.
+const _officeId = 'srv-office';
+const _officeUrl = 'http://office.local:7878';
+const _officeVault = 'team';
 
 /// The vault the journey picks after backing out (served by the fake).
 const _picked = 'recipes';
@@ -52,6 +63,11 @@ class _NoVaultShellRobot {
     expect(_shown(_vaultList), findsOneWidget, reason: 'the vault list shows');
     expect(find.byKey(_vaultBack), findsNothing, reason: 'no way back to it');
     expect(_shown(_shell), findsNothing, reason: 'never a vault-less shell');
+  }
+
+  Future<void> openServers() async {
+    await tapKey(_servers);
+    expect(_shown(_sheet), findsOneWidget, reason: 'the server sheet');
   }
 
   void expectShellWithChip(String vault) {
@@ -97,4 +113,79 @@ void main() {
     },
     variant: wi252Ios,
   );
+
+  group('ruling D23a: the root vault list is not a dead end', () {
+    /// Pumps "nas" (the listed server, unreachable) and "office" (listing
+    /// [_officeVault]) saved, with nothing open: the root is nas's list.
+    Future<(Wi252Rig, _NoVaultShellRobot)> unreachableRoot(
+      WidgetTester tester,
+    ) async {
+      final nas = mobileServer();
+      nas.server.failure = FakeServerFailure.refused;
+      final office = mobileServer(
+        id: _officeId,
+        name: 'office',
+        url: _officeUrl,
+        vaultName: _officeVault,
+      );
+      office.server.route(
+        'GET',
+        '/api/v1/vaults',
+        json: {
+          'vaults': [
+            {'name': _officeVault, 'vault_id': '01M5DK9Z8CWPQGFA893JX9VRZ4'},
+          ],
+        },
+      );
+      final rig = await pumpWi252App(
+        tester,
+        servers: [nas, office],
+        // nas was used last, so its list is the root.
+        recents: const [mobileHomeRef],
+      );
+      final r = _NoVaultShellRobot(tester, rig);
+      expect(rig.read(currentVaultProvider), isNull);
+      r.expectVaultListWithoutBack();
+      expect(find.text(nas.name), findsOneWidget, reason: 'nas is listed');
+      return (rig, r);
+    }
+
+    testWidgets(
+      'root list for an unreachable server then Servers then another saved server vault is picked and the shell shows its chip',
+      (tester) async {
+        final (rig, r) = await unreachableRoot(tester);
+
+        await r.openServers();
+        await r.tapKey(Key('mobile-server-vault-$_officeId-$_officeVault'));
+
+        expect(
+          rig.read(currentVaultProvider),
+          const HostedVaultRef(_officeId, _officeVault),
+        );
+        expect(find.byKey(_sheet), findsNothing);
+        r.expectShellWithChip(_officeVault);
+      },
+      variant: wi252Ios,
+    );
+
+    testWidgets(
+      'root list for an unreachable server then Servers then Connect another server reaches Scan and Enter manually',
+      (tester) async {
+        final (_, r) = await unreachableRoot(tester);
+
+        await r.openServers();
+        await r.tapKey(const Key('mobile-server-connect-another'));
+        await r.tapKey(const Key('mobile-first-scan'));
+        expect(find.byKey(const Key('mobile-scan-screen')), findsOneWidget);
+
+        await r.cancelScan();
+        await r.tapKey(const Key('mobile-first-manual'));
+        expect(
+          find.byKey(const Key('mobile-manual-url')).hitTestable(),
+          findsOneWidget,
+        );
+      },
+      variant: wi252Ios,
+    );
+  });
 }
