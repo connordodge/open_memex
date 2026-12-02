@@ -752,6 +752,7 @@ Future<NoteActionsRig> pumpNoteActions(
     lastVault: mobileHomeRef,
     clock: clock,
     textScale: textScale,
+    dismissKeyboard: true,
     overrides: overrides,
   );
   return NoteActionsRig(mobile, fixture);

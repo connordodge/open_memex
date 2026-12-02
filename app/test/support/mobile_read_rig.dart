@@ -445,6 +445,7 @@ Future<ReadRig> pumpMobileRead(
     lastVault: mobileHomeRef,
     clock: FakeClock(readNow),
     textScale: textScale,
+    dismissKeyboard: true,
     overrides: [
       editorControllerProvider.overrideWith(
         (ref) => CountingEditorController(ref, log),

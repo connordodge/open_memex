@@ -256,6 +256,15 @@ void main() {
         '/vaults/work/api/v1/daily-notes',
         json: {'daily_notes': <Object?>[]},
       );
+      // Today's field takes the focus on launch, and with it the keyboard
+      // row (#308): its accessory bar reads the titles and the tags.
+      rig.server
+        ..route(
+          'GET',
+          '/vaults/work/api/v1/titles?limit=1000',
+          json: {'titles': <Object?>[]},
+        )
+        ..route('GET', '/vaults/work/api/v1/tags', json: {'tags': <Object?>[]});
       rig.server.route(
         'GET',
         '/vaults/work/api/v1/info',

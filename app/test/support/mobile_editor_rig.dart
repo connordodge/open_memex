@@ -310,13 +310,7 @@ class EditorRig extends Wi261Routes {
   /// other than a text field stays.
   Future<void> keyboardDown(WidgetTester tester) async {
     tester.view.viewInsets = FakeViewPadding.zero;
-    final primary = FocusManager.instance.primaryFocus;
-    final textFields = [
-      for (final e in find.byType(EditableText).evaluate())
-        (e.widget as EditableText).focusNode,
-    ];
-    if (primary != null && textFields.contains(primary)) primary.unfocus();
-    await settleMobile(tester);
+    await unfocusTextField(tester);
   }
 
   /// An iPad hardware keyboard is attached (WI #308, Spec #299 Req 19): the

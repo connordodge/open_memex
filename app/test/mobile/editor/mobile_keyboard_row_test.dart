@@ -153,7 +153,18 @@ void main() {
         expect(done.right, closeTo(editor.right, 1), reason: 'trailing end');
         final bar = tester.getRect(find.byType(AccessoryBar));
         expect(bar.center.dy, closeTo(done.center.dy, 1), reason: 'one row');
-        expect(bar.right, lessThanOrEqualTo(done.left + 0.5));
+        // The bar scrolls horizontally in the room beside Done (on iPhone it
+        // is wider than that room), so the viewport sits left of Done.
+        final viewport = tester.getRect(
+          find
+              .ancestor(
+                of: find.byType(AccessoryBar),
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first,
+        );
+        expect(viewport.right, lessThanOrEqualTo(done.left + 0.5));
+        expect(viewport.left, closeTo(editor.left, 1), reason: 'leading end');
         expect(tester.takeException(), isNull);
       }, variant: _ios);
     }

@@ -132,6 +132,9 @@ void main() {
               .openVault(const HostedVaultRef(fakeServerId, 'work')),
         );
         await settleMobile(tester);
+        // Today's field takes the focus on the open, and its keyboard row
+        // hides the tab bar (#308): the keyboard goes down.
+        await unfocusTextField(tester);
 
         expect(
           rig.read(currentVaultProvider),

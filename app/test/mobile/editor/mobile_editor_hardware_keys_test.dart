@@ -20,11 +20,15 @@ import 'package:open_memex_app/src/editor/editor_rows.dart'
     show SegmentSelection;
 import 'package:open_memex_app/src/mobile/editor/accessory_edits.dart'
     show indentLines;
+import 'package:open_memex_app/src/mobile/editor/hardware_keys.dart'
+    show mobileTabEdit;
 import 'package:open_memex_app/src/mobile/editor/mobile_editor.dart'
     show mobileBodyWithPerson;
 import 'package:open_memex_app/src/mobile/editor/return_edits.dart'
     show returnEdit;
 import 'package:open_memex_app/src/state/editor_controller.dart';
+import 'package:open_memex_app/src/state/mobile/note_actions_state.dart'
+    show mobileDeletedNotesProvider;
 
 import '../../support/font_fetch_hold.dart';
 import '../../support/mobile_editor_rig.dart';
@@ -324,6 +328,106 @@ void main() {
       },
       variant: _ios,
     );
+  });
+
+  group('AC1 key layer contracts', () {
+    testWidgets(
+      'Tab in a read only editor is consumed and makes no content change',
+      (tester) async {
+        final rig = await pumpEditorApp(tester, size: MobileSize.iPad);
+        final caret = TextSelection.collapsed(
+          offset: _wi308After(_wi308Flat, '- Proof'),
+        );
+        await _wi308Hold(tester, rig, _wi308Flat, caret);
+        expect(_wi308Indent(_wi308Flat, caret), isNotNull, reason: 'fixture');
+        rig.read(mobileDeletedNotesProvider.notifier).state = {wi261TodayNote};
+        await tester.pump();
+        await tester.pump();
+        final changes = _wi308Record(tester, rig);
+
+        expect(await _wi308Tab(tester), isTrue, reason: 'still consumed');
+        expect(await _wi308Tab(tester, shift: true), isTrue);
+
+        expect(changes.fieldTexts, isEmpty, reason: 'no field write');
+        expect(changes.contents, isEmpty, reason: 'no content change');
+        expect(rig.fieldText(tester), _wi308Flat);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'Control-Tab and Alt-Tab are not consumed and make no content change',
+      (tester) async {
+        final rig = await pumpEditorApp(tester, size: MobileSize.iPad);
+        final caret = TextSelection.collapsed(
+          offset: _wi308After(_wi308Flat, '- Proof'),
+        );
+        await _wi308Hold(tester, rig, _wi308Flat, caret);
+        final changes = _wi308Record(tester, rig);
+
+        for (final modifier in [
+          LogicalKeyboardKey.controlLeft,
+          LogicalKeyboardKey.altLeft,
+        ]) {
+          await tester.sendKeyDownEvent(modifier);
+          final handled = await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.sendKeyUpEvent(modifier);
+          await tester.pump();
+          expect(handled, isFalse, reason: '${modifier.keyLabel}-Tab passes');
+        }
+        expect(changes.contents, isEmpty);
+        expect(rig.fieldText(tester), _wi308Flat);
+      },
+      variant: _ios,
+    );
+
+    testWidgets('releasing Tab is not consumed and makes no content change', (
+      tester,
+    ) async {
+      final rig = await pumpEditorApp(tester, size: MobileSize.iPad);
+      final caret = TextSelection.collapsed(
+        offset: _wi308After(_wi308Flat, '- Proof'),
+      );
+      await _wi308Hold(tester, rig, _wi308Flat, caret);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final afterDown = rig.fieldText(tester);
+      final changes = _wi308Record(tester, rig);
+
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+
+      expect(changes.contents, isEmpty, reason: 'key up edits nothing');
+      expect(rig.fieldText(tester), afterDown);
+    }, variant: _ios);
+
+    test('mobileTabEdit gives no edit for an invalid selection', () {
+      expect(
+        mobileTabEdit(const TextEditingValue(text: _wi308Flat), outdent: false),
+        isNull,
+      );
+      expect(
+        mobileTabEdit(
+          const TextEditingValue(text: _wi308Nested),
+          outdent: true,
+        ),
+        isNull,
+      );
+    });
+
+    test('mobileTabEdit indents and outdents a value built at run time', () {
+      final caret = TextSelection.collapsed(
+        offset: _wi308After(_wi308Flat, '- Proof'),
+      );
+      final indented = mobileTabEdit(
+        TextEditingValue(text: _wi308Flat, selection: caret),
+        outdent: false,
+      );
+      expect(indented?.text, _wi308Nested);
+      final back = mobileTabEdit(indented!, outdent: true);
+      expect(back?.text, _wi308Flat);
+      expect(back?.selection, caret);
+    });
   });
 
   group('AC2 Tab never moves the focus or inserts a tab character', () {

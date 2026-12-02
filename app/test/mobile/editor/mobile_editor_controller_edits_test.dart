@@ -319,6 +319,7 @@ void main() {
         );
         await rig.type(tester, 'Planted garlic');
         expect(rig.fieldFocused(tester), isTrue);
+        await rig.keyboardDown(tester);
 
         final done = find.descendant(
           of: shownNavBar(),
