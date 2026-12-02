@@ -32,6 +32,8 @@ import 'accessory_bar.dart';
 import 'conflict_view.dart';
 import 'live_preview_controller.dart';
 import 'live_preview_decorations.dart';
+import 'live_preview_gestures.dart';
+import 'live_preview_model.dart' show PreviewToken;
 import 'note_title_field.dart';
 import 'return_edits.dart';
 
@@ -244,6 +246,14 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   /// until a save succeeds; null when none.
   String? _refused;
 
+  /// True from a link followed from the field (D4) until the note is held
+  /// again (Back) or the field takes the focus: the note held again comes
+  /// back once as Done left it, with the keyboard down.
+  bool _followed = false;
+
+  /// Follows the links tapped in the field (#307).
+  late final _links = LivePreviewLinks(this);
+
   EditorController get _editor => ref.read(editorControllerProvider.notifier);
 
   bool get _active => _editor.activeNoteId == widget.noteId;
@@ -253,6 +263,7 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     super.initState();
     _text.addListener(_onText);
     _focus.addListener(_revealOnFocus);
+    _focus.addListener(_clearFollowOnFocus);
     ref.listenManual(editorControllerProvider, (_, _) => _sync());
     ref.listenManual(appLifecycleProvider, (_, next) {
       if (next == AppLifecycleState.inactive ||
@@ -272,6 +283,7 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
   @override
   void dispose() {
     _focus.removeListener(_revealOnFocus);
+    _focus.removeListener(_clearFollowOnFocus);
     _text.dispose();
     _focus.dispose();
     super.dispose();
@@ -345,7 +357,11 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     } else if (opened && (tapped != null || !_text.selection.isValid)) {
       _text.selection = TextSelection.collapsed(offset: caret);
     }
-    if (opened) {
+    // Not after a link followed (#307, D4): Back shows what Done left,
+    // once.
+    final followed = _followed;
+    if (opened) _followed = false;
+    if (opened && !followed) {
       final lineTop = tapped?.lineTop;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_active) return;
@@ -353,6 +369,13 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
         _focus.requestFocus();
       });
     }
+  }
+
+  /// The field took the focus: a link followed earlier (#307) no longer
+  /// holds the editor back from focusing. Named apart from other focus
+  /// listeners on [_focus].
+  void _clearFollowOnFocus() {
+    if (mounted && _focus.hasFocus) _followed = false;
   }
 
   /// Scrolls the field so the top of the line of [caret] is at global y
@@ -436,6 +459,13 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
     mobileSaveNow(ref);
     _focus.unfocus();
     widget.onDone();
+  }
+
+  /// A tap on a hidden link in the field (#307, D14): Done, then the link.
+  void _follow(PreviewToken token) {
+    _followed = true;
+    _done();
+    _links.follow(token);
   }
 
   void _addPhoto() {
@@ -558,52 +588,61 @@ class _MobileEditorState extends ConsumerState<MobileEditor> {
                   cursorColor: OmColors.accent,
                   selectionColor: OmColors.selection,
                 ),
-                // The caret's height follows the line it is on (Req 6).
-                child: ListenableBuilder(
-                  listenable: _text,
-                  builder: (context, _) {
-                    // The read view's body style for this layout (iPhone,
-                    // iPad, 200%), so every body line sits where the read
-                    // view draws it (Req 3).
-                    final body = MobileMarkdownStyles.of(context).body;
-                    return TextField(
-                      key: _fieldKey,
-                      controller: _text,
-                      focusNode: _focus,
-                      // Typing reaches the controller through [_onText]. While
-                      // the controller does not hold the note (it is loading)
-                      // the field takes no typing, which would be lost.
-                      readOnly: !active || readOnly,
-                      expands: true,
-                      maxLines: null,
-                      keyboardType: TextInputType.multiline,
-                      // Return continues lists (Spec #296 Req 1-6): platform
-                      // text input only, never programmatic controller writes.
-                      // [1]: Backspace at an item's text start removes its
-                      // whole marker (Spec #299 Req 11, D6).
-                      inputFormatters: [
-                        _returnFormatter,
-                        markerBackspaceFormatter,
-                      ],
-                      textAlignVertical: TextAlignVertical.top,
-                      // Autocorrect and suggestions on, no spell-check
-                      // configuration (its underline would replace the live
-                      // preview span), smart punctuation off (Req 18).
-                      smartDashesType: SmartDashesType.disabled,
-                      smartQuotesType: SmartQuotesType.disabled,
-                      style: body,
-                      // No strut: each line takes its own runs' height, so a
-                      // heading line is as tall as the read view's and hidden
-                      // markup (font size 0) adds none (Req 4, 6).
-                      strutStyle: StrutStyle.disabled,
-                      cursorColor: OmColors.accent,
-                      cursorWidth: 2,
-                      cursorHeight: _text.caretHeight(context, body),
-                      decoration: const InputDecoration.collapsed(
-                        hintText: null,
-                      ),
-                    );
-                  },
+                // Taps on hidden links follow them; drags freeze the
+                // reveal (#307).
+                child: LivePreviewGestures(
+                  controller: _text,
+                  focusNode: _focus,
+                  onFollow: _follow,
+                  // The caret's height follows the line it is on (Req 6).
+                  child: ListenableBuilder(
+                    listenable: _text,
+                    builder: (context, _) {
+                      // The read view's body style for this layout (iPhone,
+                      // iPad, 200%), so every body line sits where the read
+                      // view draws it (Req 3).
+                      final body = MobileMarkdownStyles.of(context).body;
+                      return TextField(
+                        key: _fieldKey,
+                        controller: _text,
+                        focusNode: _focus,
+                        // Typing reaches the controller through [_onText].
+                        // While the controller does not hold the note (it is
+                        // loading) the field takes no typing, which would be
+                        // lost.
+                        readOnly: !active || readOnly,
+                        expands: true,
+                        maxLines: null,
+                        keyboardType: TextInputType.multiline,
+                        // Return continues lists (Spec #296 Req 1-6): platform
+                        // text input only, never programmatic controller
+                        // writes.
+                        // [1]: Backspace at an item's text start removes its
+                        // whole marker (Spec #299 Req 11, D6).
+                        inputFormatters: [
+                          _returnFormatter,
+                          markerBackspaceFormatter,
+                        ],
+                        textAlignVertical: TextAlignVertical.top,
+                        // Autocorrect and suggestions on, no spell-check
+                        // configuration (its underline would replace the live
+                        // preview span), smart punctuation off (Req 18).
+                        smartDashesType: SmartDashesType.disabled,
+                        smartQuotesType: SmartQuotesType.disabled,
+                        style: body,
+                        // No strut: each line takes its own runs' height, so a
+                        // heading line is as tall as the read view's and hidden
+                        // markup (font size 0) adds none (Req 4, 6).
+                        strutStyle: StrutStyle.disabled,
+                        cursorColor: OmColors.accent,
+                        cursorWidth: 2,
+                        cursorHeight: _text.caretHeight(context, body),
+                        decoration: const InputDecoration.collapsed(
+                          hintText: null,
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
