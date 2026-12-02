@@ -1,7 +1,7 @@
 // WI #305 (Spec #299 Reqs 11, 20; ruling D16): the decoration layer widget
 // on its own, over a bare TextField: it draws for the controller it was
-// given last, redraws when that controller changes, and keeps its glyphs
-// where they were when the system fonts change.
+// given last, redraws when that controller changes, and redraws when the
+// system fonts change.
 //
 // Invented note text only.
 import 'package:flutter/services.dart';
@@ -78,8 +78,18 @@ void main() {
         await tester.pump();
         expect(wi305Glyphs('\u2022'), findsNWidgets(3));
 
-        // A system font change keeps the glyphs drawn where they were.
+        // A system font change lays the decorations out again: the layer's
+        // state rebuilds its layout builder (a new widget) with nothing else
+        // (no edit, no scroll, no new controller) to prompt it, and the
+        // glyphs stay where they were.
         final before = wi305Rects(tester, wi305Glyphs('\u2022'));
+        final builder = tester.widget(wi305Layer());
+        await tester.pump();
+        expect(
+          identical(tester.widget(wi305Layer()), builder),
+          isTrue,
+          reason: 'nothing rebuilds the layer without a font change',
+        );
         await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
           'flutter/system',
           const JSONMessageCodec().encodeMessage(<String, dynamic>{
@@ -89,6 +99,11 @@ void main() {
         );
         await tester.pump();
         await tester.pump();
+        expect(
+          identical(tester.widget(wi305Layer()), builder),
+          isFalse,
+          reason: 'rebuilt on a font change',
+        );
         expect(wi305Rects(tester, wi305Glyphs('\u2022')), before);
       },
       variant: _ios,

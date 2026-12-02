@@ -806,12 +806,23 @@ void main() {
           tester,
           person,
           milk.start + 1,
-          composing: TextRange(start: milk.textStart, end: milk.textStart + 2),
+          composing: TextRange(start: milk.start, end: milk.textStart),
         );
         expect(
           rig.editor.fieldSelection(tester),
           TextSelection.collapsed(offset: milk.start + 1),
           reason: 'not clamped while composing',
+        );
+        expect(rig.text(tester), person);
+        expect(rig.contentChanges, isEmpty);
+
+        // The write that ends composing (same text and caret, no composing
+        // range) is clamped: the caret leaves the marker.
+        await wi305Send(tester, person, milk.start + 1);
+        expect(
+          rig.editor.fieldSelection(tester),
+          TextSelection.collapsed(offset: milk.textStart),
+          reason: 'clamped once composing ends',
         );
         expect(rig.text(tester), person);
         expect(rig.contentChanges, isEmpty);
