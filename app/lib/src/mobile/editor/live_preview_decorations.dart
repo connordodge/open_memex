@@ -537,6 +537,14 @@ class _LivePreviewDecorationsState extends State<LivePreviewDecorations> {
   /// apply after it.
   final Map<String, double> _sized = {};
 
+  /// The wrapper laid out just before the field: it applies
+  /// [_pendingCorrection].
+  final _correctKey = GlobalKey();
+
+  /// The change of the field's scroll offset owed to image lines above its
+  /// view changing height, applied in the next layout before the field's.
+  double _pendingCorrection = 0;
+
   /// The excerpt glyph, laid out at its last size (the painted picture
   /// keeps its paragraph, so it lives until the size changes).
   TextPainter? _glyph;
@@ -656,7 +664,11 @@ class _LivePreviewDecorationsState extends State<LivePreviewDecorations> {
             scaler: MediaQuery.textScalerOf(context),
             repaint: Listenable.merge([widget.controller, _scrolled]),
           ),
-          child: KeyedSubtree(key: _fieldKey, child: widget.child),
+          child: _BeforeLayout(
+            key: _correctKey,
+            onLayout: _applyCorrection,
+            child: KeyedSubtree(key: _fieldKey, child: widget.child),
+          ),
         ),
       ),
       Positioned.fill(
@@ -911,7 +923,8 @@ class _LivePreviewDecorationsState extends State<LivePreviewDecorations> {
   /// Gives the image lines the block heights laid out in the frame. The
   /// field's scroll offset moves by the change of each such line starting
   /// above its view (never above the start of the text), so the text below
-  /// those lines stays where it is on screen.
+  /// those lines stays where it is on screen. The offset moves in the next
+  /// layout, just before the field lays its text out with the new heights.
   void _applySizes(Duration _) {
     final sized = Map.of(_sized);
     _sized.clear();
@@ -937,13 +950,30 @@ class _LivePreviewDecorationsState extends State<LivePreviewDecorations> {
         if (top == null || top >= 0) continue;
         correction += delta;
       }
-      // Never above the start of the text.
-      correction = math.max(correction, -re.offset.pixels);
-      if (correction != 0) re.offset.correctBy(correction);
+      if (correction != 0) {
+        _pendingCorrection += correction;
+        _correctKey.currentContext?.findRenderObject()?.markNeedsLayout();
+      }
     }
     for (final MapEntry(key: path, value: height) in sized.entries) {
       live.reportImageBlockHeight(path, height);
     }
+  }
+
+  /// Moves the field's scroll offset by [_pendingCorrection] (never above
+  /// the start of the text). Runs during layout, before the field's own
+  /// layout and after the frame's animation ticks: a running fling's tick
+  /// has set its position, and the field's layout then restarts the fling
+  /// from the corrected one.
+  void _applyCorrection() {
+    final correction = _pendingCorrection;
+    _pendingCorrection = 0;
+    if (correction == 0) return;
+    final re = _findEditable();
+    if (re == null || !re.attached || !re.offset.hasPixels) return;
+    final offset = re.offset;
+    final clamped = math.max(correction, -offset.pixels);
+    if (clamped != 0) offset.correctBy(clamped);
   }
 
   /// A tap on an image block: the caret at [offset] (its line's end) and
@@ -1342,6 +1372,34 @@ class _ImageBlockState extends State<_ImageBlock> {
   );
 
   void _longPress() => _pointer = null;
+}
+
+/// Calls [onLayout] at the start of each of its layouts, before its child
+/// lays out.
+class _BeforeLayout extends SingleChildRenderObjectWidget {
+  const _BeforeLayout({super.key, required this.onLayout, super.child});
+
+  final VoidCallback onLayout;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderBeforeLayout(onLayout);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderBeforeLayout r) =>
+      r.onLayout = onLayout;
+}
+
+class _RenderBeforeLayout extends RenderProxyBox {
+  _RenderBeforeLayout(this.onLayout);
+
+  VoidCallback onLayout;
+
+  @override
+  void performLayout() {
+    onLayout();
+    super.performLayout();
+  }
 }
 
 /// Reports its child's laid-out size, during layout, each time it changes:
