@@ -394,6 +394,33 @@ void main() {
     );
 
     testWidgets(
+      'a reveal frozen before the text got shorter is clamped to the new text and reveals the token at its end',
+      (tester) async {
+        const longText = 'A **one** b **two** c\n';
+        const shortText = 'A **one**';
+        final controller = LivePreviewController(text: longText)
+          ..focused = true
+          ..selection = TextSelection.collapsed(offset: longText.length);
+        addTearDown(controller.dispose);
+        final context = await _host(tester, controller);
+
+        controller.freezeReveal();
+        controller.value = const TextEditingValue(text: shortText);
+        final span = _build(context, controller);
+        expect(span.toPlainText(), shortText);
+        // The frozen caret (past the new end) stands at the new end, which
+        // touches "**one**": it shows.
+        expect(_sizeAt(span, 2), isNot(0), reason: 'the opening **');
+        expect(_sizeAt(span, shortText.length - 1), isNot(0), reason: 'the **');
+
+        controller.thawReveal();
+        final thawed = _build(context, controller);
+        expect(_sizeAt(thawed, 2), 0, reason: 'no selection once thawed');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
       'the note titles decide wikilink resolution without notifying and unloaded titles resolve every link',
       (tester) async {
         const text = '[[Garden plan]] and [[Other note]]\n';
