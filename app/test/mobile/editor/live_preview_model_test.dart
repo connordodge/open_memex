@@ -1126,4 +1126,303 @@ void main() {
       );
     });
   });
+
+  group('documented contracts (verify)', () {
+    test('revealed lines come back in ascending order', () {
+      final text = [
+        '# H',
+        '```',
+        'x',
+        '```',
+        '---',
+        '![p.png](${_obj('p.png')})',
+        '## G',
+      ].join('\n');
+      final model = _model(text);
+      final all = model
+          .revealedLines(selection: _range(0, text.length), focused: true)
+          .toList();
+      expect(all, [0, 1, 3, 4, 5, 6]);
+    });
+
+    test('a lines list read before an update keeps its old content', () {
+      final model = _model('# One\ntwo');
+      final before = model.lines;
+      model.update('plain\nmore\nlines\nhere');
+      expect(before, hasLength(2));
+      expect(before[0].kind, PreviewLineKind.heading);
+      expect(before[1].kind, PreviewLineKind.plain);
+      expect(before[0].hidden, [InlineRange(0, 2)]);
+      expect(model.lines, hasLength(4));
+      expect(model.lines[0].kind, PreviewLineKind.plain);
+    });
+
+    test('the lines list cannot be changed', () {
+      final model = _model('a\nb');
+      expect(() => model.lines[0] = model.lines[1], throwsUnsupportedError);
+      expect(() => model.lines.length = 0, throwsUnsupportedError);
+      expect(() => model.lines.add(model.lines[0]), throwsUnsupportedError);
+      expect(() => model.lines[2], throwsRangeError);
+    });
+
+    test('a selection outside the text counts as no selection', () {
+      const text = '## H **b**';
+      final model = _model(text);
+      final none = model.hiddenRanges(focused: false);
+      expect(none, isNotEmpty);
+      for (final sel in [
+        _range(0, text.length + 1),
+        _caret(text.length + 1),
+        _range(-1, 3),
+        _caret(-1),
+      ]) {
+        expect(
+          model.hiddenRanges(selection: sel, focused: true),
+          none,
+          reason: '$sel',
+        );
+        expect(
+          model.revealedLines(selection: sel, focused: true),
+          isEmpty,
+          reason: '$sel',
+        );
+        expect(
+          model.revealedTokens(selection: sel, focused: true),
+          isEmpty,
+          reason: '$sel',
+        );
+      }
+      // The text's own ends are inside it.
+      expect(model.revealedLines(selection: _caret(0), focused: true), {0});
+      expect(
+        model.revealedLines(selection: _caret(text.length), focused: true),
+        {0},
+      );
+      expect(
+        model
+            .revealedTokens(selection: _caret(text.length), focused: true)
+            .map((t) => t.kind),
+        [PreviewTokenKind.bold],
+      );
+    });
+
+    test('adjacent hidden ranges may touch and still show the content', () {
+      const text = '**[[x]]**';
+      final model = _model(text);
+      final hidden = model.hiddenRanges(focused: false);
+      expect(_visible(text, hidden), 'x');
+      _expectWellFormed(hidden, text.length, 'touching');
+      var touching = 0;
+      for (var i = 1; i < hidden.length; i++) {
+        if (hidden[i - 1].end == hidden[i].start) touching++;
+      }
+      expect(touching, greaterThan(0));
+    });
+
+    test('hidden ranges of nested tokens come back sorted', () {
+      const text = 'a [**b**](u) c';
+      final model = _model(text);
+      final hidden = model.hiddenRanges(focused: false);
+      _expectWellFormed(hidden, text.length, 'nested');
+      expect(_visible(text, hidden), 'a b c');
+      expect(hidden.length, greaterThan(2));
+    });
+
+    test('a tag target is the name as written', () {
+      final model = _model('see #Project here');
+      final tag = _one(model, PreviewTokenKind.tag);
+      expect(tag.target, 'Project');
+      expect(tag.span.of('see #Project here'), '#Project');
+    });
+
+    test('a bare URL is dropped where it starts inside other markup', () {
+      for (final (text, kind) in [
+        ('a `https://e.com/x` b', PreviewTokenKind.code),
+        ('a [[https://e.com/x]] b', PreviewTokenKind.wikilink),
+        ('a [t](https://e.com/x) b', PreviewTokenKind.link),
+      ]) {
+        final model = _model(text);
+        expect(_kinds(model.tokens), {kind}, reason: text);
+      }
+    });
+
+    test('a bare URL inside emphasis content is kept', () {
+      const text = 'a **https://e.com/x** b';
+      final model = _model(text);
+      expect(_kinds(model.tokens), {
+        PreviewTokenKind.bold,
+        PreviewTokenKind.bareUrl,
+      });
+      final url = _one(model, PreviewTokenKind.bareUrl);
+      expect(url.span.of(text), 'https://e.com/x');
+      expect(url.followable, isTrue);
+    });
+
+    test('a bare URL is cut short where a wikilink starts', () {
+      const text = 'a https://e.com/path[[Note]] b';
+      final model = _model(text);
+      final url = _one(model, PreviewTokenKind.bareUrl);
+      expect(url.span.of(text), 'https://e.com/path');
+      expect(url.target, 'https://e.com/path');
+      expect(url.shown, url.span);
+      expect(_one(model, PreviewTokenKind.wikilink).span.of(text), '[[Note]]');
+    });
+
+    test('a bare URL cut short loses its trailing sentence punctuation', () {
+      for (final p in ['.', ',', ';', ':', '!', '?', '.,']) {
+        final text = 'a https://e.com/a$p[[N]] b';
+        final url = _one(_model(text), PreviewTokenKind.bareUrl);
+        expect(url.span.of(text), 'https://e.com/a', reason: 'after $p');
+      }
+      const kept = 'a https://e.com/a-[[N]] b';
+      expect(
+        _one(_model(kept), PreviewTokenKind.bareUrl).span.of(kept),
+        'https://e.com/a-',
+      );
+    });
+
+    test('a bare URL cut down to its scheme is dropped', () {
+      for (final text in ['a https://[[N]] b', 'a https://.[[N]] b']) {
+        expect(_kinds(_model(text).tokens), {
+          PreviewTokenKind.wikilink,
+        }, reason: text);
+      }
+    });
+
+    test('a bare URL scheme is matched without regard to case', () {
+      const text = 'a HTTPS://e.com/x[[N]] b';
+      final model = _model(text);
+      final url = _one(model, PreviewTokenKind.bareUrl);
+      expect(url.span.of(text), 'HTTPS://e.com/x');
+      expect(url.followable, isTrue);
+    });
+
+    test('a mailto bare URL loses trailing punctuation and is followable', () {
+      const text = 'a mailto:x@e.com, b';
+      final url = _one(_model(text), PreviewTokenKind.bareUrl);
+      expect(url.target, 'mailto:x@e.com');
+      expect(url.followable, isTrue);
+    });
+
+    test('leading frontmatter lines have no tokens and hide nothing', () {
+      const text = '---\ntitle: **x** https://e.com\n---\n\nbody **b**\n';
+      final model = _model(text);
+      final kinds = [for (final l in model.lines) l.kind];
+      expect(kinds.take(3), everyElement(PreviewLineKind.frontmatter));
+      for (final l in model.lines.take(3)) {
+        expect(l.tokens, isEmpty);
+        expect(l.hidden, isEmpty);
+      }
+      expect(model.tokens.map((t) => t.kind), [PreviewTokenKind.bold]);
+      final bodyStart = text.indexOf('body');
+      expect(
+        model.hiddenRanges(focused: false).every((h) => h.start >= bodyStart),
+        isTrue,
+      );
+      expect(
+        model.revealedLines(selection: _range(0, text.length), focused: true),
+        isEmpty,
+      );
+    });
+
+    test(
+      'blank and whitespace only lines are blank lines with nothing in them',
+      () {
+        final model = _model('a\n\n  \nb');
+        expect(
+          [for (final l in model.lines) l.kind],
+          [
+            PreviewLineKind.plain,
+            PreviewLineKind.blank,
+            PreviewLineKind.blank,
+            PreviewLineKind.plain,
+          ],
+        );
+        expect(model.tokens, isEmpty);
+        expect(model.hiddenRanges(focused: false), isEmpty);
+      },
+    );
+
+    test('a fresh model with empty text is a single empty line', () {
+      final model = _model('');
+      expect(model.text, '');
+      expect(model.lines, hasLength(1));
+      expect(model.lines.single.kind, PreviewLineKind.blank);
+      expect(model.tokens, isEmpty);
+      expect(model.tokenAt(0), isNull);
+      expect(model.hiddenRanges(focused: false), isEmpty);
+    });
+
+    test('a backslash escape is not a token and hides nothing', () {
+      const text = r'a \*x\* b';
+      final model = _model(text);
+      expect(model.tokens, isEmpty);
+      expect(model.hiddenRanges(focused: false), isEmpty);
+    });
+
+    test(
+      'an image or transclusion line with spaces around it is still that line',
+      () {
+        final image = '  ![p.png](${_obj('p.png')})  ';
+        expect(_model(image).lines.single.kind, PreviewLineKind.imageLine);
+        const trans = '![[2026-11-30#^abc12]]   ';
+        final model = _model(trans);
+        expect(model.lines.single.kind, PreviewLineKind.transclusionLine);
+        expect(_shows(model, trans, focused: false), '2026-11-30   ');
+        expect(
+          _model('![[2026-11-30#^abc12]] more').lines.single.kind,
+          PreviewLineKind.plain,
+        );
+      },
+    );
+
+    test('a caret between the CR and LF of a CRLF reveals no line', () {
+      for (final text in ['```\r\ncode\r\n```', '## H\r\nb', '---\r\nb']) {
+        final model = _model(text);
+        final between = model.lines.first.contentEnd + 1;
+        expect(text.codeUnitAt(between - 1), 13);
+        expect(text.codeUnitAt(between), 10);
+        expect(
+          model.revealedLines(selection: _caret(between), focused: true),
+          isEmpty,
+          reason: text,
+        );
+        expect(
+          model.hiddenRanges(selection: _caret(between), focused: true),
+          model.hiddenRanges(focused: false),
+          reason: text,
+        );
+      }
+    });
+
+    test(
+      'an unclosed fence reveals its opening line while the caret is below it',
+      () {
+        const text = 'p\n```\ncode\nmore';
+        final model = _model(text);
+        expect(model.lines[1].kind, PreviewLineKind.fenceOpen);
+        expect(
+          model.revealedLines(selection: _caret(text.length), focused: true),
+          {1},
+        );
+        expect(
+          model.revealedLines(selection: _caret(0), focused: true),
+          isEmpty,
+        );
+      },
+    );
+
+    test('the hit lookup stops at the end of the text', () {
+      const text = 'a **b**';
+      final model = _model(text);
+      expect(model.tokenAt(text.length - 1)?.kind, PreviewTokenKind.bold);
+      expect(model.tokenAt(text.length), isNull);
+      expect(model.tokenAt(-1), isNull);
+    });
+
+    test('a token describes itself with its kind', () {
+      final model = _model('**b**');
+      expect(model.tokens.single.toString(), contains('bold'));
+    });
+  });
 }
