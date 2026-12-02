@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +12,7 @@ import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../../vault_access/errors.dart';
 import '../../widgets/hosted/server_select.dart';
+import '../servers/server_sheet.dart';
 import 'connect_widgets.dart';
 import 'manual_entry.dart' show serverAuthority;
 
@@ -19,7 +22,10 @@ enum _ListState { loading, loaded, failed }
 /// Pick a vault (board A3.4, Spec #248 Req 8): the vaults of [server], just
 /// connected. Tapping one opens it through `vaultOpenControllerProvider`
 /// and pops back to the app's first route (the shell). A vault that is
-/// gone, or a refused schema, shows its error and stays on the list.
+/// gone, or a refused schema, shows its error and stays on the list. As the
+/// app's first route (a saved server and no vault open, #291) it has no
+/// Back but a "Servers" button that opens the server sheet (ruling D23a),
+/// and lists the vaults only once it is the top route.
 class VaultListScreen extends ConsumerStatefulWidget {
   const VaultListScreen({super.key, required this.server});
 
@@ -52,17 +58,20 @@ class _VaultListScreenState extends ConsumerState<VaultListScreen> {
     return widget.server;
   }
 
-  @override
-  void initState() {
-    super.initState();
-    // The request writes the server's status: never during build.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
-  }
+  /// The first list request was scheduled.
+  bool _loadStarted = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _route = ModalRoute.of(context);
+    // The list loads once its route is the top one: as the app's first
+    // route under a connect flow (#291) it waits until that flow is popped.
+    // The request writes the server's status: never during build.
+    if (!_loadStarted && (_route?.isCurrent ?? true)) {
+      _loadStarted = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    }
   }
 
   Future<void> _load() async {
@@ -130,6 +139,28 @@ class _VaultListScreenState extends ConsumerState<VaultListScreen> {
     }
   }
 
+  /// The server sheet this list opened is showing.
+  bool _sheetOpen = false;
+
+  /// The root list's way out (ruling D23a): the server sheet, which works
+  /// with no vault open (another server's vaults, Connect another server,
+  /// Edit server URL, Remove server). A list that failed loads again once
+  /// the sheet closes (its URL may have been edited).
+  Future<void> _openServers() async {
+    if (_sheetOpen || !(_route?.isCurrent ?? true)) return;
+    _sheetOpen = true;
+    try {
+      await showServerSheet(context);
+    } finally {
+      if (mounted) {
+        _sheetOpen = false;
+        if (_list == _ListState.failed && (_route?.isCurrent ?? true)) {
+          unawaited(_load());
+        }
+      }
+    }
+  }
+
   void _back() {
     if (!(_route?.isCurrent ?? true)) return;
     Navigator.of(context).pop();
@@ -156,12 +187,21 @@ class _VaultListScreenState extends ConsumerState<VaultListScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             ConnectNavBar(
-              leading: ConnectNavButton(
-                key: const Key('mobile-vault-back'),
-                label: 'Back',
-                icon: LucideIcons.chevronLeft,
-                onTap: _back,
-              ),
+              // As the app's first route (no vault open, #291) there is
+              // nothing to go back to: Servers in place of Back (D23a).
+              leading: (_route?.canPop ?? true)
+                  ? ConnectNavButton(
+                      key: const Key('mobile-vault-back'),
+                      label: 'Back',
+                      icon: LucideIcons.chevronLeft,
+                      onTap: _back,
+                    )
+                  : ConnectNavButton(
+                      key: const Key('mobile-vault-servers'),
+                      label: 'Servers',
+                      icon: LucideIcons.server,
+                      onTap: _openServers,
+                    ),
             ),
             if (openError != null)
               Padding(

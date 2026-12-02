@@ -140,8 +140,15 @@ void main() {
             rig.read(vaultOpenControllerProvider) as _Wi249OpenCounter;
         expect(counter.asked, isEmpty, reason: 'its server is not saved');
         expect(rig.read(currentVaultProvider), isNull);
-        expect(find.byKey(const Key('mobile-shell')), findsOneWidget);
-        expect(rig.router.sent, isEmpty);
+        // #291: no vault open and none to restore: the saved server's vault
+        // list, never a shell with no vault.
+        expect(find.byKey(const Key('mobile-vault-list')), findsOneWidget);
+        expect(find.byKey(const Key('mobile-shell')), findsNothing);
+        expect(
+          rig.router.sent.where((r) => r.url.path != '/api/v1/vaults'),
+          isEmpty,
+          reason: 'only the vault list is asked for',
+        );
       },
       variant: _ios,
     );

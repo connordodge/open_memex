@@ -69,15 +69,8 @@ class HostedServerFixture {
 
   /// Serves every fixture domain's rows for the vault [vaultName] too (the
   /// `seed` rows, renamed).
-  void serveFixturesAs(String vaultName) {
-    for (final d in hostedFixtureDomains) {
-      server.serveRows(
-        loadFixtureRows(
-          p.join(apiV1FixturesDir, d),
-        ).map((r) => _wi96Renamed(r, vaultName)),
-      );
-    }
-  }
+  void serveFixturesAs(String vaultName) =>
+      serveFixtureVaultAs(server, vaultName);
 
   final SavedServer saved;
   final FakeVaultServer server;
@@ -115,6 +108,18 @@ class HostedServerFixture {
     '/vaults/$name/api/v1/info',
     json: {'name': name, 'schema_version': schemaVersion, 'vault_id': vaultId},
   );
+}
+
+/// Serves every fixture domain's rows on [server] for the vault [vaultName]
+/// too (the `seed` rows, renamed): a second vault on a fake that a test did
+/// not build itself (#291).
+void serveFixtureVaultAs(FakeVaultServer server, String vaultName) {
+  for (final d in hostedFixtureDomains) {
+    server.serveRows(
+      loadFixtureRows(p.join(apiV1FixturesDir, d))
+          .map((r) => _wi96Renamed(r, vaultName)),
+    );
+  }
 }
 
 /// [row] with its `/vaults/seed/` path served as `/vaults/<vaultName>/`.

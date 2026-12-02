@@ -605,7 +605,13 @@ void main() {
         held.detect(wi252Code());
         await settleMobile(tester);
         expect(rig.mobile.settings.savedServers, hasLength(1));
-        expect(find.byKey(const Key('mobile-vault-list')), findsNothing);
+        // #291: the saved server's root vault list sits offstage under the
+        // scanner; no list was pushed over it (a pushed one has Back).
+        expect(
+          find.byKey(const Key('mobile-vault-back'), skipOffstage: false),
+          findsNothing,
+        );
+        expect(find.byKey(const Key('mobile-scan-screen')), findsOneWidget);
         return (rig, held);
       }
 
@@ -622,7 +628,9 @@ void main() {
           await tester.pump();
           await settleMobile(tester);
 
-          expect(find.byKey(const Key('mobile-vault-list')), findsNothing);
+          // #291: the app root is now the saved server's vault list (no
+          // Back); the stale scan pushed none over it (a pushed one has Back).
+          expect(find.byKey(const Key('mobile-vault-back')), findsNothing);
           expect(find.byKey(const Key('mobile-scan-screen')), findsNothing);
           expect(tester.takeException(), isNull);
         },
@@ -639,7 +647,9 @@ void main() {
           held.gate!.complete();
           await settleMobile(tester);
 
-          expect(find.byKey(const Key('mobile-vault-list')), findsNothing);
+          // #291: the app root is now the saved server's vault list (no
+          // Back); the stale scan pushed none over it (a pushed one has Back).
+          expect(find.byKey(const Key('mobile-vault-back')), findsNothing);
           expect(find.byKey(const Key('mobile-scan-screen')), findsNothing);
           expect(tester.takeException(), isNull);
         },

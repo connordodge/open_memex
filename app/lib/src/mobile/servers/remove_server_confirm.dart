@@ -13,8 +13,6 @@ import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../connect/connect_flow.dart';
-import '../connect/connect_widgets.dart';
-import '../connect/vault_list.dart';
 
 /// `N edits and M photos not saved to SERVER yet` for [edits] queued
 /// edits and [photos] queued photos: a zero part is left out and a count of
@@ -243,13 +241,33 @@ class _AlertButton extends StatelessWidget {
 ///    vault on a remaining saved server (the first such `HostedVaultRef` in
 ///    `recentRefs`) on its Today, offline when its server can't be reached;
 ///    with none of their vaults recent, or when that vault doesn't open,
-///    shows that server's vault list (A3.4); with no server left the app
-///    shows first launch (A3.1).
+///    the app root shows that server's vault list (A3.4, #291); with no
+///    server left it shows first launch (A3.1). The shell stays up while
+///    this runs (`mobileVaultRestoringProvider`).
 Future<void> removeSavedServer(
   ProviderContainer container,
   SavedServer server,
 ) async {
   final open = container.read(currentVaultProvider);
+  final wasOpen = open is HostedVaultRef && open.serverId == server.id;
+  if (!wasOpen) return _removeServer(container, server, open);
+  // No vault is open from here until the reopen ends: the app root keeps
+  // the shell up meanwhile, then shows a vault list if none opened (#291).
+  final release = container.read(mobileVaultRestoringProvider.notifier).claim();
+  try {
+    await _removeServer(container, server, open);
+    await _reopenAfterRemove(container);
+  } finally {
+    release();
+  }
+}
+
+/// Steps 1 to 5 of [removeSavedServer]; [open] is the vault open before.
+Future<void> _removeServer(
+  ProviderContainer container,
+  SavedServer server,
+  VaultRef? open,
+) async {
   final wasOpen = open is HostedVaultRef && open.serverId == server.id;
   final editor = container.read(editorControllerProvider.notifier);
   if (wasOpen) {
@@ -270,42 +288,26 @@ Future<void> removeSavedServer(
   await container.read(settingsProvider.notifier).removeServer(server.id);
   final navigator = container.read(mobileNavigatorKeyProvider).currentState;
   navigator?.popUntil((route) => route.isFirst);
-  if (!wasOpen) return;
+}
 
+/// Step 6 of [removeSavedServer]: opens the most recently used vault on a
+/// remaining saved server, offline when its server can't be reached. With
+/// none, or when it doesn't open, the app root shows the vault list of
+/// `mobileListedServer` (that vault's server, else the first saved one):
+/// never a shell with no vault (and no chip to reach the sheet).
+Future<void> _reopenAfterRemove(ProviderContainer container) async {
   final settings = container.read(settingsProvider);
-  final remaining = settings.savedServers;
-  if (remaining.isEmpty) return;
-  final ids = {for (final s in remaining) s.id};
-  HostedVaultRef? next;
+  final ids = {for (final s in settings.savedServers) s.id};
   for (final r in settings.recentRefs) {
     if (r is HostedVaultRef && ids.contains(r.serverId)) {
-      next = r;
-      break;
+      final outcome = await container
+          .read(vaultOpenControllerProvider)
+          .openVault(r);
+      if (outcome is HostedServerUnreachable &&
+          container.read(currentVaultProvider) == null) {
+        await container.read(hostedOfflineOpenProvider)(r);
+      }
+      return;
     }
-  }
-  if (next != null) {
-    var outcome = await container
-        .read(vaultOpenControllerProvider)
-        .openVault(next);
-    if (outcome is HostedServerUnreachable &&
-        container.read(currentVaultProvider) == null) {
-      outcome = await container.read(hostedOfflineOpenProvider)(next);
-    }
-    // Opened, or another open took over: nothing more to show.
-    if (outcome is VaultOpened || outcome is VaultOpenCancelled) return;
-    if (container.read(currentVaultProvider) != null) return;
-  }
-  // No vault open and none to open: the server's vault list, never a shell
-  // with no vault (and no chip to reach the sheet).
-  final nextServer = next?.serverId;
-  final listed = remaining.firstWhere(
-    (s) => s.id == nextServer,
-    orElse: () => remaining.first,
-  );
-  // The list pops itself once a vault opens: not awaited.
-  if (navigator != null) {
-    unawaited(
-      navigator.push(connectRoute<void>(VaultListScreen(server: listed))),
-    );
   }
 }
