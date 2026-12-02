@@ -42,12 +42,15 @@ const _services = [
   'open-memex-testflight-key-p8-base64',
 ];
 
-/// [glossary] without its "Web link" entry (Spec #296, WI #298): the term,
+/// [glossary] without its "Web link" entry (Spec #296, WI #298) and its
+/// "Live preview" entry (Spec #299 Req 22, WI #304 rewords it): each term,
 /// its definition, its _Avoid_ line and the blank line after them.
-String _withoutWebLinkEntry(String glossary) => glossary.replaceFirst(
-  RegExp(r'\*\*Web link\*\*:\n[^\n]+\n_Avoid_:[^\n]*\n\n'),
-  '',
-);
+String _withoutWebLinkEntry(String glossary) => glossary
+    .replaceFirst(RegExp(r'\*\*Web link\*\*:\n[^\n]+\n_Avoid_:[^\n]*\n\n'), '')
+    .replaceFirst(
+      RegExp(r'\*\*Live preview\*\*:\n[^\n]+\n_Avoid_:[^\n]*\n\n'),
+      '',
+    );
 
 String _read(String rel) {
   final f = File('${repoRoot()}/$rel');
@@ -844,11 +847,13 @@ void main() {
         ]);
         expect(before.exitCode, 0, reason: '${before.stderr}');
         // The docs add nothing: GLOSSARY.md is main's apart from the Web
-        // link entry Spec #296 (WI #298) adds.
+        // link entry Spec #296 (WI #298) adds and the Live preview entry
+        // Spec #299 (WI #304) rewords.
         expect(
           _withoutWebLinkEntry(_read(_glossary)),
           _withoutWebLinkEntry(before.stdout as String),
-          reason: 'GLOSSARY.md differs from main (Web link entry aside)',
+          reason:
+              'GLOSSARY.md differs from main (Web link and Live preview aside)',
         );
       }
       // The pinned heading order holds either way (the cargo and Dart

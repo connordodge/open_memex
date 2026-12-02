@@ -1,6 +1,5 @@
 // WI #260 (B3, Spec #248 Req 31-37): the read view of a note.
 import 'dart:async';
-import 'dart:math' show min;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
@@ -15,19 +14,18 @@ import '../../state/clock.dart';
 import '../../state/editor_controller.dart';
 import '../../state/mobile/mobile_selection.dart';
 import '../../state/note_title_lookup.dart';
-import '../../state/url_opener.dart';
 import '../../state/vault_access_state.dart';
 import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../../vault_access/vault_scoped.dart';
-import '../lists/tags_list.dart';
+import '../lists/tags_list.dart' show mobileEditedAgo;
+import '../markdown/link_actions.dart';
+import '../markdown/markdown_styles.dart';
 import '../note/note_screen.dart';
-import '../shell/mobile_chrome.dart';
 import 'read_blocks.dart';
 import 'read_footer.dart';
 import 'read_image.dart';
-import 'unresolved_link_alert.dart';
 
 /// The read view's root Key (pack 260 "Keys").
 const _readViewKey = Key('mobile-read-view');
@@ -80,9 +78,6 @@ class _ReadViewState extends ConsumerState<ReadView> {
   /// same frame toggles nothing.
   bool _toggleBusy = false;
 
-  /// True while the unresolved Wikilink prompt is up.
-  bool _prompting = false;
-
   List<NoteTitle>? _titlesFor;
   NoteTitleLookup _lookup = NoteTitleLookup.unloaded;
 
@@ -91,6 +86,17 @@ class _ReadViewState extends ConsumerState<ReadView> {
 
   /// The title of the last build.
   String _title = '';
+
+  /// Follows the links tapped in the body and the footer.
+  late final MobileLinkActions _links = MobileLinkActions(
+    this,
+    lookup: () => _lookup,
+    create: () => (
+      enabled: widget.createEnabled,
+      disabledHint: widget.createDisabledHint,
+      onCreate: widget.onCreateFromUnresolved,
+    ),
+  );
 
   @override
   void initState() {
@@ -161,31 +167,6 @@ class _ReadViewState extends ConsumerState<ReadView> {
 
   void _edit() => MobileNoteController.maybeOf(context)?.edit();
 
-  /// Opens the note titled [title], or prompts to create it when no note
-  /// has that title. While the titles are not known (not loaded, or at
-  /// their cap) nothing happens.
-  void _openTitle(String title) {
-    final id = _lookup.ids?[title];
-    if (id != null) {
-      unawaited(_selection.open(id));
-    } else if (!_lookup.resolves(title)) {
-      unawaited(_promptCreate(title));
-    }
-  }
-
-  Future<void> _promptCreate(String title) async {
-    if (_prompting) return;
-    _prompting = true;
-    final create = await showUnresolvedLinkAlert(
-      context,
-      title: title,
-      createEnabled: widget.createEnabled,
-      disabledHint: widget.createDisabledHint,
-    );
-    _prompting = false;
-    if (create && mounted) widget.onCreateFromUnresolved?.call(title);
-  }
-
   /// Opens the daily note of [date], looked up through the daily domain as
   /// desktop's excerpt card does (so the title cap never hides it); nothing
   /// when there is none or the read fails. A late answer is dropped once
@@ -203,22 +184,6 @@ class _ReadViewState extends ConsumerState<ReadView> {
     if (noteId == null || !mounted) return;
     if (ref.read(mobileSelectionProvider).visibleNoteId != visible) return;
     unawaited(_selection.open(noteId));
-  }
-
-  /// Opens [url] exactly as written through `urlOpenerProvider` when its
-  /// scheme is http, https or mailto (lead ruling Q4); any other scheme does
-  /// nothing, with no error UI. The tap is still the link's, so it never
-  /// enters Edit.
-  void _openUrl(String url) {
-    if (!isOpenableUrl(url)) return;
-    unawaited(ref.read(urlOpenerProvider).open(url));
-  }
-
-  /// Shows the Tags root's tag notes screen of [tag] (WI #259), whatever
-  /// the Tags stack held.
-  void _openTag(String tag) {
-    ref.read(mobileSelectedTagProvider.notifier).state = tag;
-    unawaited(_selection.showTabRoot(MobileTab.tags));
   }
 
   /// Toggles the task on body line [sourceRow] of the controller's current
@@ -263,19 +228,13 @@ class _ReadViewState extends ConsumerState<ReadView> {
     final body = shown.contentMd;
     _title = shown.title;
     final blocks = buildReadBlocks(body, isDaily: isDaily);
-    final large = mobileLargeText(context);
-    final wide = MediaQuery.sizeOf(context).width >= mobileTwoColumnMinWidth;
+    final styles = MobileMarkdownStyles.of(context);
+    final large = styles.large;
+    final wide = styles.wide;
     // Sizes are the 100% boards'; the system text scale scales them. The
     // 200% layouts (A7.2) set the board's 200% sizes over a 2x scale:
     // title 52/1.12, meta 24/1.33, h2 40/1.2, body 34/1.35.
-    final style = OmType.sans(
-      size: 17,
-      height: large
-          ? 1.35
-          : wide
-          ? 1.59
-          : 1.53,
-    );
+    final style = styles.body;
 
     final children = <Widget>[
       Text(_meta(note, shown, large: large), style: _metaStyle(large)),
@@ -295,7 +254,7 @@ class _ReadViewState extends ConsumerState<ReadView> {
     for (final block in blocks) {
       final gap = _gapBefore(previous, block);
       if (gap > 0) children.add(SizedBox(height: gap));
-      children.add(_block(block, style, large: large));
+      children.add(_block(block, styles));
       previous = block;
     }
 
@@ -328,8 +287,8 @@ class _ReadViewState extends ConsumerState<ReadView> {
                 ),
                 ReadFooterSection(
                   footer: readFooterOf(body, isDaily: isDaily),
-                  onTopic: _openTitle,
-                  onTag: _openTag,
+                  onTopic: _links.openTitle,
+                  onTag: _links.openTag,
                 ),
                 ReadBacklinks(
                   noteId: widget.noteId,
@@ -387,56 +346,52 @@ class _ReadViewState extends ConsumerState<ReadView> {
     return 10;
   }
 
-  Widget _block(ReadBlock block, TextStyle style, {required bool large}) {
+  Widget _block(ReadBlock block, MobileMarkdownStyles styles) {
+    final style = styles.body;
     switch (block.kind) {
       case ReadBlockKind.heading:
-        return _rich(block.spans, _headingStyle(block.level, large: large));
+        return _rich(block.spans, styles.heading(block.level));
       case ReadBlockKind.paragraph:
         return _rich(block.spans, style);
       case ReadBlockKind.bullet || ReadBlockKind.numbered:
         final marker = block.kind == ReadBlockKind.bullet
-            ? '•'
-            : '${block.number}.';
+            ? MobileMarkdownStyles.bulletGlyph
+            : MobileMarkdownStyles.numberedMarker(block.number!);
         return Padding(
-          padding: EdgeInsets.only(left: _indent(block)),
+          padding: EdgeInsets.only(
+            left: MobileMarkdownStyles.listInset(block.indent),
+          ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               ConstrainedBox(
-                constraints: const BoxConstraints(minWidth: 12),
+                constraints: const BoxConstraints(
+                  minWidth: MobileMarkdownStyles.markerBoxWidth,
+                ),
                 child: Text(
                   marker,
                   textAlign: TextAlign.center,
-                  style: style.copyWith(color: OmColors.fg2),
+                  style: styles.marker,
                 ),
               ),
-              SizedBox(width: large ? 14 : 10),
+              SizedBox(width: styles.markerGap),
               Expanded(child: _rich(block.spans, style)),
             ],
           ),
         );
       case ReadBlockKind.task:
-        return _task(block, style);
+        return _task(block, styles);
       case ReadBlockKind.quote:
         return Container(
-          padding: const EdgeInsets.only(left: 12),
-          decoration: BoxDecoration(
-            border: Border(left: BorderSide(color: OmColors.line3, width: 3)),
-          ),
-          child: _rich(block.spans, style.copyWith(color: OmColors.fg1)),
+          padding: const EdgeInsets.only(left: MobileMarkdownStyles.quoteInset),
+          decoration: MobileMarkdownStyles.quoteDecoration,
+          child: _rich(block.spans, styles.quoteText),
         );
       case ReadBlockKind.code:
         return Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: OmColors.surface3,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: OmColors.line2),
-          ),
-          child: Text(
-            block.text,
-            style: OmType.mono(size: 14, height: 1.43, color: OmColors.fg1),
-          ),
+          padding: const EdgeInsets.all(MobileMarkdownStyles.codeBlockPadding),
+          decoration: MobileMarkdownStyles.codeBlockDecoration,
+          child: Text(block.text, style: styles.codeBlockText),
         );
       case ReadBlockKind.rule:
         return Divider(height: 1, thickness: 1, color: OmColors.line2);
@@ -460,35 +415,17 @@ class _ReadViewState extends ConsumerState<ReadView> {
     }
   }
 
-  /// An item's left inset: 22 per two columns of indentation, at most 4
-  /// levels.
-  double _indent(ReadBlock block) => min(block.indent ~/ 2, 4) * 22.0;
-
-  /// A heading's style: h2 Inter Tight 600 21/1.24 (pack 260; 40/1.2 in
-  /// the 200% layouts), h1 larger, h3 and below smaller.
-  TextStyle _headingStyle(int level, {required bool large}) {
-    final size = switch (level) {
-      1 => 25.0,
-      2 => large ? 20.0 : 21.0,
-      3 => 19.0,
-      _ => 17.0,
-    };
-    return OmType.sans(
-      size: size,
-      height: large ? 1.2 : 1.24,
-      weight: FontWeight.w600,
-    );
-  }
-
   /// A task row (pack 260): the whole row, at least 44 high, toggles the
   /// task; a 22 px circle (checked: `accentSoft` with a check) and the
   /// text (`fg2` when checked). One VoiceOver checkbox labelled by its
   /// text.
-  Widget _task(ReadBlock block, TextStyle style) {
+  Widget _task(ReadBlock block, MobileMarkdownStyles styles) {
     final row = block.sourceRow!;
     void toggle() => _toggleTask(row);
     return Padding(
-      padding: EdgeInsets.only(left: _indent(block)),
+      padding: EdgeInsets.only(
+        left: MobileMarkdownStyles.listInset(block.indent),
+      ),
       child: Semantics(
         container: true,
         checked: block.done,
@@ -500,18 +437,15 @@ class _ReadViewState extends ConsumerState<ReadView> {
           behavior: HitTestBehavior.opaque,
           onTap: toggle,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 44),
+            constraints: const BoxConstraints(
+              minHeight: MobileMarkdownStyles.taskRowHeight,
+            ),
             child: Row(
               children: [
-                _Checkbox(done: block.done),
-                const SizedBox(width: 12),
+                MarkdownCheckbox(done: block.done),
+                const SizedBox(width: MobileMarkdownStyles.taskGap),
                 Expanded(
-                  child: _rich(
-                    block.spans,
-                    style.copyWith(
-                      color: block.done ? OmColors.fg2 : OmColors.fg0,
-                    ),
-                  ),
+                  child: _rich(block.spans, styles.taskText(done: block.done)),
                 ),
               ],
             ),
@@ -529,71 +463,18 @@ class _ReadViewState extends ConsumerState<ReadView> {
   );
 
   InlineSpan _span(ReadSpan span) {
-    switch (span.kind) {
-      case ReadSpanKind.wikilink:
-        final target = span.target ?? span.text;
-        final resolved = _lookup.resolves(target);
-        return TextSpan(
-          text: span.text,
-          style: resolved
-              ? const TextStyle(color: OmColors.accent)
-              : const TextStyle(
-                  color: OmColors.fg2,
-                  decoration: TextDecoration.underline,
-                  decorationColor: OmColors.fg2,
-                ),
-          recognizer: _tap(() => _openTitle(target)),
-        );
-      case ReadSpanKind.link:
-        final url = span.target ?? span.text;
-        return TextSpan(
-          text: span.text,
-          style: const TextStyle(
-            color: OmColors.info,
-            decoration: TextDecoration.underline,
-            decorationColor: OmColors.info,
-          ),
-          recognizer: _tap(() => _openUrl(url)),
-        );
-      case ReadSpanKind.code:
-        return TextSpan(
-          text: span.text,
-          style: OmType.mono(
-            size: 15,
-            color: OmColors.fg1,
-          ).copyWith(backgroundColor: OmColors.surface3),
-        );
-      case ReadSpanKind.bold:
-        return TextSpan(
-          text: span.text,
-          style: const TextStyle(fontWeight: FontWeight.w700),
-        );
-      case ReadSpanKind.italic:
-        return TextSpan(
-          text: span.text,
-          style: const TextStyle(fontStyle: FontStyle.italic),
-        );
-      case ReadSpanKind.boldItalic:
-        return TextSpan(
-          text: span.text,
-          style: const TextStyle(
-            fontWeight: FontWeight.w700,
-            fontStyle: FontStyle.italic,
-          ),
-        );
-      case ReadSpanKind.strike:
-        return TextSpan(
-          text: span.text,
-          style: const TextStyle(decoration: TextDecoration.lineThrough),
-        );
-      case ReadSpanKind.tag:
-        return TextSpan(
-          text: span.text,
-          style: const TextStyle(color: OmColors.accent),
-        );
-      case ReadSpanKind.text:
-        return TextSpan(text: span.text);
-    }
+    final target = span.target ?? span.text;
+    final resolved =
+        span.kind == ReadSpanKind.wikilink && _lookup.resolves(target);
+    return TextSpan(
+      text: span.text,
+      style: MobileMarkdownStyles.span(span.kind, resolved: resolved),
+      recognizer: switch (span.kind) {
+        ReadSpanKind.wikilink => _tap(() => _links.openTitle(target)),
+        ReadSpanKind.link => _tap(() => _links.openUrl(target)),
+        _ => null,
+      },
+    );
   }
 
   /// A table (A2.2): a sideways-scrolling grid, r8, ring `line2`; header
@@ -675,28 +556,6 @@ String _shortAgo(int updatedAt, DateTime now) {
   if (ago.inDays < 1) return '${ago.inHours} h ago';
   if (ago.inDays < 7) return '${ago.inDays} d ago';
   return '${ago.inDays ~/ 7} w ago';
-}
-
-/// A task's 22 px checkbox circle: unchecked a 1.75 `fg2` ring, checked
-/// filled `accentSoft` with a 16 px `accentFg` check.
-class _Checkbox extends StatelessWidget {
-  const _Checkbox({required this.done});
-
-  final bool done;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: 22,
-    height: 22,
-    decoration: BoxDecoration(
-      shape: BoxShape.circle,
-      color: done ? OmColors.accentSoft : null,
-      border: done ? null : Border.all(color: OmColors.fg2, width: 1.75),
-    ),
-    child: done
-        ? const Icon(LucideIcons.check, size: 16, color: OmColors.accentFg)
-        : null,
-  );
 }
 
 /// A transclusion's rendered text and whether its blocks are gone.
