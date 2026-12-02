@@ -222,6 +222,64 @@ void main() {
     }
   });
 
+  group('AC11 body line pitch per layout', () {
+    for (final (size, scale, name) in [
+      (
+        MobileSize.iPhone,
+        null,
+        'a body line is as tall as the read view body line on the iPhone',
+      ),
+      (
+        MobileSize.iPad,
+        null,
+        'a body line is as tall as the read view body line on the iPad',
+      ),
+      (
+        MobileSize.iPhone,
+        2.0,
+        'a body line is as tall as the read view body line at 200 percent text scale',
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        const person = 'Lead\nAlpha\nBeta\nGamma\nDelta\n';
+        final rig = await pumpLivePreview(
+          tester,
+          person: person,
+          size: size,
+          textScale: scale,
+        );
+        await rig.unfocus(tester);
+        final styles = rig.styles(tester);
+        expect(
+          (styles.wide, styles.large),
+          (size == MobileSize.iPad, scale != null),
+          reason: 'the layout under test',
+        );
+        final scaler = MediaQuery.textScalerOf(tester.element(rig.editable));
+
+        // The read view draws a body line as a Text in the layout's body.
+        final readView = TextPainter(
+          text: TextSpan(text: 'Beta', style: styles.body),
+          textDirection: TextDirection.ltr,
+          textScaler: scaler,
+        )..layout();
+        for (final (from, to) in [
+          ('Alpha', 'Beta'),
+          ('Beta', 'Gamma'),
+          ('Gamma', 'Delta'),
+        ]) {
+          expect(
+            rig.glyphTop(tester, _at(person, to)) -
+                rig.glyphTop(tester, _at(person, from)),
+            closeTo(readView.height, 0.5),
+            reason: 'the pitch from $from to $to',
+          );
+        }
+        readView.dispose();
+      }, variant: _ios);
+    }
+  });
+
   group('AC12 caret height', () {
     testWidgets(
       'the caret on a heading line is taller than the caret on a body line',
