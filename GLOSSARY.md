@@ -206,6 +206,10 @@ _Avoid_: dictionary word, custom word
 A GitHub-flavoured markdown pipe table in a note body: a header line, a delimiter line (such as `|---|:-:|`) and zero or more body lines. Live preview shows it as one table row of the editor: a grid, or its raw lines while revealed.
 _Avoid_: grid (for the markdown), spreadsheet
 
+**Table action** (#325):
+A command that changes an existing table's structure or a column's alignment (add or delete a row or column, align a column) by rewriting the table's markdown, re-padded so its pipes line up. Inserting a new table is not a table action.
+_Avoid_: table operation, table command, table edit
+
 ## Long notes (#120)
 
 **Active row**:
