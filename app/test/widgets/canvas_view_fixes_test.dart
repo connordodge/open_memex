@@ -662,6 +662,42 @@ void main() {
     );
 
     testWidgets(
+      'the deferred clear does nothing when the view is gone before it runs',
+      (tester) async {
+        final host = await _wi368PumpClosable(
+          tester,
+          _Wi368Canvas(
+            details: {
+              _id: _wi368Detail([_wi368E1()]),
+            },
+          ),
+        );
+        final selection = host.container.read(
+          canvasSelectionProvider(_id).notifier,
+        );
+        selection.state = const CanvasSelection(selectedEdgeId: _ghost);
+        // Runs in the same frame, before the view callback scheduled by the
+        // build that finds the ghost id missing: unmounts the view first.
+        tester.binding.addPostFrameCallback((_) {
+          host.shown.value = false;
+          final owner = tester.binding.buildOwner!;
+          owner.buildScope(tester.binding.rootElement!);
+          owner.finalizeTree();
+        });
+        await tester.pump();
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(const Key('canvas-view-$_id')), findsNothing);
+        // The view never cleared the stale selection: it was already gone.
+        expect(
+          host.container.read(canvasSelectionProvider(_id)).selectedEdgeId,
+          _ghost,
+        );
+      },
+    );
+
+    testWidgets(
       'the edge inspector close button clears the selection and leaves the link unchanged',
       (tester) async {
         final h = await _wi368Pump(
