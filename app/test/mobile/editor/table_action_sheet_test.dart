@@ -1764,6 +1764,38 @@ void main() {
   });
 
   group('AC5 and AC6 pinned contracts of the sheet', () {
+    testWidgets(
+      'two VoiceOver taps on the Table button in one frame open one sheet',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        await wi334EditorWith(tester, _bodyCell);
+        await wi333SettleNudge(tester);
+        final node = tester.getSemantics(find.byKey(wi333TableKey));
+
+        // Both actions land before a frame: the second finds the first
+        // sheet still opening, with nothing yet on screen to stop it.
+        node.owner!.performAction(node.id, SemanticsAction.tap);
+        node.owner!.performAction(node.id, SemanticsAction.tap);
+        await settleMobile(tester);
+
+        expect(
+          find.byKey(wi334SheetKey),
+          findsOneWidget,
+          reason: 'one sheet, not one on top of the other',
+        );
+        await wi334KeyboardDrops(tester);
+        await tester.tap(shown(find.byKey(wi334CancelKey)));
+        await settleMobile(tester);
+        expect(
+          find.byKey(wi334SheetKey),
+          findsNothing,
+          reason: 'one Cancel closes the only sheet',
+        );
+        semantics.dispose();
+      },
+      variant: _ios,
+    );
+
     for (final (name, key) in [
       (
         'two taps on Add Row Below in the same frame give one action',

@@ -213,6 +213,39 @@ void main() {
       variant: _ios,
     );
 
+    testWidgets(
+      'two VoiceOver taps on the Table button in one frame open one dialog',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final rig = await pumpAccessoryEditor(tester);
+        await wi262Type(tester, rig, 'Buy flour|\n');
+        await wi333SettleNudge(tester);
+        expect(find.byKey(wi333TableKey), findsOneWidget);
+        final node = tester.getSemantics(find.byKey(wi333TableKey));
+
+        // Both actions land before a frame: the second finds the first
+        // dialog still opening, with nothing yet on screen to stop it.
+        node.owner!.performAction(node.id, SemanticsAction.tap);
+        node.owner!.performAction(node.id, SemanticsAction.tap);
+        await settleMobile(tester);
+
+        expect(
+          find.byKey(mobileInsertTableDialogKey),
+          findsOneWidget,
+          reason: 'one dialog, not one on top of the other',
+        );
+        await tester.tap(find.byKey(mobileInsertTableCancelKey));
+        await settleMobile(tester);
+        expect(
+          find.byKey(mobileInsertTableDialogKey),
+          findsNothing,
+          reason: 'one Cancel closes the only dialog',
+        );
+        semantics.dispose();
+      },
+      variant: _ios,
+    );
+
     testWidgets('the Table button opens the dialog again after it closed', (
       tester,
     ) async {
