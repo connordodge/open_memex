@@ -1,4 +1,7 @@
 {
   "api_version": 1,
+  "features": [
+    "mind_maps"
+  ],
   "server_version": "0.11.0"
 }

@@ -274,6 +274,7 @@ async fn update_note(
         title: body.title,
         content_md: body.content_md,
         no_rename_links: body.no_rename_links,
+        mind_map: None,
     };
     let embedder = entry.state.embedder.clone();
     let out = with_vault(&entry, move |vault| {

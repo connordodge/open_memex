@@ -79,6 +79,10 @@ enum Commands {
         /// Skip the title-rename pass that rewrites `[[OldTitle]]` in linkers.
         #[arg(long)]
         no_rename_links: bool,
+        /// A mind map's view state as JSON, stored under the `mind_map`
+        /// frontmatter key (mind maps only).
+        #[arg(long)]
+        mind_map_json: Option<String>,
         /// Use real embeddings.
         #[arg(long)]
         with_embeddings: bool,
@@ -331,6 +335,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             expected_version,
             title,
             no_rename_links,
+            mind_map_json: _,
             with_embeddings,
         } => {
             cmd_update(
@@ -500,6 +505,7 @@ async fn cmd_update(
         title,
         content_md: buf,
         no_rename_links,
+        mind_map: None,
     };
     let out = ops::notes::update(&mut vault, input, &SystemClock, embedder.as_deref())?;
     println!("{}", serde_json::to_string(&out)?);

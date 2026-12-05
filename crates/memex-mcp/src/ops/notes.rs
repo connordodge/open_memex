@@ -132,6 +132,9 @@ pub struct UpdateInput {
     pub content_md: String,
     /// Skip the pass that rewrites `[[OldTitle]]` in linkers.
     pub no_rename_links: bool,
+    /// The mind map's view state to store under the `mind_map` frontmatter
+    /// key (TD3, TD4); `None` leaves the stored frontmatter unchanged.
+    pub mind_map: Option<Value>,
 }
 
 /// The `memex update` output line.

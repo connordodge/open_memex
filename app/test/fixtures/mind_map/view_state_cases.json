@@ -1,0 +1,108 @@
+{
+  "format": 1,
+  "cases": [
+    {
+      "name": "empty object is the defaults",
+      "input": {},
+      "lenient": {},
+      "strict": "ok"
+    },
+    {
+      "name": "TD3 example",
+      "input": {
+        "layout": "balanced",
+        "collapsed": [[], ["Getting there"], ["Eat & drink", "Pastéis de nata"]],
+        "sides": {"Where to stay": "left"}
+      },
+      "lenient": {
+        "collapsed": [[], ["Getting there"], ["Eat & drink", "Pastéis de nata"]],
+        "sides": {"Where to stay": "left"}
+      },
+      "strict": "ok"
+    },
+    {
+      "name": "layout right",
+      "input": {"layout": "right"},
+      "lenient": {"layout": "right"},
+      "strict": "ok"
+    },
+    {
+      "name": "layout balanced written explicitly",
+      "input": {"layout": "balanced"},
+      "lenient": {},
+      "strict": "ok"
+    },
+    {
+      "name": "layout radial is unknown",
+      "input": {"layout": "radial", "collapsed": [["Plan"]]},
+      "lenient": {"collapsed": [["Plan"]]},
+      "strict": "invalid_argument"
+    },
+    {
+      "name": "layout a number",
+      "input": {"layout": 3},
+      "lenient": {},
+      "strict": "invalid_argument"
+    },
+    {
+      "name": "collapsed not a list",
+      "input": {"collapsed": "Getting there", "layout": "right"},
+      "lenient": {"layout": "right"},
+      "strict": "invalid_argument"
+    },
+    {
+      "name": "collapsed entry holding a non-string",
+      "input": {"collapsed": [["Plan", 3], ["Budget"]]},
+      "lenient": {"collapsed": [["Budget"]]},
+      "strict": "invalid_argument"
+    },
+    {
+      "name": "collapsed entry not a list",
+      "input": {"collapsed": ["Plan", ["Budget"]]},
+      "lenient": {"collapsed": [["Budget"]]},
+      "strict": "invalid_argument"
+    },
+    {
+      "name": "central node path in collapsed",
+      "input": {"collapsed": [[]]},
+      "lenient": {"collapsed": [[]]},
+      "strict": "ok"
+    },
+    {
+      "name": "empty collapsed and sides",
+      "input": {"collapsed": [], "sides": {}},
+      "lenient": {},
+      "strict": "ok"
+    },
+    {
+      "name": "sides value up",
+      "input": {"sides": {"Plan": "up", "Budget": "right"}},
+      "lenient": {"sides": {"Budget": "right"}},
+      "strict": "invalid_argument"
+    },
+    {
+      "name": "sides value a number",
+      "input": {"sides": {"Plan": 1}},
+      "lenient": {},
+      "strict": "invalid_argument"
+    },
+    {
+      "name": "sides not an object",
+      "input": {"sides": ["Plan"], "collapsed": [["Plan"]]},
+      "lenient": {"collapsed": [["Plan"]]},
+      "strict": "invalid_argument"
+    },
+    {
+      "name": "unknown top-level key",
+      "input": {"layout": "right", "zoom": 2},
+      "lenient": {"layout": "right"},
+      "strict": "invalid_argument"
+    },
+    {
+      "name": "input not an object",
+      "input": [["Plan"]],
+      "lenient": {},
+      "strict": "invalid_argument"
+    }
+  ]
+}

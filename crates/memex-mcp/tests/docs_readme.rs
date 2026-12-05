@@ -8556,3 +8556,121 @@ fn release_notes_v0_8_0_tell_a_v0_7_app_how_to_clear_an_unreadable_backup_settin
         &[r"backup-settings\.json", r"remov", r"default"],
     );
 }
+
+// ======================================================================
+// WI #364 (Spec #349 R79, TD15): docs/mind-maps.md, the agent-facing
+// description of the mind map format. Helpers carry a `wi364_` prefix.
+// ======================================================================
+
+const WI364_DOC: &str = "docs/mind-maps.md";
+
+/// The `memex <sub> …` command lines shown in code, whole.
+fn wi364_memex_lines(md: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for snippet in code_snippets(md) {
+        for line in snippet.lines() {
+            let line = line
+                .trim()
+                .trim_matches('`')
+                .trim_start_matches("$ ")
+                .trim();
+            for segment in line.split(['|', ';']).flat_map(|s| s.split("&&")) {
+                let segment = segment.trim();
+                if segment.starts_with("memex ") {
+                    out.push(segment.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The `--flags` `memex <command…> --help` lists.
+fn wi364_flags_of(command: &[&str]) -> BTreeSet<String> {
+    let out = Command::new(env!("CARGO_BIN_EXE_memex"))
+        .args(command)
+        .arg("--help")
+        .output()
+        .expect("run memex <command> --help");
+    assert!(out.status.success(), "memex {command:?} --help failed");
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    Regex::new(r"--[a-z][a-z0-9-]*")
+        .unwrap()
+        .find_iter(&text)
+        .map(|m| m.as_str().to_string())
+        .collect()
+}
+
+#[test]
+fn mind_maps_doc_documents_the_format_and_its_real_commands_in_glossary_terms() {
+    let doc = read_repo_file(WI364_DOC);
+
+    // GLOSSARY.md terms, and none of the Mind map entry's `_Avoid_` terms.
+    has_all_terms(WI364_DOC, &doc, &["Mind map", "Map view", "Text view"]);
+    let prose = prose_only(&doc).to_lowercase();
+    for avoided in ["mindmap", "brainstorm"] {
+        assert!(
+            !prose.contains(avoided),
+            "{WI364_DOC} uses the GLOSSARY.md `_Avoid_` term `{avoided}`"
+        );
+    }
+    assert_no_avoided_terms(WI364_DOC, &doc);
+
+    // Every `memex` invocation is real, flags included.
+    assert_commands_are_real(WI364_DOC, &doc);
+    let lines = wi364_memex_lines(&doc);
+    let flag = Regex::new(r"--[a-z][a-z0-9-]*").unwrap();
+    for line in &lines {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let mut command = vec![words[1]];
+        if let Some(next) = words.get(2) {
+            if subcommands_of(&[words[1]]).contains(*next) {
+                command.push(next);
+            }
+        }
+        let known = wi364_flags_of(&command);
+        for f in flag.find_iter(line) {
+            assert!(
+                known.contains(f.as_str()),
+                "{WI364_DOC} shows `{line}`, but `memex {}` has no {}: {known:?}",
+                command.join(" "),
+                f.as_str()
+            );
+        }
+    }
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("memex add ") && l.contains("--role mind-map")),
+        "{WI364_DOC} shows `memex add --role mind-map`: {lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("memex update ") && l.contains("--mind-map-json")),
+        "{WI364_DOC} shows `memex update … --mind-map-json`: {lines:?}"
+    );
+
+    // The format: the items that count, what is kept, and the view state.
+    for needle in [
+        "- [ ]",
+        "- [x]",
+        "1)",
+        "Note footer",
+        "Auto-added links",
+        "role: mind-map",
+        "mind_map",
+        "layout",
+        "collapsed",
+        "sides",
+        "balanced",
+        "PATCH",
+        "create_note",
+    ] {
+        assert!(doc.contains(needle), "{WI364_DOC} mentions {needle:?}");
+    }
+    assert!(
+        doc.to_lowercase().contains("filing target"),
+        "{WI364_DOC} says a mind map is never a filing target"
+    );
+}

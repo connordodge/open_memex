@@ -1547,3 +1547,46 @@ fn review_feedback_section_forbids_re_adding_a_topic_note_to_a_smart_folder_the_
         r"(?is)\bno server block\b[^.]{0,40}\bjudgment\b",
     );
 }
+
+// ---- WI #364 (Spec #349 R79, R80): a mind map is never a filing target ----
+
+/// The lines of `text` that mention a mind map.
+fn wi364_mind_map_lines(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter(|l| l.to_lowercase().contains("mind map"))
+        .collect()
+}
+
+#[test]
+fn review_and_capture_say_a_mind_map_is_never_a_filing_target() {
+    for (prompt, text) in [("review", REVIEW_DAILY_NOTES), ("capture", CAPTURE)] {
+        let lines = wi364_mind_map_lines(text);
+        assert!(
+            lines.iter().any(|l| l.contains("role: mind-map")),
+            "the {prompt} prompt names a mind map by its role (`role: mind-map`):\n{text}"
+        );
+        let never = |l: &&&str| l.to_lowercase().contains("never");
+        assert!(
+            lines
+                .iter()
+                .filter(never)
+                .any(|l| l.contains(&code("add_excerpt"))),
+            "the {prompt} prompt says never to `add_excerpt` into a mind map:\n{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .filter(never)
+                .any(|l| l.contains("Smart Folder")),
+            "the {prompt} prompt says never to place a mind map in a Smart Folder:\n{lines:#?}"
+        );
+        let lower = text.to_lowercase();
+        for avoided in ["mindmap", "brainstorm"] {
+            assert!(
+                !lower.contains(avoided),
+                "the {prompt} prompt avoids `{avoided}`"
+            );
+        }
+        assert_only_spec_identifiers(prompt, text);
+    }
+}
