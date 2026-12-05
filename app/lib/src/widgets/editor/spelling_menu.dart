@@ -19,6 +19,7 @@ import 'segment_view.dart';
 import 'spell_check_host.dart';
 import 'spell_issue_scope.dart';
 import 'spelling_learn_error.dart';
+import 'table_menu_items.dart';
 
 /// The most checker guesses a spelling issue's menu lists.
 const spellingMenuMaxGuesses = 5;
@@ -28,6 +29,7 @@ const spellingMenuMaxCorrections = 3;
 
 /// The keyboard-navigable spelling menu of one flagged range, at [anchor]
 /// (global): [issueEntries], a divider (Key `spelling-menu-divider`), then
+/// [tableEntries] (WI #332) and a separator when there are any, then
 /// [clipboardEntries], drawn by the shared [EditorContextMenu] (WI #330)
 /// with its keyboard, pointer and [onClose] contract. It takes the focus
 /// once it is built; with nothing highlighted, Enter closes it as Esc does.
@@ -41,11 +43,15 @@ class SpellingMenu extends StatelessWidget {
     required this.issueEntries,
     required this.clipboardEntries,
     required this.onClose,
+    this.tableEntries = const [],
   });
 
   final Offset anchor;
   final List<EditorMenuItem> issueEntries;
   final List<EditorMenuItem> clipboardEntries;
+
+  /// `Insert Table…` and, in a table cell, `Table ▸` (WI #332).
+  final List<EditorMenuItem> tableEntries;
   final void Function(EditorMenuItem? chosen, {required bool restoreFocus})
   onClose;
 
@@ -54,8 +60,12 @@ class SpellingMenu extends StatelessWidget {
     anchor: anchor,
     items: [
       ...issueEntries,
-      if (issueEntries.isNotEmpty && clipboardEntries.isNotEmpty)
+      if (issueEntries.isNotEmpty &&
+          (tableEntries.isNotEmpty || clipboardEntries.isNotEmpty))
         const EditorMenuItem.separator(key: Key('spelling-menu-divider')),
+      ...tableEntries,
+      if (tableEntries.isNotEmpty && clipboardEntries.isNotEmpty)
+        const EditorMenuItem.separator(),
       ...clipboardEntries,
     ],
     onClose: onClose,
@@ -141,6 +151,8 @@ SpellIssue? _issueAtSelection(
 /// finds an issue, else the field's own items
 /// (`EditableTextState.contextMenuButtonItems`) in the shared editor context
 /// menu (WI #330), which leaves the focus in the field; none without items.
+/// Either menu puts the field's table items (`fieldTableMenuItems`, WI
+/// #332) first.
 Widget spellingAwareContextMenu(
   BuildContext context,
   EditableTextState editable,
@@ -157,6 +169,7 @@ Widget spellingAwareContextMenu(
       anchor: editable.contextMenuAnchors.primaryAnchor,
       buttons: buttons,
       hide: editable.hideToolbar,
+      leading: fieldTableMenuItems(editable),
     );
   }
   final anchor = editable.contextMenuAnchors.primaryAnchor;
@@ -311,6 +324,10 @@ Future<bool> _openSpellingMenu(
   final clipboard = session.clipboardEntries(
     collapsed: !ctrl.selection.isValid || ctrl.selection.isCollapsed,
   );
+  final shownIn = session.view;
+  final table = shownIn != null
+      ? liveTableMenuItems(shownIn)
+      : sourceTableMenuItems(context, ctrl);
   _shown?.removed();
   // A fresh overlay entry in [context]'s overlay: `show` would otherwise
   // rebuild the entry still marked shown in place, even when the overlay
@@ -324,6 +341,7 @@ Future<bool> _openSpellingMenu(
       key: ObjectKey(session),
       anchor: anchor,
       issueEntries: entries,
+      tableEntries: table,
       clipboardEntries: clipboard,
       onClose: session.close,
     ),

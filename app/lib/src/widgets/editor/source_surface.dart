@@ -22,6 +22,8 @@ import 'spell_issue_scope.dart';
 import 'spelling_menu.dart' show spellingIssueAtSelection;
 import 'spell_squiggles.dart';
 import 'text_segment.dart';
+import 'table_menu_items.dart'
+    show restoreSourceTableCaret, sourceTableMenuItems;
 
 /// The plain markdown editing surface (Key `editor-source-surface`): a
 /// scrolling page with [header] above one multi-line body `TextField`
@@ -35,8 +37,9 @@ import 'text_segment.dart';
 /// field's own paste as its text paste. A right click on the body, off a
 /// flagged word, shows the field's menu items with Paste enabled
 /// ([pasteMenuItems]) in place of its own menu while the clipboard holds
-/// file URLs or an image (lead ruling Q3). The header's fields keep their
-/// own paste.
+/// file URLs or an image (lead ruling Q3), after the body's table items
+/// (`sourceTableMenuItems`, WI #332). The header's fields keep their own
+/// paste.
 class SourceSurface extends StatefulWidget {
   const SourceSurface({
     super.key,
@@ -113,6 +116,9 @@ class _SourceSurfaceState extends State<SourceSurface> {
     PasteTextIntent: _SourcePasteAction((pasteText) {
       unawaited(pasteOrAttach(context, pasteText: pasteText));
     }),
+    // The field's own Undo; one that takes back a table action puts the
+    // caret back where it was (WI #332).
+    UndoTextIntent: _SourceUndoAction(() => widget.bodyCtrl),
   };
 
   @override
@@ -179,6 +185,7 @@ class _SourceSurfaceState extends State<SourceSurface> {
         anchor: at,
         buttons: pasteMenuItems(field, hide: _hideMenu),
         hide: _hideMenu,
+        leading: sourceTableMenuItems(this.context, widget.bodyCtrl),
       ),
     );
   }
@@ -388,6 +395,31 @@ RenderEditableLineBoxes? sourceFieldLineBoxes(RenderObject? root) {
   return editable != null && editable.hasSize
       ? RenderEditableLineBoxes(editable)
       : null;
+}
+
+/// The Source body's `UndoTextIntent` override (WI #332): the field's own
+/// Undo, then `restoreSourceTableCaret` with the text it undid from.
+class _SourceUndoAction extends ContextAction<UndoTextIntent> {
+  _SourceUndoAction(this.ctrl);
+
+  final TextEditingController Function() ctrl;
+
+  @override
+  bool isEnabled(UndoTextIntent intent, [BuildContext? context]) =>
+      callingAction?.isEnabled(intent) ?? false;
+
+  @override
+  Object? invoke(UndoTextIntent intent, [BuildContext? context]) {
+    final native = callingAction;
+    if (native == null) return null;
+    final body = ctrl();
+    final from = body.text;
+    final result = native is ContextAction<UndoTextIntent>
+        ? native.invoke(intent, context)
+        : native.invoke(intent);
+    restoreSourceTableCaret(body, from);
+    return result;
+  }
 }
 
 /// The Source body's `PasteTextIntent` override (D11): every Paste runs
