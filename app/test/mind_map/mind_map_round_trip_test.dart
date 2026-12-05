@@ -48,6 +48,35 @@ const _fixtures = <(String, String)>[
   ('empty body', ''),
 ];
 
+/// name -> the node texts, in body order, the parser must find.
+const _expectedTexts = <String, List<String>>{
+  'mixed markers': ['a', 'b', 'c', 'd', 'e'],
+  'numbered items': ['a', 'b', 'c', 'd', 'e'],
+  'tab indents': ['a', 'b', 'c'],
+  'continuation lines': ['a', 'b'],
+  'tasks': ['a', 'b', 'c', 'd', '[x]e'],
+  'paragraphs and headings': ['a'],
+  'a table': ['x'],
+  'fenced code': ['a'],
+  'an unclosed fence': ['a'],
+  'a leading YAML block': ['a'],
+  'three separate lists': ['a', 'b', 'c'],
+  'CRLF endings': ['a', 'b'],
+  'mixed endings': ['a', 'b'],
+  'no trailing newline': ['a', 'b'],
+  'no trailing newline after CRLF lines': ['a', 'b'],
+  'whitespace-only lines': ['a', 'b'],
+  'trailing spaces': ['a  ', 'b\t'],
+  'trailing blank lines': ['a'],
+  'a Note footer': ['a'],
+  'an auto-added links section': ['a'],
+  'everything together': ['Book [[Lisbon stays|stays]]', '1) child'],
+  'non-ASCII text': ['Pastéis de nata 🍮', 'Café'],
+  'only a newline': [],
+  'only a CRLF': [],
+  'empty body': [],
+};
+
 void main() {
   test('parse then toBody is byte-identical for every round-trip fixture', () {
     for (final (name, body) in _fixtures) {
@@ -65,4 +94,72 @@ void main() {
       expect(doc.nodes.isNotEmpty, hasList, reason: name);
     }
   });
+
+  // toBody() is the join of the split lines, so byte identity alone cannot
+  // catch a parser that mis-reads the body. These two tests pin what the
+  // parser found, and that the spans index real lines of the body.
+  test('round-trip fixtures give the expected nodes in body order', () {
+    for (final (name, body) in _fixtures) {
+      final doc = MindMapDocument.parse('Lisbon trip', body);
+      expect(
+        [for (final n in doc.nodes) n.text],
+        _expectedTexts[name],
+        reason: name,
+      );
+    }
+    expect(_expectedTexts.keys.toSet(), {for (final (n, _) in _fixtures) n});
+  });
+
+  test(
+    'round-trip fixtures give spans that index the lines they came from',
+    () {
+      for (final (name, body) in _fixtures) {
+        final doc = MindMapDocument.parse('Lisbon trip', body);
+        final lines = doc.lines;
+        for (final node in doc.nodes) {
+          final why = '$name / ${node.text}';
+          // The first line holds the marker as written, after the indent.
+          expect(node.firstLine, inInclusiveRange(0, lines.length - 1));
+          expect(lines[node.firstLine].trimLeft(), startsWith(node.marker));
+          expect(lines[node.firstLine], contains(node.text), reason: why);
+          // The subtree ends on a non-blank line of the body.
+          expect(node.subtreeEnd, greaterThan(node.firstLine), reason: why);
+          expect(node.subtreeEnd, lessThanOrEqualTo(lines.length), reason: why);
+          expect(lines[node.subtreeEnd - 1].trim(), isNotEmpty, reason: why);
+          // Continuation lines sit inside the subtree, after the first line,
+          // in order, and are not blank.
+          var previous = node.firstLine;
+          for (final i in node.continuationLines) {
+            expect(i, greaterThan(previous), reason: why);
+            expect(i, lessThan(node.subtreeEnd), reason: why);
+            expect(lines[i].trim(), isNotEmpty, reason: why);
+            previous = i;
+          }
+          expect(
+            node.noteLines,
+            hasLength(node.continuationLines.length),
+            reason: why,
+          );
+          // Children start inside the subtree, after the item, in order.
+          var after = node.firstLine;
+          for (final child in node.children) {
+            expect(child.firstLine, greaterThan(after), reason: why);
+            expect(child.subtreeEnd, lessThanOrEqualTo(node.subtreeEnd));
+            after = child.subtreeEnd - 1;
+          }
+          // The map never reaches into the footer.
+          final footer = lines.indexWhere(
+            (l) => l.trimRight() == '<!-- memex:topics -->',
+          );
+          if (footer >= 0) {
+            expect(node.subtreeEnd, lessThanOrEqualTo(footer), reason: why);
+          }
+        }
+        // Items are listed in line order.
+        final firsts = [for (final n in doc.nodes) n.firstLine];
+        expect(firsts, [...firsts]..sort(), reason: name);
+        expect(firsts.toSet(), hasLength(firsts.length), reason: name);
+      }
+    },
+  );
 }

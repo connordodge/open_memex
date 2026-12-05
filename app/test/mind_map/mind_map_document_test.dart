@@ -844,4 +844,80 @@ void main() {
       expect(doc.nodeAtTextPath(['x', 'b']), isNull);
     });
   });
+  group('noteText keeps the blank-line gaps (R46)', () {
+    String noteOf(String body) => _parse(body).mainBranches.first.noteText;
+
+    test('noteText keeps one empty line between two note paragraphs', () {
+      final node = _parse('- a\n  p1\n\n  p2\n').mainBranches.single;
+      expect(node.noteText, 'p1\n\np2');
+      // noteLines stays the non-blank lines.
+      expect(node.noteLines, ['p1', 'p2']);
+    });
+
+    test('noteText keeps each blank line between two note lines', () {
+      expect(noteOf('- a\n  p1\n\n\n  p2\n'), 'p1\n\n\np2');
+      expect(noteOf('- a\n  p1\n   \n\t\n  p2\n'), 'p1\n\n\np2');
+    });
+
+    test('noteText keeps blank lines inside a continuation fence', () {
+      const body = '- a\n  ```\n  x\n\n  y\n  ```\n';
+      expect(noteOf(body), '```\nx\n\ny\n```');
+      expect(_parse(body).mainBranches.single.noteLines, [
+        '```',
+        'x',
+        'y',
+        '```',
+      ]);
+    });
+
+    test(
+      'noteText stands one empty line for a child between two note lines',
+      () {
+        final doc = _parse('- a\n  one\n  - b\n\n  two\n');
+        expect(doc.mainBranches.single.noteText, 'one\n\ntwo');
+        // A child with several lines and blanks still gives one empty line.
+        final many = _parse(
+          '- a\n  one\n  - b\n    bnote\n\n    more\n\n  two\n',
+        );
+        expect(many.mainBranches.single.noteText, 'one\n\ntwo');
+        // A plain line right after the child is the child's lazy line, not a.
+        final lazy = _parse('- a\n  one\n  - b\n  two\n').mainBranches.single;
+        expect(lazy.noteText, 'one');
+        expect(lazy.children.single.noteText, 'two');
+      },
+    );
+
+    test('noteText never starts or ends with a blank line', () {
+      expect(noteOf('- a\n\n  more\n'), 'more');
+      expect(noteOf('- a\n  more\n\n\n- b\n'), 'more');
+      expect(noteOf('- a\n\n  more\n\n'), 'more');
+    });
+
+    test('noteText joins lazy lines and is empty without a note', () {
+      expect(noteOf('- a\n  first\nsecond\n'), 'first\nsecond');
+      expect(noteOf('- a\n'), '');
+      expect(noteOf('- a\n  - b\n'), '');
+      expect(noteOf('- a\n\n- b\n'), '');
+    });
+
+    test('noteText of CRLF text holds no CR', () {
+      final text = noteOf('- a\r\n  p1\r\n\r\n  p2\r\n');
+      expect(text, 'p1\n\np2');
+      expect(text, isNot(contains('\r')));
+    });
+
+    test('noteText is per item and strips only its own content column', () {
+      final doc = _parse('1. a\n   p1\n\n   p2\n2. b\n   q\n');
+      expect(doc.mainBranches[0].noteText, 'p1\n\np2');
+      expect(doc.mainBranches[1].noteText, 'q');
+      final nested = _parse('- a\n  - b\n    n1\n\n      n2\n');
+      expect(nested.nodes[1].noteText, 'n1\n\n  n2');
+      expect(nested.nodes[0].noteText, '');
+    });
+
+    test('noteText of a node built by hand defaults to empty', () {
+      const node = MindMapNode(text: 'x', displayRuns: [], links: []);
+      expect(node.noteText, '');
+    });
+  });
 }
