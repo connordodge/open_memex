@@ -152,12 +152,25 @@ List<double> tableColumnWidths(
 }
 
 /// How much a table grows when it reveals (Spec #327 R20a): the raw lines'
-/// height (one L per source line: the header, the delimiter and each body
-/// line) minus [layout]'s grid height. For n one-line body rows that is
-/// `L - (n + 1) H` (+14.95 for 0, +6.95 for 1, -1.05 for 2, -25.05 for 5 at
-/// text scale 1); negative when the table gets shorter.
-double tableRevealDelta(TableLayout layout) =>
-    (layout.bodyLines.length + 2) * layout.metrics.lineHeight - layout.height;
+/// height minus [layout]'s grid height; negative when the table gets
+/// shorter.
+///
+/// [rawLines] is each source line's visual line count in the revealed
+/// field, in order: the header, the delimiter, then each body line. A raw
+/// line wider than the field wraps, as it usually does when its grid cells
+/// wrap. Null means no raw line wraps: one L per source line. For n
+/// one-line body rows that is `L - (n + 1) H` (+14.95 for 0, +6.95 for 1,
+/// -1.05 for 2, -25.05 for 5 at text scale 1).
+double tableRevealDelta(TableLayout layout, {List<int>? rawLines}) {
+  assert(
+    rawLines == null || rawLines.length == layout.bodyLines.length + 2,
+    'rawLines needs one count per source line',
+  );
+  final lines = rawLines == null
+      ? layout.bodyLines.length + 2
+      : rawLines.fold(0, (sum, count) => sum + count);
+  return lines * layout.metrics.lineHeight - layout.height;
+}
 
 /// A cell of a rendered table that a point or a field offset maps to
 /// (R21, D13).
