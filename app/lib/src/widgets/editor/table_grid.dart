@@ -168,7 +168,6 @@ class TableGridState extends State<TableGrid> {
             _Cell(
               key: keyPrefix == null ? null : ValueKey('$keyPrefix-$g-$j'),
               padding: metrics.cellPadding,
-              inset: g == 0 ? metrics.hiddenLineHeight / 2 : 0,
               child: cellText(
                 g,
                 j,
@@ -265,28 +264,22 @@ const double _pillRadius = 3;
 /// A drawn cell (TD8): a box as big as the grid lays it out (the cell's
 /// rect, padding included) holding the cell's [RichText] (alone, or under
 /// its find highlights: a [FindParagraphHighlights]) [padding] (c) in
-/// from its left and [inset] (H / 2 in the header band, else 0) down from
-/// its top, as wide as the box less c on each side (plus the wrap slack).
+/// from its left and the layout's content inset (its
+/// [TableLayout.contentRect]'s top in the cell: H / 2 in every row, set by
+/// the grid once it lays the table out) down from its top, as wide as the
+/// box less c on each side (plus the wrap slack).
 class _Cell extends SingleChildRenderObjectWidget {
-  const _Cell({
-    super.key,
-    required this.padding,
-    required this.inset,
-    required Widget super.child,
-  });
+  const _Cell({super.key, required this.padding, required Widget super.child});
 
   final double padding;
-  final double inset;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderCell(padding: padding, inset: inset);
+      _RenderCell(padding: padding);
 
   @override
   void updateRenderObject(BuildContext context, _RenderCell renderObject) {
-    renderObject
-      ..padding = padding
-      ..inset = inset;
+    renderObject.padding = padding;
   }
 }
 
@@ -295,8 +288,7 @@ class _Cell extends SingleChildRenderObjectWidget {
 /// measures) by their min height (the grid's row height once the grid
 /// places it, else 0).
 class _RenderCell extends RenderShiftedBox {
-  _RenderCell({required this._padding, required this._inset})
-    : super(null);
+  _RenderCell({required this._padding}) : super(null);
 
   double _padding;
   set padding(double value) {
@@ -305,11 +297,14 @@ class _RenderCell extends RenderShiftedBox {
     markNeedsLayout();
   }
 
-  double _inset;
+  /// The paragraph's top in the cell: the layout's content inset, which the
+  /// grid sets after it lays the cell out. It only moves the laid-out
+  /// paragraph (a paint and hit-test offset), so it needs no relayout, and
+  /// the grid may set it from its own performLayout.
+  double _inset = 0;
   set inset(double value) {
-    if (value == _inset) return;
     _inset = value;
-    markNeedsLayout();
+    (child!.parentData! as BoxParentData).offset = Offset(_padding, value);
   }
 
   /// The cell's paragraph: its child, or the paragraph under its find
@@ -516,6 +511,7 @@ class _RenderTableGrid extends RenderBox
         parentUsesSize: true,
       );
       (cell.parentData! as _CellParentData).offset = rect.topLeft;
+      cell.inset = layout.contentRect(i ~/ columns, i % columns).top - rect.top;
     }
     size = constraints.constrain(Size(layout.width, layout.height));
     _geometry = _GridGeometry(
@@ -594,9 +590,9 @@ class _RenderTableGrid extends RenderBox
 /// Grid row g (0: the header) has as many visual lines as its tallest cell.
 /// Visual line i of a row starts at the row's source line start for i = 0,
 /// else at the earliest start of any cell's own line i; line boxes tile the
-/// grid (the header's take in the band's top and bottom H / 2). Carets and
-/// [boxesFor] rects span a cell text line (L tall, from the cell's content
-/// top).
+/// grid (each row's first and last take in its top and bottom H / 2).
+/// Carets and [boxesFor] rects span a cell text line (L tall, from the
+/// cell's content top).
 final class _GridGeometry implements LineBoxSource {
   _GridGeometry({
     required this.box,
@@ -809,9 +805,9 @@ final class _GridGeometry implements LineBoxSource {
     final cell = target.atTextEnd ? null : _source(g, j);
     if (cell == null) return _textEnd(g, j);
     final index = g * _columns + j;
-    final local = _paragraph(
-      index,
-    ).getPositionForOffset(point - _offsetOf(index)).offset;
+    final local = _paragraph(index)
+        .getPositionForOffset(point - _offsetOf(index))
+        .offset;
     return cell.start + math.min(local, cell.end - cell.start);
   }
 
