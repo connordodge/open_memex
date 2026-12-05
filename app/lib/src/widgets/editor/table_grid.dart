@@ -168,7 +168,7 @@ class TableGridState extends State<TableGrid> {
             _Cell(
               key: keyPrefix == null ? null : ValueKey('$keyPrefix-$g-$j'),
               padding: metrics.cellPadding,
-              inset: g == 0 ? metrics.hiddenLineHeight / 2 : 0,
+              inset: metrics.rowInset,
               child: cellText(
                 g,
                 j,
@@ -265,8 +265,9 @@ const double _pillRadius = 3;
 /// A drawn cell (TD8): a box as big as the grid lays it out (the cell's
 /// rect, padding included) holding the cell's [RichText] (alone, or under
 /// its find highlights: a [FindParagraphHighlights]) [padding] (c) in
-/// from its left and [inset] (H / 2 in the header band, else 0) down from
-/// its top, as wide as the box less c on each side (plus the wrap slack).
+/// from its left and [inset] (H / 2 in every row, the layout's content
+/// inset [TableMetrics.rowInset]) down from its top, as wide as the box less
+/// c on each side (plus the wrap slack).
 class _Cell extends SingleChildRenderObjectWidget {
   const _Cell({
     super.key,
@@ -594,9 +595,9 @@ class _RenderTableGrid extends RenderBox
 /// Grid row g (0: the header) has as many visual lines as its tallest cell.
 /// Visual line i of a row starts at the row's source line start for i = 0,
 /// else at the earliest start of any cell's own line i; line boxes tile the
-/// grid (the header's take in the band's top and bottom H / 2). Carets and
-/// [boxesFor] rects span a cell text line (L tall, from the cell's content
-/// top).
+/// grid (each row's first and last take in its top and bottom H / 2).
+/// Carets and [boxesFor] rects span a cell text line (L tall, from the
+/// cell's content top).
 final class _GridGeometry implements LineBoxSource {
   _GridGeometry({
     required this.box,

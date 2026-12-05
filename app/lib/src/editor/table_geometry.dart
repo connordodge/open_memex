@@ -1,7 +1,9 @@
 // WI #203 (T2): a rendered table's geometry as pure numbers (Spec #197 R18,
 // R19, R21 mapping, TD5; rulings D13, D21). The design pack
 // `design/192-md-tables/packs/203.md` defines every rule here and wins over
-// numbers copied elsewhere.
+// numbers copied elsewhere, except body-row heights and insets: WI #329
+// (Spec #327 R19, R20, R20a; pack `design/325-table-insert/packs/329.md`)
+// pads every body row by H, H / 2 above and below its text.
 //
 // Numbers in, numbers out: callers (the rendered grid, T4) measure cell text
 // and pass the scaled metrics; nothing here measures text or paints, and no
@@ -36,6 +38,10 @@ final class TableMetrics {
 
   /// t: the thickness of the rule between body rows (1, not scaled).
   final double ruleThickness;
+
+  /// H / 2: the space above and below the text in every grid row, header
+  /// and body alike (Spec #327 R19).
+  double get rowInset => hiddenLineHeight / 2;
 }
 
 /// One column's measured text widths, text only, without padding (pack 203).
@@ -150,8 +156,8 @@ List<double> tableColumnWidths(
 /// line) minus [layout]'s grid height. For n one-line body rows that is
 /// `L - (n + 1) H` (+14.95 for 0, +6.95 for 1, -1.05 for 2, -25.05 for 5 at
 /// text scale 1); negative when the table gets shorter.
-// WI #329 skeleton (test author): stub, no behavior yet.
-double tableRevealDelta(TableLayout layout) => 0;
+double tableRevealDelta(TableLayout layout) =>
+    (layout.bodyLines.length + 2) * layout.metrics.lineHeight - layout.height;
 
 /// A cell of a rendered table that a point or a field offset maps to
 /// (R21, D13).
@@ -238,8 +244,8 @@ class TableLayout {
   /// cumulatively with no gaps).
   double rowTop(int row) => _tops[row];
 
-  /// The height of grid row [row]: the band for 0, else the row's tallest
-  /// cell's lines times L.
+  /// The height of grid row [row]: the row's tallest cell's lines times L,
+  /// plus H (the band for 0; every body row alike, Spec #327 R19).
   double rowHeight(int row) => _heights[row];
 
   /// The left x of [column].
@@ -268,10 +274,10 @@ class TableLayout {
   );
 
   /// Cell ([row], [column])'s content rect: [cellRect] inset by c left and
-  /// right, and in the header band by H / 2 top and bottom. Body cells have
-  /// no vertical inset.
+  /// right and by H / 2 ([TableMetrics.rowInset]) top and bottom, in every
+  /// row.
   Rect contentRect(int row, int column) {
-    final inset = row == 0 ? metrics.hiddenLineHeight / 2 : 0.0;
+    final inset = metrics.rowInset;
     final left = _lefts[column];
     final c = metrics.cellPadding;
     return Rect.fromLTRB(
@@ -313,7 +319,8 @@ class TableLayout {
   /// [TableCellTarget.atTextEnd] is false only when the point is inside the
   /// cell's content x-range and inside that cell's own text block (its
   /// lines times L from the content top), off the rule pixel, in a
-  /// non-empty cell.
+  /// non-empty cell. A point in a row's top or bottom H / 2 inset is in
+  /// that row's cell, at its text end.
   TableCellTarget hitTest(Offset point) {
     // Points outside the grid fall in the first or last column or row here,
     // and then outside its content rect, so they get the text end flag.
@@ -345,7 +352,8 @@ class TableLayout {
   /// Every grid row's height: the band, then each body row.
   late final List<double> _heights = [
     _tallest(headerLines) * metrics.lineHeight + metrics.hiddenLineHeight,
-    for (final row in bodyLines) _tallest(row) * metrics.lineHeight,
+    for (final row in bodyLines)
+      _tallest(row) * metrics.lineHeight + metrics.hiddenLineHeight,
   ];
 
   /// Every grid row's top, then the table's bottom.
