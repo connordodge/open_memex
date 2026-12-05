@@ -436,11 +436,11 @@ void main() {
 
     for (final (name, scale) in [
       (
-        'an iPad at text scale 1.3 has 44 wide buttons and the affordances exactly while the row overflows',
+        'an iPad at text scale 1.3 fits with no affordances until Split View makes it overflow',
         1.3,
       ),
       (
-        'an iPad at text scale 2 has 44 wide buttons and the affordances exactly while the row overflows',
+        'an iPad at text scale 2 fits with no affordances until Split View makes it overflow',
         2.0,
       ),
     ]) {
