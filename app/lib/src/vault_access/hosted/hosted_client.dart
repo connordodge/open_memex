@@ -151,9 +151,15 @@ class HostedClient {
     required this._serverUrl,
     required this._accessToken,
     required http.Client httpClient,
+    this._onConnectedProbe,
   }) : _http = httpClient;
 
   final Ref _ref;
+
+  /// Called with this client and the probe after each [probeServer] that
+  /// connected (the hosted open keeps the server's `features` current, D6).
+  final void Function(HostedClient client, ServerProbe probe)?
+  _onConnectedProbe;
 
   /// The saved server's id: the `hostedConnectionStatusProvider` key.
   final String serverId;
@@ -317,6 +323,9 @@ class HostedClient {
           ? HostedConnectionStatus.connected
           : HostedConnectionStatus.incompatible,
     );
+    if (probe.kind == ServerProbeKind.connected) {
+      _onConnectedProbe?.call(this, probe);
+    }
     return probe;
   }
 

@@ -142,7 +142,8 @@ class HostedSession {
   final HostedClient client;
 
   /// The `features` the open's server probe reported (D6); empty when none,
-  /// and for an offline open (no probe answered).
+  /// and for an offline open (no probe answered). Later connected probes of
+  /// [client] update [hostedSessionFeaturesProvider], not this.
   final List<String> features;
 
   @override
@@ -151,6 +152,27 @@ class HostedSession {
 
 /// The session of the last successful hosted open; null before one.
 final hostedSessionProvider = StateProvider<HostedSession?>((_) => null);
+
+/// The current [HostedSession]'s server `features` (D6): the open's probe's
+/// ([HostedSession.features]; empty for an offline open), replaced by each
+/// later [HostedClient.probeServer] of the session's client that connects.
+/// A probe that does not connect (unreachable, refused, incompatible) leaves
+/// them unchanged. A new session starts again from its own features; no
+/// session gives none. Kept beside the session, not in it, so a refresh
+/// does not replace the session (and with it the vault's composite access).
+final hostedSessionFeaturesProvider = StateProvider<List<String>>(
+  (ref) => ref.watch(hostedSessionProvider)?.features ?? const [],
+);
+
+/// The `onConnectedProbe` of a hosted open's client: a connected probe of
+/// the current session's client stores its features as
+/// [hostedSessionFeaturesProvider]; a probe of any other client is ignored.
+void Function(HostedClient client, ServerProbe probe) _storeProbeFeatures(
+  Ref ref,
+) => (client, probe) {
+  if (!identical(ref.read(hostedSessionProvider)?.client, client)) return;
+  ref.read(hostedSessionFeaturesProvider.notifier).state = probe.features;
+};
 
 /// The native window title (L21): `<vault> · <server>` for a hosted vault,
 /// the folder name for a local vault, "memex" with no vault open (picker).
@@ -237,7 +259,9 @@ Future<VaultOpenOutcome> openHostedVault(
 /// server's client, so `vaultAccessProvider` gives a [HostedVaultAccess]
 /// whose reads fail into "not loaded" states while the queue accepts
 /// Today's text. A later probe that connects completes the open with that
-/// same composite. The desktop open path ([openHostedVault]) is unchanged.
+/// same composite, and its server `features` become
+/// [hostedSessionFeaturesProvider] (empty until then, D6). The desktop open
+/// path ([openHostedVault]) is unchanged.
 ///
 /// It reads the saved token and builds the client as the open path does,
 /// but sends nothing: the server's status keeps the failed probe's outcome
@@ -280,6 +304,7 @@ Future<VaultOpenOutcome> openHostedVaultOffline(
     serverUrl: server.url,
     accessToken: token,
     httpClient: ref.read(hostedHttpClientProvider),
+    onConnectedProbe: _storeProbeFeatures(ref),
   );
   final status = ref.read(hostedConnectionStatusProvider(server.id).notifier);
   // The launch probe that failed recorded the status; with none recorded
@@ -323,6 +348,7 @@ Future<VaultOpenOutcome> _probeAndOpen(
     serverUrl: server.url,
     accessToken: token,
     httpClient: ref.read(hostedHttpClientProvider),
+    onConnectedProbe: _storeProbeFeatures(ref),
   );
 
   final probe = await client.probeServer();
