@@ -115,6 +115,9 @@ Future<void> _p330Choose(WidgetTester tester, String key) async {
   await pumpFrames(tester);
 }
 
+// WI #332 (R11): on a writable vault Insert Table... leads every path (after
+// the spelling items on SpellingMenu), then a separator.
+const _p330InsertTable = ('editor-menu-insert-table', 'Insert Table\u2026');
 const _p330Cut = ('editor-menu-cut', 'Cut');
 const _p330Copy = ('editor-menu-copy', 'Copy');
 const _p330Paste = ('editor-menu-paste', 'Paste');
@@ -203,7 +206,12 @@ void main() {
         await m.focus(_p330Plain);
         await m.rightClickWord(_p330Plain, 'words');
 
-        _p330ExpectMenu(tester, [_p330Cut, _p330Copy, _p330Paste]);
+        _p330ExpectMenu(tester, [
+          _p330InsertTable,
+          _p330Cut,
+          _p330Copy,
+          _p330Paste,
+        ]);
         await _p330Choose(tester, 'editor-menu-copy');
         expect(m.clip.text, 'words');
         expect(_p330Menu, findsNothing, reason: 'the item closed the menu');
@@ -218,7 +226,12 @@ void main() {
         await m.focus(_p330Plain);
         await m.rightClickWord(_p330Plain, 'words');
 
-        _p330ExpectMenu(tester, [_p330Cut, _p330Copy, _p330Paste]);
+        _p330ExpectMenu(tester, [
+          _p330InsertTable,
+          _p330Cut,
+          _p330Copy,
+          _p330Paste,
+        ]);
         await _p330Choose(tester, 'editor-menu-cut');
         expect(m.clip.text, 'words');
         expect(m.body, contains('Plain  here.'));
@@ -246,6 +259,7 @@ void main() {
           ('editor-menu-guess-1', 'the'),
           _p330Learn,
           _p330IgnoreSpelling,
+          _p330InsertTable,
           _p330Paste,
           _p330SelectAll,
         ]);
@@ -270,6 +284,7 @@ void main() {
           ('editor-menu-guess-0', 'ten'),
           _p330Learn,
           _p330IgnoreSpelling,
+          _p330InsertTable,
           _p330Copy,
           _p330Cut,
           _p330Paste,
@@ -299,6 +314,7 @@ void main() {
             ('editor-menu-no-guesses', 'No Guesses Found'),
             _p330Learn,
             _p330IgnoreSpelling,
+            _p330InsertTable,
             _p330Paste,
             _p330SelectAll,
           ],
@@ -337,6 +353,7 @@ void main() {
             ('editor-menu-grammar-description', 'Use goes here'),
             ('editor-menu-correction-0', 'goes'),
             _p330IgnoreGrammar,
+            _p330InsertTable,
             _p330Paste,
             _p330SelectAll,
           ],
@@ -364,6 +381,7 @@ void main() {
           ('editor-menu-guess-1', 'the'),
           _p330Learn,
           _p330IgnoreSpelling,
+          _p330InsertTable,
           _p330Paste,
           _p330SelectAll,
         ]);
@@ -458,7 +476,7 @@ void main() {
         await g.r.caretAfter('Review the draft');
         await g.rightClickAtCaret();
 
-        _p330ExpectMenu(tester, [_p330Paste]);
+        _p330ExpectMenu(tester, [_p330InsertTable, _p330Paste]);
         await _p330Choose(tester, 'editor-menu-paste');
         await g.r.releaseAll();
         expect(g.r.attachments.addBytesCalls, hasLength(1));
@@ -477,7 +495,12 @@ void main() {
         await g.select(0, 6);
         await g.rightClick(g.caretPoint(3));
 
-        _p330ExpectMenu(tester, [_p330Cut, _p330Copy, _p330Paste]);
+        _p330ExpectMenu(tester, [
+          _p330InsertTable,
+          _p330Cut,
+          _p330Copy,
+          _p330Paste,
+        ]);
         await _p330Choose(tester, 'editor-menu-cut');
         expect(g.clip.text, 'Review');
         expect(g.body, startsWith(' the draft'));
@@ -495,7 +518,7 @@ void main() {
         await g.r.sourceCaret('Review the draft'.length);
         await g.rightClickAtCaret();
 
-        _p330ExpectMenu(tester, [_p330Paste]);
+        _p330ExpectMenu(tester, [_p330InsertTable, _p330Paste]);
         await _p330Choose(tester, 'editor-menu-paste');
         await g.r.releaseAll();
         expect(g.r.attachments.addBytesCalls, hasLength(1));
@@ -520,7 +543,12 @@ void main() {
 
         await m.rightClickWord('alpha plain words', 'plain');
 
-        _p330ExpectMenu(tester, [_p330Cut, _p330Copy, _p330Paste]);
+        _p330ExpectMenu(tester, [
+          _p330InsertTable,
+          _p330Cut,
+          _p330Copy,
+          _p330Paste,
+        ]);
         await _p330Choose(tester, 'editor-menu-paste');
         expect(m.body, contains('- alpha $wi438Clip words'));
         expect(wi438Clip.allMatches(m.body).length, 1, reason: 'once');

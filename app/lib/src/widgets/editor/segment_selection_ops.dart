@@ -12,6 +12,7 @@ import 'segment_pointer_layer.dart';
 import 'segment_undo.dart';
 import 'segment_view.dart';
 import 'spelling_menu.dart';
+import 'table_menu_items.dart' show liveTableMenuItems;
 
 /// Clipboard, IME and undo operations over one text segment's editor rows
 /// (D8, Spec R27, R29, R30).
@@ -32,6 +33,9 @@ import 'spelling_menu.dart';
 /// - A right click on a rendered table grid shows the same menu at the
 ///   caret the pointer layer put in the revealed table (Spec #197 R21,
 ///   ruling D14), without Copy and Cut while the selection is a caret.
+///
+/// Each of these right-click menus puts the segment's table items
+/// (`liveTableMenuItems`, WI #332) first.
 ///
 /// Within one row, copy, cut and typing keep the field's own behaviour.
 ///
@@ -294,6 +298,7 @@ class _SegmentSelectionOpsState extends State<SegmentSelectionOps> {
         anchor: at,
         buttons: pasteMenuItems(field, hide: _hideMenu),
         hide: _hideMenu,
+        leading: liveTableMenuItems(_view),
       ),
     );
   }
@@ -334,6 +339,7 @@ class _SegmentSelectionOpsState extends State<SegmentSelectionOps> {
           item(ContextMenuButtonType.selectAll, _selectAll),
         ],
         hide: _hideMenu,
+        leading: liveTableMenuItems(_view),
       ),
     );
   }

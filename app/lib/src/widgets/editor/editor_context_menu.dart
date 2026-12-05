@@ -618,14 +618,23 @@ List<EditorMenuItem> editorMenuItemsOf(
 /// the text selection toolbar an editor path showed before (WI #330). It
 /// leaves the focus where it is. Closing it calls [hide] (which removes
 /// it), then runs the chosen item's action.
+///
+/// [leading] (WI #332: the table items) comes first, then a separator, then
+/// the buttons' items.
 EditorContextMenu editorButtonsMenu(
   BuildContext context, {
   required Offset anchor,
   required List<ContextMenuButtonItem> buttons,
   required VoidCallback hide,
+  List<EditorMenuItem> leading = const [],
 }) => EditorContextMenu(
   anchor: anchor,
-  items: editorMenuItemsOf(context, buttons),
+  items: [
+    ...leading,
+    if (leading.isNotEmpty && buttons.isNotEmpty)
+      const EditorMenuItem.separator(),
+    ...editorMenuItemsOf(context, buttons),
+  ],
   takesFocus: false,
   onClose: (chosen, {required restoreFocus}) {
     hide();

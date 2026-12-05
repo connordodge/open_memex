@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/widgets.dart';
 
 import '../../editor/markdown_inline.dart';
@@ -439,6 +440,54 @@ void _addPills(
   }
 }
 
+// ------------------------------------------------------- new-row flash
+
+/// How long a new table row flashes (WI #332, D9, S1).
+const Duration rowFlashDuration = Duration(milliseconds: 600);
+
+/// How long the flash holds `OmColors.accentMark` before it fades out
+/// (linearly) over the rest of [rowFlashDuration].
+const Duration _rowFlashHold = Duration(milliseconds: 400);
+
+/// One line flash: the line `[start, end)` of [text], a field's text when
+/// it was asked for.
+class _LineFlash {
+  _LineFlash(this.text, this.start, this.end);
+
+  final String text;
+  final int start;
+  final int end;
+}
+
+/// The flash each live preview field's controller shows, until it ends.
+final Expando<_LineFlash> _flashes = Expando('row-line-flash');
+
+/// Tells every painted field that a flash was asked for.
+class _FlashBus extends ChangeNotifier {
+  void started() => notifyListeners();
+}
+
+final _flashBus = _FlashBus();
+
+/// Flashes the line of [controller]'s text holding [offset] (an offset in
+/// that text) across the text column, behind the text: filled with
+/// `OmColors.accentMark` (WI #332, D9: a table row an action added), held
+/// for 400 ms then faded out by [rowFlashDuration]. The field's
+/// [LivePreviewDecorations] paints it; it ends early once the field's text
+/// changes. A new flash of the same field replaces the one it shows.
+void flashRowLine(LivePreviewController controller, int offset) {
+  final text = controller.text;
+  final at = offset.clamp(0, text.length);
+  final start = at == 0 ? 0 : text.lastIndexOf('\n', at - 1) + 1;
+  final newline = text.indexOf('\n', at);
+  _flashes[controller] = _LineFlash(
+    text,
+    start,
+    newline < 0 ? text.length : newline,
+  );
+  _flashBus.started();
+}
+
 /// Live preview's painted decorations around one field (D7): code box,
 /// quote band, code pill and rule, drawn from [boxes] behind [child] and
 /// never left of [textLeft]. The text column runs from [textLeft] to this
@@ -500,6 +549,7 @@ class _RenderDecorations extends RenderProxyBox {
     if (attached) _unlisten();
     _controller = value;
     if (attached) _listen();
+    _pickUpFlash();
     markNeedsPaint();
   }
 
@@ -530,15 +580,66 @@ class _RenderDecorations extends RenderProxyBox {
   /// The controller's text as last parsed ([layoutDecorations]).
   DecorationsParse? _parse;
 
+  /// The new-row flash shown ([flashRowLine]), and how long it has shown.
+  _LineFlash? _flash;
+  Duration _flashElapsed = Duration.zero;
+  Ticker? _flashTicker;
+
   void _listen() {
     _controller.addListener(_changed);
+    _flashBus.addListener(_pickUpFlash);
     _syncGate();
   }
 
   void _unlisten() {
     _controller.removeListener(_changed);
+    _flashBus.removeListener(_pickUpFlash);
     _gate?.removeListener(_gateChanged);
     _gate = null;
+  }
+
+  /// Starts the flash asked for the controller, if it is a new one.
+  void _pickUpFlash() {
+    final flash = _flashes[_controller];
+    if (flash == null || identical(flash, _flash) || !attached) return;
+    _flash = flash;
+    _flashElapsed = Duration.zero;
+    final ticker = _flashTicker ??= Ticker(
+      _flashTick,
+      debugLabel: 'row-line-flash',
+    );
+    ticker
+      ..stop()
+      ..start();
+    markNeedsPaint();
+  }
+
+  void _flashTick(Duration elapsed) {
+    _flashElapsed = elapsed;
+    if (elapsed >= rowFlashDuration) _endFlash();
+    markNeedsPaint();
+  }
+
+  /// Ends the flash shown: it is asked for no more.
+  void _endFlash() {
+    _flashTicker?.stop();
+    final flash = _flash;
+    if (flash != null && identical(_flashes[_controller], flash)) {
+      _flashes[_controller] = null;
+    }
+    _flash = null;
+  }
+
+  /// The flash's fill at [_flashElapsed]: accentMark, then fading out.
+  Color _flashColor() {
+    final fade = _flashElapsed - _rowFlashHold;
+    if (fade <= Duration.zero) return OmColors.accentMark;
+    final left =
+        1 -
+        fade.inMicroseconds / (rowFlashDuration - _rowFlashHold).inMicroseconds;
+    return OmColors.accentMark.withValues(
+      alpha: OmColors.accentMark.a * left.clamp(0.0, 1.0),
+    );
   }
 
   void _syncGate() {
@@ -563,12 +664,21 @@ class _RenderDecorations extends RenderProxyBox {
   void attach(PipelineOwner owner) {
     super.attach(owner);
     _listen();
+    _pickUpFlash();
   }
 
   @override
   void detach() {
     _unlisten();
+    _flashTicker?.stop();
     super.detach();
+  }
+
+  @override
+  void dispose() {
+    _flashTicker?.dispose();
+    _flashTicker = null;
+    super.dispose();
   }
 
   @override
@@ -610,6 +720,19 @@ class _RenderDecorations extends RenderProxyBox {
       parse: parse,
     );
     final shift = offset + origin;
+    final flash = _flash;
+    if (flash != null && flash.text == text) {
+      // The new row's line across the text column, behind the text.
+      canvas.drawRect(
+        Rect.fromLTRB(
+          _textLeft - origin.dx,
+          source.lineAt(flash.start).top,
+          size.width - origin.dx,
+          source.lineAt(flash.end).bottom,
+        ).shift(shift),
+        Paint()..color = _flashColor(),
+      );
+    }
     for (final d in decorations) {
       final rrect = RRect.fromRectAndRadius(
         d.rect.shift(shift),

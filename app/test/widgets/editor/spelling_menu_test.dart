@@ -8,6 +8,7 @@
 // (from none, or wrapping from the first), so every sequence starts with Up.
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 import 'package:open_memex_app/src/widgets/editor/spelling_menu.dart'
     show spellingIssueAtSelection;
@@ -101,6 +102,7 @@ void main() {
           'toe',
           'Learn Spelling',
           'Ignore Spelling',
+          'Insert Table\u2026',
           'Paste',
           'Select All',
         ]);
@@ -142,6 +144,7 @@ void main() {
           'No Guesses Found',
           'Learn Spelling',
           'Ignore Spelling',
+          'Insert Table\u2026',
           'Paste',
           'Select All',
         ]);
@@ -160,6 +163,7 @@ void main() {
           'went',
           'gone',
           'Ignore Grammar',
+          'Insert Table\u2026',
           'Paste',
           'Select All',
         ]);
@@ -201,6 +205,7 @@ void main() {
           'ten',
           'Learn Spelling',
           'Ignore Spelling',
+          'Insert Table\u2026',
           'Copy',
           'Cut',
           'Paste',
@@ -373,8 +378,11 @@ void main() {
       (tester) async {
         final actions = Wi438Actions();
         final m = await _openSpelling(tester, const [], actions: actions);
-        // Select All, Paste, Ignore Spelling, Learn Spelling, then wrap.
+        // TEST-CHANGE (WI #332, R11): Insert Table... sits before the
+        // clipboard group, one more step. Select All, Paste, Insert Table,
+        // Ignore Spelling, Learn Spelling, then wrap.
         await wi438Keys(tester, [
+          wi438Up,
           wi438Up,
           wi438Up,
           wi438Up,
@@ -519,6 +527,7 @@ void main() {
         'the',
         'Learn Spelling',
         'Ignore Spelling',
+        'Insert Table\u2026',
         'Copy',
         'Cut',
         'Paste',
@@ -558,6 +567,7 @@ void main() {
           'goes',
           'went',
           'Ignore Grammar',
+          'Insert Table\u2026',
           'Paste',
           'Select All',
         ]) {
@@ -794,11 +804,17 @@ void main() {
         );
         expect(segmentEditingAt(tester, 0).selection.isCollapsed, isTrue);
         expect(wi438Menu, findsOneWidget);
-        expect(wi438Labels(tester), [
+        // The submenu chevron of Table is an icon glyph, not label text.
+        final chevron = String.fromCharCode(LucideIcons.chevronRight.codePoint);
+        expect(wi438Labels(tester).where((l) => l != chevron).toList(), [
           'ten',
           'the',
           'Learn Spelling',
           'Ignore Spelling',
+          // TEST-CHANGE (WI #332, R11, R13): a table cell adds Table > after
+          // Insert Table...
+          'Insert Table\u2026',
+          'Table',
           'Paste',
           'Select All',
         ]);
@@ -890,6 +906,7 @@ void main() {
           'These are',
           'This is',
           'Ignore Grammar',
+          'Insert Table\u2026',
           'Copy',
           'Cut',
           'Paste',

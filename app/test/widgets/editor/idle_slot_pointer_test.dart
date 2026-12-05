@@ -1404,6 +1404,8 @@ void main() {
     );
   });
 
+  // TEST-CHANGE (WI #332, R11): on a writable vault Insert Table... leads the
+  // text menu, so its label lists start with it.
   group('the text menu of a row without a field (verify pins)', () {
     testWidgets(
       'the text menu over a selection lists Cut Copy and Paste and Copy puts the word on the clipboard and closes the menu',
@@ -1412,7 +1414,12 @@ void main() {
         await e.focusFieldRow();
 
         await wi438RightClick(tester, e.wordPoint(0, 'plain'));
-        expect(_t128DefaultMenuLabels(tester), ['Cut', 'Copy', 'Paste']);
+        expect(_t128DefaultMenuLabels(tester), [
+          'Insert Table\u2026',
+          'Cut',
+          'Copy',
+          'Paste',
+        ]);
         await tester.tap(
           find.descendant(of: wi438DefaultMenu, matching: wi438AnyText('Copy')),
         );
@@ -1486,7 +1493,7 @@ void main() {
       await showRowTextMenu(e.host, 0, anchor: const Offset(100, 100));
       await pumpFrames(tester);
 
-      expect(_t128DefaultMenuLabels(tester), ['Paste']);
+      expect(_t128DefaultMenuLabels(tester), ['Insert Table\u2026', 'Paste']);
     }, variant: macOnly);
 
     testWidgets(
@@ -1498,13 +1505,17 @@ void main() {
 
         await wi438RightClick(tester, e.wordPoint(0, 'plain'));
 
-        expect(_t128DefaultMenuLabels(tester), ['Cut', 'Copy']);
+        expect(_t128DefaultMenuLabels(tester), [
+          'Insert Table\u2026',
+          'Cut',
+          'Copy',
+        ]);
       },
       variant: macOnly,
     );
 
     testWidgets(
-      'no text menu opens over a caret while the clipboard holds no text',
+      'the text menu over a caret while the clipboard holds no text lists only Insert Table',
       (tester) async {
         final e = await _t128Pump(tester);
         await _t128Click(tester, e.wordPoint(0, 'plain'));
@@ -1513,7 +1524,9 @@ void main() {
         await showRowTextMenu(e.host, 0, anchor: const Offset(100, 100));
         await pumpFrames(tester);
 
-        expect(wi438DefaultMenu, findsNothing, reason: 'it has no items');
+        // TEST-CHANGE (WI #332, R11, review r1): a writable vault always
+        // offers Insert Table, so this menu opens with that one item.
+        expect(_t128DefaultMenuLabels(tester), ['Insert Table\u2026']);
       },
       variant: macOnly,
     );

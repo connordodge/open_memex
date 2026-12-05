@@ -18,6 +18,7 @@ import 'line_boxes.dart';
 import 'live_preview_controller.dart';
 import 'segment_view.dart' show SegmentViewState;
 import 'spelling_menu.dart' show spellingAwareContextMenu;
+import 'table_menu_items.dart' show liveTableMenuItems;
 
 // Shared editing pieces of the note editor (WI #27): the scrolling editor
 // page, one editable markdown field with wikilink autocomplete, and the inline
@@ -700,7 +701,8 @@ void hideRowTextMenu() => _rowMenu.remove();
 /// `SelectAllTextIntent`) from the row's focus node, as SpellingMenu's
 /// items do, so Paste goes through the segment's `PasteTextIntent`
 /// override (ruling D11). It shows in the shared editor context menu (WI
-/// #330), replaces any other context menu, and closes on an item, Escape, a
+/// #330) after the segment's table items (`liveTableMenuItems`, WI #332),
+/// replaces any other context menu, and closes on an item, Escape, a
 /// tap outside it and the editor's fields, a press of the segment's pointer
 /// layer ([hideRowTextMenu]), a change of the segment's text or selection,
 /// or the row's focus node losing the focus.
@@ -752,7 +754,10 @@ Future<void> showRowTextMenu(
     onShare: null,
     onLiveTextInput: null,
   );
-  if (items.isEmpty) return;
+  // The table items show with no clipboard item too (a caret on a blank
+  // row with an empty clipboard: Spec #327 R11).
+  final leading = liveTableMenuItems(view);
+  if (items.isEmpty && leading.isEmpty) return;
   final segment = view.widget.controller;
   final seen = segment.value;
   void onSegment() {
@@ -776,6 +781,7 @@ Future<void> showRowTextMenu(
       anchor: anchor,
       buttons: items,
       hide: _rowMenu.remove,
+      leading: leading,
     ),
   );
   segment.addListener(onSegment);
