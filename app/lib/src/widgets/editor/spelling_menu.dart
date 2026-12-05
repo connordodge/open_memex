@@ -5,8 +5,8 @@
 // Frozen for E6 (#439): [showSpellingMenu].
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../editor/editor_rows.dart' show SegmentEdit, SegmentSelection;
@@ -15,8 +15,7 @@ import '../../state/learned_words_seam.dart';
 import '../../state/spell_check_controller.dart';
 import '../../state/spell_session_state.dart';
 import '../../state/spelling_service.dart';
-import '../../theme/colors.dart';
-import '../../theme/typography.dart';
+import 'editor_context_menu.dart';
 import 'segment_view.dart';
 import 'spell_check_host.dart';
 import 'spell_issue_scope.dart';
@@ -28,33 +27,15 @@ const spellingMenuMaxGuesses = 5;
 /// The most corrections a grammar issue's menu lists.
 const spellingMenuMaxCorrections = 3;
 
-/// One SpellingMenu item: [label], run by [onSelected]. With no
-/// [onSelected] the item is disabled.
-class SpellingMenuEntry {
-  const SpellingMenuEntry(this.label, [this.onSelected]);
-
-  final String label;
-  final VoidCallback? onSelected;
-
-  bool get enabled => onSelected != null;
-}
-
 /// The keyboard-navigable spelling menu of one flagged range, at [anchor]
-/// (global): [issueEntries], a divider, then [clipboardEntries].
+/// (global): [issueEntries], a divider (Key `spelling-menu-divider`), then
+/// [clipboardEntries], drawn by the shared [EditorContextMenu] (WI #330)
+/// with its keyboard, pointer and [onClose] contract. It takes the focus
+/// once it is built; with nothing highlighted, Enter closes it as Esc does.
 ///
-/// It takes the focus once it is built. Up and Down move the highlight
-/// between enabled items, skipping disabled ones and wrapping at the ends;
-/// with nothing highlighted, Down reaches the first enabled item and Up the
-/// last. Enter (a key down; a key repeat never) activates the highlighted
-/// item, and with nothing highlighted closes the menu as Esc does. The mouse
-/// highlights an enabled item while it is over it; a disabled item
-/// (`OmColors.fg3`) never highlights.
-///
-/// [onClose] is called once: with the activated item, or with null when the
-/// menu is dismissed (Esc, Enter over nothing: `restoreFocus` true; a click
-/// outside it or focus moving elsewhere: false). Two activations in the same
-/// frame call it once.
-class SpellingMenu extends StatefulWidget {
+/// It is 180 to 320 px wide; a disabled item (a grammar description) wraps
+/// to three lines, an enabled one stays on one.
+class SpellingMenu extends StatelessWidget {
   const SpellingMenu({
     super.key,
     required this.anchor,
@@ -64,208 +45,25 @@ class SpellingMenu extends StatefulWidget {
   });
 
   final Offset anchor;
-  final List<SpellingMenuEntry> issueEntries;
-  final List<SpellingMenuEntry> clipboardEntries;
-  final void Function(SpellingMenuEntry? chosen, {required bool restoreFocus})
+  final List<EditorMenuItem> issueEntries;
+  final List<EditorMenuItem> clipboardEntries;
+  final void Function(EditorMenuItem? chosen, {required bool restoreFocus})
   onClose;
 
   @override
-  State<SpellingMenu> createState() => _SpellingMenuState();
-}
-
-class _SpellingMenuState extends State<SpellingMenu> {
-  final _focus = FocusNode(debugLabel: 'spelling-menu');
-
-  /// The highlighted item (an index into [_entries]), or null.
-  int? _highlight;
-
-  /// Set by the first activation or dismissal: nothing runs after it.
-  bool _closed = false;
-
-  List<SpellingMenuEntry> get _entries => [
-    ...widget.issueEntries,
-    ...widget.clipboardEntries,
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !_closed) _focus.requestFocus();
-    });
-  }
-
-  @override
-  void dispose() {
-    _focus.dispose();
-    super.dispose();
-  }
-
-  void _close(SpellingMenuEntry? chosen, {required bool restoreFocus}) {
-    if (_closed) return;
-    _closed = true;
-    widget.onClose(chosen, restoreFocus: restoreFocus);
-  }
-
-  void _activate(int index) {
-    final entry = _entries[index];
-    if (entry.enabled) _close(entry, restoreFocus: true);
-  }
-
-  /// The next enabled item from [_highlight] in direction [step] (1 or -1),
-  /// wrapping; null when no item is enabled.
-  int? _next(int step) {
-    final entries = _entries;
-    final n = entries.length;
-    var i = _highlight ?? (step > 0 ? -1 : n);
-    for (var tried = 0; tried < n; tried++) {
-      i = (i + step) % n;
-      if (i < 0) i += n;
-      if (entries[i].enabled) return i;
-    }
-    return null;
-  }
-
-  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    final key = event.logicalKey;
-    final isEnter =
-        key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter;
-    final ours =
-        isEnter ||
-        key == LogicalKeyboardKey.arrowUp ||
-        key == LogicalKeyboardKey.arrowDown ||
-        key == LogicalKeyboardKey.escape;
-    if (!ours) return KeyEventResult.ignored;
-    if (event is KeyUpEvent || _closed) return KeyEventResult.handled;
-    if (isEnter) {
-      // A held Enter (from before the menu opened, or after an activation)
-      // never activates.
-      if (event is! KeyDownEvent) return KeyEventResult.handled;
-      final highlight = _highlight;
-      if (highlight == null) {
-        _close(null, restoreFocus: true);
-      } else {
-        _activate(highlight);
-      }
-    } else if (key == LogicalKeyboardKey.escape) {
-      if (event is KeyDownEvent) _close(null, restoreFocus: true);
-    } else {
-      final next = _next(key == LogicalKeyboardKey.arrowDown ? 1 : -1);
-      if (next != null) setState(() => _highlight = next);
-    }
-    return KeyEventResult.handled;
-  }
-
-  void _hover(int index, {required bool inside}) {
-    if (_closed) return;
-    if (inside) {
-      final next = _entries[index].enabled ? index : null;
-      if (next != _highlight) setState(() => _highlight = next);
-    } else if (_highlight == index) {
-      setState(() => _highlight = null);
-    }
-  }
-
-  Widget _item(int index, SpellingMenuEntry entry) {
-    final enabled = entry.enabled;
-    final highlighted = enabled && _highlight == index;
-    return Semantics(
-      container: true,
-      button: true,
-      enabled: enabled,
-      label: entry.label,
-      onTap: enabled ? () => _activate(index) : null,
-      excludeSemantics: true,
-      child: MouseRegion(
-        onEnter: (_) => _hover(index, inside: true),
-        onExit: (_) => _hover(index, inside: false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: enabled ? () => _activate(index) : null,
-          // At least 24px tall, growing with the text scale.
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 24),
-            margin: const EdgeInsets.symmetric(horizontal: 4),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-            alignment: Alignment.centerLeft,
-            decoration: highlighted
-                ? BoxDecoration(
-                    color: OmColors.surface5,
-                    borderRadius: BorderRadius.circular(4),
-                  )
-                : null,
-            child: Text(
-              entry.label,
-              // A disabled item (a grammar description) wraps to three
-              // lines; an enabled one stays on one.
-              maxLines: enabled ? 1 : 3,
-              overflow: TextOverflow.ellipsis,
-              style: OmType.sans(
-                size: 13,
-                color: enabled ? OmColors.fg0 : OmColors.fg3,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final issues = widget.issueEntries;
-    final clipboard = widget.clipboardEntries;
-    final menu = Material(
-      color: OmColors.surface3,
-      elevation: 12,
-      shadowColor: OmColors.menuShadow,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(6),
-        side: BorderSide(color: OmColors.line3),
-      ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minWidth: 180, maxWidth: 320),
-        child: IntrinsicWidth(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (i, e) in issues.indexed) _item(i, e),
-                if (issues.isNotEmpty && clipboard.isNotEmpty)
-                  Divider(
-                    key: const Key('spelling-menu-divider'),
-                    height: 9,
-                    thickness: 1,
-                    color: OmColors.line2,
-                  ),
-                for (final (i, e) in clipboard.indexed)
-                  _item(issues.length + i, e),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    return TapRegion(
-      onTapOutside: (_) => _close(null, restoreFocus: false),
-      child: Focus(
-        focusNode: _focus,
-        onKeyEvent: _onKey,
-        onFocusChange: (focused) {
-          if (!focused) _close(null, restoreFocus: false);
-        },
-        child: CustomSingleChildLayout(
-          delegate: DesktopTextSelectionToolbarLayoutDelegate(
-            anchor: widget.anchor + const Offset(1, 1),
-          ),
-          child: menu,
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => EditorContextMenu(
+    anchor: anchor,
+    items: [
+      ...issueEntries,
+      if (issueEntries.isNotEmpty && clipboardEntries.isNotEmpty)
+        const EditorMenuItem.separator(key: Key('spelling-menu-divider')),
+      ...clipboardEntries,
+    ],
+    onClose: onClose,
+    minWidth: 180,
+    maxWidth: 320,
+    disabledMaxLines: 3,
+  );
 }
 
 // ------------------------------------------------------------- opening
@@ -341,7 +139,11 @@ SpellIssue? _issueAtSelection(
 
 /// [TextSegmentField]'s context menu: SpellingMenu (opened just after this
 /// frame, the field's own menu left empty) when [spellingIssueAtSelection]
-/// finds an issue, else the field's default menu.
+/// finds an issue, else the field's own items
+/// (`EditableTextState.contextMenuButtonItems`): on desktop platforms in
+/// the shared editor context menu (WI #330), which leaves the focus in the
+/// field, none without items; on touch platforms in the platform's
+/// toolbar (`AdaptiveTextSelectionToolbar.editableText`).
 Widget spellingAwareContextMenu(
   BuildContext context,
   EditableTextState editable,
@@ -351,8 +153,20 @@ Widget spellingAwareContextMenu(
     if (SystemContextMenu.isSupportedByField(editable)) {
       return SystemContextMenu.editableText(editableTextState: editable);
     }
-    return AdaptiveTextSelectionToolbar.editableText(
-      editableTextState: editable,
+    // Touch platforms keep their own toolbar (above the selection, with
+    // touch-sized targets): the shared menu is the desktop editor's.
+    if (!_desktop) {
+      return AdaptiveTextSelectionToolbar.editableText(
+        editableTextState: editable,
+      );
+    }
+    final buttons = editable.contextMenuButtonItems;
+    if (buttons.isEmpty) return const SizedBox.shrink();
+    return editorButtonsMenu(
+      context,
+      anchor: editable.contextMenuAnchors.primaryAnchor,
+      buttons: buttons,
+      hide: editable.hideToolbar,
     );
   }
   final anchor = editable.contextMenuAnchors.primaryAnchor;
@@ -363,6 +177,16 @@ Widget spellingAwareContextMenu(
   });
   return const SizedBox.shrink();
 }
+
+/// Whether this is a desktop platform (the shared editor context menu's).
+bool get _desktop => switch (defaultTargetPlatform) {
+  TargetPlatform.macOS ||
+  TargetPlatform.linux ||
+  TargetPlatform.windows => true,
+  TargetPlatform.android ||
+  TargetPlatform.fuchsia ||
+  TargetPlatform.iOS => false,
+};
 
 /// Bumped by every [showSpellingMenu]: an older call still waiting for its
 /// guesses then shows nothing.
@@ -567,7 +391,7 @@ class _MenuSession {
     if (identical(_shown, this)) _shown = null;
   }
 
-  void close(SpellingMenuEntry? chosen, {required bool restoreFocus}) {
+  void close(EditorMenuItem? chosen, {required bool restoreFocus}) {
     if (_closed) return;
     if (restoreFocus) _restoreFocus();
     _menus.remove();
@@ -601,25 +425,57 @@ class _MenuSession {
     }
   }
 
-  List<SpellingMenuEntry> issueEntries(List<String> guesses) =>
+  List<EditorMenuItem> issueEntries(List<String> guesses) =>
       switch (issue.kind) {
         SpellIssueKind.spelling => [
-          if (guesses.isEmpty) const SpellingMenuEntry('No Guesses Found'),
-          for (final g in guesses.take(spellingMenuMaxGuesses))
-            SpellingMenuEntry(g, () => _replace(g)),
-          SpellingMenuEntry('Learn Spelling', _learn),
-          SpellingMenuEntry('Ignore Spelling', () {
-            if (_stillFlagged) unawaited(checker.ignoreSpelling(issue, ctrl));
-          }),
+          if (guesses.isEmpty)
+            const EditorMenuItem(
+              key: Key('editor-menu-no-guesses'),
+              label: 'No Guesses Found',
+              enabled: false,
+            ),
+          for (final (i, g) in guesses.take(spellingMenuMaxGuesses).indexed)
+            EditorMenuItem(
+              key: Key('editor-menu-guess-$i'),
+              label: g,
+              onSelected: () => _replace(g),
+            ),
+          EditorMenuItem(
+            key: const Key('editor-menu-learn-spelling'),
+            label: 'Learn Spelling',
+            onSelected: _learn,
+          ),
+          EditorMenuItem(
+            key: const Key('editor-menu-ignore-spelling'),
+            label: 'Ignore Spelling',
+            onSelected: () {
+              if (_stillFlagged) {
+                unawaited(checker.ignoreSpelling(issue, ctrl));
+              }
+            },
+          ),
         ],
         SpellIssueKind.grammar => [
           if (issue.description case final description?)
-            SpellingMenuEntry(description),
-          for (final c in issue.corrections.take(spellingMenuMaxCorrections))
-            SpellingMenuEntry(c, () => _replace(c)),
-          SpellingMenuEntry('Ignore Grammar', () {
-            if (_stillFlagged) checker.ignoreGrammar(issue, ctrl);
-          }),
+            EditorMenuItem(
+              key: const Key('editor-menu-grammar-description'),
+              label: description,
+              enabled: false,
+            ),
+          for (final (i, c)
+              in issue.corrections.take(spellingMenuMaxCorrections).indexed)
+            EditorMenuItem(
+              key: Key('editor-menu-correction-$i'),
+              label: c,
+              onSelected: () => _replace(c),
+            ),
+          EditorMenuItem(
+            key: const Key('editor-menu-ignore-grammar'),
+            label: 'Ignore Grammar',
+            onSelected: () {
+              if (_stillFlagged) checker.ignoreGrammar(issue, ctrl);
+            },
+          ),
         ],
       };
 
@@ -631,23 +487,32 @@ class _MenuSession {
     return end <= text.length && text.substring(issue.start, end) == flagged;
   }
 
-  List<SpellingMenuEntry> clipboardEntries({required bool collapsed}) => [
+  List<EditorMenuItem> clipboardEntries({required bool collapsed}) => [
     if (!collapsed) ...[
-      SpellingMenuEntry('Copy', () => _invoke(CopySelectionTextIntent.copy)),
-      SpellingMenuEntry(
-        'Cut',
-        () => _invoke(
+      EditorMenuItem(
+        key: const Key('editor-menu-copy'),
+        label: 'Copy',
+        onSelected: () => _invoke(CopySelectionTextIntent.copy),
+      ),
+      EditorMenuItem(
+        key: const Key('editor-menu-cut'),
+        label: 'Cut',
+        onSelected: () => _invoke(
           const CopySelectionTextIntent.cut(SelectionChangedCause.toolbar),
         ),
       ),
     ],
-    SpellingMenuEntry(
-      'Paste',
-      () => _invoke(const PasteTextIntent(SelectionChangedCause.toolbar)),
+    EditorMenuItem(
+      key: const Key('editor-menu-paste'),
+      label: 'Paste',
+      onSelected: () =>
+          _invoke(const PasteTextIntent(SelectionChangedCause.toolbar)),
     ),
-    SpellingMenuEntry(
-      'Select All',
-      () => _invoke(const SelectAllTextIntent(SelectionChangedCause.toolbar)),
+    EditorMenuItem(
+      key: const Key('editor-menu-select-all'),
+      label: 'Select All',
+      onSelected: () =>
+          _invoke(const SelectAllTextIntent(SelectionChangedCause.toolbar)),
     ),
   ];
 

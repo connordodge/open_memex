@@ -21,6 +21,7 @@ import 'package:open_memex_app/src/state/attachments_state.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 import 'package:open_memex_app/src/vault_access/attachments_access.dart';
 import 'package:open_memex_app/src/widgets/editor/attachment_row.dart';
+import 'package:open_memex_app/src/widgets/editor/editor_context_menu.dart';
 import 'package:open_memex_app/src/widgets/editor/find_decoration.dart';
 import 'package:open_memex_app/src/widgets/editor/live_preview_controller.dart';
 import 'package:open_memex_app/src/widgets/editor/row_kinds.dart';
@@ -1150,8 +1151,13 @@ void main() {
             buttons: kSecondaryMouseButton,
           );
           await tester.pump(const Duration(milliseconds: 100));
+          // TEST-CHANGE (WI #330, ruling D2): no shared EditorContextMenu
+          // either, now that editor menus render through it.
           expect(
-            find.byType(AdaptiveTextSelectionToolbar),
+            find.byWidgetPredicate(
+              (w) =>
+                  w is AdaptiveTextSelectionToolbar || w is EditorContextMenu,
+            ),
             findsNothing,
             reason: 'row $r offers no menu at all',
           );

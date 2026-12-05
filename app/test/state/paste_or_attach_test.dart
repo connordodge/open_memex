@@ -31,6 +31,7 @@ import 'package:open_memex_app/src/state/paste_or_attach.dart';
 import 'package:open_memex_app/src/state/pasteboard_reader.dart';
 import 'package:open_memex_app/src/state/vault_access_state.dart';
 import 'package:open_memex_app/src/vault_access/local/local_vault_access.dart';
+import 'package:open_memex_app/src/widgets/editor/editor_context_menu.dart';
 import 'package:open_memex_app/src/widgets/editor/spelling_menu.dart';
 import 'package:open_memex_app/src/widgets/editor/text_segment.dart'
     show hideRowTextMenu, showRowTextMenu;
@@ -1600,8 +1601,12 @@ void main() {
         await g.r.caretAfter(_caret);
         await g.rightClickAtCaret();
         expect(g.menuItem('Paste'), findsOneWidget);
+        // TEST-CHANGE (WI #330, ruling D2): the stock menu is the shared
+        // EditorContextMenu now; either counts, and only one may show.
         expect(
-          find.byType(AdaptiveTextSelectionToolbar),
+          find.byWidgetPredicate(
+            (w) => w is AdaptiveTextSelectionToolbar || w is EditorContextMenu,
+          ),
           findsOneWidget,
           reason: 'one menu: the take over does not stack on the stock menu',
         );
