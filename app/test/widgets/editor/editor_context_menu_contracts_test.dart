@@ -916,10 +916,12 @@ void main() {
         await m.rightClickWord(plain, 'words');
         expect(find.byType(EditorContextMenu), findsOneWidget);
         final selection = m.segmentSelection;
-        await wi438Keys(tester, [wi438Down, wi438Down]);
+        // TEST-CHANGE (WI #332, R11): Insert Table... now leads the menu, so
+        // Copy is the third item; the test name keeps its AC-map spelling.
+        await wi438Keys(tester, [wi438Down, wi438Down, wi438Down]);
         await wi438Key(tester, wi438Enter);
         await pumpFrames(tester);
-        expect(m.clip.text, 'words', reason: 'Down Down is Copy');
+        expect(m.clip.text, 'words', reason: 'Down x3 is Copy');
         expect(find.byType(EditorContextMenu), findsNothing);
         expect(m.body, plain, reason: 'Return did not reach the field');
         expect(m.focusNode(plain).hasPrimaryFocus, isTrue);
@@ -935,10 +937,12 @@ void main() {
       await m.focus(plain);
       await m.rightClickWord(plain, 'words');
       expect(find.byType(EditorContextMenu), findsOneWidget);
-      await wi438Key(tester, wi438Down);
+      // TEST-CHANGE (WI #332, R11): Insert Table... now leads the menu, so
+      // Cut is the second item; the test name keeps its AC-map spelling.
+      await wi438Keys(tester, [wi438Down, wi438Down]);
       await wi438Key(tester, wi438Enter);
       await pumpFrames(tester);
-      expect(m.clip.text, 'words', reason: 'Down is Cut');
+      expect(m.clip.text, 'words', reason: 'Down x2 is Cut');
       expect(m.body, 'Plain  here.');
       expect(find.byType(EditorContextMenu), findsNothing);
     }, variant: macOnly);

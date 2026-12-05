@@ -226,6 +226,7 @@ void main() {
           'goes',
           'went',
           'Ignore Grammar',
+          'Insert Table\u2026',
           'Paste',
           'Select All',
         ]);
@@ -238,7 +239,12 @@ void main() {
       'a grammar issue with neither description nor corrections lists Ignore Grammar and the clipboard group',
       (tester) async {
         await _openGrammar(tester);
-        expect(wi438Labels(tester), ['Ignore Grammar', 'Paste', 'Select All']);
+        expect(wi438Labels(tester), [
+          'Ignore Grammar',
+          'Insert Table\u2026',
+          'Paste',
+          'Select All',
+        ]);
       },
       variant: macOnly,
     );
