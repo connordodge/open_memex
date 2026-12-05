@@ -41,6 +41,19 @@ abstract interface class AttachEditor {
   bool insert(List<String> lines, int? anchorLine);
 }
 
+/// An insert that brings its own plan (WI #331, Spec #327 R7, R8: Insert
+/// table): the [AttachEditor] in [attachEditorProvider] implements it too.
+/// A separate interface, so [AttachEditor]'s implementers stay as they are.
+abstract interface class PlanInsertEditor {
+  /// Makes the edit [plan] gives for the body the editor shows (lines split
+  /// at `\n`, as [AttachEditor.caretLine] counts them) and whether the note
+  /// is a daily note, as one edit and one undo step, with the caret where
+  /// the plan puts it; then, once the frame is drawn, puts focus back in
+  /// the editor at that caret. False, changing nothing, when [plan] gives
+  /// null or the editor could not take the edit.
+  bool insertPlan(AttachmentInsertPlan? Function(String body, bool daily) plan);
+}
+
 /// The editor showing a note, or null while none does (R11: "Attach file…"
 /// exists only then).
 final attachEditorProvider = StateProvider<AttachEditor?>((_) => null);
