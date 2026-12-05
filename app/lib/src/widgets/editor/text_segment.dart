@@ -702,8 +702,8 @@ void hideRowTextMenu() => _rowMenu.remove();
 /// override (ruling D11). It shows in the shared editor context menu (WI
 /// #330), replaces any other context menu, and closes on an item, Escape, a
 /// tap outside it and the editor's fields, a press of the segment's pointer
-/// layer ([hideRowTextMenu]) or a change of the segment's text or
-/// selection.
+/// layer ([hideRowTextMenu]), a change of the segment's text or selection,
+/// or the row's focus node losing the focus.
 Future<void> showRowTextMenu(
   SegmentViewState view,
   int row, {
@@ -759,6 +759,13 @@ Future<void> showRowTextMenu(
     if (segment.value != seen) _rowMenu.remove();
   }
 
+  // The menu leaves the focus in the row and takes its keys ahead of the
+  // focused widget: once the focus leaves the row (a click into another
+  // field, a shortcut such as Cmd+K), it closes.
+  void onFocus() {
+    if (!focusNode.hasFocus) _rowMenu.remove();
+  }
+
   // A fresh overlay entry in [view]'s overlay (`show` rebuilds an entry
   // still marked shown in place).
   _rowMenu.remove();
@@ -772,8 +779,10 @@ Future<void> showRowTextMenu(
     ),
   );
   segment.addListener(onSegment);
+  focusNode.addListener(onFocus);
   _rowMenuShown = () {
     segment.removeListener(onSegment);
+    focusNode.removeListener(onFocus);
     _rowMenuShown = null;
   };
 }

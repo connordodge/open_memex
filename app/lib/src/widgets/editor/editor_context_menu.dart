@@ -125,7 +125,9 @@ class EditorContextMenu extends StatefulWidget {
 
   /// Whether the menu takes the focus after its first frame (SpellingMenu).
   /// False leaves the focus where it was: a text field keeps its focus,
-  /// selection overlay and caret, as it did under its own toolbar.
+  /// selection overlay and caret, as it did under its own toolbar. Such a
+  /// menu still takes its keys ahead of the focused widget, so its opener
+  /// closes it when the focus leaves the widget that held it.
   final bool takesFocus;
 
   @override
@@ -160,8 +162,9 @@ class _EditorContextMenuState extends State<EditorContextMenu> {
   /// Each open panel's box, by depth.
   final _panelKeys = <GlobalKey>[];
 
-  /// The row box of each submenu item, where its submenu lines up.
-  final _triggerKeys = Expando<GlobalKey>();
+  /// The row box of each submenu item, by depth and index, where its
+  /// submenu lines up (by position: the same item may show twice).
+  final _triggerKeys = <(int, int), GlobalKey>{};
 
   @override
   void initState() {
@@ -338,8 +341,10 @@ class _EditorContextMenuState extends State<EditorContextMenu> {
     return _panelKeys[depth];
   }
 
-  GlobalKey _triggerKey(EditorMenuItem item) =>
-      _triggerKeys[item] ??= GlobalKey(debugLabel: 'editor-menu-trigger');
+  GlobalKey _triggerKey(int depth, int index) =>
+      _triggerKeys[(depth, index)] ??= GlobalKey(
+        debugLabel: 'editor-menu-trigger',
+      );
 
   RenderBox? _box(GlobalKey key) {
     final box = key.currentContext?.findRenderObject();
@@ -354,7 +359,7 @@ class _EditorContextMenuState extends State<EditorContextMenu> {
     final i = level.highlight;
     if (i == null || i >= level.items.length) return null;
     final panel = _box(_panelKey(depth));
-    final trigger = _box(_triggerKey(level.items[i]));
+    final trigger = _box(_triggerKey(depth, i));
     if (panel == null || trigger == null) return null;
     return trigger.localToGlobal(Offset.zero, ancestor: panel).dy;
   }
@@ -392,7 +397,7 @@ class _EditorContextMenuState extends State<EditorContextMenu> {
         onTap: enabled ? tap : null,
         excludeSemantics: true,
         child: MouseRegion(
-          key: item.hasSubmenu ? _triggerKey(item) : null,
+          key: item.hasSubmenu ? _triggerKey(depth, index) : null,
           onEnter: (_) => _hover(depth, index, inside: true),
           onExit: (_) => _hover(depth, index, inside: false),
           child: GestureDetector(

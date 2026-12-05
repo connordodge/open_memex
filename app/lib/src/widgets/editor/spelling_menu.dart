@@ -5,6 +5,7 @@
 // Frozen for E6 (#439): [showSpellingMenu].
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -139,8 +140,10 @@ SpellIssue? _issueAtSelection(
 /// [TextSegmentField]'s context menu: SpellingMenu (opened just after this
 /// frame, the field's own menu left empty) when [spellingIssueAtSelection]
 /// finds an issue, else the field's own items
-/// (`EditableTextState.contextMenuButtonItems`) in the shared editor context
-/// menu (WI #330), which leaves the focus in the field; none without items.
+/// (`EditableTextState.contextMenuButtonItems`): on desktop platforms in
+/// the shared editor context menu (WI #330), which leaves the focus in the
+/// field, none without items; on touch platforms in the platform's
+/// toolbar (`AdaptiveTextSelectionToolbar.editableText`).
 Widget spellingAwareContextMenu(
   BuildContext context,
   EditableTextState editable,
@@ -149,6 +152,13 @@ Widget spellingAwareContextMenu(
   if (issue == null) {
     if (SystemContextMenu.isSupportedByField(editable)) {
       return SystemContextMenu.editableText(editableTextState: editable);
+    }
+    // Touch platforms keep their own toolbar (above the selection, with
+    // touch-sized targets): the shared menu is the desktop editor's.
+    if (!_desktop) {
+      return AdaptiveTextSelectionToolbar.editableText(
+        editableTextState: editable,
+      );
     }
     final buttons = editable.contextMenuButtonItems;
     if (buttons.isEmpty) return const SizedBox.shrink();
@@ -167,6 +177,16 @@ Widget spellingAwareContextMenu(
   });
   return const SizedBox.shrink();
 }
+
+/// Whether this is a desktop platform (the shared editor context menu's).
+bool get _desktop => switch (defaultTargetPlatform) {
+  TargetPlatform.macOS ||
+  TargetPlatform.linux ||
+  TargetPlatform.windows => true,
+  TargetPlatform.android ||
+  TargetPlatform.fuchsia ||
+  TargetPlatform.iOS => false,
+};
 
 /// Bumped by every [showSpellingMenu]: an older call still waiting for its
 /// guesses then shows nothing.
