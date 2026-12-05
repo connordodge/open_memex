@@ -89,13 +89,12 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
   void _scheduleMovePersist(String noteId, Offset position) {
     final config = ref.read(canvasAnimationConfigProvider);
     _moveTimers[noteId]?.cancel();
-    late final Timer timer;
-    timer = Timer(config.persistDebounce, () async {
-      // Remove this timer's entry before awaiting, and only if it is still
-      // this timer: a newer release of the same note may replace it while the
-      // write is in flight, and dispose must still be able to cancel that one.
-      if (identical(_moveTimers[noteId], timer)) _moveTimers.remove(noteId);
-      if (!mounted) return;
+    _moveTimers[noteId] = Timer(config.persistDebounce, () async {
+      // A fired timer is always this note's current entry (a newer release
+      // cancels it first, and dispose cancels every entry, so it never fires
+      // after unmount). Remove it before awaiting so a release while the write
+      // is in flight schedules a fresh timer that dispose can still cancel.
+      _moveTimers.remove(noteId);
       final access = ref.read(vaultAccessProvider);
       if (access == null || !access.canWrite) return;
       final messenger = ScaffoldMessenger.maybeOf(context);
@@ -116,7 +115,6 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
         messenger?.showSnackBar(SnackBar(content: Text('Move failed: $e')));
       }
     });
-    _moveTimers[noteId] = timer;
   }
 
   /// The selected edge, looked up without fallback. When the selected link is
