@@ -1242,6 +1242,212 @@ void main() {
     );
   });
 
+  group('AC8 Insert table from the sheet follows the sheet caret', () {
+    /// The field after "Insert table…" and Insert from [_bodyCell]'s table:
+    /// the new table after the current one (#328's plan at the caret's
+    /// line), its first cell holding the caret.
+    String afterCurrentTable() {
+      final (typed, caret) = wi334Parse(_bodyCell);
+      final plan = planTableInsert(
+        body: typed,
+        anchorLine: '\n'.allMatches(typed.substring(0, caret)).length,
+        daily: false,
+        columns: 3,
+        rows: 2,
+      );
+      return wi334Mark(
+        typed.replaceRange(plan.start, plan.end, plan.replacement),
+        TextSelection.collapsed(offset: plan.caret),
+      );
+    }
+
+    /// Sets the field's selection (no text change) and lets it land.
+    Future<void> select(WidgetTester tester, TextSelection selection) async {
+      wi262Controller(tester).selection = selection;
+      await tester.pump();
+      await tester.pump();
+    }
+
+    testWidgets(
+      'Insert from the sheet with a reversed range puts the new table after the current table not after the base line',
+      (tester) async {
+        await wi334EditorWith(tester, _bodyCell);
+        final (text, _) = wi334Parse(_bodyCell);
+        // Base in the line after the table, extent in row 2's Status cell:
+        // the selection's end is the After line, the sheet's caret the cell.
+        await select(
+          tester,
+          TextSelection(
+            baseOffset: text.indexOf('After') + 2,
+            extentOffset: text.indexOf('Queued') + 2,
+          ),
+        );
+        await wi334OpenSheet(tester);
+        await wi334Tap(tester, wi334InsertTableKey);
+        expect(find.byKey(mobileInsertTableDialogKey), findsOneWidget);
+
+        await wi334Tap(tester, mobileInsertTableInsertKey);
+
+        expect(find.byKey(mobileInsertTableDialogKey), findsNothing);
+        expect(wi334Field(tester), afterCurrentTable());
+        expect(wi262FieldFocused(tester), isTrue, reason: 'focus is back');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'Cancel in the Insert table dialog opened from the sheet with a reversed range leaves the text and the range as they were',
+      (tester) async {
+        await wi334EditorWith(tester, _bodyCell);
+        final (text, _) = wi334Parse(_bodyCell);
+        final range = TextSelection(
+          baseOffset: text.indexOf('After') + 2,
+          extentOffset: text.indexOf('Queued') + 2,
+        );
+        await select(tester, range);
+        await wi334OpenSheet(tester);
+        await wi334Tap(tester, wi334InsertTableKey);
+
+        await wi334Tap(tester, mobileInsertTableCancelKey);
+
+        expect(find.byKey(mobileInsertTableDialogKey), findsNothing);
+        expect(wi262Controller(tester).text, text, reason: 'no table');
+        expect(
+          wi262Controller(tester).selection,
+          range,
+          reason: 'the range (base and extent) is back',
+        );
+        expect(wi262FieldFocused(tester), isTrue, reason: 'focus is back');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'with the text unchanged Insert from the sheet puts the new table after the table captured at open after the selection moved off it',
+      (tester) async {
+        await wi334EditorWith(tester, _bodyCell);
+        await wi334OpenSheet(tester);
+        final (text, _) = wi334Parse(_bodyCell);
+        // The selection moves to the line after the table while the sheet
+        // is up; the text does not change.
+        wi262Controller(tester).selection = TextSelection.collapsed(
+          offset: text.indexOf('After') + 2,
+        );
+        await settleMobile(tester);
+        await wi334Tap(tester, wi334InsertTableKey);
+
+        await wi334Tap(tester, mobileInsertTableInsertKey);
+
+        expect(wi334Field(tester), afterCurrentTable());
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'Cancel in the Insert table dialog after the selection moved while the sheet was up leaves the moved selection',
+      (tester) async {
+        await wi334EditorWith(tester, _bodyCell);
+        await wi334OpenSheet(tester);
+        final (text, _) = wi334Parse(_bodyCell);
+        final moved = TextSelection.collapsed(
+          offset: text.indexOf('After') + 2,
+        );
+        wi262Controller(tester).selection = moved;
+        await settleMobile(tester);
+        await wi334Tap(tester, wi334InsertTableKey);
+
+        await wi334Tap(tester, mobileInsertTableCancelKey);
+
+        expect(wi262Controller(tester).text, text);
+        expect(wi262Controller(tester).selection, moved);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'after a refill while the sheet is up Insert from the sheet puts the new table after the table the current caret is in',
+      (tester) async {
+        await wi334EditorWith(tester, _bodyCell);
+        await wi334OpenSheet(tester);
+        // A refill: a second table further down holds the caret.
+        const refilled =
+            'Intro\n\nNotes\n\n$_header$_delimiter$_row1$_row2\n'
+            '| One | Two |\n| --- | --- |\n| a   | b‸   |\n\nEnd\n';
+        final (text, caret) = wi334Parse(refilled);
+        wi262Controller(tester).value = TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: caret),
+        );
+        await settleMobile(tester);
+        await wi334Tap(tester, wi334InsertTableKey);
+
+        await wi334Tap(tester, mobileInsertTableInsertKey);
+
+        final plan = planTableInsert(
+          body: text,
+          anchorLine: '\n'.allMatches(text.substring(0, caret)).length,
+          daily: false,
+          columns: 3,
+          rows: 2,
+        );
+        expect(
+          wi262Controller(tester).text,
+          text.replaceRange(plan.start, plan.end, plan.replacement),
+          reason: 'after the second table, the current one',
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'when a refill left the caret outside the table Insert table in the sheet opens no dialog and changes nothing',
+      (tester) async {
+        await wi334EditorWith(tester, _bodyCell);
+        await wi334OpenSheet(tester);
+        const refilled =
+            'Groceries\nBuy fl‸our\n$_header$_delimiter$_row1$_row2';
+        final (text, caret) = wi334Parse(refilled);
+        wi262Controller(tester).value = TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: caret),
+        );
+        await settleMobile(tester);
+        final stop = wi334RecordValues(wi262Controller(tester));
+
+        await wi334Tap(tester, wi334InsertTableKey);
+
+        expect(_sheet(), findsNothing, reason: 'closed');
+        expect(find.byKey(mobileInsertTableDialogKey), findsNothing);
+        expect(stop(), isEmpty, reason: 'no value change');
+        expect(wi262Controller(tester).text, text);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'after a refill that left no caret Insert table in the sheet opens no dialog',
+      (tester) async {
+        await wi334EditorWith(tester, _bodyCell);
+        await wi334OpenSheet(tester);
+        // The table is at the start, so a caret clamped to 0 would still be
+        // in it: only the invalid selection itself stops the dialog.
+        const refilled = '$_header$_delimiter$_row1${_row2}More\n';
+        wi262Controller(tester).value = const TextEditingValue(
+          text: refilled,
+          selection: TextSelection.collapsed(offset: -1),
+        );
+        await settleMobile(tester);
+
+        await wi334Tap(tester, wi334InsertTableKey);
+
+        expect(_sheet(), findsNothing, reason: 'closed');
+        expect(find.byKey(mobileInsertTableDialogKey), findsNothing);
+        expect(wi262Controller(tester).text, refilled);
+      },
+      variant: _ios,
+    );
+  });
+
   group('AC1 and AC2 a range selection', () {
     testWidgets(
       'a range selection takes the cell at its extent for the button and the sheet',
@@ -1635,10 +1841,12 @@ void main() {
       (tester) async {
         await wi334EditorWith(tester, _bodyCell);
         await wi334OpenSheet(tester);
-        final (text, _) = wi334Parse(_bodyCell);
-        wi262Controller(tester).value = TextEditingValue(
-          text: '$text\nMore\n',
-          selection: const TextSelection.collapsed(offset: -1),
+        // The refilled text starts with the table: a caret clamped to 0
+        // would be on the header line, where Add Row Below is enabled.
+        const refilled = '$_header$_delimiter$_row1${_row2}More\n';
+        wi262Controller(tester).value = const TextEditingValue(
+          text: refilled,
+          selection: TextSelection.collapsed(offset: -1),
         );
         await settleMobile(tester);
         final stop = wi334RecordValues(wi262Controller(tester));
@@ -1648,10 +1856,10 @@ void main() {
         expect(_sheet(), findsNothing, reason: 'closed');
         expect(
           [for (final v in stop()) v.text],
-          everyElement('$text\nMore\n'),
+          everyElement(refilled),
           reason: 'the text is never written',
         );
-        expect(wi262Controller(tester).text, '$text\nMore\n');
+        expect(wi262Controller(tester).text, refilled);
       },
       variant: _ios,
     );
