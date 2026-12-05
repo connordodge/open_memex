@@ -536,6 +536,60 @@ Widget _wi165Tree(Widget decorations) => MaterialApp(
   ),
 );
 
+/// Pumps decorated fields (own controllers over [texts]) stacked in one
+/// repaint boundary, for the row flash's per field contracts (#325).
+Future<List<_Wi165Field>> _w325PumpStack(
+  WidgetTester tester,
+  List<String> texts,
+) async {
+  final fields = <_Wi165Field>[];
+  final children = <Widget>[];
+  for (final text in texts) {
+    final c = LivePreviewController(text: text);
+    final focus = FocusNode();
+    addTearDown(focus.dispose);
+    final editable = GlobalKey();
+    fields.add(_Wi165Field(c, editable));
+    children.add(
+      LivePreviewDecorations(
+        controller: c,
+        boxes: () {
+          final e = findRenderEditable(
+            editable.currentContext?.findRenderObject(),
+          );
+          return e == null ? null : RenderEditableLineBoxes(e);
+        },
+        textLeft: 14,
+        child: Padding(
+          padding: const EdgeInsets.only(left: 14),
+          child: EditableText(
+            key: editable,
+            controller: c,
+            focusNode: focus,
+            style: const TextStyle(
+              fontSize: 13.5,
+              height: 1.7,
+              color: _wi165Clear,
+            ),
+            cursorColor: OmColors.accent,
+            backgroundCursorColor: OmColors.surface2,
+            maxLines: null,
+          ),
+        ),
+      ),
+    );
+  }
+  await tester.pumpWidget(_wi165Tree(Column(children: children)));
+  await tester.pump();
+  return fields;
+}
+
+/// Whether [field]'s first line paints a flash over `surface2`.
+Future<bool> _w325Flashing(WidgetTester tester, _Wi165Field field) async {
+  final pixels = await _wi165Capture(tester);
+  return pixels.at(field.line(0).center) != OmColors.surface2;
+}
+
 void main() {
   holdFontFetches();
 
@@ -549,17 +603,14 @@ void main() {
     _Wi165FakeBoxes boxes() =>
         _Wi165FakeBoxes(text, left: 16.2, heights: const {1: 8, 4: 8});
 
-    test(
-      'codeBoxRect spans the text column from the first fence line top to the last fence line bottom',
-      () {
-        final b = boxes();
-        _wi165ExpectRect(
-          codeBoxRect(b, block, columnLeft: 0, columnRight: 300),
-          Rect.fromLTRB(0, b.lines[1].top, 300, b.lines[4].bottom),
-          reason: 'left edge is the text column, not the inset code text',
-        );
-      },
-    );
+    test('codeBoxRect spans the text column from the first fence line top to the last fence line bottom', () {
+      final b = boxes();
+      _wi165ExpectRect(
+        codeBoxRect(b, block, columnLeft: 0, columnRight: 300),
+        Rect.fromLTRB(0, b.lines[1].top, 300, b.lines[4].bottom),
+        reason: 'left edge is the text column, not the inset code text',
+      );
+    });
 
     test('codeBoxRect outsets the box 8 px above and below while revealed', () {
       final b = boxes();
@@ -598,24 +649,21 @@ void main() {
   });
 
   group('quote band geometry (AC2, AC6)', () {
-    test(
-      'quoteBandRect spans the text column and every visual line of a wrapped quote line',
-      () {
-        final quote = '> ${'q' * 30}';
-        final text = 'intro\n$quote\nafter';
-        final b = _Wi165FakeBoxes(text, wrap: 20);
-        expect(b.lines, hasLength(4), reason: 'the quote line wraps once');
-        _wi165ExpectRect(
-          quoteBandRect(
-            b,
-            TextRange(start: 6, end: 6 + quote.length),
-            columnLeft: 0,
-            columnRight: 300,
-          ),
-          Rect.fromLTRB(0, b.lines[1].top, 300, b.lines[2].bottom),
-        );
-      },
-    );
+    test('quoteBandRect spans the text column and every visual line of a wrapped quote line', () {
+      final quote = '> ${'q' * 30}';
+      final text = 'intro\n$quote\nafter';
+      final b = _Wi165FakeBoxes(text, wrap: 20);
+      expect(b.lines, hasLength(4), reason: 'the quote line wraps once');
+      _wi165ExpectRect(
+        quoteBandRect(
+          b,
+          TextRange(start: 6, end: 6 + quote.length),
+          columnLeft: 0,
+          columnRight: 300,
+        ),
+        Rect.fromLTRB(0, b.lines[1].top, 300, b.lines[2].bottom),
+      );
+    });
 
     test(
       'quoteBandRect of two consecutive quote lines is one band with no gap',
@@ -651,24 +699,21 @@ void main() {
   });
 
   group('code pill geometry (AC3, AC6)', () {
-    test(
-      'codePillRects widens a mid line code span by 3 px on each side with height 17 at line top plus 2',
-      () {
-        const text = 'say `code` now';
-        final b = _Wi165FakeBoxes(text);
-        final pills = codePillRects(
-          b,
-          const TextRange(start: 5, end: 9),
-          columnLeft: 0,
-        );
-        expect(pills, hasLength(1));
-        // 4 chars x 8.1 + 6 (design: chars x 8.1 + 6).
-        _wi165ExpectRect(
-          pills.single,
-          Rect.fromLTRB(5 * 8.1 - 3, 2, 9 * 8.1 + 3, 19),
-        );
-      },
-    );
+    test('codePillRects widens a mid line code span by 3 px on each side with height 17 at line top plus 2', () {
+      const text = 'say `code` now';
+      final b = _Wi165FakeBoxes(text);
+      final pills = codePillRects(
+        b,
+        const TextRange(start: 5, end: 9),
+        columnLeft: 0,
+      );
+      expect(pills, hasLength(1));
+      // 4 chars x 8.1 + 6 (design: chars x 8.1 + 6).
+      _wi165ExpectRect(
+        pills.single,
+        Rect.fromLTRB(5 * 8.1 - 3, 2, 9 * 8.1 + 3, 19),
+      );
+    });
 
     test('codePillRects gives a line start code span no left widening', () {
       // Backticks hidden: the content starts exactly at the text column.
@@ -694,28 +739,22 @@ void main() {
       }
     });
 
-    test(
-      'codePillRects of a code span wrapped over two lines pads only its outer ends',
-      () {
-        final text = 'ab `${'c' * 30}` z';
-        final b = _Wi165FakeBoxes(text, wrap: 20);
-        expect(b.lines, hasLength(2));
-        final pills = codePillRects(
-          b,
-          const TextRange(start: 4, end: 34),
-          columnLeft: 0,
-        );
-        expect(pills, hasLength(2));
-        // First part: left padded, runs to its visual line end unpadded.
-        _wi165ExpectRect(pills[0], Rect.fromLTRB(4 * 8.1 - 3, 2, 20 * 8.1, 19));
-        // Second part: starts at the line start unpadded, right padded.
-        final top = b.lines[1].top + 2;
-        _wi165ExpectRect(
-          pills[1],
-          Rect.fromLTRB(0, top, 14 * 8.1 + 3, top + 17),
-        );
-      },
-    );
+    test('codePillRects of a code span wrapped over two lines pads only its outer ends', () {
+      final text = 'ab `${'c' * 30}` z';
+      final b = _Wi165FakeBoxes(text, wrap: 20);
+      expect(b.lines, hasLength(2));
+      final pills = codePillRects(
+        b,
+        const TextRange(start: 4, end: 34),
+        columnLeft: 0,
+      );
+      expect(pills, hasLength(2));
+      // First part: left padded, runs to its visual line end unpadded.
+      _wi165ExpectRect(pills[0], Rect.fromLTRB(4 * 8.1 - 3, 2, 20 * 8.1, 19));
+      // Second part: starts at the line start unpadded, right padded.
+      final top = b.lines[1].top + 2;
+      _wi165ExpectRect(pills[1], Rect.fromLTRB(0, top, 14 * 8.1 + 3, top + 17));
+    });
 
     test('codePillRects of an empty range is empty', () {
       expect(
@@ -744,23 +783,20 @@ void main() {
   });
 
   group('rule geometry (AC4, AC6)', () {
-    test(
-      'ruleRect is a 1 px line across the text column 11 px below the rule line top',
-      () {
-        const text = 'above\n---\nbelow';
-        final b = _Wi165FakeBoxes(text);
-        final top = b.lines[1].top;
-        _wi165ExpectRect(
-          ruleRect(
-            b,
-            const TextRange(start: 6, end: 9),
-            columnLeft: 0,
-            columnRight: 300,
-          ),
-          Rect.fromLTRB(0, top + 11, 300, top + 12),
-        );
-      },
-    );
+    test('ruleRect is a 1 px line across the text column 11 px below the rule line top', () {
+      const text = 'above\n---\nbelow';
+      final b = _Wi165FakeBoxes(text);
+      final top = b.lines[1].top;
+      _wi165ExpectRect(
+        ruleRect(
+          b,
+          const TextRange(start: 6, end: 9),
+          columnLeft: 0,
+          columnRight: 300,
+        ),
+        Rect.fromLTRB(0, top + 11, 300, top + 12),
+      );
+    });
 
     test('ruleRect of an empty range is null', () {
       expect(
@@ -807,75 +843,69 @@ void main() {
             );
     }
 
-    test(
-      'a fenced block lays out one surface1 code box with a line1 border and radius 4',
-      () {
-        const text = 'intro\n```\nlet a = 1;\n```\nafter';
-        final b = _Wi165FakeBoxes(text, heights: const {1: 8, 3: 8});
-        final all = layout(text, boxes: b);
-        expect(all, hasLength(1), reason: '$all');
-        final box = all.single;
-        expect(box.kind, DecorationKind.codeBox);
-        expect(box.fill, OmColors.surface1);
-        expect(box.border, OmColors.line1);
-        expect(box.radius, 4);
-        _wi165ExpectRect(
-          box.rect,
-          Rect.fromLTRB(0, b.lines[1].top, 300, b.lines[3].bottom),
-        );
-      },
-    );
+    test('a fenced block lays out one surface1 code box with a line1 border and radius 4', () {
+      const text = 'intro\n```\nlet a = 1;\n```\nafter';
+      final b = _Wi165FakeBoxes(text, heights: const {1: 8, 3: 8});
+      final all = layout(text, boxes: b);
+      expect(all, hasLength(1), reason: '$all');
+      final box = all.single;
+      expect(box.kind, DecorationKind.codeBox);
+      expect(box.fill, OmColors.surface1);
+      expect(box.border, OmColors.line1);
+      expect(box.radius, 4);
+      _wi165ExpectRect(
+        box.rect,
+        Rect.fromLTRB(0, b.lines[1].top, 300, b.lines[3].bottom),
+      );
+    });
 
-    test(
-      'a fenced block reveals its 8 px outset only while the selection touches it',
-      () {
-        const text = 'intro\n```\nlet a = 1;\n```\nafter';
-        final b = _Wi165FakeBoxes(text);
-        final hidden = Rect.fromLTRB(0, b.lines[1].top, 300, b.lines[3].bottom);
-        final revealed = Rect.fromLTRB(
-          0,
-          b.lines[1].top - 8,
-          300,
-          b.lines[3].bottom + 8,
+    test('a fenced block reveals its 8 px outset only while the selection touches it', () {
+      const text = 'intro\n```\nlet a = 1;\n```\nafter';
+      final b = _Wi165FakeBoxes(text);
+      final hidden = Rect.fromLTRB(0, b.lines[1].top, 300, b.lines[3].bottom);
+      final revealed = Rect.fromLTRB(
+        0,
+        b.lines[1].top - 8,
+        300,
+        b.lines[3].bottom + 8,
+      );
+      final cases = <(String, TextSelection?, Rect)>[
+        ('segment unfocused', null, hidden),
+        (
+          'caret on the code line',
+          TextSelection.collapsed(offset: text.indexOf('a =')),
+          revealed,
+        ),
+        (
+          'caret at the opening fence start',
+          TextSelection.collapsed(offset: text.indexOf('```')),
+          revealed,
+        ),
+        (
+          'selection from the prose line into the block',
+          TextSelection(baseOffset: 2, extentOffset: text.indexOf('a =')),
+          revealed,
+        ),
+        (
+          'caret on the prose line after the block',
+          TextSelection.collapsed(offset: text.indexOf('after')),
+          hidden,
+        ),
+        (
+          'caret at the end of the prose line before the block',
+          const TextSelection.collapsed(offset: 5),
+          hidden,
+        ),
+      ];
+      for (final (name, reveal, rect) in cases) {
+        final boxes = _wi165Of(
+          layout(text, boxes: b, reveal: reveal),
+          DecorationKind.codeBox,
         );
-        final cases = <(String, TextSelection?, Rect)>[
-          ('segment unfocused', null, hidden),
-          (
-            'caret on the code line',
-            TextSelection.collapsed(offset: text.indexOf('a =')),
-            revealed,
-          ),
-          (
-            'caret at the opening fence start',
-            TextSelection.collapsed(offset: text.indexOf('```')),
-            revealed,
-          ),
-          (
-            'selection from the prose line into the block',
-            TextSelection(baseOffset: 2, extentOffset: text.indexOf('a =')),
-            revealed,
-          ),
-          (
-            'caret on the prose line after the block',
-            TextSelection.collapsed(offset: text.indexOf('after')),
-            hidden,
-          ),
-          (
-            'caret at the end of the prose line before the block',
-            const TextSelection.collapsed(offset: 5),
-            hidden,
-          ),
-        ];
-        for (final (name, reveal, rect) in cases) {
-          final boxes = _wi165Of(
-            layout(text, boxes: b, reveal: reveal),
-            DecorationKind.codeBox,
-          );
-          expect(boxes, hasLength(1), reason: name);
-          _wi165ExpectRect(boxes.single.rect, rect, reason: name);
-        }
-      },
-    );
+        expect(boxes, hasLength(1), reason: name);
+        _wi165ExpectRect(boxes.single.rect, rect, reason: name);
+      }
+    });
 
     test('an unclosed fence runs its code box to the last line', () {
       const text = 'intro\n```\nlet a = 1;';
@@ -888,24 +918,21 @@ void main() {
       );
     });
 
-    test(
-      'two consecutive quote lines lay out one surface3 band and the prose line after has none',
-      () {
-        const text = 'intro\n> one\n> two\nafter';
-        final b = _Wi165FakeBoxes(text);
-        final all = layout(text, boxes: b);
-        expect(all, hasLength(1), reason: '$all');
-        final band = all.single;
-        expect(band.kind, DecorationKind.quoteBand);
-        expect(band.fill, OmColors.surface3);
-        expect(band.radius, 0, reason: 'the band has no radius');
-        expect(band.border, isNull, reason: 'the band has no border');
-        _wi165ExpectRect(
-          band.rect,
-          Rect.fromLTRB(0, b.lines[1].top, 300, b.lines[2].bottom),
-        );
-      },
-    );
+    test('two consecutive quote lines lay out one surface3 band and the prose line after has none', () {
+      const text = 'intro\n> one\n> two\nafter';
+      final b = _Wi165FakeBoxes(text);
+      final all = layout(text, boxes: b);
+      expect(all, hasLength(1), reason: '$all');
+      final band = all.single;
+      expect(band.kind, DecorationKind.quoteBand);
+      expect(band.fill, OmColors.surface3);
+      expect(band.radius, 0, reason: 'the band has no radius');
+      expect(band.border, isNull, reason: 'the band has no border');
+      _wi165ExpectRect(
+        band.rect,
+        Rect.fromLTRB(0, b.lines[1].top, 300, b.lines[2].bottom),
+      );
+    });
 
     test('quote lines separated by a blank line lay out two bands', () {
       const text = 'intro\n> one\n\n> two';
@@ -961,24 +988,21 @@ void main() {
       );
     });
 
-    test(
-      'a code span lays out a surface4 pill with radius 3 around its content not its backticks',
-      () {
-        const text = 'say `code` now';
-        final b = _Wi165FakeBoxes(text);
-        final all = layout(text, boxes: b);
-        expect(all, hasLength(1), reason: '$all');
-        final pill = all.single;
-        expect(pill.kind, DecorationKind.codePill);
-        expect(pill.fill, OmColors.surface4);
-        expect(pill.radius, 3);
-        expect(pill.border, isNull);
-        _wi165ExpectRect(
-          pill.rect,
-          Rect.fromLTRB(5 * 8.1 - 3, 2, 9 * 8.1 + 3, 19),
-        );
-      },
-    );
+    test('a code span lays out a surface4 pill with radius 3 around its content not its backticks', () {
+      const text = 'say `code` now';
+      final b = _Wi165FakeBoxes(text);
+      final all = layout(text, boxes: b);
+      expect(all, hasLength(1), reason: '$all');
+      final pill = all.single;
+      expect(pill.kind, DecorationKind.codePill);
+      expect(pill.fill, OmColors.surface4);
+      expect(pill.radius, 3);
+      expect(pill.border, isNull);
+      _wi165ExpectRect(
+        pill.rect,
+        Rect.fromLTRB(5 * 8.1 - 3, 2, 9 * 8.1 + 3, 19),
+      );
+    });
 
     test('a rule line lays out one line2 rule across the text column', () {
       const text = 'above\n---\nbelow';
@@ -992,41 +1016,35 @@ void main() {
       _wi165ExpectRect(rule.rect, Rect.fromLTRB(0, top + 11, 300, top + 12));
     });
 
-    test(
-      'leading frontmatter delimiters are not rules but the same lines off the segment start are',
-      () {
-        const text = '---\ntitle: x\n---\nbody';
-        final b = _Wi165FakeBoxes(text);
-        expect(
-          _wi165Of(layout(text, boxes: b), DecorationKind.rule),
-          isEmpty,
-          reason: 'frontmatter at the segment start',
-        );
-        final rules = _wi165Of(
-          layout(text, boxes: b, atSegmentStart: false),
-          DecorationKind.rule,
-        );
-        expect(rules, hasLength(2));
-        _wi165ExpectRect(
-          rules[0].rect,
-          Rect.fromLTRB(0, b.lines[0].top + 11, 300, b.lines[0].top + 12),
-        );
-        _wi165ExpectRect(
-          rules[1].rect,
-          Rect.fromLTRB(0, b.lines[2].top + 11, 300, b.lines[2].top + 12),
-        );
-      },
-    );
+    test('leading frontmatter delimiters are not rules but the same lines off the segment start are', () {
+      const text = '---\ntitle: x\n---\nbody';
+      final b = _Wi165FakeBoxes(text);
+      expect(
+        _wi165Of(layout(text, boxes: b), DecorationKind.rule),
+        isEmpty,
+        reason: 'frontmatter at the segment start',
+      );
+      final rules = _wi165Of(
+        layout(text, boxes: b, atSegmentStart: false),
+        DecorationKind.rule,
+      );
+      expect(rules, hasLength(2));
+      _wi165ExpectRect(
+        rules[0].rect,
+        Rect.fromLTRB(0, b.lines[0].top + 11, 300, b.lines[0].top + 12),
+      );
+      _wi165ExpectRect(
+        rules[1].rect,
+        Rect.fromLTRB(0, b.lines[2].top + 11, 300, b.lines[2].top + 12),
+      );
+    });
 
-    test(
-      'code spans quote markers and rule lines inside a fence lay out only the box',
-      () {
-        const text = '```\n`code` here\n> not a quote\n---\n```';
-        final all = layout(text);
-        expect(all, hasLength(1), reason: '$all');
-        expect(all.single.kind, DecorationKind.codeBox);
-      },
-    );
+    test('code spans quote markers and rule lines inside a fence lay out only the box', () {
+      const text = '```\n`code` here\n> not a quote\n---\n```';
+      final all = layout(text);
+      expect(all, hasLength(1), reason: '$all');
+      expect(all.single.kind, DecorationKind.codeBox);
+    });
 
     test('a quote line with a code span lays out the band before the pill', () {
       const text = '> say `code` now';
@@ -1941,31 +1959,62 @@ void main() {
     });
   });
 
-  group('rulings (D3, D6, R6)', () {
-    test(
-      'decorations measure only through LineBoxSource and take grammar only from A1 and A2',
-      () {
-        final source =
-            File('lib/src/widgets/editor/live_preview_decorations.dart')
-                .readAsLinesSync()
-                .where((l) => !l.trimLeft().startsWith('//'))
-                .join('\n');
-        expect(source, contains('markdown_lines.dart'));
-        expect(source, contains('markdown_inline.dart'));
-        expect(source, contains('classifyLines('));
-        expect(source, contains('tokenizeInline('));
-        expect(source, isNot(contains('RegExp')), reason: 'no regexes (D3)');
+  group('the row flash of two fields (#325)', () {
+    testWidgets(
+      'a flash asked of another field does not restart the flash a field shows',
+      (tester) async {
+        final f = await _w325PumpStack(tester, ['row one', 'row two']);
+
+        flashRowLine(f[0].controller, 0);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(await _w325Flashing(tester, f[0]), isTrue);
+        expect(await _w325Flashing(tester, f[1]), isFalse);
+
+        flashRowLine(f[1].controller, 0);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+
         expect(
-          source,
-          isNot(contains('TextPainter')),
-          reason: 'measure through LineBoxSource only (D6)',
+          await _w325Flashing(tester, f[0]),
+          isFalse,
+          reason: 'the first flash ran its own 600 ms, 650 ms ago',
         );
         expect(
-          source,
-          isNot(contains('Color(0x')),
-          reason: 'colours only from OmColors (R6)',
+          await _w325Flashing(tester, f[1]),
+          isTrue,
+          reason: 'the second flash is 350 ms into its 600 ms',
         );
+
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+        expect(await _w325Flashing(tester, f[1]), isFalse);
       },
     );
+  });
+
+  group('rulings (D3, D6, R6)', () {
+    test('decorations measure only through LineBoxSource and take grammar only from A1 and A2', () {
+      final source =
+          File('lib/src/widgets/editor/live_preview_decorations.dart')
+              .readAsLinesSync()
+              .where((l) => !l.trimLeft().startsWith('//'))
+              .join('\n');
+      expect(source, contains('markdown_lines.dart'));
+      expect(source, contains('markdown_inline.dart'));
+      expect(source, contains('classifyLines('));
+      expect(source, contains('tokenizeInline('));
+      expect(source, isNot(contains('RegExp')), reason: 'no regexes (D3)');
+      expect(
+        source,
+        isNot(contains('TextPainter')),
+        reason: 'measure through LineBoxSource only (D6)',
+      );
+      expect(
+        source,
+        isNot(contains('Color(0x')),
+        reason: 'colours only from OmColors (R6)',
+      );
+    });
   });
 }
