@@ -206,95 +206,100 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('PaletteCommand', () {
-    test(
-      'PaletteCommand values list the 13 commands in requirement 19 order with labels and C5 descriptions',
-      () {
-        const vault = 'field-notes';
-        const today = '2026-11-18';
-        final expected = <(PaletteCommand, String, String)>[
-          (
-            PaletteCommand.newNote,
-            'New note',
-            'Makes an untitled note in field-notes and shows it in this tab, '
-                'ready to type.',
-          ),
-          (
-            PaletteCommand.newCanvas,
-            'New canvas',
-            'Makes an empty canvas in field-notes and shows it in this tab.',
-          ),
-          // WI #146 (Spec #123 R10): proposed copy, pending the lead's ruling.
-          (
-            PaletteCommand.attachFile,
-            'Attach file…',
-            'Opens the file picker to add files to the open note, at the '
-                'caret.',
-          ),
-          (
-            PaletteCommand.openToday,
-            'Open today',
-            'Shows today’s daily note, 2026-11-18, in this tab.',
-          ),
-          (
-            PaletteCommand.openVaultGraph,
-            'Open vault graph',
-            'Shows how the notes in field-notes link to each other.',
-          ),
-          (
-            PaletteCommand.switchVault,
-            'Switch vault…',
-            'Opens the vault picker, to switch to another vault or a vault '
-                'server.',
-          ),
-          (
-            PaletteCommand.vaultSettings,
-            'Vault settings',
-            'Opens the settings for field-notes.',
-          ),
-          (
-            PaletteCommand.backups,
-            'Backups',
-            'Opens the backups for field-notes: make one now, or restore an '
-                'earlier one.',
-          ),
-          (
-            PaletteCommand.agents,
-            'Agents',
-            'Opens the agents sheet: who is connected to field-notes, and what '
-                'they did.',
-          ),
-          (
-            PaletteCommand.rightPanel,
-            'Show right panel',
-            'Shows the right panel beside the note.',
-          ),
-          (
-            PaletteCommand.showDays,
-            'Show Days',
-            'Switches the sidebar to Days, newest first.',
-          ),
-          (
-            PaletteCommand.showTopics,
-            'Show Topics',
-            'Switches the sidebar to Topics, notes grouped by subject.',
-          ),
-          (
-            PaletteCommand.showTags,
-            'Show Tags',
-            'Switches the sidebar to Tags, with a count for each.',
-          ),
-        ];
-        expect(PaletteCommand.values, [for (final e in expected) e.$1]);
-        for (final (command, label, description) in expected) {
-          expect(command.label(), label, reason: command.name);
-          expect(
-            command.description(vaultName: vault, today: today),
-            description,
-            reason: command.name,
-          );
-        }
-      },
-    );
+    test('PaletteCommand values list the 14 commands in requirement 19 order with labels and C5 descriptions', () {
+      const vault = 'field-notes';
+      const today = '2026-11-18';
+      final expected = <(PaletteCommand, String, String)>[
+        (
+          PaletteCommand.newNote,
+          'New note',
+          'Makes an untitled note in field-notes and shows it in this tab, '
+              'ready to type.',
+        ),
+        (
+          PaletteCommand.newCanvas,
+          'New canvas',
+          'Makes an empty canvas in field-notes and shows it in this tab.',
+        ),
+        // WI #146 (Spec #123 R10): proposed copy, pending the lead's ruling.
+        (
+          PaletteCommand.attachFile,
+          'Attach file…',
+          'Opens the file picker to add files to the open note, at the '
+              'caret.',
+        ),
+        // WI #331 (Spec #327 R11, TD5): right after Attach file. Read by
+        // name so this file compiles before the value exists.
+        (
+          PaletteCommand.values.byName('insertTable'),
+          'Insert table…',
+          'Opens the Insert table dialog: choose columns and rows, and a '
+              'markdown table goes in at the caret.',
+        ),
+        (
+          PaletteCommand.openToday,
+          'Open today',
+          'Shows today’s daily note, 2026-11-18, in this tab.',
+        ),
+        (
+          PaletteCommand.openVaultGraph,
+          'Open vault graph',
+          'Shows how the notes in field-notes link to each other.',
+        ),
+        (
+          PaletteCommand.switchVault,
+          'Switch vault…',
+          'Opens the vault picker, to switch to another vault or a vault '
+              'server.',
+        ),
+        (
+          PaletteCommand.vaultSettings,
+          'Vault settings',
+          'Opens the settings for field-notes.',
+        ),
+        (
+          PaletteCommand.backups,
+          'Backups',
+          'Opens the backups for field-notes: make one now, or restore an '
+              'earlier one.',
+        ),
+        (
+          PaletteCommand.agents,
+          'Agents',
+          'Opens the agents sheet: who is connected to field-notes, and what '
+              'they did.',
+        ),
+        (
+          PaletteCommand.rightPanel,
+          'Show right panel',
+          'Shows the right panel beside the note.',
+        ),
+        (
+          PaletteCommand.showDays,
+          'Show Days',
+          'Switches the sidebar to Days, newest first.',
+        ),
+        (
+          PaletteCommand.showTopics,
+          'Show Topics',
+          'Switches the sidebar to Topics, notes grouped by subject.',
+        ),
+        (
+          PaletteCommand.showTags,
+          'Show Tags',
+          'Switches the sidebar to Tags, with a count for each.',
+        ),
+      ];
+      expect(PaletteCommand.values, [for (final e in expected) e.$1]);
+      for (final (command, label, description) in expected) {
+        expect(command.label(), label, reason: command.name);
+        expect(
+          command.description(vaultName: vault, today: today),
+          description,
+          reason: command.name,
+        );
+      }
+    });
 
     test(
       'the right panel command reads Hide right panel while the panel shows',
@@ -389,38 +394,35 @@ void main() {
   });
 
   group('groups', () {
-    test(
-      'empty groups are left out of PaletteState groups and the groups keep the fixed order',
-      () {
-        final rig = _rig(commands: _threeCommands, titles: [_note('n1')]);
-        rig.palette.setQuery('no');
-        rig.passages.emit(
-          PassagesShown(rows: [_passage('p1')], semantic: Semantic.on),
-        );
-        expect(rig.kinds, [
-          PaletteGroupKind.commands,
-          PaletteGroupKind.notes,
-          PaletteGroupKind.passages,
-        ]);
+    test('empty groups are left out of PaletteState groups and the groups keep the fixed order', () {
+      final rig = _rig(commands: _threeCommands, titles: [_note('n1')]);
+      rig.palette.setQuery('no');
+      rig.passages.emit(
+        PassagesShown(rows: [_passage('p1')], semantic: Semantic.on),
+      );
+      expect(rig.kinds, [
+        PaletteGroupKind.commands,
+        PaletteGroupKind.notes,
+        PaletteGroupKind.passages,
+      ]);
 
-        // No commands match: the group is left out, the rest keep their order.
-        rig.commandsFor = (_) => const [];
-        rig.regroup();
-        expect(rig.kinds, [PaletteGroupKind.notes, PaletteGroupKind.passages]);
+      // No commands match: the group is left out, the rest keep their order.
+      rig.commandsFor = (_) => const [];
+      rig.regroup();
+      expect(rig.kinds, [PaletteGroupKind.notes, PaletteGroupKind.passages]);
 
-        // No notes either.
-        rig.titlesFor = (_) => const [];
-        rig.regroup();
-        expect(rig.kinds, [PaletteGroupKind.passages]);
+      // No notes either.
+      rig.titlesFor = (_) => const [];
+      rig.regroup();
+      expect(rig.kinds, [PaletteGroupKind.passages]);
 
-        // Commands back, passages answer with no hits.
-        rig.commandsFor = (_) => _threeCommands;
-        rig.regroup();
-        rig.passages.emit(const PassagesShown(rows: [], semantic: Semantic.on));
-        expect(rig.kinds, [PaletteGroupKind.commands]);
-        expect(rig.state.groups.every((g) => g.rows.isNotEmpty), isTrue);
-      },
-    );
+      // Commands back, passages answer with no hits.
+      rig.commandsFor = (_) => _threeCommands;
+      rig.regroup();
+      rig.passages.emit(const PassagesShown(rows: [], semantic: Semantic.on));
+      expect(rig.kinds, [PaletteGroupKind.commands]);
+      expect(rig.state.groups.every((g) => g.rows.isNotEmpty), isTrue);
+    });
 
     test('the empty input lists commands then recent and no passages', () {
       final rig = _rig(commands: _threeCommands, titles: [_note('n1')]);
@@ -448,17 +450,14 @@ void main() {
       ]);
     });
 
-    test(
-      'setQuery passes the trimmed input to every source and keeps the typed query',
-      () {
-        final rig = _rig(commands: _threeCommands);
-        rig.palette.setQuery('  Pri ');
-        expect(rig.state.query, '  Pri ');
-        expect(rig.commandQueries.last, 'Pri');
-        expect(rig.titleQueries.last, 'Pri');
-        expect(rig.passages.queries.last, 'Pri');
-      },
-    );
+    test('setQuery passes the trimmed input to every source and keeps the typed query', () {
+      final rig = _rig(commands: _threeCommands);
+      rig.palette.setQuery('  Pri ');
+      expect(rig.state.query, '  Pri ');
+      expect(rig.commandQueries.last, 'Pri');
+      expect(rig.titleQueries.last, 'Pri');
+      expect(rig.passages.queries.last, 'Pri');
+    });
 
     test('the passages group carries the header hint of the passages view', () {
       final rig = _rig(commands: _threeCommands);
@@ -661,28 +660,25 @@ void main() {
       expect(rig.state.selected, _passageId('p3'));
     });
 
-    test(
-      'when the groups go from no rows to some rows the first row becomes selected',
-      () {
-        final rig = _rig();
-        rig.palette.setQuery('ba');
-        expect(rig.state.groups, isEmpty);
-        expect(rig.state.selected, isNull);
+    test('when the groups go from no rows to some rows the first row becomes selected', () {
+      final rig = _rig();
+      rig.palette.setQuery('ba');
+      expect(rig.state.groups, isEmpty);
+      expect(rig.state.selected, isNull);
 
-        // Passages answer first.
-        rig.passages.emit(
-          PassagesShown(rows: [_passage('p1')], semantic: Semantic.on),
-        );
-        expect(rig.state.selected, _passageId('p1'));
+      // Passages answer first.
+      rig.passages.emit(
+        PassagesShown(rows: [_passage('p1')], semantic: Semantic.on),
+      );
+      expect(rig.state.selected, _passageId('p1'));
 
-        // Back to no rows, then the title read answers.
-        rig.passages.emit(const PassagesShown(rows: [], semantic: Semantic.on));
-        expect(rig.state.selected, isNull);
-        rig.titlesFor = (_) => [_note('n1'), _note('n2')];
-        rig.regroup();
-        expect(rig.state.selected, _noteId('n1'));
-      },
-    );
+      // Back to no rows, then the title read answers.
+      rig.passages.emit(const PassagesShown(rows: [], semantic: Semantic.on));
+      expect(rig.state.selected, isNull);
+      rig.titlesFor = (_) => [_note('n1'), _note('n2')];
+      rig.regroup();
+      expect(rig.state.selected, _noteId('n1'));
+    });
 
     test('hover selects a listed row and ignores an id that is not listed', () {
       final rig = _rig(commands: _threeCommands, titles: [_note('n1')]);
@@ -717,47 +713,41 @@ void main() {
       expect(rig.commandChoices.single.$1.command, PaletteCommand.newNote);
     });
 
-    test(
-      'choose with newTab true passes newTab true to the chooser for the selected kind with no HardwareKeyboard read',
-      () {
-        final keyboard = HardwareKeyboard.instance;
-        // No key is held: the flag passed in is what the chooser gets.
-        expect(keyboard.isMetaPressed, isFalse);
-        final plain = _rig(commands: _threeCommands);
-        plain.palette.move(1);
-        plain.palette.choose(newTab: true);
-        expect(plain.commandChoices, hasLength(1));
-        expect(
-          plain.commandChoices.single.$1.command,
-          PaletteCommand.newCanvas,
-        );
-        expect(plain.commandChoices.single.$2, isTrue);
+    test('choose with newTab true passes newTab true to the chooser for the selected kind with no HardwareKeyboard read', () {
+      final keyboard = HardwareKeyboard.instance;
+      // No key is held: the flag passed in is what the chooser gets.
+      expect(keyboard.isMetaPressed, isFalse);
+      final plain = _rig(commands: _threeCommands);
+      plain.palette.move(1);
+      plain.palette.choose(newTab: true);
+      expect(plain.commandChoices, hasLength(1));
+      expect(plain.commandChoices.single.$1.command, PaletteCommand.newCanvas);
+      expect(plain.commandChoices.single.$2, isTrue);
 
-        // Cmd is held, but the flag passed in is false: never re-read.
-        keyboard.handleKeyEvent(
-          const KeyDownEvent(
-            physicalKey: PhysicalKeyboardKey.metaLeft,
-            logicalKey: LogicalKeyboardKey.metaLeft,
-            timeStamp: Duration.zero,
-          ),
-        );
-        final metaHeld = keyboard.isMetaPressed;
-        final held = _rig(commands: _threeCommands);
-        held.palette.choose(newTab: false);
-        keyboard.handleKeyEvent(
-          const KeyUpEvent(
-            physicalKey: PhysicalKeyboardKey.metaLeft,
-            logicalKey: LogicalKeyboardKey.metaLeft,
-            timeStamp: Duration.zero,
-          ),
-        );
-        expect(metaHeld, isTrue);
-        expect(keyboard.isMetaPressed, isFalse);
-        expect(held.commandChoices, hasLength(1));
-        expect(held.commandChoices.single.$1.command, PaletteCommand.newNote);
-        expect(held.commandChoices.single.$2, isFalse);
-      },
-    );
+      // Cmd is held, but the flag passed in is false: never re-read.
+      keyboard.handleKeyEvent(
+        const KeyDownEvent(
+          physicalKey: PhysicalKeyboardKey.metaLeft,
+          logicalKey: LogicalKeyboardKey.metaLeft,
+          timeStamp: Duration.zero,
+        ),
+      );
+      final metaHeld = keyboard.isMetaPressed;
+      final held = _rig(commands: _threeCommands);
+      held.palette.choose(newTab: false);
+      keyboard.handleKeyEvent(
+        const KeyUpEvent(
+          physicalKey: PhysicalKeyboardKey.metaLeft,
+          logicalKey: LogicalKeyboardKey.metaLeft,
+          timeStamp: Duration.zero,
+        ),
+      );
+      expect(metaHeld, isTrue);
+      expect(keyboard.isMetaPressed, isFalse);
+      expect(held.commandChoices, hasLength(1));
+      expect(held.commandChoices.single.$1.command, PaletteCommand.newNote);
+      expect(held.commandChoices.single.$2, isFalse);
+    });
 
     test('choose routes each item kind to its own chooser', () {
       for (final kind in PaletteNoteKind.values) {
@@ -800,66 +790,57 @@ void main() {
       expect(rig.commandChoices.single.$1.command, PaletteCommand.newNote);
     });
 
-    test(
-      'close forwards close to the passages and preview sources and later choose calls no chooser',
-      () {
-        final rig = _rig(commands: _threeCommands);
-        expect(rig.passages.closes, 0);
-        expect(rig.preview.closes, 0);
-        rig.palette.close();
-        expect(rig.passages.closes, 1);
-        expect(rig.preview.closes, 1);
-        rig.palette.choose(newTab: false);
-        expect(rig.choices, 0);
-      },
-    );
+    test('close forwards close to the passages and preview sources and later choose calls no chooser', () {
+      final rig = _rig(commands: _threeCommands);
+      expect(rig.passages.closes, 0);
+      expect(rig.preview.closes, 0);
+      rig.palette.close();
+      expect(rig.passages.closes, 1);
+      expect(rig.preview.closes, 1);
+      rig.palette.choose(newTab: false);
+      expect(rig.choices, 0);
+    });
   });
 
   group('preview seam', () {
-    test(
-      'the preview source hears each change of the selected row and its view is the palette preview',
-      () async {
-        final rig = _rig(commands: _threeCommands, titles: [_note('n1')]);
-        // Opening selects the first row; a provider can't change another
-        // while it builds, so the source may hear it a microtask later.
-        await Future<void>.delayed(Duration.zero);
-        expect(rig.preview.selections.map((i) => i?.id), [
-          _cmdId(PaletteCommand.newNote),
-        ]);
-        expect(
-          rig.state.preview,
-          same(rig.container.read(palettePreviewProvider)),
-        );
-        expect((rig.state.preview as PreviewNote).noteId, 'newNote');
+    test('the preview source hears each change of the selected row and its view is the palette preview', () async {
+      final rig = _rig(commands: _threeCommands, titles: [_note('n1')]);
+      // Opening selects the first row; a provider can't change another
+      // while it builds, so the source may hear it a microtask later.
+      await Future<void>.delayed(Duration.zero);
+      expect(rig.preview.selections.map((i) => i?.id), [
+        _cmdId(PaletteCommand.newNote),
+      ]);
+      expect(
+        rig.state.preview,
+        same(rig.container.read(palettePreviewProvider)),
+      );
+      expect((rig.state.preview as PreviewNote).noteId, 'newNote');
 
-        rig.palette.move(1);
-        expect(
-          rig.preview.selections.last?.id,
-          _cmdId(PaletteCommand.newCanvas),
-        );
-        expect((rig.state.preview as PreviewNote).noteId, 'newCanvas');
+      rig.palette.move(1);
+      expect(rig.preview.selections.last?.id, _cmdId(PaletteCommand.newCanvas));
+      expect((rig.state.preview as PreviewNote).noteId, 'newCanvas');
 
-        // A regroup that keeps the selection doesn't re-select.
-        final before = rig.preview.selections.length;
-        rig.regroup();
-        expect(rig.state.selected, _cmdId(PaletteCommand.newCanvas));
-        expect(rig.preview.selections, hasLength(before));
+      // A regroup that keeps the selection doesn't re-select.
+      final before = rig.preview.selections.length;
+      rig.regroup();
+      expect(rig.state.selected, _cmdId(PaletteCommand.newCanvas));
+      expect(rig.preview.selections, hasLength(before));
 
-        // Moving at the last row changes nothing either.
-        rig.palette.hover(_noteId('n1'));
-        expect(rig.preview.selections.last?.id, _noteId('n1'));
-        final atEnd = rig.preview.selections.length;
-        rig.palette.move(1);
-        expect(rig.preview.selections, hasLength(atEnd));
+      // Moving at the last row changes nothing either.
+      rig.palette.hover(_noteId('n1'));
+      expect(rig.preview.selections.last?.id, _noteId('n1'));
+      final atEnd = rig.preview.selections.length;
+      rig.palette.move(1);
+      expect(rig.preview.selections, hasLength(atEnd));
 
-        // No rows: the source hears null.
-        rig.commandsFor = (_) => const [];
-        rig.titlesFor = (_) => const [];
-        rig.palette.setQuery('zz');
-        expect(rig.preview.selections.last, isNull);
-        expect(rig.state.preview, isA<PreviewNone>());
-      },
-    );
+      // No rows: the source hears null.
+      rig.commandsFor = (_) => const [];
+      rig.titlesFor = (_) => const [];
+      rig.palette.setQuery('zz');
+      expect(rig.preview.selections.last, isNull);
+      expect(rig.state.preview, isA<PreviewNone>());
+    });
   });
 
   group('no matches', () {
@@ -874,25 +855,22 @@ void main() {
       },
     );
 
-    test(
-      'no matches waits while passages search and shows once passages answer with no hits',
-      () {
-        final rig = _rig();
-        rig.palette.setQuery('zzz');
-        rig.passages.emit(const PassagesSearching());
-        expect(rig.state.passages, isA<PassagesSearching>());
-        expect(rig.state.noMatches, isFalse);
-        rig.passages.emit(const PassagesDimmed([]));
-        expect(rig.state.noMatches, isFalse);
-        rig.passages.emit(const PassagesShown(rows: [], semantic: Semantic.on));
-        expect(rig.state.noMatches, isTrue);
-        // A state row shows instead of no matches.
-        rig.passages.emit(const PassagesError());
-        expect(rig.state.noMatches, isFalse);
-        rig.passages.emit(const PassagesUnavailable(SearchNoCli()));
-        expect(rig.state.noMatches, isFalse);
-      },
-    );
+    test('no matches waits while passages search and shows once passages answer with no hits', () {
+      final rig = _rig();
+      rig.palette.setQuery('zzz');
+      rig.passages.emit(const PassagesSearching());
+      expect(rig.state.passages, isA<PassagesSearching>());
+      expect(rig.state.noMatches, isFalse);
+      rig.passages.emit(const PassagesDimmed([]));
+      expect(rig.state.noMatches, isFalse);
+      rig.passages.emit(const PassagesShown(rows: [], semantic: Semantic.on));
+      expect(rig.state.noMatches, isTrue);
+      // A state row shows instead of no matches.
+      rig.passages.emit(const PassagesError());
+      expect(rig.state.noMatches, isFalse);
+      rig.passages.emit(const PassagesUnavailable(SearchNoCli()));
+      expect(rig.state.noMatches, isFalse);
+    });
 
     test(
       'no matches is false with the empty input or while any group has rows',
@@ -1071,52 +1049,43 @@ void main() {
       },
     );
 
-    test(
-      'a palette disposed before its first preview sync never calls the preview source',
-      () async {
-        final rig = _rig(commands: _threeCommands);
-        final preview = rig.preview;
-        rig.container.dispose();
-        await Future<void>.delayed(Duration.zero);
-        expect(preview.selections, isEmpty);
-      },
-    );
+    test('a palette disposed before its first preview sync never calls the preview source', () async {
+      final rig = _rig(commands: _threeCommands);
+      final preview = rig.preview;
+      rig.container.dispose();
+      await Future<void>.delayed(Duration.zero);
+      expect(preview.selections, isEmpty);
+    });
 
-    test(
-      'invalidating the palette starts a fresh session where choose and the preview sync work again',
-      () async {
-        final rig = _rig(commands: _threeCommands);
-        await Future<void>.delayed(Duration.zero);
-        expect(rig.preview.selections, hasLength(1));
-        rig.palette.hover(_cmdId(PaletteCommand.newCanvas));
-        expect(rig.preview.selections, hasLength(2));
-        rig.palette.choose(newTab: false);
-        rig.palette.choose(newTab: false);
-        expect(rig.commandChoices, hasLength(1), reason: 'once per session');
+    test('invalidating the palette starts a fresh session where choose and the preview sync work again', () async {
+      final rig = _rig(commands: _threeCommands);
+      await Future<void>.delayed(Duration.zero);
+      expect(rig.preview.selections, hasLength(1));
+      rig.palette.hover(_cmdId(PaletteCommand.newCanvas));
+      expect(rig.preview.selections, hasLength(2));
+      rig.palette.choose(newTab: false);
+      rig.palette.choose(newTab: false);
+      expect(rig.commandChoices, hasLength(1), reason: 'once per session');
 
-        rig.container.invalidate(paletteProvider);
-        // A fresh session: empty input, the first row selected.
-        expect(rig.state.query, '');
-        expect(rig.state.selected, _cmdId(PaletteCommand.newNote));
-        // The preview source hears the first selection again.
-        await Future<void>.delayed(Duration.zero);
-        expect(rig.preview.selections, hasLength(3));
-        expect(rig.preview.selections.last?.id, _cmdId(PaletteCommand.newNote));
-        // The preview still follows the selection (not latched disposed).
-        rig.palette.move(1);
-        expect(rig.preview.selections, hasLength(4));
-        expect(
-          rig.preview.selections.last?.id,
-          _cmdId(PaletteCommand.newCanvas),
-        );
-        // Choosing is armed again, and runs once more.
-        rig.palette.choose(newTab: true);
-        rig.palette.choose(newTab: true);
-        expect(rig.commandChoices, hasLength(2));
-        expect(rig.commandChoices.last.$1.command, PaletteCommand.newCanvas);
-        expect(rig.commandChoices.last.$2, isTrue);
-      },
-    );
+      rig.container.invalidate(paletteProvider);
+      // A fresh session: empty input, the first row selected.
+      expect(rig.state.query, '');
+      expect(rig.state.selected, _cmdId(PaletteCommand.newNote));
+      // The preview source hears the first selection again.
+      await Future<void>.delayed(Duration.zero);
+      expect(rig.preview.selections, hasLength(3));
+      expect(rig.preview.selections.last?.id, _cmdId(PaletteCommand.newNote));
+      // The preview still follows the selection (not latched disposed).
+      rig.palette.move(1);
+      expect(rig.preview.selections, hasLength(4));
+      expect(rig.preview.selections.last?.id, _cmdId(PaletteCommand.newCanvas));
+      // Choosing is armed again, and runs once more.
+      rig.palette.choose(newTab: true);
+      rig.palette.choose(newTab: true);
+      expect(rig.commandChoices, hasLength(2));
+      expect(rig.commandChoices.last.$1.command, PaletteCommand.newCanvas);
+      expect(rig.commandChoices.last.$2, isTrue);
+    });
 
     test('a palette closed then invalidated chooses again', () {
       final rig = _rig(commands: _threeCommands);
@@ -1130,33 +1099,24 @@ void main() {
       expect(rig.commandChoices.single.$1.command, PaletteCommand.newNote);
     });
 
-    test(
-      'a palette rebuilt before its first preview sync tells the preview source once',
-      () async {
-        final rig = _rig(commands: _threeCommands);
-        // Rebuilt in the same turn the first build's microtask is pending.
-        rig.container.invalidate(paletteProvider);
-        expect(rig.state.selected, _cmdId(PaletteCommand.newNote));
-        await Future<void>.delayed(Duration.zero);
-        expect(rig.preview.selections, hasLength(1));
-        expect(
-          rig.preview.selections.single?.id,
-          _cmdId(PaletteCommand.newNote),
-        );
-      },
-    );
+    test('a palette rebuilt before its first preview sync tells the preview source once', () async {
+      final rig = _rig(commands: _threeCommands);
+      // Rebuilt in the same turn the first build's microtask is pending.
+      rig.container.invalidate(paletteProvider);
+      expect(rig.state.selected, _cmdId(PaletteCommand.newNote));
+      await Future<void>.delayed(Duration.zero);
+      expect(rig.preview.selections, hasLength(1));
+      expect(rig.preview.selections.single?.id, _cmdId(PaletteCommand.newNote));
+    });
 
-    test(
-      'a palette rebuilt and then disposed before the preview sync never calls the preview source',
-      () async {
-        final rig = _rig(commands: _threeCommands);
-        final preview = rig.preview;
-        rig.container.invalidate(paletteProvider);
-        expect(rig.state.selected, _cmdId(PaletteCommand.newNote));
-        rig.container.dispose();
-        await Future<void>.delayed(Duration.zero);
-        expect(preview.selections, isEmpty);
-      },
-    );
+    test('a palette rebuilt and then disposed before the preview sync never calls the preview source', () async {
+      final rig = _rig(commands: _threeCommands);
+      final preview = rig.preview;
+      rig.container.invalidate(paletteProvider);
+      expect(rig.state.selected, _cmdId(PaletteCommand.newNote));
+      rig.container.dispose();
+      await Future<void>.delayed(Duration.zero);
+      expect(preview.selections, isEmpty);
+    });
   });
 }

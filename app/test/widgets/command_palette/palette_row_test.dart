@@ -517,10 +517,13 @@ void main() {
     testWidgets('palette rows show the kind icon from the design pack', (
       tester,
     ) async {
-      const icons = {
+      final icons = {
         PaletteCommand.newNote: LucideIcons.filePlus,
         PaletteCommand.newCanvas: LucideIcons.grid2x2Plus,
         PaletteCommand.attachFile: LucideIcons.paperclip,
+        // WI #331 (Spec #327 R11): read by name so this file compiles
+        // before the value exists.
+        PaletteCommand.values.byName('insertTable'): LucideIcons.table2,
         PaletteCommand.openToday: LucideIcons.calendarCheck,
         PaletteCommand.openVaultGraph: LucideIcons.network,
         PaletteCommand.switchVault: LucideIcons.arrowLeftRight,
