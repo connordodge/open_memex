@@ -15,6 +15,7 @@ import '../../state/spell_check_controller.dart';
 import '../find/find_highlights.dart';
 import '../find/find_keys.dart';
 import '../inline_error.dart';
+import 'editor_context_menu.dart' show editorButtonsMenu;
 import 'line_boxes.dart';
 import 'spell_check_host.dart';
 import 'spell_issue_scope.dart';
@@ -173,12 +174,11 @@ class _SourceSurfaceState extends State<SourceSurface> {
     }
     _menu.show(
       context: context,
-      contextMenuBuilder: (context) => TextFieldTapRegion(
-        onTapOutside: (_) => _hideMenu(),
-        child: AdaptiveTextSelectionToolbar.buttonItems(
-          anchors: TextSelectionToolbarAnchors(primaryAnchor: at),
-          buttonItems: pasteMenuItems(field, hide: _hideMenu),
-        ),
+      contextMenuBuilder: (context) => editorButtonsMenu(
+        context,
+        anchor: at,
+        buttons: pasteMenuItems(field, hide: _hideMenu),
+        hide: _hideMenu,
       ),
     );
   }
