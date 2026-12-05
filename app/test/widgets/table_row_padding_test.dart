@@ -607,6 +607,116 @@ void main() {
     }
   });
 
+  group('the reveal delta of a wrapped table (AC5)', () {
+    for (final (name, scale) in [
+      (
+        'revealing a table with a wrapped cell changes its row height by the raw lines height minus the grid height at text scale 1',
+        1.0,
+      ),
+      (
+        'revealing a table with a wrapped cell changes its row height by the raw lines height minus the grid height at text scale 2',
+        2.0,
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        final body = await pumpTable(
+          tester,
+          _wi329Doc(_wi329Table),
+          textScale: scale,
+        );
+        expectTableRendered(0, 1);
+        final l = _wi329L * scale;
+        final grid = tester.getRect(tableGrid(0, 1));
+        // The grid layout as rendered: its columns and each row's tallest
+        // cell, measured from the cells.
+        final columnWidths = [
+          for (var col = 0; col < 2; col++)
+            _wi329CellRect(tester, 0, col).width,
+        ];
+        final lines = [for (var g = 0; g < 4; g++) _wi329Tallest(tester, g, 2)];
+        expect(
+          [lines[0], lines[1], lines[3]],
+          [1, 1, 1],
+          reason: 'only the Letters row wraps in the grid: $lines',
+        );
+        expect(lines[2], greaterThan(1), reason: 'the Letters cell wraps');
+        final layout = TableLayout(
+          columnWidths: columnWidths,
+          headerLines: const [1, 1],
+          bodyLines: [
+            for (final n in lines.skip(1)) [n, n],
+          ],
+          metrics: _wi329Metrics(scale),
+        );
+        expect(
+          grid.height,
+          moreOrLessEquals(layout.height, epsilon: _wi329Eps),
+          reason: 'the layout is the rendered grid',
+        );
+        final belowBefore = tester
+            .getTopLeft(find.byKey(const Key('editor-row-0-2')))
+            .dy;
+
+        await body.placeCaret(_wi329TableStart + 2);
+        expectTableRevealed(0, 1);
+        final field = tester.getRect(tableRowFieldOnstage(0, 1));
+        final delta =
+            tester.getTopLeft(find.byKey(const Key('editor-row-0-2'))).dy -
+            belowBefore;
+        expect(
+          delta,
+          moreOrLessEquals(field.height - grid.height, epsilon: 0.5 * scale),
+        );
+
+        // Each raw source line's visual lines in the real field.
+        final state = tester.state<EditableTextState>(
+          tableRowFieldOnstage(0, 1),
+        );
+        final text = state.textEditingValue.text;
+        final render = state.renderEditable;
+        final starts = <int>[0];
+        for (var i = 0; i < text.length; i++) {
+          if (text[i] == '\n') starts.add(i + 1);
+        }
+        expect(starts, hasLength(5), reason: 'header, delimiter, three rows');
+        double top(int offset) =>
+            render.getLocalRectForCaret(TextPosition(offset: offset)).top;
+        final rawLines = [
+          for (var i = 0; i < starts.length; i++)
+            i + 1 < starts.length
+                ? ((top(starts[i + 1]) - top(starts[i])) / l).round()
+                : ((top(text.length) - top(starts[i])) / l).round() + 1,
+        ];
+        expect(
+          rawLines.fold(0, (a, b) => a + b),
+          (field.height / l).round(),
+          reason: 'the counts tile the field: $rawLines',
+        );
+        expect(
+          rawLines[3],
+          greaterThan(1),
+          reason: 'the Letters raw line wraps in the field too: $rawLines',
+        );
+        expect(
+          delta,
+          moreOrLessEquals(
+            tableRevealDelta(layout, rawLines: rawLines),
+            epsilon: 0.5 * scale,
+          ),
+          reason: 'tableRevealDelta with the wrapped raw lines is the measured change',
+        );
+        // The unwrapped estimate undercounts by the wrapped lines.
+        expect(
+          delta - tableRevealDelta(layout),
+          moreOrLessEquals(
+            (rawLines.fold(0, (a, b) => a + b) - 5) * l,
+            epsilon: 0.5 * scale,
+          ),
+        );
+      }, variant: macOnly);
+    }
+  });
+
   // -------------------------------------------------------------------------
   // AC6: offsets and cells (R20, D13)
   // -------------------------------------------------------------------------

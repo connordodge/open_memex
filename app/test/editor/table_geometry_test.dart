@@ -591,6 +591,54 @@ void main() {
       expect(tableRevealDelta(p2(2)), _px(2 * (6 * 22.95 - 177.7)));
     });
 
+    test('the reveal delta counts the wrapped visual lines of each raw line', () {
+      for (final scale in [1.0, 2.0]) {
+        final layout = _oneLine(const [200, 100], 3, metrics: scaled(scale));
+        final why = 'scale $scale';
+        // Header, delimiter, three body lines; none wraps.
+        expect(
+          tableRevealDelta(layout, rawLines: const [1, 1, 1, 1, 1]),
+          _px(5 * 22.95 * scale - layout.height),
+          reason: why,
+        );
+        expect(
+          tableRevealDelta(layout, rawLines: const [1, 1, 1, 1, 1]),
+          _px(tableRevealDelta(layout)),
+          reason: '$why: all ones is the unwrapped delta',
+        );
+        // One wrapped body line adds one L; wraps of 3, 1, 2 lines add 3 L.
+        expect(
+          tableRevealDelta(layout, rawLines: const [1, 1, 1, 2, 1]),
+          _px(tableRevealDelta(layout) + 22.95 * scale),
+          reason: why,
+        );
+        expect(
+          tableRevealDelta(layout, rawLines: const [3, 1, 2, 1, 1]),
+          _px(tableRevealDelta(layout) + 3 * 22.95 * scale),
+          reason: why,
+        );
+      }
+      // The header only, its raw line wrapped to two: 3 x 24 minus the band 32.
+      final bare = _oneLine(const [100], 0, metrics: _exact);
+      expect(tableRevealDelta(bare, rawLines: const [2, 1]), _px(3 * 24 - 32));
+    });
+
+    test('the reveal delta rejects a raw line list of the wrong length', () {
+      final layout = _oneLine(const [100], 2);
+      expect(
+        () => tableRevealDelta(layout, rawLines: const [1, 1, 1]),
+        throwsAssertionError,
+      );
+      expect(
+        () => tableRevealDelta(layout, rawLines: const [1, 1, 1, 1, 1]),
+        throwsAssertionError,
+      );
+      expect(
+        tableRevealDelta(layout, rawLines: const [1, 1, 1, 1]),
+        tableRevealDelta(layout),
+      );
+    });
+
     test('the rule under each padded body row sits in its last pixel and is one rule thickness thick', () {
       for (final scale in [1.0, 2.0]) {
         final layout = p2(scale);
