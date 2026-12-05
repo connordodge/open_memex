@@ -22,7 +22,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart' hide TableCell;
-import 'package:open_memex_app/src/editor/editor_rows.dart' show RowKind;
+import 'package:open_memex_app/src/editor/editor_rows.dart'
+    show RowKind, SegmentEdit, SegmentSelection;
 import 'package:open_memex_app/src/editor/table_edits.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 import 'package:open_memex_app/src/widgets/editor/editor_context_menu.dart';
@@ -410,7 +411,10 @@ void _w332ExpectFlashOn(
   expect(on, isNotEmpty, reason: reason ?? 'the new row flashes');
   if (exact) {
     expect(
-      on.any((f) => f.$2 == OmColors.accentMark),
+      on.any(
+        // A recorded Paint keeps its colour as float32, so compare ARGB.
+        (f) => f.$2.toARGB32() == OmColors.accentMark.toARGB32(),
+      ),
       isTrue,
       reason: '${reason ?? 'the flash'} is accentMark itself',
     );
@@ -1360,7 +1364,8 @@ void main() {
       expect(_w332Flashes(tester), isEmpty, reason: 'Delete Row');
 
       final text = _w332SegmentText(tester);
-      final at = _w332After('| Low Tide Hours | T. Ishida | Do', text);
+      // Delete Row re-pads the Title column, so find the row by its last cell.
+      final at = text.indexOf('Done') + 2;
       await _w332CaretAt(tester, at);
       await g.rightClickAtCaret();
       await _w332Choose(tester, _w332Path[TableAction.alignCenter]!);
@@ -1676,6 +1681,156 @@ void main() {
 
         expect(g.r.robot.sourceText, _w332Body);
         expect(g.r.bodyChanges, isEmpty);
+      },
+      variant: macOnly,
+    );
+  });
+
+  // --------------------- verify pins: flash timing and a table at offset 0
+
+  group('flash contracts and a table at the note start (verify pins)', () {
+    /// Right clicks the rendered grid at [_w332Queued], chooses Add Row Below
+    /// and pumps one frame (the flash starts at about zero elapsed).
+    Future<TableEdit> addRowBelowFromGrid(WidgetTester tester) async {
+      await _w332Pump(tester);
+      await _w332RightClickGrid(tester, _w332Queued);
+      await tester.tap(
+        find.descendant(
+          of: _w332MenuFinder,
+          matching: find.byKey(const Key(_w332TableItem)),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key(_w332AddRowBelow)));
+      await tester.pump();
+      return _w332Edit(_w332Body, _w332Queued, TableAction.addRowBelow);
+    }
+
+    /// The alpha of the flash fill across the line holding [offset].
+    double flashAlpha(WidgetTester tester, int offset) {
+      final line = _w332LineRect(tester, offset);
+      final on = [
+        for (final f in _w332Flashes(tester))
+          if (f.$1.top <= line.center.dy && f.$1.bottom >= line.center.dy)
+            f.$2.a,
+      ];
+      expect(on, isNotEmpty, reason: 'the line holding $offset flashes');
+      return on.first;
+    }
+
+    testWidgets(
+      'the new row flash holds full accentMark at 300 ms and is about half faded at 500 ms',
+      (tester) async {
+        final edit = await addRowBelowFromGrid(tester);
+        final full = OmColors.accentMark.a;
+
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          flashAlpha(tester, edit.caret),
+          closeTo(full, 0.001),
+          reason: 'held at full strength before 400 ms',
+        );
+
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          flashAlpha(tester, edit.caret),
+          inExclusiveRange(full * 0.3, full * 0.7),
+          reason: 'fading out between 400 ms and 600 ms',
+        );
+        await pumpFrames(tester);
+      },
+      variant: macOnly,
+    );
+
+    testWidgets('typing in the flashing row ends the flash at once', (
+      tester,
+    ) async {
+      final edit = await addRowBelowFromGrid(tester);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(flashAlpha(tester, edit.caret), greaterThan(0));
+
+      segmentEditingAt(tester, 0).applyEdit(
+        SegmentEdit(
+          start: edit.caret,
+          end: edit.caret,
+          replacement: 'x',
+          selection: SegmentSelection.collapsed(edit.caret + 1),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(_w332Flashes(tester), isEmpty, reason: 'the text changed');
+      await pumpFrames(tester);
+    }, variant: macOnly);
+
+    testWidgets(
+      'a second Add Row Below during the first flash flashes the newer row for a fresh 600 ms',
+      (tester) async {
+        final g = await _w332Pump(tester);
+        await _w332RightClickGrid(tester, _w332Queued);
+        await _w332Choose(tester, _w332Path[TableAction.addRowBelow]!);
+        final first = _w332Edit(
+          _w332Body,
+          _w332Queued,
+          TableAction.addRowBelow,
+        );
+        final text1 = _w332Apply(_w332Body, first);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        await _w332CaretAt(tester, first.caret);
+        await g.rightClickAtCaret();
+        await tester.tap(
+          find.descendant(
+            of: _w332MenuFinder,
+            matching: find.byKey(const Key(_w332TableItem)),
+          ),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key(_w332AddRowBelow)));
+        await tester.pump();
+        final second = _w332Edit(text1, first.caret, TableAction.addRowBelow);
+        final text2 = _w332Apply(text1, second);
+        expect(_w332SegmentText(tester), text2);
+
+        await tester.pump(const Duration(milliseconds: 500));
+        _w332ExpectFlashOn(
+          tester,
+          second.caret,
+          others: [_w332After('| The Quiet', text2)],
+          reason: 'still flashing 500 ms after the second action',
+        );
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pump();
+        expect(_w332Flashes(tester), isEmpty);
+      },
+      variant: macOnly,
+    );
+
+    const startBody =
+        '| Title | Author |\n'
+        '| --- | --- |\n'
+        '| Salt | M. Okafor |';
+
+    testWidgets(
+      'a caret at offset 0 of a table that starts the note shows Table in live preview',
+      (tester) async {
+        final g = await _w332Pump(tester, body: startBody);
+        await _w332CaretAt(tester, 0);
+        await g.rightClickAtCaret();
+
+        expect(_w332MenuShape(tester), contains(_w332TableItem));
+      },
+      variant: macOnly,
+    );
+
+    testWidgets(
+      'a caret at offset 0 of a table that starts the note shows Table in Source mode',
+      (tester) async {
+        final g = await _w332Pump(tester, body: startBody, source: true);
+        await _w332SourceRightClickAt(g, 0);
+
+        expect(_w332MenuShape(tester), contains(_w332TableItem));
       },
       variant: macOnly,
     );
