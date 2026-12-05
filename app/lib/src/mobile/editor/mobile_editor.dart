@@ -44,6 +44,16 @@ import 'return_edits.dart';
 /// the nav bar's (pack 261 "Keys": `mobile-editor-done`).
 const mobileDoneKey = Key('mobile-editor-done');
 
+/// The keyboard row's scroll affordances (Spec #327 R22, pack 333 M1),
+/// built only while the accessory bar overflows beside "Done": the 1x28
+/// `line3` hairline on Done's left edge, the 10 wide shadow gradient left
+/// of it, and the 2 px scroll thumb along the row's bottom. Each Key sits
+/// on the widget whose rect is the drawn mark; its first [BoxDecoration]
+/// (on it or under it) paints it.
+const mobileAccessoryEdgeKey = Key('mobile-accessory-edge');
+const mobileAccessoryEdgeShadowKey = Key('mobile-accessory-edge-shadow');
+const mobileAccessoryThumbKey = Key('mobile-accessory-thumb');
+
 // The rest of pack 261's Keys.
 const _fieldKey = Key('mobile-editor-field');
 const _titleKey = Key('mobile-editor-title');
