@@ -13,6 +13,7 @@ import '../../theme/typography.dart';
 import '../kind_chip.dart';
 import '../tag_autocomplete.dart';
 import '../wikilink_autocomplete.dart';
+import 'editor_context_menu.dart' show editorButtonsMenu;
 import 'line_boxes.dart';
 import 'live_preview_controller.dart';
 import 'segment_view.dart' show SegmentViewState;
@@ -698,9 +699,10 @@ void hideRowTextMenu() => _rowMenu.remove();
 /// invokes its intent (`CopySelectionTextIntent`, `PasteTextIntent`,
 /// `SelectAllTextIntent`) from the row's focus node, as SpellingMenu's
 /// items do, so Paste goes through the segment's `PasteTextIntent`
-/// override (ruling D11). It replaces any other context menu, and closes
-/// on an item, a tap outside the editor's fields, a press of the segment's
-/// pointer layer ([hideRowTextMenu]) or a change of the segment's text or
+/// override (ruling D11). It shows in the shared editor context menu (WI
+/// #330), replaces any other context menu, and closes on an item, Escape, a
+/// tap outside it and the editor's fields, a press of the segment's pointer
+/// layer ([hideRowTextMenu]) or a change of the segment's text or
 /// selection.
 Future<void> showRowTextMenu(
   SegmentViewState view,
@@ -762,12 +764,11 @@ Future<void> showRowTextMenu(
   _rowMenu.remove();
   _rowMenu.show(
     context: view.context,
-    contextMenuBuilder: (_) => TextFieldTapRegion(
-      onTapOutside: (_) => _rowMenu.remove(),
-      child: AdaptiveTextSelectionToolbar.buttonItems(
-        anchors: TextSelectionToolbarAnchors(primaryAnchor: anchor),
-        buttonItems: items,
-      ),
+    contextMenuBuilder: (context) => editorButtonsMenu(
+      context,
+      anchor: anchor,
+      buttons: items,
+      hide: _rowMenu.remove,
     ),
   );
   segment.addListener(onSegment);

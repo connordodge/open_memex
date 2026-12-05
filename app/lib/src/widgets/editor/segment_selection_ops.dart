@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../editor/editor_rows.dart';
 import '../../editor/segment_selection.dart';
 import '../../state/paste_or_attach.dart';
+import 'editor_context_menu.dart' show editorButtonsMenu;
 import 'segment_pointer_layer.dart';
 import 'segment_undo.dart';
 import 'segment_view.dart';
@@ -288,11 +289,11 @@ class _SegmentSelectionOpsState extends State<SegmentSelectionOps> {
     }
     _menu.show(
       context: context,
-      contextMenuBuilder: (context) => TextFieldTapRegion(
-        child: AdaptiveTextSelectionToolbar.buttonItems(
-          anchors: TextSelectionToolbarAnchors(primaryAnchor: at),
-          buttonItems: pasteMenuItems(field, hide: _hideMenu),
-        ),
+      contextMenuBuilder: (context) => editorButtonsMenu(
+        context,
+        anchor: at,
+        buttons: pasteMenuItems(field, hide: _hideMenu),
+        hide: _hideMenu,
       ),
     );
   }
@@ -319,20 +320,20 @@ class _SegmentSelectionOpsState extends State<SegmentSelectionOps> {
     );
     _menu.show(
       context: context,
-      contextMenuBuilder: (context) => TextFieldTapRegion(
-        child: AdaptiveTextSelectionToolbar.buttonItems(
-          anchors: TextSelectionToolbarAnchors(primaryAnchor: at),
-          buttonItems: [
-            // A caret (a right click on a rendered grid) has nothing to copy.
-            if (!_view.selection.isCollapsed) ...[
-              item(ContextMenuButtonType.copy, _copy),
-              item(ContextMenuButtonType.cut, _cut),
-            ],
-            if (paste)
-              item(ContextMenuButtonType.paste, () => unawaited(_paste())),
-            item(ContextMenuButtonType.selectAll, _selectAll),
+      contextMenuBuilder: (context) => editorButtonsMenu(
+        context,
+        anchor: at,
+        buttons: [
+          // A caret (a right click on a rendered grid) has nothing to copy.
+          if (!_view.selection.isCollapsed) ...[
+            item(ContextMenuButtonType.copy, _copy),
+            item(ContextMenuButtonType.cut, _cut),
           ],
-        ),
+          if (paste)
+            item(ContextMenuButtonType.paste, () => unawaited(_paste())),
+          item(ContextMenuButtonType.selectAll, _selectAll),
+        ],
+        hide: _hideMenu,
       ),
     );
   }

@@ -25,6 +25,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/editor/spell_issues.dart';
 import 'package:open_memex_app/src/state/learned_words_seam.dart';
 import 'package:open_memex_app/src/widgets/atoms.dart';
+import 'package:open_memex_app/src/widgets/editor/editor_context_menu.dart';
 import 'package:open_memex_app/src/widgets/editor/segment_view.dart';
 import 'package:open_memex_app/src/widgets/editor/spell_issue_scope.dart';
 import 'package:open_memex_app/src/widgets/editor/spelling_menu.dart';
@@ -93,10 +94,29 @@ Finder wi438AnyText(String label) => find.byWidgetPredicate(
   description: 'text "$label"',
 );
 
-/// The field's default context menu (macOS: Cupertino desktop toolbar).
-final Finder wi438DefaultMenu = find.byType(
-  CupertinoDesktopTextSelectionToolbar,
+/// The field's default context menu: the shared editor context menu
+/// outside a SpellingMenu (WI #330), or the stock macOS Cupertino desktop
+/// toolbar it replaced.
+///
+/// TEST-CHANGE (WI #330, Spec #327 TD10, ruling D2): every editor
+/// right-click path renders through [EditorContextMenu]; the stock toolbar
+/// is still matched so this finder holds on main too.
+final Finder wi438DefaultMenu = find.byElementPredicate(
+  (e) =>
+      (e.widget is CupertinoDesktopTextSelectionToolbar ||
+          e.widget is EditorContextMenu) &&
+      _wi438OutsideSpellingMenu(e),
+  description: 'the default editor context menu',
 );
+
+bool _wi438OutsideSpellingMenu(Element e) {
+  var inside = false;
+  e.visitAncestorElements((a) {
+    if (a.widget is SpellingMenu) inside = true;
+    return !inside;
+  });
+  return !inside;
+}
 
 /// The texts of the SpellingMenu, top to bottom.
 List<String> wi438Labels(WidgetTester tester) {
