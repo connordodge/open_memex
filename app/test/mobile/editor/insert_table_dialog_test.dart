@@ -11,6 +11,7 @@
 // change nothing; Return in Headers inserts only while Insert is enabled.
 // Field texts are written with `|` for the caret and `«`/`»` around a
 // selection.
+import 'dart:async' show unawaited;
 import 'dart:ui' show Tristate;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -26,6 +27,9 @@ import 'package:open_memex_app/src/mobile/note/note_actions.dart'
 import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/mobile/note_actions_state.dart'
     show mobileDeletedNotesProvider;
+import 'package:open_memex_app/src/state/mobile/mobile_selection.dart'
+    show MobileTab;
+import 'package:open_memex_app/src/state/tabs_state.dart' show VirtualTodayTab;
 import 'package:open_memex_app/src/theme/colors.dart';
 
 import '../../support/font_fetch_hold.dart';
@@ -700,12 +704,14 @@ void main() {
         );
         await _open(tester);
         final field = wi262Controller(tester);
-        var last = field.text;
-        final texts = <String>[];
+        final values = <TextEditingValue>[];
+        // Distinct values only: the field may notify again, unchanged, as
+        // the focus returns.
+        var last = field.value;
         void listen() {
-          if (field.text == last) return;
-          last = field.text;
-          texts.add(last);
+          if (field.value == last) return;
+          last = field.value;
+          values.add(last);
         }
 
         field.addListener(listen);
@@ -727,7 +733,17 @@ void main() {
           ),
           reason: 'the caret at the first header cell',
         );
-        expect(texts, [inserted], reason: 'one change of the field text');
+        // Every notification of the field, text or selection: the table and
+        // the caret land together, not as a text write then a caret write.
+        expect(values, hasLength(1), reason: 'one controller value change');
+        expect(values.single.text, inserted);
+        expect(
+          values.single.selection,
+          const TextSelection.collapsed(
+            offset: 'Groceries\nBuy flour\n\n| '.length,
+          ),
+          reason: 'the first value already holds the caret',
+        );
         expect(rig.read(mobileEditorReadOnlyProvider(wi261TodayNote)), isFalse);
         expect(wi262FieldFocused(tester), isTrue, reason: 'focus is back');
       },
@@ -836,9 +852,11 @@ void main() {
     testWidgets(
       'after a refill while the dialog is open Insert applies at the current selection',
       (tester) async {
+        // The captured caret (offset 16) is on line 1 of the refill; the
+        // current one (offset 3) is on line 0.
         final rig = await _editorWith(tester, 'Groceries\nBuy fl|our\n');
         await _open(tester);
-        const refilled = 'Feed the starter\nBuy flour\nCall Sam\n';
+        const refilled = 'Feed\nthe starter\nBuy flour\nCall Sam\n';
         wi262Controller(tester).value = const TextEditingValue(
           text: refilled,
           selection: TextSelection.collapsed(offset: 3),
@@ -851,7 +869,11 @@ void main() {
           refilled,
           const TextSelection.collapsed(offset: 3),
         );
-        expect(text, startsWith('Feed the starter\n\n|'), reason: 'line 0');
+        expect(
+          text,
+          startsWith('Feed\n\n| '),
+          reason: 'the table follows line 0, not the captured line 1',
+        );
         expect(
           wi262Field(tester, rig),
           wi262Mark(text, TextSelection.collapsed(offset: caret)),
@@ -911,6 +933,92 @@ void main() {
         await rig.advance(tester, const Duration(seconds: 3));
         for (final body in [
           ...rig.savedBodies(wi261TodayNote),
+          ...rig.savedBodies(wi261TopicNote),
+        ]) {
+          expect(body, isNot(contains('| --- |')), reason: 'no table sent');
+        }
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC8 a virtual Today note that became its Daily note', () {
+    /// The Mobile app's Today editor before today's Daily note exists (a
+    /// virtual Today note), holding [marked], with the create served.
+    Future<EditorRig> virtualToday(WidgetTester tester, String marked) async {
+      final (text, selection) = _parse(marked);
+      final rig = await pumpEditorApp(
+        tester,
+        todayNote: false,
+        setup: (r) =>
+            r.serveCreate(wi261CreatedNote, title: wi261Today, body: text),
+        overrides: wi262Sources(),
+      );
+      await rig.keyboardUp(tester);
+      await wi262Type(tester, rig, text);
+      await wi262Select(tester, rig, selection);
+      expect(
+        VirtualTodayTab.dateOf(
+          rig.read(editorControllerProvider.notifier).activeNoteId,
+        ),
+        wi261Today,
+        reason: 'the editor holds the virtual Today note',
+      );
+      return rig;
+    }
+
+    testWidgets(
+      'Insert still writes the table after Today became its Daily note while the dialog was open',
+      (tester) async {
+        final rig = await virtualToday(tester, 'Groceries\nBuy fl|our\n');
+        await _open(tester);
+        // The first edit's create lands while the dialog is open.
+        await rig.advance(tester, const Duration(milliseconds: 500));
+        await rig.advance(tester, const Duration(seconds: 3));
+        expect(
+          rig.read(editorControllerProvider.notifier).activeNoteId,
+          wi261CreatedNote,
+          reason: 'Today is the Daily note now',
+        );
+
+        await _tap(tester, mobileInsertTableInsertKey);
+
+        final (text, caret) = _planned(
+          'Groceries\nBuy flour\n',
+          const TextSelection.collapsed(offset: 16),
+        );
+        expect(
+          wi262Field(tester, rig),
+          wi262Mark(text, TextSelection.collapsed(offset: caret)),
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'when another note opened while the dialog was open over a virtual Today note Insert closes it and changes nothing',
+      (tester) async {
+        final rig = await virtualToday(tester, 'Buy flour|\n');
+        final field = wi262Controller(tester);
+        final before = field.text;
+        await _open(tester);
+        unawaited(rig.selection.selectTab(MobileTab.topics));
+        await settleMobile(tester);
+        unawaited(rig.selection.openFromList(wi261TopicNote));
+        await settleMobile(tester);
+        expect(
+          rig.read(editorControllerProvider.notifier).activeNoteId,
+          wi261TopicNote,
+          reason: 'the topic note is open',
+        );
+
+        await _tap(tester, mobileInsertTableInsertKey);
+
+        expect(_dialog(), findsNothing, reason: 'closed');
+        expect(field.text, before, reason: 'the old field is unchanged');
+        await rig.advance(tester, const Duration(seconds: 3));
+        for (final body in [
+          ...rig.savedBodies(wi261CreatedNote),
           ...rig.savedBodies(wi261TopicNote),
         ]) {
           expect(body, isNot(contains('| --- |')), reason: 'no table sent');

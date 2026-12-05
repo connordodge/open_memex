@@ -433,6 +433,56 @@ void main() {
       },
       variant: _ios,
     );
+
+    for (final (name, scale) in [
+      (
+        'an iPad at text scale 1.3 has 44 wide buttons and the affordances exactly while the row overflows',
+        1.3,
+      ),
+      (
+        'an iPad at text scale 2 has 44 wide buttons and the affordances exactly while the row overflows',
+        2.0,
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        await pumpAccessoryEditor(
+          tester,
+          size: MobileSize.iPad,
+          textScale: scale,
+        );
+        await wi333SettleNudge(tester);
+        for (final (key, label) in wi333Buttons) {
+          expect(
+            tester.getSize(find.byKey(key)).width,
+            closeTo(44, 0.5),
+            reason: '$label at $scale',
+          );
+        }
+        // 9 x 44 + 4 = 400 still sits beside Done on a full width iPad:
+        // the fit rule (Spec R22: "whenever the 9 buttons don't fit")
+        // shows no affordance there.
+        expect(
+          wi333BarScroll(tester).maxScrollExtent,
+          0,
+          reason: 'fits at $scale',
+        );
+        expect(_edge(), findsNothing, reason: 'hairline at $scale');
+        expect(_shadow(), findsNothing, reason: 'shadow at $scale');
+        expect(_thumb(), findsNothing, reason: 'thumb at $scale');
+
+        tester.view.physicalSize = const Size(375, 820);
+        await settleMobile(tester);
+        await wi333SettleNudge(tester);
+        expect(
+          wi333BarScroll(tester).maxScrollExtent,
+          greaterThan(0),
+          reason: 'Split View at $scale',
+        );
+        expect(_edge(), findsOneWidget, reason: 'hairline, Split View');
+        expect(_shadow(), findsOneWidget, reason: 'shadow, Split View');
+        _expectThumb(tester, 'Split View at $scale');
+      }, variant: _ios);
+    }
   });
 
   group('AC4 the one time nudge', () {
@@ -497,12 +547,21 @@ void main() {
       variant: _ios,
     );
 
-    testWidgets(
-      'with Reduce Motion the bar does not nudge and the flag stays unset',
-      (tester) async {
+    // iOS reports Reduce Motion as `reduceMotion` only; Android's Remove
+    // animations is `disableAnimations`. Either one stops the nudge.
+    for (final (name, features) in [
+      (
+        'with Reduce Motion the bar does not nudge and the flag stays unset',
+        const FakeAccessibilityFeatures(reduceMotion: true),
+      ),
+      (
+        'with Remove animations the bar does not nudge and the flag stays unset',
+        const FakeAccessibilityFeatures(disableAnimations: true),
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
         final rig = await wi333PumpBarless(tester);
-        tester.platformDispatcher.accessibilityFeaturesTestValue =
-            const FakeAccessibilityFeatures(disableAnimations: true);
+        tester.platformDispatcher.accessibilityFeaturesTestValue = features;
         addTearDown(
           tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
         );
@@ -521,9 +580,8 @@ void main() {
         final moved = await wi333BarUp(tester);
         expect(wi333Departures(moved), 1, reason: 'the nudge plays now');
         expect(_settings(rig).tableBarNudgeShown, isTrue);
-      },
-      variant: _ios,
-    );
+      }, variant: _ios);
+    }
 
     testWidgets(
       'above text scale 1 the nudge slides the row 35 points and no further and animates',
