@@ -19,7 +19,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/db.dart' show Note;
 import 'package:open_memex_app/src/editor/table_edits.dart'
-    show planTableInsert;
+    show planTableInsert, tableTargetAt;
 import 'package:open_memex_app/src/mobile/editor/insert_table_dialog.dart';
 import 'package:open_memex_app/src/mobile/editor/mobile_editor.dart';
 import 'package:open_memex_app/src/mobile/note/note_actions.dart'
@@ -804,7 +804,16 @@ void main() {
       testWidgets(name, (tester) async {
         final rig = await _editorWith(tester, marked);
         final (typed, selection) = _parse(marked);
-        await _open(tester);
+        if (selection.isCollapsed &&
+            tableTargetAt(typed, selection.baseOffset) != null) {
+          // In a table the Table button opens the Table action sheet
+          // (Spec #327 R21, WI #334); its Insert table… opens the dialog.
+          await wi334OpenSheet(tester);
+          await wi334Tap(tester, wi334InsertTableKey);
+          expect(_dialog(), findsOneWidget, reason: 'the dialog is up');
+        } else {
+          await _open(tester);
+        }
 
         await _tap(tester, mobileInsertTableInsertKey);
 
