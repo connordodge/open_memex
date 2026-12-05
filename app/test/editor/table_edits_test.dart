@@ -9,6 +9,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/editor/attachment_insert.dart';
+import 'package:open_memex_app/src/editor/markdown_lines.dart';
 import 'package:open_memex_app/src/editor/markdown_table.dart';
 import 'package:open_memex_app/src/editor/segments.dart';
 import 'package:open_memex_app/src/editor/table_edits.dart';
@@ -205,6 +206,48 @@ void main() {
         expect(line.cells.first.text(header), written, reason: name);
         expect(parseTable(table)?.columnCount, 3, reason: '$name parses');
       }
+    });
+  });
+
+  group('header names that join into a wikilink (AC3, R2)', () {
+    test('header names that would form a wikilink across a cell pipe still give a table', () {
+      final cases = <(List<String>, String)>[
+        (['[[a', 'b]]'], r'| [\[a | b]] |'),
+        (
+          ['[[Note|Alias', 'with comma]]'],
+          r'| [\[Note\|Alias | with comma]] |',
+        ),
+      ];
+      for (final (names, written) in cases) {
+        final table = buildTable(columns: 2, rows: 1, headers: names);
+        final header = table.split('\n').first;
+        expect(header, written, reason: '$names');
+        expect(splitTableLine(header).cells.length, 2, reason: '$names');
+        expect(parseTable(table)?.columnCount, 2, reason: '$names parses');
+        final kinds = classifyLines(
+          table,
+          atSegmentStart: true,
+        ).map((line) => line.kind).toList();
+        expect(kinds, [
+          MdLineKind.tableHeader,
+          MdLineKind.tableDelimiter,
+          MdLineKind.tableBody,
+        ], reason: '$names classifies as a table');
+        expect(
+          tableTargetAt(table, 0),
+          isNotNull,
+          reason: '$names has actions',
+        );
+      }
+    });
+
+    test('a complete wikilink inside one header name is left as it is', () {
+      final table = buildTable(
+        columns: 2,
+        rows: 1,
+        headers: ['[[Note|Alias]]', 'b'],
+      );
+      expect(table.split('\n').first, '| [[Note|Alias]] | b   |');
     });
   });
 
@@ -1098,6 +1141,25 @@ void main() {
       }
     });
 
+    test('a caret on the delimiter line lands at the header text start never inside an emoji', () {
+      const emoji = '\u{1F600}\u{1F600}';
+      for (final action in [TableAction.alignRight, TableAction.alignCenter]) {
+        final result = _act(
+          _lines(['| $emoji | b |', '| -‸-- | --- |', '| 1 | 2 |']),
+          action,
+        );
+        expect(result, isNotNull, reason: '$action');
+        final caret = result!.indexOf(_caret);
+        expect(result.substring(caret + 1, caret + 1 + emoji.length), emoji);
+        expect(result.substring(caret - 2, caret), '| ', reason: '$action');
+      }
+      final deleted = _act(
+        _lines(['| $emoji | b |', '| --‸- | --- |', '| 1 | 2 |']),
+        TableAction.deleteColumn,
+      );
+      expect(deleted, _lines(['| ‸b   |', '| --- |', '| 2   |']));
+    });
+
     test('a caret on the delimiter line counts as its header cell', () {
       expect(
         _act(
@@ -1145,6 +1207,7 @@ void main() {
       int? anchor, {
       bool daily = false,
       List<String>? headers,
+      bool classifies = true,
     }) {
       final table = buildTable(
         columns: headers?.length ?? 3,
@@ -1166,12 +1229,21 @@ void main() {
         (want.start, want.end, want.replacement),
         reason: 'placement at $anchor',
       );
+      final applied = body.replaceRange(got.start, got.end, got.replacement);
+      if (classifies) {
+        expect(
+          tableTargetAt(applied, got.caret)?.cell,
+          headers == null ? const TableCellRef(0, 0) : const TableCellRef(1, 0),
+          reason: 'caret cell at $anchor',
+        );
+      }
       final tableStart = got.start + got.replacement.indexOf(table);
-      final lines = table.split('\n');
-      final caret = headers == null
-          ? tableStart + 2
-          : tableStart + lines[0].length + 1 + lines[1].length + 1 + 2;
-      expect(got.caret, caret, reason: 'caret at $anchor');
+      expect(got.caret, greaterThan(tableStart), reason: 'caret in table');
+      expect(
+        applied.substring(got.caret - 2, got.caret),
+        '| ',
+        reason: 'caret at a cell text start at $anchor',
+      );
     }
 
     test('an empty anchor line is replaced and the caret lands in the first header cell', () {
@@ -1239,7 +1311,7 @@ void main() {
       'an anchor in a fence or frontmatter puts the table after the block',
       () {
         same('```\ncode\nmore\n```\nText', 1);
-        same('```\nunclosed\ncode', 1);
+        same('```\nunclosed\ncode', 1, classifies: false);
         same('---\ntitle: Plan\n---\nBody', 1);
       },
     );
@@ -1334,6 +1406,25 @@ void main() {
           isNot(contains("import 'package:flutter_test")),
           reason: path,
         );
+      }
+      for (final path in [
+        'lib/src/editor/table_edits.dart',
+        'lib/src/editor/insert_table_form.dart',
+      ]) {
+        final imports = RegExp(
+          r'''^import\s+['"]([^'"]+)['"]''',
+          multiLine: true,
+        ).allMatches(File(path).readAsStringSync()).map((m) => m.group(1)!);
+        for (final uri in imports) {
+          expect(
+            uri.startsWith('dart:math') ||
+                uri == 'dart:ui' ||
+                uri == 'package:characters/characters.dart' ||
+                !uri.contains(':'),
+            isTrue,
+            reason: '$path imports $uri',
+          );
+        }
       }
       final pubspec = File('pubspec.yaml').readAsStringSync();
       final deps = RegExp(
