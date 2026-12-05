@@ -525,7 +525,11 @@ void main() {
         const footer = '$topicsMarker\n[[Work~about]]\n';
         const body = 'Plan\n$footer';
         final r = await wi331Pump(tester, body: body);
-        await r.sourceCaret(body.indexOf('[[Work') + 3);
+        // Past the closing brackets: inside [[ the wikilink popover would open
+        // above the dialog and eat the first Insert tap.
+        await r.sourceCaret(
+          body.indexOf('[[Work~about]]') + '[[Work~about]]'.length,
+        );
         await wi331ShowDialog(r);
 
         await wi331PressInsert(tester);

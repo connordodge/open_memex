@@ -269,6 +269,7 @@ Future<Wi146Harness> wi146Pump(
   String? topicBody,
   FakeClock? clock,
   Size surfaceSize = const Size(1600, 1000),
+  List<Override> extraOverrides = const [],
 }) async {
   final vault = topicBody == null
       ? seedSegmentedVault()
@@ -302,6 +303,7 @@ Future<Wi146Harness> wi146Pump(
         );
       }),
       ...paletteShellOverrides,
+      ...extraOverrides,
     ],
   );
   final harness = Wi146Harness(

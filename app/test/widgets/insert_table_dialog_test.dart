@@ -6,6 +6,7 @@
 // the dialog renders it and wires its keys, steppers, focus and buttons.
 //
 // Keyboard and pointer tests run under macOS (`macOnly`).
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -68,6 +69,20 @@ Future<void> _wi331ExpectInsertDisabled(
   await pumpFrames(tester);
   expect(find.byKey(wi331Dialog), findsOneWidget, reason: 'still open');
   expect(r.body, body, reason: 'nothing inserted');
+}
+
+/// The border colour of the box around the field keyed [key].
+Color _wi331Border(WidgetTester tester, Key key) =>
+    (_wi331Box(tester, key).border! as Border).top.color;
+
+/// The fill of the box around the field keyed [key].
+Color? _wi331Fill(WidgetTester tester, Key key) => _wi331Box(tester, key).color;
+
+BoxDecoration _wi331Box(WidgetTester tester, Key key) {
+  final container = find
+      .ancestor(of: find.byKey(key), matching: find.byType(Container))
+      .first;
+  return tester.widget<Container>(container).decoration! as BoxDecoration;
 }
 
 void main() {
@@ -1155,6 +1170,272 @@ void main() {
         expect(error.color, OmColors.danger);
         final none = _wi331StyleOf(tester, wi331NoColumnsPreview);
         expect(none.color, OmColors.fg2);
+      },
+    );
+  });
+
+  group('pinned contracts (AC4, AC8, AC9, AC15)', () {
+    testWidgets(
+      'each stepper is one leaf semantics node with its label and a tap action only while enabled',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        final r = await wi331Pump(tester);
+        await wi331ShowDialog(r);
+        await wi331Type(tester, wi331Rows, '0');
+
+        for (final (key, label, enabled) in [
+          (wi331ColumnsMinus, 'Fewer columns', true),
+          (wi331ColumnsPlus, 'More columns', true),
+          (wi331RowsMinus, 'Fewer rows', false),
+          (wi331RowsPlus, 'More rows', false),
+        ]) {
+          final node = _wi331Semantics(tester, key);
+          expect(node.childrenCount, 0, reason: '$key is a leaf');
+          expect(
+            node,
+            isSemantics(
+              label: label,
+              isButton: true,
+              hasEnabledState: true,
+              isEnabled: enabled,
+            ),
+            reason: '$key',
+          );
+          expect(
+            node.getSemanticsData().hasAction(SemanticsAction.tap),
+            enabled,
+            reason: '$key tap action',
+          );
+        }
+        handle.dispose();
+      },
+    );
+
+    testWidgets(
+      'a stepper shows the click cursor while enabled and not while disabled',
+      (tester) async {
+        final r = await wi331Pump(tester);
+        await wi331ShowDialog(r);
+        await wi331Type(tester, wi331Rows, '0');
+
+        final enabled = await tester.macCursorAt(
+          tester.getCenter(find.byKey(wi331ColumnsPlus)),
+        );
+        expect(enabled, SystemMouseCursors.click, reason: 'enabled stepper');
+        final disabled = await tester.macCursorAt(
+          tester.getCenter(find.byKey(wi331RowsPlus)),
+        );
+        expect(disabled, isNot(SystemMouseCursors.click), reason: 'disabled');
+        final away = await tester.macCursorAt(
+          tester.getTopLeft(find.byKey(wi331Dialog)) + const Offset(40, 14),
+        );
+        expect(away, isNot(SystemMouseCursors.click), reason: 'mouse out');
+      },
+      variant: macOnly,
+    );
+
+    testWidgets('a stepper is drawn in its enabled and its disabled colours', (
+      tester,
+    ) async {
+      final r = await wi331Pump(tester);
+      await wi331ShowDialog(r);
+      await wi331Type(tester, wi331Rows, '0');
+
+      for (final (key, enabled) in [
+        (wi331ColumnsPlus, true),
+        (wi331RowsPlus, false),
+      ]) {
+        final container = find
+            .descendant(of: find.byKey(key), matching: find.byType(Container))
+            .first;
+        final box =
+            tester.widget<Container>(container).decoration! as BoxDecoration;
+        expect(
+          box.color,
+          enabled ? OmColors.surface3 : OmColors.surface2,
+          reason: '$key fill',
+        );
+        expect(
+          (box.border! as Border).top.color,
+          enabled ? OmColors.line2 : OmColors.line1,
+          reason: '$key border',
+        );
+        final icon = tester.widget<Icon>(
+          find.descendant(of: find.byKey(key), matching: find.byType(Icon)),
+        );
+        expect(
+          icon.color,
+          enabled ? OmColors.fg1 : OmColors.fg3,
+          reason: '$key icon',
+        );
+      }
+    });
+
+    testWidgets(
+      'the Columns and Rows fields draw the focused invalid and locked borders and fills',
+      (tester) async {
+        final r = await wi331Pump(tester);
+        await wi331ShowDialog(r);
+
+        // Columns has focus, Rows has none.
+        expect(_wi331Border(tester, wi331Columns), OmColors.accent);
+        expect(_wi331Border(tester, wi331Rows), OmColors.line3);
+        expect(_wi331Fill(tester, wi331Columns), OmColors.surface1);
+
+        await wi331Type(tester, wi331Columns, '24');
+        expect(_wi331Border(tester, wi331Columns), OmColors.danger);
+        await wi331Type(tester, wi331Rows, '101');
+        expect(_wi331Border(tester, wi331Rows), OmColors.danger);
+
+        await wi331Type(tester, wi331Columns, '3');
+        await wi331Type(tester, wi331Rows, '2');
+        await wi331Type(tester, wi331Headers, 'Name, Qty');
+        expect(_wi331Border(tester, wi331Columns), OmColors.line1);
+        expect(_wi331Fill(tester, wi331Columns), OmColors.surface2);
+        expect(_wi331Border(tester, wi331Rows), OmColors.line3);
+      },
+    );
+
+    testWidgets(
+      'the Headers field border is the accent while focused or filled and line3 otherwise',
+      (tester) async {
+        final r = await wi331Pump(tester);
+        await wi331ShowDialog(r);
+        expect(wi331FocusIn(wi331Columns), isTrue);
+        expect(_wi331Border(tester, wi331Headers), OmColors.line3);
+
+        await wi331Type(tester, wi331Headers, 'Name');
+        expect(_wi331Border(tester, wi331Headers), OmColors.accent);
+        await wi331Type(tester, wi331Headers, '');
+        await tester.pump();
+        expect(_wi331Border(tester, wi331Headers), OmColors.accent);
+
+        await wi331Tap(tester, wi331Rows);
+        expect(wi331FocusIn(wi331Headers), isFalse);
+        expect(_wi331Border(tester, wi331Headers), OmColors.line3);
+
+        await wi331Type(tester, wi331Headers, 'Name');
+        await wi331Tap(tester, wi331Rows);
+        expect(wi331FocusIn(wi331Headers), isFalse);
+        expect(_wi331Border(tester, wi331Headers), OmColors.accent);
+      },
+      variant: macOnly,
+    );
+
+    testWidgets(
+      'clicking a stepper keeps the focus in the field and does not blur it',
+      (tester) async {
+        final r = await wi331Pump(tester);
+        await wi331ShowDialog(r);
+        await wi331Type(tester, wi331Columns, '');
+        expect(wi331FocusIn(wi331Columns), isTrue);
+
+        await tester.tap(find.byKey(wi331RowsPlus));
+        await pumpFrames(tester);
+        expect(wi331FocusIn(wi331Columns), isTrue, reason: 'still focused');
+        expect(
+          find.byKey(wi331ColumnsError),
+          findsNothing,
+          reason: 'an empty Columns shows its error only after a blur',
+        );
+
+        await tester.tap(find.byKey(wi331Insert), warnIfMissed: false);
+        await pumpFrames(tester);
+        expect(wi331FocusIn(wi331Columns), isTrue, reason: 'disabled Insert');
+      },
+      variant: macOnly,
+    );
+
+    testWidgets('the numpad Enter key inserts like Return', (tester) async {
+      final r = await wi331Pump(tester);
+      await wi331ShowDialog(r);
+      r.bodyChanges.clear();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter);
+      await pumpFrames(tester);
+
+      final want = wi331Expected(wi146Example, null);
+      expect(find.byKey(wi331Dialog), findsNothing);
+      expect(r.bodyChanges, [want.body]);
+    }, variant: macOnly);
+
+    testWidgets('a key other than Return in a field does not insert', (
+      tester,
+    ) async {
+      final r = await wi331Pump(tester);
+      await wi331ShowDialog(r);
+      r.bodyChanges.clear();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await pumpFrames(tester);
+      expect(find.byKey(wi331Dialog), findsOneWidget);
+      expect(r.bodyChanges, isEmpty);
+    }, variant: macOnly);
+
+    testWidgets(
+      'Return on the focused Cancel button cancels and inserts nothing',
+      (tester) async {
+        final r = await wi331Pump(tester);
+        await wi331ShowDialog(r);
+        for (var i = 0; i < 3; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await pumpFrames(tester);
+        }
+        expect(wi331FocusIn(wi331Cancel), isTrue);
+        r.bodyChanges.clear();
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await pumpFrames(tester);
+
+        expect(find.byKey(wi331Dialog), findsNothing);
+        expect(r.body, wi146Example);
+        expect(r.bodyChanges, isEmpty);
+      },
+      variant: macOnly,
+    );
+
+    testWidgets(
+      'an empty Headers name draws no text in the preview header band',
+      (tester) async {
+        final r = await wi331Pump(tester);
+        await wi331ShowDialog(r);
+        await wi331Type(tester, wi331Headers, 'Ant, , Cat');
+
+        final band = find.descendant(
+          of: find.byKey(wi331Preview),
+          matching: find.byType(Text),
+        );
+        final texts = [for (final e in band.evaluate()) (e.widget as Text).data]
+            .whereType<String>()
+            .where((t) => t != '…')
+            .toList();
+        expect(texts, ['Ant', 'Cat']);
+      },
+    );
+
+    testWidgets(
+      'one error line may use the room the other group leaves and two share it',
+      (tester) async {
+        final r = await wi331Pump(tester);
+        await wi331ShowDialog(r);
+        // 420 less padding 48 less the times column and two gaps, halved.
+        const shared = (372 - 9.19 - 28) / 2;
+
+        await wi331Type(tester, wi331Columns, '24');
+        final alone = tester.getSize(find.byKey(wi331ColumnsError)).width;
+        expect(alone, greaterThan(shared + 1), reason: 'room of its own');
+
+        await wi331Type(tester, wi331Rows, '101');
+        final columns = tester.getSize(find.byKey(wi331ColumnsError)).width;
+        final rows = tester.getSize(find.byKey(wi331RowsError)).width;
+        expect(columns, lessThanOrEqualTo(shared + 0.5), reason: 'shared');
+        expect(rows, lessThanOrEqualTo(shared + 0.5), reason: 'shared');
+        expect(
+          tester.getTopLeft(find.byKey(wi331RowsError)).dx,
+          greaterThan(tester.getTopRight(find.byKey(wi331ColumnsError)).dx),
+          reason: 'side by side',
+        );
       },
     );
   });
