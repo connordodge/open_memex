@@ -658,8 +658,10 @@ void main() {
       (tester) async {
         const body = 'Alpha\nBeta\nGamma';
         final g = await _w332Pump(tester, body: body);
-        await _w332CaretAt(tester, 2);
-        await g.rightClick(_w332Glyph(tester, _w332After('Gam', body)));
+        // The caret starts on the LAST line, so neither the old caret nor
+        // the no-caret fallback (the end of the note) is the clicked line.
+        await _w332CaretAt(tester, _w332After('Gam', body));
+        await g.rightClick(_w332Glyph(tester, _w332After('Be', body)));
         expect(_w332Menu(tester), isNotNull);
 
         await _w332Choose(tester, [_w332Insert]);
@@ -667,8 +669,9 @@ void main() {
         expect(find.byKey(wi331Dialog), findsOneWidget, reason: 'dialog');
         await wi331PressInsert(tester);
 
-        final want = wi331Expected(body, 2);
-        expect(want.body, 'Alpha\nBeta\nGamma\n\n$wi331D11');
+        final want = wi331Expected(body, 1);
+        expect(want.body, 'Alpha\nBeta\n\n$wi331D11\n\nGamma');
+        expect(want.body, isNot(wi331Expected(body, null).body));
         expect(g.r.body, want.body);
       },
       variant: macOnly,
@@ -679,14 +682,17 @@ void main() {
       (tester) async {
         const body = 'Alpha\nBeta\nGamma';
         final g = await _w332Pump(tester, body: body, source: true);
-        await g.r.sourceCaret(2);
-        await g.rightClick(_w332SourcePoint(g, _w332After('Gam', body)));
+        // The caret starts on the LAST line (see the live preview test).
+        await g.r.sourceCaret(_w332After('Gam', body));
+        await g.rightClick(_w332SourcePoint(g, _w332After('Be', body)));
 
         await _w332Choose(tester, [_w332Insert]);
         expect(find.byKey(wi331Dialog), findsOneWidget, reason: 'dialog');
         await wi331PressInsert(tester);
 
-        final want = wi331Expected(body, 2);
+        final want = wi331Expected(body, 1);
+        expect(want.body, 'Alpha\nBeta\n\n$wi331D11\n\nGamma');
+        expect(want.body, isNot(wi331Expected(body, null).body));
         expect(g.r.robot.sourceText, want.body);
         expect(g.r.body, want.body);
         expect(
@@ -1485,6 +1491,67 @@ void main() {
     }
   });
 
+  // ------------- AC1 with nothing to copy, cut or paste (verify pins)
+
+  group(
+    'an empty clipboard and a collapsed caret still offer Insert Table',
+    () {
+      testWidgets(
+        'with an empty clipboard a right click in an empty note in live preview shows only Insert Table',
+        (tester) async {
+          final g = await _w332Pump(tester, body: '');
+          g.clipboard();
+          await g.rightClick(rowRectOf(tester, 0, 0).center);
+
+          expect(_w332MenuShape(tester), [_w332Insert]);
+        },
+        variant: macOnly,
+      );
+
+      testWidgets(
+        'with an empty clipboard a right click in an empty note in Source mode shows only Insert Table',
+        (tester) async {
+          final g = await _w332Pump(tester, body: '', source: true);
+          g.clipboard();
+          await g.rightClick(_w332SourcePoint(g, 0));
+
+          expect(_w332MenuShape(tester), [_w332Insert]);
+        },
+        variant: macOnly,
+      );
+
+      testWidgets(
+        'with an empty clipboard a right click on a blank row shows only Insert Table',
+        (tester) async {
+          const body = '- alpha\n\n- beta';
+          final g = await _w332Pump(tester, body: body);
+          final row = _w332RowAt(tester, 8);
+          expect(rowTextOf(tester, 0, row), '', reason: 'fixture: a blank row');
+          expect(rowsHostOf(tester).rowField(row), isNull, reason: 'no field');
+          g.clipboard();
+          await g.rightClick(rowRectOf(tester, 0, row).center);
+
+          expect(_w332MenuShape(tester), [_w332Insert]);
+        },
+        variant: macOnly,
+      );
+
+      testWidgets(
+        'with an empty clipboard a right click in an empty note on a read only vault opens no menu',
+        (tester) async {
+          final g = await _w332Pump(tester, body: '');
+          await g.setWritable(false);
+          g.clipboard();
+          await g.rightClick(rowRectOf(tester, 0, 0).center);
+
+          expect(_w332MenuFinder, findsNothing);
+          expect(find.byKey(const Key(_w332Insert)), findsNothing);
+        },
+        variant: macOnly,
+      );
+    },
+  );
+
   // ----------------------------- AC10: where table items never show
 
   group('no table items where nothing can be written (AC10)', () {
@@ -1504,6 +1571,7 @@ void main() {
         await _w332CaretAt(tester, _w332Title);
         await g.rightClick(_w332Glyph(tester, _w332After('| Low T')));
 
+        expect(_w332Menu(tester).items, isNotEmpty, reason: 'a menu opened');
         expect(find.byKey(const Key(_w332Insert)), findsNothing);
         expect(find.byKey(const Key(_w332TableItem)), findsNothing);
       },
@@ -1526,6 +1594,7 @@ void main() {
         await g.setWritable(false);
         await g.rightClick(_w332SourcePoint(g, _w332After('| Salt a')));
 
+        expect(_w332Menu(tester).items, isNotEmpty, reason: 'a menu opened');
         expect(find.byKey(const Key(_w332Insert)), findsNothing);
         expect(find.byKey(const Key(_w332TableItem)), findsNothing);
       },
@@ -1568,6 +1637,8 @@ void main() {
             : tester.getTopLeft(marker.first) + const Offset(4, 4);
         await g.rightClick(at);
 
+        // A card is drawn text with no field, so it opens no editor menu at
+        // all today; whatever a card opens must never carry table items.
         expect(find.byKey(const Key(_w332Insert)), findsNothing);
         expect(find.byKey(const Key(_w332TableItem)), findsNothing);
       },
@@ -1734,13 +1805,34 @@ void main() {
         await tester.pump(const Duration(milliseconds: 200));
         expect(
           flashAlpha(tester, edit.caret),
-          inExclusiveRange(full * 0.3, full * 0.7),
-          reason: 'fading out between 400 ms and 600 ms',
+          closeTo(full * 0.5, full * 0.06),
+          reason: 'half way down a fade from 400 ms to 600 ms',
+        );
+
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(
+          flashAlpha(tester, edit.caret),
+          closeTo(full * 0.25, full * 0.06),
+          reason: 'a quarter left at 550 ms',
         );
         await pumpFrames(tester);
       },
       variant: macOnly,
     );
+
+    testWidgets('the new row flash is gone by 610 ms', (tester) async {
+      final edit = await addRowBelowFromGrid(tester);
+      await tester.pump(const Duration(milliseconds: 590));
+      expect(
+        flashAlpha(tester, edit.caret),
+        closeTo(0, 0.1 * OmColors.accentMark.a),
+        reason: 'nearly faded out at 590 ms',
+      );
+
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(_w332Flashes(tester), isEmpty, reason: 'gone at 610 ms');
+      await pumpFrames(tester);
+    }, variant: macOnly);
 
     testWidgets('typing in the flashing row ends the flash at once', (
       tester,
