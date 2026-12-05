@@ -276,6 +276,9 @@ class _Parser {
   final _root = <_Item>[];
   final _stack = <_Item>[];
   var _list = 0;
+  // Whether an item has been added since the last list ended. The stack
+  // alone can't tell: an off-map line pops every item before the list ends.
+  var _listOpen = false;
 
   // Off-map counts (R10).
   var _paragraphs = 0;
@@ -438,8 +441,9 @@ class _Parser {
   }
 
   void _endList() {
-    if (_stack.isEmpty) return;
     _stack.clear();
+    if (!_listOpen) return;
+    _listOpen = false;
     _list++;
   }
 
@@ -458,6 +462,7 @@ class _Parser {
     );
     (_stack.isEmpty ? _root : _stack.last.children).add(item);
     _stack.add(item);
+    _listOpen = true;
   }
 
   void _continue(_Item owner, int i, String content) {
