@@ -41,6 +41,9 @@ pub mod words;
 pub enum Role {
     Daily,
     Topic,
+    /// WI #363 skeleton: not parsed or stored yet.
+    #[value(skip)]
+    MindMap,
 }
 
 impl Role {
@@ -49,6 +52,7 @@ impl Role {
         match self {
             Role::Daily => "daily",
             Role::Topic => "topic",
+            Role::MindMap => "",
         }
     }
 
@@ -142,11 +146,15 @@ mod tests {
     fn role_parses_exact_names_only() {
         assert_eq!(Role::parse("daily"), Some(Role::Daily));
         assert_eq!(Role::parse("topic"), Some(Role::Topic));
-        for bad in ["", "Topic", "DAILY", "bogus", " topic"] {
+        assert_eq!(Role::parse("mind-map"), Some(Role::MindMap));
+        for bad in [
+            "", "Topic", "DAILY", "bogus", " topic", "Mind-Map", "mind_map", "mindmap",
+        ] {
             assert_eq!(Role::parse(bad), None, "{bad:?}");
         }
         assert_eq!(Role::Daily.as_str(), "daily");
         assert_eq!(Role::Topic.as_str(), "topic");
+        assert_eq!(Role::MindMap.as_str(), "mind-map");
     }
 
     #[test]

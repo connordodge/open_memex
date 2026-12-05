@@ -18,6 +18,8 @@ pub struct NoteListItem {
     pub snippet: String,
     pub version: i64,
     pub updated_at: i64,
+    /// The frontmatter `role` when it is a JSON string, else `None`.
+    pub role: Option<String>,
 }
 
 /// `VaultDb.listNotes`: up to `limit` notes, newest `updated_at` first,
@@ -35,6 +37,7 @@ pub fn list_notes(vault: &Vault, limit: i64) -> Result<Vec<NoteListItem>> {
             snippet: snippet(&content_md),
             version: r.get(3)?,
             updated_at: r.get(4)?,
+            role: None,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -211,6 +214,8 @@ pub struct NoteTitle {
     pub id: String,
     pub title: String,
     pub updated_at: i64,
+    /// The frontmatter `role` when it is a JSON string, else `None`.
+    pub role: Option<String>,
 }
 
 /// `VaultDb.allTitles`: up to `limit` (id, title) rows, newest first.
@@ -223,6 +228,7 @@ pub fn all_titles(vault: &Vault, limit: i64) -> Result<Vec<NoteTitle>> {
             id: r.get(0)?,
             title: r.get(1)?,
             updated_at: r.get(2)?,
+            role: None,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
