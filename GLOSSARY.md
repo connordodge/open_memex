@@ -315,3 +315,9 @@ _Avoid_: auto-update, upgrade, patch
 **Appcast**:
 The signed feed of Releases, in Sparkle's appcast XML format, that Self-update reads to learn the newest version and where to download it.
 _Avoid_: update feed, manifest, releases.json
+
+## Mind maps (#348)
+
+**Mind map**:
+A note shown and edited as a radiating map: its title is the central node and the nested bullet list in its body holds every other node, with nesting as parent and child and list order as sibling order.
+_Avoid_: canvas (a board of whole notes), graph view (automatic, read-only), mindmap, brainstorm
