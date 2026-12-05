@@ -10,6 +10,7 @@ import 'dart:ui' show TextRange;
 import 'package:characters/characters.dart';
 
 import 'attachment_insert.dart';
+import 'markdown_inline.dart';
 import 'markdown_lines.dart';
 import 'markdown_table.dart';
 import 'table_geometry.dart';
@@ -264,7 +265,9 @@ List<String>? parseTableHeaders(String headers) {
 /// joined by `\n`, with no terminator after the last line. With [headers]
 /// the header cells hold those names (an unescaped `|` written `\|`, R2) and
 /// the column count is `headers.length`; otherwise [columns] blank header
-/// cells.
+/// cells. The header line always splits into exactly that many cells: a
+/// wikilink that names would form across a cell pipe has its `[[` written
+/// `[\[` (R2).
 String buildTable({
   required int columns,
   required int rows,
@@ -273,7 +276,7 @@ String buildTable({
   final count = headers?.length ?? columns;
   final header = headers == null
       ? List<String>.filled(count, '')
-      : [for (final name in headers) _escapePipes(name)];
+      : _headerCells(headers);
   final model = _TableModel(
     indent: '',
     columnCount: count,
@@ -375,6 +378,57 @@ String _trimSpaces(String text) {
     to--;
   }
   return text.substring(from, to);
+}
+
+/// The header cell texts for [headers] (R2): each name's cell-splitting `|`
+/// written `\|`; then, judged on the joined header line, a wikilink that
+/// spans a cell pipe has its opening `[[` written `[\[`, and any other pipe
+/// that would still split inside a name is written `\|`, until the line
+/// splits into exactly `headers.length` cells. Padding adds only spaces
+/// after cell text, which never changes either decision.
+List<String> _headerCells(List<String> headers) {
+  final names = [for (final name in headers) _escapePipes(name)];
+  while (true) {
+    final starts = <int>[];
+    final line = StringBuffer('| ');
+    for (var i = 0; i < names.length; i++) {
+      if (i > 0) line.write(' | ');
+      starts.add(line.length);
+      line.write(names[i]);
+    }
+    line.write(' |');
+    final text = line.toString();
+    final separators = {for (final start in starts.skip(1)) start - 2};
+    // The name holding header-line offset [at], and [at] within it.
+    (int, int) nameAt(int at) {
+      final i = starts.lastIndexWhere((start) => start <= at);
+      return (i, at - starts[i]);
+    }
+
+    final crossing = tokenizeInline(text)
+        .where((token) => token.kind == InlineTokenKind.wikilink)
+        .map((token) => token.span)
+        .where(
+          (span) =>
+              separators.any((pipe) => span.start < pipe && pipe < span.end),
+        )
+        .firstOrNull;
+    if (crossing != null) {
+      final (i, at) = nameAt(crossing.start);
+      names[i] = names[i].replaceRange(at + 1, at + 1, r'\');
+      continue;
+    }
+    final stray = splitTableLine(text).pipes
+        .where((pipe) => pipe > 0 && pipe < text.length - 1)
+        .where((pipe) => !separators.contains(pipe))
+        .firstOrNull;
+    if (stray != null) {
+      final (i, at) = nameAt(stray);
+      names[i] = names[i].replaceRange(at, at, r'\');
+      continue;
+    }
+    return names;
+  }
 }
 
 /// [name] with every cell-splitting `|` (not already escaped, not inside a
@@ -598,15 +652,9 @@ final class _SourceTable {
         rowCells: [_cellStarts(delimiter)],
         headerCount: columnCount,
       ).column;
-      // The delimiter has the header's cell count (classifyLines).
-      final headerCell = header.cells[column];
-      return (
-        cell: TableCellRef(0, column),
-        within: (offset - delimiter.cells[column].start).clamp(
-          0,
-          headerCell.end - headerCell.start,
-        ),
-      );
+      // Delimiter offsets say nothing about the header text's characters,
+      // so the caret counts as at the header cell's text start (R9).
+      return (cell: TableCellRef(0, column), within: 0);
     }
     final line = rows[target.row];
     final within = target.column < line.cells.length
