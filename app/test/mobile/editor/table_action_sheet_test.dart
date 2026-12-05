@@ -26,7 +26,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/db.dart' show Note;
 import 'package:open_memex_app/src/editor/table_edits.dart'
-    show TableAction, normalizeTable, planTableInsert;
+    show TableAction, applyTableAction, normalizeTable, planTableInsert;
 import 'package:open_memex_app/src/mobile/editor/insert_table_dialog.dart';
 import 'package:open_memex_app/src/mobile/editor/mobile_editor.dart';
 import 'package:open_memex_app/src/state/editor_controller.dart';
@@ -163,6 +163,17 @@ List<String> _captionLines(WidgetTester tester) {
   }
   texts.sort((a, b) => a.$1.compareTo(b.$1));
   return [for (final (_, t) in texts) t];
+}
+
+/// Activates the sheet item [key] twice from VoiceOver in one frame (a
+/// double activation, no frame between): both reach the item's handler.
+Future<void> _activateTwice(WidgetTester tester, Key key) async {
+  final semantics = tester.ensureSemantics();
+  await tester.pump();
+  final node = tester.getSemantics(find.byKey(key));
+  node.owner!.performAction(node.id, SemanticsAction.tap);
+  node.owner!.performAction(node.id, SemanticsAction.tap);
+  semantics.dispose();
 }
 
 void main() {
@@ -1226,6 +1237,483 @@ void main() {
           '$_after',
         );
         expect(wi262FieldFocused(tester), isTrue, reason: 'focus is back');
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC1 and AC2 a range selection', () {
+    testWidgets(
+      'a range selection takes the cell at its extent for the button and the sheet',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        await wi334EditorWith(tester, _bodyCell);
+        await _showTableButton(tester);
+        final (text, _) = wi334Parse(_bodyCell);
+        // From the header's Title cell (base) to row 2's Status cell (extent).
+        final base = text.indexOf('Title') + 1;
+        final extent = text.indexOf('Queued') + 2;
+        wi262Controller(tester).selection = TextSelection(
+          baseOffset: base,
+          extentOffset: extent,
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(_tableNode(tester).label, 'Table actions');
+
+        await wi333TapTable(tester);
+        await wi334KeyboardDrops(tester);
+
+        expect(_captionLines(tester), ['Table', 'Row 2, Status column']);
+        expect(_enabled(tester, wi334DeleteRowKey), isTrue, reason: 'row 2');
+        await wi334Tap(tester, wi334DeleteRowKey);
+        final (_, caret) = wi334Parse(_bodyCell);
+        final expected = applyTableAction(
+          text,
+          target: caret,
+          action: TableAction.deleteRow,
+        )!;
+        expect(
+          wi262Controller(tester).text,
+          text.replaceRange(expected.start, expected.end, expected.replacement),
+          reason: 'row 2 (the extent) was deleted',
+        );
+        semantics.dispose();
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a range selection with its extent outside the table reads Insert table',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        await wi334EditorWith(tester, _bodyCell);
+        await _showTableButton(tester);
+        final (text, _) = wi334Parse(_bodyCell);
+        // From row 2's Status cell (base) to the line after the table.
+        wi262Controller(tester).selection = TextSelection(
+          baseOffset: text.indexOf('Queued') + 2,
+          extentOffset: text.indexOf('After') + 2,
+        );
+        await tester.pump();
+        await tester.pump();
+
+        expect(_tableNode(tester).label, 'Insert table');
+        expect(_faceFill(tester), isNot(OmColors.surface5));
+        await wi333TapTable(tester);
+        expect(find.byKey(mobileInsertTableDialogKey), findsOneWidget);
+        expect(_sheet(), findsNothing);
+        semantics.dispose();
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC3 the sheet drawn as M7', () {
+    testWidgets(
+      'the sheet draws three surface4 r14 groups on the scrim with its separators and the selected Align segment as M7',
+      (tester) async {
+        await wi334EditorWith(tester, _bodyCell);
+        await wi334OpenSheet(tester);
+
+        final scrim = tester.widget<ModalBarrier>(
+          find.byType(ModalBarrier).last,
+        );
+        expect(scrim.color, const Color(0x8C000000), reason: 'scrim');
+        expect(scrim.dismissible, isTrue, reason: 'a scrim tap closes it');
+
+        final groups = tester
+            .widgetList<Material>(_inSheet(find.byType(Material)))
+            .where((m) => m.color == OmColors.surface4)
+            .toList();
+        expect(groups, hasLength(3), reason: 'main, Insert table, Cancel');
+        for (final group in groups) {
+          expect(
+            group.shape,
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          );
+          expect(group.clipBehavior, Clip.antiAlias);
+        }
+
+        final separator = const Color(0xFFFFFCF0).withAlpha(20);
+        final separators = _inSheet(
+          find.byWidgetPredicate(
+            (w) => w is ColoredBox && w.color == separator,
+          ),
+        );
+        // ROWS, COLUMNS and ALIGN COLUMN headers, and four rows under one.
+        expect(separators, findsNWidgets(7), reason: 'alpha 20 separators');
+        for (final element in separators.evaluate()) {
+          expect((element.renderObject! as RenderBox).size.height, 1);
+        }
+
+        final track = find.ancestor(
+          of: find.byKey(wi334AlignLeftKey),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is Container &&
+                (w.decoration as BoxDecoration?)?.color == OmColors.surface3,
+          ),
+        );
+        expect(track, findsOneWidget, reason: 'surface3 track');
+        expect(
+          (tester.widget<Container>(track).decoration! as BoxDecoration)
+              .borderRadius,
+          BorderRadius.circular(9),
+        );
+        expect(
+          tester.getRect(track).height,
+          closeTo(40, 0.5),
+          reason: '36 high segments in a 40 track',
+        );
+        expect(
+          tester.getRect(find.byKey(wi334AlignLeftKey)).height,
+          closeTo(36, 0.5),
+        );
+
+        // Left is selected (no alignment): r7 surface5 with a shadow.
+        final on = wi333Decoration(tester, find.byKey(wi334AlignLeftKey))!;
+        expect(on.borderRadius, BorderRadius.circular(7));
+        expect(on.boxShadow, hasLength(1));
+        expect(on.boxShadow!.single.color, const Color(0x66000000));
+        expect(on.boxShadow!.single.offset, const Offset(0, 1));
+        expect(on.boxShadow!.single.blurRadius, 3);
+        for (final key in [wi334AlignCenterKey, wi334AlignRightKey]) {
+          final off = wi333Decoration(tester, find.byKey(key))!;
+          expect(off.borderRadius, BorderRadius.circular(7), reason: '$key');
+          expect(off.boxShadow ?? const [], isEmpty, reason: '$key no shadow');
+          expect(off.color, isNull, reason: '$key no fill');
+        }
+        final iconSizes = [
+          for (final key in [
+            wi334AlignLeftKey,
+            wi334AlignCenterKey,
+            wi334AlignRightKey,
+          ])
+            tester
+                .widget<Icon>(
+                  find.descendant(
+                    of: find.byKey(key),
+                    matching: find.byType(Icon),
+                  ),
+                )
+                .size,
+        ];
+        expect(iconSizes, [16, 16, 16]);
+        expect(
+          _labelStyle(tester, wi334AlignLeftKey, 'Left').fontSize,
+          15,
+          reason: 'segment label 15',
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'the caption section headers and rows keep the M7 spacing and item geometry',
+      (tester) async {
+        await wi334EditorWith(tester, _bodyCell);
+        await wi334OpenSheet(tester);
+
+        Rect r(Finder f) => tester.getRect(f);
+        Finder under(Key key, Finder f) =>
+            find.descendant(of: find.byKey(key), matching: f);
+        final sheet = r(_sheet());
+        final title = r(_inSheet(find.text('Table')));
+        final cell = r(_inSheet(find.text('Row 2, Status column')));
+        final rows = r(_inSheet(find.text('ROWS')));
+        final columns = r(_inSheet(find.text('COLUMNS')));
+        final align = r(_inSheet(find.text('ALIGN COLUMN')));
+        final addAbove = r(find.byKey(wi334AddRowAboveKey));
+        final deleteRow = r(find.byKey(wi334DeleteRowKey));
+        final addLeft = r(find.byKey(wi334AddColumnLeftKey));
+        final deleteColumn = r(find.byKey(wi334DeleteColumnKey));
+        final segment = r(find.byKey(wi334AlignLeftKey));
+        final insert = r(find.byKey(wi334InsertTableKey));
+
+        expect(title.top - sheet.top, closeTo(12, 1), reason: 'caption top 12');
+        expect(cell.top - title.bottom, closeTo(2, 1), reason: 'caption gap');
+        expect(title.center.dx, closeTo(195, 1), reason: 'centred');
+        expect(cell.center.dx, closeTo(195, 1), reason: 'centred');
+        expect(rows.top - cell.bottom, closeTo(25, 1), reason: '10 + 1 + 14');
+        expect(rows.left, closeTo(8 + 16, 1), reason: 'eyebrow inset 16');
+        expect(addAbove.top - rows.bottom, closeTo(6, 1), reason: 'under 6');
+        expect(columns.top - deleteRow.bottom, closeTo(15, 1), reason: '1+14');
+        expect(addLeft.top - columns.bottom, closeTo(6, 1));
+        expect(align.top - deleteColumn.bottom, closeTo(15, 1), reason: '1+14');
+        expect(segment.top - align.bottom, closeTo(6 + 2 + 2, 1));
+        expect(
+          insert.top - 8 - segment.bottom,
+          closeTo(2 + 12, 1),
+          reason: 'track pad 2, group pad 12',
+        );
+        for (final (key, label, _) in wi334Actions.take(6)) {
+          final icon = under(key, find.byType(Icon));
+          final text = under(key, find.text(label));
+          expect(tester.widget<Icon>(icon).size, 22, reason: '$label icon 22');
+          expect(r(icon).left, closeTo(8 + 16, 1), reason: '$label inset 16');
+          expect(
+            r(text).left - r(icon).right,
+            closeTo(10, 1),
+            reason: '$label 10 from its icon',
+          );
+          expect(r(text).center.dy, closeTo(r(icon).center.dy, 1.5));
+        }
+        final insertIcon = under(wi334InsertTableKey, find.byType(Icon));
+        final insertText = under(
+          wi334InsertTableKey,
+          find.text('Insert table…'),
+        );
+        expect(tester.widget<Icon>(insertIcon).size, 22);
+        expect(
+          r(insertText).left - r(insertIcon).right,
+          closeTo(10, 1),
+          reason: 'Insert table 10 from its icon',
+        );
+        expect(
+          (r(insertIcon).left + r(insertText).right) / 2,
+          closeTo(195, 1.5),
+          reason: 'icon and label centred together',
+        );
+        expect(
+          r(under(wi334CancelKey, find.text('Cancel'))).center.dx,
+          closeTo(195, 1),
+          reason: 'centred',
+        );
+        expect(
+          under(wi334CancelKey, find.byType(Icon)),
+          findsNothing,
+          reason: 'Cancel has no icon',
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets('on an iPad the sheet is 480 wide and centred on the bottom', (
+      tester,
+    ) async {
+      await wi334EditorWith(tester, _bodyCell, size: MobileSize.iPad);
+      await wi334OpenSheet(tester);
+
+      final sheet = tester.getRect(_sheet());
+      expect(sheet.width, closeTo(480, 0.5));
+      expect(sheet.center.dx, closeTo(590, 0.5));
+      expect(sheet.bottom, closeTo(820, 0.5));
+    }, variant: _ios);
+
+    for (final (name, viewPadding) in [
+      (
+        'on a short screen the main group scrolls between the safe area padding top and bottom',
+        false,
+      ),
+      (
+        'on a short screen the main group scrolls between the view padding top and bottom',
+        true,
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        await wi334EditorWith(tester, _bodyCell);
+        await wi334OpenSheet(tester);
+
+        const inset = FakeViewPadding(top: 47, bottom: 34);
+        if (viewPadding) {
+          tester.view.viewPadding = inset;
+        } else {
+          tester.view.padding = inset;
+        }
+        tester.view.physicalSize = const Size(390, 420);
+        await settleMobile(tester);
+
+        expect(tester.takeException(), isNull, reason: 'no overflow');
+        final sheet = tester.getRect(_sheet());
+        expect(sheet.top, closeTo(47 + 8, 0.5), reason: '8 under the top');
+        expect(sheet.bottom, closeTo(420 - 34, 0.5), reason: 'above bottom');
+        expect(
+          tester.getRect(find.byKey(wi334CancelKey)).bottom,
+          closeTo(420 - 34, 0.5),
+        );
+        expect(
+          _inSheet(find.byType(SingleChildScrollView)),
+          findsOneWidget,
+          reason: 'the main group scrolls',
+        );
+        final rowsBefore = tester.getRect(_inSheet(find.text('ROWS'))).top;
+        await tester.drag(
+          _inSheet(find.byType(SingleChildScrollView)),
+          const Offset(0, -120),
+        );
+        await tester.pump();
+        expect(
+          tester.getRect(_inSheet(find.text('ROWS'))).top,
+          lessThan(rowsBefore - 50),
+          reason: 'scrolled',
+        );
+        expect(
+          tester.getRect(find.byKey(wi334CancelKey)).bottom,
+          closeTo(420 - 34, 0.5),
+          reason: 'Cancel stays put',
+        );
+      }, variant: _ios);
+    }
+  });
+
+  group('AC5 and AC6 pinned contracts of the sheet', () {
+    for (final (name, key) in [
+      (
+        'two taps on Add Row Below in the same frame give one action',
+        wi334AddRowBelowKey,
+      ),
+      (
+        'two taps on Delete Column in the same frame give one action',
+        wi334DeleteColumnKey,
+      ),
+      (
+        'two taps on Align Center in the same frame give one action',
+        wi334AlignCenterKey,
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        await wi334EditorWith(tester, _bodyCell);
+        await wi334OpenSheet(tester);
+        final stop = wi334RecordValues(wi262Controller(tester));
+        // Both activations land before a frame.
+
+        await _activateTwice(tester, key);
+        await settleMobile(tester);
+
+        expect(stop(), hasLength(1), reason: 'one value change');
+        final action = wi334Actions.firstWhere((a) => a.$1 == key).$3;
+        expect(wi334Field(tester), wi334Applied(_bodyCell, action));
+        expect(
+          find.byKey(mobileEditorFieldKey),
+          findsOneWidget,
+          reason: 'page',
+        );
+        expect(_sheet(), findsNothing);
+      }, variant: _ios);
+    }
+
+    testWidgets('two taps on Insert table in the same frame open one dialog', (
+      tester,
+    ) async {
+      await wi334EditorWith(tester, _bodyCell);
+      await wi334OpenSheet(tester);
+      // Both activations land before a frame.
+
+      await _activateTwice(tester, wi334InsertTableKey);
+      await settleMobile(tester);
+
+      expect(find.byKey(mobileInsertTableDialogKey), findsOneWidget);
+      await wi334Tap(tester, mobileInsertTableCancelKey);
+      expect(find.byKey(mobileInsertTableDialogKey), findsNothing);
+      expect(find.byKey(mobileEditorFieldKey), findsOneWidget, reason: 'page');
+    }, variant: _ios);
+
+    testWidgets(
+      'two taps on Cancel in the same frame close the sheet and nothing else',
+      (tester) async {
+        await wi334EditorWith(tester, _bodyCell);
+        await wi334OpenSheet(tester);
+        // Both activations land before a frame.
+
+        await _activateTwice(tester, wi334CancelKey);
+        await settleMobile(tester);
+
+        expect(_sheet(), findsNothing);
+        expect(
+          find.byKey(mobileEditorFieldKey),
+          findsOneWidget,
+          reason: 'page',
+        );
+        expect(wi334Field(tester), _bodyCell);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'after a refill that left no caret the action changes nothing and closes the sheet',
+      (tester) async {
+        await wi334EditorWith(tester, _bodyCell);
+        await wi334OpenSheet(tester);
+        final (text, _) = wi334Parse(_bodyCell);
+        wi262Controller(tester).value = TextEditingValue(
+          text: '$text\nMore\n',
+          selection: const TextSelection.collapsed(offset: -1),
+        );
+        await settleMobile(tester);
+        final stop = wi334RecordValues(wi262Controller(tester));
+
+        await wi334Tap(tester, wi334AddRowBelowKey);
+
+        expect(_sheet(), findsNothing, reason: 'closed');
+        expect(
+          [for (final v in stop()) v.text],
+          everyElement('$text\nMore\n'),
+          reason: 'the text is never written',
+        );
+        expect(wi262Controller(tester).text, '$text\nMore\n');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'on a read only note the Table button in a table opens no sheet and no dialog',
+      (tester) async {
+        final rig = await wi334EditorWith(tester, _bodyCell);
+        rig.read(mobileDeletedNotesProvider.notifier).state = {wi261TodayNote};
+        await settleMobile(tester);
+        expect(rig.read(mobileEditorReadOnlyProvider(wi261TodayNote)), isTrue);
+
+        await wi333TapTable(tester);
+
+        expect(_sheet(), findsNothing);
+        expect(find.byKey(mobileInsertTableDialogKey), findsNothing);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'Insert table in the sheet opens no dialog when the note became read only while it was up',
+      (tester) async {
+        final rig = await wi334EditorWith(tester, _bodyCell);
+        await wi334OpenSheet(tester);
+        rig.read(mobileDeletedNotesProvider.notifier).state = {wi261TodayNote};
+        await settleMobile(tester);
+
+        await wi334Tap(tester, wi334InsertTableKey);
+
+        expect(_sheet(), findsNothing, reason: 'closed');
+        expect(find.byKey(mobileInsertTableDialogKey), findsNothing);
+        expect(wi262Controller(tester).text, wi334Parse(_bodyCell).$1);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'Insert table in the sheet opens no dialog when another note opened while it was up',
+      (tester) async {
+        final rig = await wi334EditorWith(tester, _bodyCell);
+        await wi334OpenSheet(tester);
+        rig
+            .read(editorControllerProvider.notifier)
+            .loadNote(
+              Note(
+                id: wi261TopicNote,
+                title: wi261TopicTitle,
+                contentMd: wi261TopicBody,
+                frontmatter: '{"role":"topic"}',
+                version: 1,
+                createdAt: 1794000000000,
+                updatedAt: 1795000000000,
+                tags: const [],
+              ),
+            );
+        await settleMobile(tester);
+
+        await wi334Tap(tester, wi334InsertTableKey);
+
+        expect(_sheet(), findsNothing, reason: 'closed');
+        expect(find.byKey(mobileInsertTableDialogKey), findsNothing);
       },
       variant: _ios,
     );
