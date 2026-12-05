@@ -11,6 +11,9 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:open_memex_app/src/state/command_palette_state.dart'
+    show palettePreviewProvider;
+import 'package:open_memex_app/src/state/palette_preview_state.dart';
 import 'package:open_memex_app/src/editor/table_edits.dart';
 import 'package:open_memex_app/src/widgets/editor/insert_table_dialog.dart';
 
@@ -84,7 +87,15 @@ Future<Wi146Harness> wi331Pump(
   WidgetTester tester, {
   String body = wi146Example,
 }) async {
-  final r = await wi146Pump(tester, body: body);
+  // Production installs the preview reader through palettePassagesOverrides;
+  // without it the palette preview pane stays empty.
+  final r = await wi146Pump(
+    tester,
+    body: body,
+    extraOverrides: [
+      palettePreviewProvider.overrideWith(PalettePreviewReader.new),
+    ],
+  );
   await r.open();
   return r;
 }
