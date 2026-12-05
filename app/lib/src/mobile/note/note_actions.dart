@@ -656,7 +656,9 @@ class MobileAlertAction {
 /// The iOS alert (common.md, A2.4): `surface4`, r16, ring alpha 36, 280
 /// wide and centred, [title] (Inter 600 17/1.29 `fg0`), then [detail]
 /// (14/1.36 `fg1`) or [body], then a row of [actions] (46 high, alpha 20
-/// separators). In the 200% layouts the actions stack.
+/// separators). In the 200% layouts the actions stack. With
+/// [pinActions], only the title and content scroll when the alert does not
+/// fit (above the keyboard): the actions stay shown below them.
 class MobileAlert extends StatelessWidget {
   const MobileAlert({
     super.key,
@@ -665,6 +667,7 @@ class MobileAlert extends StatelessWidget {
     this.detail,
     this.body,
     required this.actions,
+    this.pinActions = false,
   });
 
   final String title;
@@ -672,6 +675,7 @@ class MobileAlert extends StatelessWidget {
   final String? detail;
   final Widget? body;
   final List<MobileAlertAction> actions;
+  final bool pinActions;
 
   @override
   Widget build(BuildContext context) {
@@ -680,6 +684,60 @@ class MobileAlert extends StatelessWidget {
     final body = this.body;
     final stacked = mobileLargeText(context);
     final buttons = [for (final a in actions) _AlertButton(action: a)];
+    final content = <Widget>[
+      Padding(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          20,
+          16,
+          detail != null
+              ? 4
+              : body != null
+              ? 12
+              : 18,
+        ),
+        child: Semantics(
+          header: true,
+          child: Text(
+            title,
+            key: titleKey,
+            textAlign: TextAlign.center,
+            style: OmType.sans(size: 17, height: 1.29, weight: FontWeight.w600),
+          ),
+        ),
+      ),
+      if (detail != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+          child: Text(
+            detail,
+            textAlign: TextAlign.center,
+            style: OmType.sans(size: 14, height: 1.36, color: OmColors.fg1),
+          ),
+        ),
+      if (body != null)
+        Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 18), child: body),
+    ];
+    final buttonRows = <Widget>[
+      Container(height: 1, color: separator),
+      if (stacked)
+        for (final (i, b) in buttons.indexed) ...[
+          if (i > 0) Container(height: 1, color: separator),
+          b,
+        ]
+      else
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (i, b) in buttons.indexed) ...[
+                if (i > 0) Container(width: 1, color: separator),
+                Expanded(child: b),
+              ],
+            ],
+          ),
+        ),
+    ];
     return Center(
       child: Padding(
         padding: EdgeInsets.fromLTRB(
@@ -697,75 +755,30 @@ class MobileAlert extends StatelessWidget {
               side: BorderSide(color: const Color(0xFFFFFCF0).withAlpha(36)),
             ),
             clipBehavior: Clip.antiAlias,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      16,
-                      20,
-                      16,
-                      detail != null
-                          ? 4
-                          : body != null
-                          ? 12
-                          : 18,
-                    ),
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        title,
-                        key: titleKey,
-                        textAlign: TextAlign.center,
-                        style: OmType.sans(
-                          size: 17,
-                          height: 1.29,
-                          weight: FontWeight.w600,
+            child: pinActions
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Flexible(
+                        child: SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: content,
+                          ),
                         ),
                       ),
+                      ...buttonRows,
+                    ],
+                  )
+                : SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [...content, ...buttonRows],
                     ),
                   ),
-                  if (detail != null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
-                      child: Text(
-                        detail,
-                        textAlign: TextAlign.center,
-                        style: OmType.sans(
-                          size: 14,
-                          height: 1.36,
-                          color: OmColors.fg1,
-                        ),
-                      ),
-                    ),
-                  if (body != null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
-                      child: body,
-                    ),
-                  Container(height: 1, color: separator),
-                  if (stacked)
-                    for (final (i, b) in buttons.indexed) ...[
-                      if (i > 0) Container(height: 1, color: separator),
-                      b,
-                    ]
-                  else
-                    IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          for (final (i, b) in buttons.indexed) ...[
-                            if (i > 0) Container(width: 1, color: separator),
-                            Expanded(child: b),
-                          ],
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
           ),
         ),
       ),

@@ -16,16 +16,19 @@ import '../../state/tags_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import 'accessory_edits.dart';
+import 'insert_table_dialog.dart';
 import 'link_suggestions.dart';
 import 'tag_suggestions.dart';
 import 'web_link_dialog.dart';
 
-/// The keyboard accessory bar (A1.1, pack 262; Spec #296 Req 8-10): `[[`,
-/// Web link, `#`, checklist, bullet, indent, outdent and add photo, editing
-/// the editor field through [controller]. Web link opens the "Add web link"
-/// dialog ([addWebLink]); Add photo calls [onAddPhoto]. Buttons are 39 wide
-/// at text scale 1.0 or less (eight fit beside "Done" on a 390 phone) and
-/// 44 wide above it, always 44 tall.
+/// The keyboard accessory bar (A1.1, pack 262; Spec #296 Req 8-10; Spec
+/// #327 R21): `[[`, Web link, `#`, checklist, bullet, indent, outdent, add
+/// photo and Table, editing the editor field through [controller]. Web
+/// link opens the "Add web link" dialog ([addWebLink]); Add photo calls
+/// [onAddPhoto]; Table (VoiceOver "Insert table") opens the "Insert table"
+/// dialog ([addTable]). Buttons are 39 wide at text scale 1.0 or less and
+/// 44 wide above it, always 44 tall; the keyboard row scrolls them under
+/// "Done" when they do not fit.
 ///
 /// While the field's caret sits in an unclosed `[[`, the "LINK TO NOTE"
 /// panel floats 10 above the bar; in a `#tag` outside fenced code, the "TAG"
@@ -58,6 +61,10 @@ class _AccessoryBarState extends ConsumerState<AccessoryBar> {
   /// Whether the "Add web link" dialog this bar opened is still up: a
   /// second tap (two landing in one frame) opens no second dialog.
   var _webLinkOpen = false;
+
+  /// Whether the "Insert table" dialog this bar opened is still up: a
+  /// second tap (two landing in one frame) opens no second dialog.
+  var _tableOpen = false;
 
   @override
   void initState() {
@@ -159,6 +166,18 @@ class _AccessoryBarState extends ConsumerState<AccessoryBar> {
       await addWebLink(context, widget.controller);
     } finally {
       _webLinkOpen = false;
+    }
+  }
+
+  /// The Table button (Spec #327 R21): outside a table, opens the "Insert
+  /// table" dialog for the field (once at a time; none on a read-only note).
+  Future<void> _table() async {
+    if (_tableOpen) return;
+    _tableOpen = true;
+    try {
+      await addTable(context, widget.controller);
+    } finally {
+      _tableOpen = false;
     }
   }
 
@@ -315,6 +334,13 @@ class _AccessoryBarState extends ConsumerState<AccessoryBar> {
                 icon: LucideIcons.image,
                 width: width,
                 onTap: _addPhoto,
+              ),
+              _BarButton(
+                key: const Key('mobile-accessory-table'),
+                label: 'Insert table',
+                icon: LucideIcons.table2,
+                width: width,
+                onTap: () => unawaited(_table()),
               ),
             ],
           ),

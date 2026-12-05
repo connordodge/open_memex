@@ -295,10 +295,13 @@ void main() {
           );
           previous = box;
         }
+        // Spec #327 R21, R22 (#333): the ninth button, Table, hangs 2 + 9 x
+        // 39 + 2 = 355 wide past B5's eight, so the bar scrolls by exactly
+        // what overhangs Done; B5's eight stay put and fit.
         expect(
           _barScroll(tester).maxScrollExtent,
-          closeTo(0, 0.5),
-          reason: 'the bar does not scroll',
+          closeTo(355 - done.left, 0.5),
+          reason: 'only the Table button overhangs Done',
         );
       }, variant: _ios);
     }

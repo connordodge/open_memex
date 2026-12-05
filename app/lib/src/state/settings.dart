@@ -37,6 +37,7 @@ class AppSettings {
     Map<VaultRef, List<DesktopDestination>>? desktopDestinations,
     this.checkSpelling = true,
     this.checkGrammar = true,
+    this.tableBarNudgeShown = false,
   }) : recentRefs = List.unmodifiable(
          recentRefs ??
              [
@@ -85,6 +86,10 @@ class AppSettings {
   /// only while [checkSpelling] is on (see `spellCheckFlagsProvider`).
   final bool checkGrammar;
 
+  /// Whether the mobile keyboard bar's one-time nudge has played on this
+  /// install (Spec #327 R23, TD6). Absent = not yet.
+  final bool tableBarNudgeShown;
+
   /// The local paths in [recentRefs], in order. Hosted entries are left out.
   late final List<String> recentVaults = List.unmodifiable([
     for (final r in recentRefs)
@@ -108,6 +113,7 @@ class AppSettings {
     Map<VaultRef, List<DesktopDestination>>? desktopDestinations,
     bool? checkSpelling,
     bool? checkGrammar,
+    bool? tableBarNudgeShown,
   }) => AppSettings(
     memexBinaryPath: memexBinaryPath ?? this.memexBinaryPath,
     recentRefs:
@@ -126,6 +132,7 @@ class AppSettings {
     desktopDestinations: desktopDestinations ?? this.desktopDestinations,
     checkSpelling: checkSpelling ?? this.checkSpelling,
     checkGrammar: checkGrammar ?? this.checkGrammar,
+    tableBarNudgeShown: tableBarNudgeShown ?? this.tableBarNudgeShown,
   );
 }
 
@@ -189,6 +196,10 @@ class SettingsController extends StateNotifier<AppSettings> {
   // App-wide spelling flags (Spec #392 req 19). Absent = on.
   static const _kCheckSpelling = 'memex.check_spelling';
   static const _kCheckGrammar = 'memex.check_grammar';
+
+  // Whether the mobile keyboard bar's one-time nudge played on this install
+  // (Spec #327 R23, TD6). Absent = not yet.
+  static const _kTableBarNudgeShown = 'memex.table_bar_nudge_shown';
 
   static const _maxRecents = 8;
 
@@ -272,6 +283,7 @@ class SettingsController extends StateNotifier<AppSettings> {
         desktopDestinations: destinations,
         checkSpelling: _boolOrOn(prefs.get(_kCheckSpelling)),
         checkGrammar: _boolOrOn(prefs.get(_kCheckGrammar)),
+        tableBarNudgeShown: prefs.get(_kTableBarNudgeShown) == true,
       ),
     );
   }
@@ -413,6 +425,13 @@ class SettingsController extends StateNotifier<AppSettings> {
   Future<void> setCheckGrammar(bool value) async {
     await _prefs.setBool(_kCheckGrammar, value);
     state = state.copyWith(checkGrammar: value);
+  }
+
+  /// Records whether the mobile keyboard bar's nudge played (Spec #327 R23)
+  /// and persists it.
+  Future<void> setTableBarNudgeShown(bool value) async {
+    await _prefs.setBool(_kTableBarNudgeShown, value);
+    state = state.copyWith(tableBarNudgeShown: value);
   }
 
   Future<void> setMemexBinary(String? path) async {
