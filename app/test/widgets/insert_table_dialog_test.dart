@@ -1439,4 +1439,59 @@ void main() {
       },
     );
   });
+
+  group('field names and error announcements (AC9)', () {
+    testWidgets(
+      'the Columns Rows and Headers fields are each one text field node named by their label',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        final r = await wi331Pump(tester);
+        await wi331ShowDialog(r);
+
+        for (final (key, label, value) in [
+          (wi331Columns, 'Columns', '3'),
+          (wi331Rows, 'Rows', '2'),
+        ]) {
+          final node = _wi331Semantics(tester, key);
+          expect(
+            node,
+            isSemantics(label: label, value: value, isTextField: true),
+            reason: '$key is one named text field',
+          );
+          expect(node.childrenCount, 0, reason: '$key is a leaf');
+        }
+
+        final headers = _wi331Semantics(tester, wi331Headers);
+        expect(headers.getSemanticsData().flagsCollection.isTextField, isTrue);
+        expect(
+          headers.label.split('\n').first,
+          'Headers',
+          reason: 'named Headers (the placeholder follows)',
+        );
+        expect(headers.childrenCount, 0, reason: 'Headers is a leaf');
+        handle.dispose();
+      },
+    );
+
+    testWidgets(
+      'the Columns and Rows error lines are live regions that read as their own node',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        final r = await wi331Pump(tester);
+        await wi331ShowDialog(r);
+
+        await wi331Type(tester, wi331Columns, '24');
+        await wi331Type(tester, wi331Rows, '101');
+        expect(
+          _wi331Semantics(tester, wi331ColumnsError),
+          isSemantics(label: wi331ColumnsRangeError, isLiveRegion: true),
+        );
+        expect(
+          _wi331Semantics(tester, wi331RowsError),
+          isSemantics(label: wi331RowsRangeError, isLiveRegion: true),
+        );
+        handle.dispose();
+      },
+    );
+  });
 }

@@ -235,6 +235,7 @@ class _InsertTableDialogState extends State<_InsertTableDialog> {
                         label: 'Columns',
                         field: _NumberField(
                           fieldKey: const Key('insert-table-columns'),
+                          semanticsLabel: 'Columns',
                           controller: _columns,
                           focusNode: _focus[_Field.columns]!,
                           order: 1,
@@ -285,6 +286,7 @@ class _InsertTableDialogState extends State<_InsertTableDialog> {
                         label: 'Rows',
                         field: _NumberField(
                           fieldKey: const Key('insert-table-rows'),
+                          semanticsLabel: 'Rows',
                           controller: _rows,
                           focusNode: _focus[_Field.rows]!,
                           order: 2,
@@ -467,7 +469,16 @@ class _NumberGroup extends StatelessWidget {
           if (error == null)
             Text(hint, style: _smallStyle(OmColors.fg2))
           else
-            Text(error, key: errorKey, style: _smallStyle(OmColors.danger)),
+            // A live region: VoiceOver reads the error when it appears.
+            Semantics(
+              container: true,
+              liveRegion: true,
+              child: Text(
+                error,
+                key: errorKey,
+                style: _smallStyle(OmColors.danger),
+              ),
+            ),
         ],
       ),
     );
@@ -479,6 +490,7 @@ class _NumberGroup extends StatelessWidget {
 class _NumberField extends StatelessWidget {
   const _NumberField({
     required this.fieldKey,
+    required this.semanticsLabel,
     required this.controller,
     required this.focusNode,
     required this.order,
@@ -489,6 +501,9 @@ class _NumberField extends StatelessWidget {
   });
 
   final Key fieldKey;
+
+  /// The field's VoiceOver name, the visible label above it.
+  final String semanticsLabel;
   final TextEditingController controller;
   final FocusNode focusNode;
   final double order;
@@ -520,27 +535,33 @@ class _NumberField extends StatelessWidget {
           border: Border.all(color: border),
           borderRadius: BorderRadius.circular(6),
         ),
-        child: TextField(
-          key: fieldKey,
-          controller: controller,
-          focusNode: focusNode,
-          autofocus: autofocus,
-          readOnly: locked,
-          canRequestFocus: !locked,
-          keyboardType: TextInputType.number,
-          textAlign: TextAlign.center,
-          maxLines: 1,
-          style: OmType.mono(
-            size: 13,
-            height: 1.2,
-            color: locked ? OmColors.fg2 : OmColors.fg0,
+        // One VoiceOver node: the field named by its visible label.
+        child: MergeSemantics(
+          child: Semantics(
+            label: semanticsLabel,
+            child: TextField(
+              key: fieldKey,
+              controller: controller,
+              focusNode: focusNode,
+              autofocus: autofocus,
+              readOnly: locked,
+              canRequestFocus: !locked,
+              keyboardType: TextInputType.number,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              style: OmType.mono(
+                size: 13,
+                height: 1.2,
+                color: locked ? OmColors.fg2 : OmColors.fg0,
+              ),
+              decoration: const InputDecoration.collapsed(hintText: null),
+              onChanged: onChanged,
+              // A click elsewhere in the dialog (a stepper, a disabled Insert)
+              // keeps the field focused; outside it is the barrier, which
+              // closes the dialog.
+              onTapOutside: _keepFocus,
+            ),
           ),
-          decoration: const InputDecoration.collapsed(hintText: null),
-          onChanged: onChanged,
-          // A click elsewhere in the dialog (a stepper, a disabled Insert)
-          // keeps the field focused; outside it is the barrier, which
-          // closes the dialog.
-          onTapOutside: _keepFocus,
         ),
       ),
     );
@@ -574,21 +595,31 @@ class _HeadersField extends StatelessWidget {
           border: Border.all(color: active ? OmColors.accent : OmColors.line3),
           borderRadius: BorderRadius.circular(6),
         ),
-        child: TextField(
-          key: const Key('insert-table-headers'),
-          controller: controller,
-          focusNode: focusNode,
-          maxLines: 1,
-          style: OmType.sans(size: 13, height: 1.2),
-          decoration: InputDecoration.collapsed(
-            hintText: 'Name, Date, Notes',
-            hintStyle: OmType.sans(size: 13, height: 1.2, color: OmColors.fg2),
+        // One VoiceOver node: the field named by its visible label.
+        child: MergeSemantics(
+          child: Semantics(
+            label: 'Headers',
+            child: TextField(
+              key: const Key('insert-table-headers'),
+              controller: controller,
+              focusNode: focusNode,
+              maxLines: 1,
+              style: OmType.sans(size: 13, height: 1.2),
+              decoration: InputDecoration.collapsed(
+                hintText: 'Name, Date, Notes',
+                hintStyle: OmType.sans(
+                  size: 13,
+                  height: 1.2,
+                  color: OmColors.fg2,
+                ),
+              ),
+              onChanged: onChanged,
+              // A click elsewhere in the dialog (a stepper, a disabled Insert)
+              // keeps the field focused; outside it is the barrier, which
+              // closes the dialog.
+              onTapOutside: _keepFocus,
+            ),
           ),
-          onChanged: onChanged,
-          // A click elsewhere in the dialog (a stepper, a disabled Insert)
-          // keeps the field focused; outside it is the barrier, which
-          // closes the dialog.
-          onTapOutside: _keepFocus,
         ),
       ),
     );
