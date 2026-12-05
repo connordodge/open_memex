@@ -992,8 +992,16 @@ class _KeyboardRowState extends ConsumerState<_KeyboardRow> {
   }
 
   /// The one-time nudge (R23): left by [overflow] (at most 35) and back.
+  ///
+  /// Reduce Motion skips it and leaves the flag unset. iOS reports Reduce
+  /// Motion as [MediaQueryData.reduceMotion] only; Android's "Remove
+  /// animations" arrives as [MediaQueryData.disableAnimations].
   Future<void> _nudge(double overflow) async {
-    if (_nudgeTaken || MediaQuery.disableAnimationsOf(context)) return;
+    if (_nudgeTaken ||
+        MediaQuery.reduceMotionOf(context) ||
+        MediaQuery.disableAnimationsOf(context)) {
+      return;
+    }
     _nudgeTaken = true;
     if (ref.read(settingsProvider).tableBarNudgeShown) return;
     unawaited(ref.read(settingsProvider.notifier).setTableBarNudgeShown(true));
