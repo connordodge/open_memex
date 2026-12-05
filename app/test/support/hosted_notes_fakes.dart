@@ -148,6 +148,7 @@ class HostedNotesAccess extends LocalNotesAccess {
     writes.add('updateNote:$noteId@$expectedVersion');
     updateBodies.add(contentMd);
     updateTitles.add(title);
+    updateMindMaps.add(mindMap);
     return _write(
       () => super.updateNote(
         noteId: noteId,

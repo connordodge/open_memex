@@ -20,7 +20,7 @@ class LocalNotesAccess implements NotesAccess {
 
   @override
   Future<List<NoteListItem>> listNotes({int limit = 200, String? role}) async =>
-      db?.listNotes(limit: limit) ?? const [];
+      db?.listNotes(limit: limit, role: role) ?? const [];
 
   @override
   Future<Note?> getNote(String id) async => db?.getNote(id);
@@ -107,6 +107,7 @@ class LocalNotesAccess implements NotesAccess {
     title: title,
     contentMd: contentMd,
     noRenameLinks: noRenameLinks,
+    mindMap: mindMap,
   );
 
   @override

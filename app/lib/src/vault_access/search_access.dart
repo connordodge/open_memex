@@ -48,10 +48,11 @@ class SearchHit {
   });
 
   /// Parses one req 34 hit object: `note_id`, `note_title`, `note_role`
-  /// (null, `daily` or `topic`), `day` (null or `YYYY-MM-DD`), `chunk_id`,
-  /// `snippet`, `start_byte` (int or null), `via` (null or `YYYY-MM-DD`) and
-  /// `note_updated_at` (ms epoch), plus the optional `attachment` (null,
-  /// absent or `{name, path}`, Spec #123 R48). A nullable key may be absent.
+  /// (null, `daily`, `topic` or `mind-map`), `day` (null or `YYYY-MM-DD`),
+  /// `chunk_id`, `snippet`, `start_byte` (int or null), `via` (null or
+  /// `YYYY-MM-DD`) and `note_updated_at` (ms epoch), plus the optional
+  /// `attachment` (null, absent or `{name, path}`, Spec #123 R48). A
+  /// nullable key may be absent.
   /// A missing or null required key, or a value of the wrong type, throws
   /// [FormatException].
   factory SearchHit.fromJson(Map<String, Object?> json) {

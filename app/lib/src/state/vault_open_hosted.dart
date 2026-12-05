@@ -141,7 +141,8 @@ class HostedSession {
   final HostedVaultRef vault;
   final HostedClient client;
 
-  /// The `features` the open's server probe reported (D6); empty when none.
+  /// The `features` the open's server probe reported (D6); empty when none,
+  /// and for an offline open (no probe answered).
   final List<String> features;
 
   @override
@@ -382,7 +383,11 @@ Future<VaultOpenOutcome> _probeAndOpen(
     await ref.read(settingsProvider.notifier).rememberRef(vault);
     if (superseded()) return const VaultOpenCancelled();
   }
-  ref.read(hostedSessionProvider.notifier).state = HostedSession(vault, client);
+  ref.read(hostedSessionProvider.notifier).state = HostedSession(
+    vault,
+    client,
+    features: probe.features,
+  );
   ref.read(hostedVaultGoneProvider(vault).notifier).state = false;
   final current = ref.read(currentVaultProvider.notifier);
   if (current.state != vault) current.state = vault;

@@ -322,7 +322,9 @@ class HostedClient {
 
   /// What an info [response] (not a 401) says: notMemex unless it is a 2xx
   /// JSON object with a string `server_version` and an integer
-  /// `api_version`; apiMismatch when that version isn't [kApiVersion].
+  /// `api_version`; apiMismatch when that version isn't [kApiVersion]. A
+  /// connected probe keeps the string entries of the info's `features` list
+  /// (D6); a missing or non-list `features` reads as none.
   static ServerProbe _readInfo(http.Response response) {
     const notMemex = ServerProbe(ServerProbeKind.notMemex);
     if (!_isSuccess(response.statusCode)) return notMemex;
@@ -331,11 +333,19 @@ class HostedClient {
     final serverVersion = info['server_version'];
     final apiVersion = info['api_version'];
     if (serverVersion is! String || apiVersion is! int) return notMemex;
+    if (apiVersion != kApiVersion) {
+      return ServerProbe(
+        ServerProbeKind.apiMismatch,
+        serverVersion: serverVersion,
+      );
+    }
+    final features = info['features'];
     return ServerProbe(
-      apiVersion == kApiVersion
-          ? ServerProbeKind.connected
-          : ServerProbeKind.apiMismatch,
+      ServerProbeKind.connected,
       serverVersion: serverVersion,
+      features: features is List
+          ? List.unmodifiable(features.whereType<String>())
+          : const [],
     );
   }
 

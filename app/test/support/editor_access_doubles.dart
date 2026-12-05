@@ -111,6 +111,7 @@ class EditorNotesAccess extends LocalNotesAccess {
   }) async {
     writes.add('updateNote:$noteId@$expectedVersion');
     updateBodies.add(contentMd);
+    updateMindMaps.add(mindMap);
     _throwIfFailing();
     return super.updateNote(
       noteId: noteId,
