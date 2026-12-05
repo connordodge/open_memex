@@ -167,6 +167,46 @@ void main() {
     });
   });
 
+  group('stepper guards (AC4, Q1)', () {
+    test('steppers stay disabled and do nothing while a field is empty or out of range', () {
+      const form = InsertTableForm();
+      for (final text in ['', '0', '21', '999']) {
+        final c = form.withColumnsText(text);
+        expect(c.canDecrementColumns, isFalse, reason: 'columns "$text"');
+        expect(c.canIncrementColumns, isFalse, reason: 'columns "$text"');
+        expect(c.stepColumns(1).columnsText, c.columnsText, reason: text);
+        expect(c.stepColumns(-1).columnsText, c.columnsText, reason: text);
+        expect(c.canIncrementRows, isTrue, reason: 'rows unaffected');
+      }
+      for (final text in ['', '0', '101', '5000']) {
+        final r = form.withRowsText(text);
+        expect(r.canDecrementRows, isFalse, reason: 'rows "$text"');
+        expect(r.canIncrementRows, isFalse, reason: 'rows "$text"');
+        expect(r.stepRows(1).rowsText, r.rowsText, reason: text);
+        expect(r.stepRows(-1).rowsText, r.rowsText, reason: text);
+        expect(r.canIncrementColumns, isTrue, reason: 'columns unaffected');
+      }
+    });
+
+    test('stepping past a range end or on a locked field changes nothing', () {
+      const form = InsertTableForm();
+      expect(form.withColumnsText('20').stepColumns(1).columnsText, '20');
+      expect(form.withColumnsText('1').stepColumns(-1).columnsText, '1');
+      expect(form.withRowsText('100').stepRows(1).rowsText, '100');
+      expect(form.withRowsText('1').stepRows(-1).rowsText, '1');
+      expect(form.withColumnsText('19').stepColumns(1).columnsText, '20');
+      expect(form.withColumnsText('2').stepColumns(-1).columnsText, '1');
+      expect(form.withRowsText('99').stepRows(1).rowsText, '100');
+      expect(form.withRowsText('2').stepRows(-1).rowsText, '1');
+      final locked = form.withHeadersText('a, b, c');
+      expect(locked.stepColumns(1).columnsText, '3');
+      expect(locked.stepColumns(-1).columnsText, '3');
+      expect(locked.stepColumns(1).headersText, 'a, b, c');
+      final typed = form.withColumnsText('7').withHeadersText('a, b');
+      expect(typed.stepColumns(1).withHeadersText('').columnsText, '7');
+    });
+  });
+
   group('Columns locked by Headers (AC5, R3, R16, L18)', () {
     test('header names set Columns to their count and lock it with the Set by Headers hint', () {
       final form = const InsertTableForm().withHeadersText(
