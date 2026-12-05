@@ -21,6 +21,8 @@ import 'package:open_memex_app/src/editor/table_edits.dart'
     show planTableInsert;
 import 'package:open_memex_app/src/mobile/editor/insert_table_dialog.dart';
 import 'package:open_memex_app/src/mobile/editor/mobile_editor.dart';
+import 'package:open_memex_app/src/mobile/note/note_actions.dart'
+    show MobileAlert;
 import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/mobile/note_actions_state.dart'
     show mobileDeletedNotesProvider;
@@ -1000,5 +1002,188 @@ void main() {
         expect(rig.patches(wi261TodayNote), hasLength(saves), reason: 'none');
       }, variant: _ios);
     }
+  });
+
+  group('AC5 AC6 AC9 verify pins', () {
+    testWidgets(
+      'a tall preview scrolls the body and keeps Cancel and Insert shown above the keyboard',
+      (tester) async {
+        await _editorWith(tester, 'Buy flour|\n');
+        await _open(tester);
+        await wi333Fill(
+          tester,
+          mobileInsertTableHeadersKey,
+          'a1, b2, c3, d4, e5, f6, g7, h8, i9',
+        );
+        await wi333Fill(tester, mobileInsertTableRowsKey, '9');
+
+        final scroller = _inDialog(find.byType(SingleChildScrollView)).first;
+        final scrolls = tester.state<ScrollableState>(
+          find
+              .descendant(of: scroller, matching: find.byType(Scrollable))
+              .first,
+        );
+        expect(
+          scrolls.position.maxScrollExtent,
+          greaterThan(0),
+          reason: 'the body does not fit above the keyboard',
+        );
+        final area = tester.getRect(scroller);
+        final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
+        for (final key in [
+          mobileInsertTableCancelKey,
+          mobileInsertTableInsertKey,
+        ]) {
+          expect(shown(find.byKey(key)), findsOneWidget, reason: '$key shown');
+          final rect = tester.getRect(find.byKey(key));
+          expect(
+            rect.top,
+            greaterThanOrEqualTo(area.bottom - 0.5),
+            reason: '$key sits below the scrolling body, not in it',
+          );
+          expect(
+            rect.bottom,
+            lessThanOrEqualTo(screen.height - wi261KeyboardHeight + 0.5),
+            reason: '$key is above the keyboard',
+          );
+        }
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'past 8 columns and 6 rows the ellipsis column is 24 wide and the ellipsis row 20 high',
+      (tester) async {
+        await _editorWith(tester, 'Buy flour|\n');
+        await _open(tester);
+        await wi333Fill(
+          tester,
+          mobileInsertTableHeadersKey,
+          'a1, b2, c3, d4, e5, f6, g7, h8, i9, j10',
+        );
+        await wi333Fill(tester, mobileInsertTableRowsKey, '9');
+
+        final preview = tester.getRect(find.byKey(mobileInsertTablePreviewKey));
+        expect(preview.width, closeTo(248, 0.5));
+        // 1 border + 24 band + 6 rows x 20 + 5 rules + 1 rule + 20 ellipsis
+        // row + 1 border.
+        expect(preview.height, closeTo(172, 1), reason: '6 rows and a row');
+        final ellipses = find.descendant(
+          of: find.byKey(mobileInsertTablePreviewKey),
+          matching: find.text('…'),
+        );
+        Size cell(Finder ellipsis) => tester.getSize(
+          find.ancestor(of: ellipsis, matching: find.byType(SizedBox)).first,
+        );
+        final first = cell(ellipses.first);
+        expect(first.width, closeTo(24, 0.5), reason: 'the ellipsis column');
+        expect(first.height, closeTo(24, 0.5), reason: 'in the header band');
+        final last = cell(ellipses.last);
+        expect(last.width, closeTo(24, 0.5));
+        expect(last.height, closeTo(20, 0.5), reason: 'the ellipsis row');
+        expect(
+          tester.getRect(ellipses.last).right,
+          lessThan(preview.right),
+          reason: 'inside the border',
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'the no preview box is 248 wide and 67 high so the dialog does not jump',
+      (tester) async {
+        await _editorWith(tester, 'Buy flour|\n');
+        await _open(tester);
+        final preview = tester.getSize(find.byKey(mobileInsertTablePreviewKey));
+
+        await wi333Fill(tester, mobileInsertTableColumnsKey, '24');
+
+        final box = tester.getSize(
+          find
+              .ancestor(
+                of: find.byKey(mobileInsertTableNoPreviewKey),
+                matching: find.byType(CustomPaint),
+              )
+              .first,
+        );
+        expect(box.width, closeTo(248, 0.5));
+        expect(box.height, closeTo(67, 0.5));
+        expect(box.height, closeTo(preview.height, 1), reason: 'same height');
+      },
+      variant: _ios,
+    );
+
+    testWidgets('the stepper targets are drawn 44 wide and 48 high', (
+      tester,
+    ) async {
+      await _editorWith(tester, 'Buy flour|\n');
+      await _open(tester);
+      for (final key in [
+        mobileInsertTableColumnsMinusKey,
+        mobileInsertTableColumnsPlusKey,
+        mobileInsertTableRowsMinusKey,
+        mobileInsertTableRowsPlusKey,
+      ]) {
+        final size = tester.getSize(find.byKey(key));
+        expect(size.width, closeTo(44, 0.5), reason: '$key');
+        expect(size.height, closeTo(48, 0.5), reason: '$key');
+      }
+    }, variant: _ios);
+
+    testWidgets(
+      'an empty Rows field shows its error only after it loses focus',
+      (tester) async {
+        await _editorWith(tester, 'Buy flour|\n');
+        await _open(tester);
+
+        await wi333Fill(tester, mobileInsertTableRowsKey, '');
+
+        expect(find.byKey(mobileInsertTableRowsErrorKey), findsNothing);
+        expect(_disabled(tester, mobileInsertTableInsertKey), isTrue);
+        expect(
+          _line(tester, mobileInsertTableNoPreviewKey),
+          'No preview until Rows is 1 to 100',
+        );
+
+        await tester.tap(wi333Editable(mobileInsertTableColumnsKey));
+        await settleMobile(tester);
+
+        expect(_line(tester, mobileInsertTableRowsErrorKey), _rowsError);
+      },
+      variant: _ios,
+    );
+
+    testWidgets('two activations of Insert in one frame insert one table', (
+      tester,
+    ) async {
+      final rig = await _editorWith(tester, 'Groceries\nBuy flour|\n');
+      await _open(tester);
+      await wi333Fill(tester, mobileInsertTableHeadersKey, 'Item, Qty');
+      // Two VoiceOver activations land before the dialog's route is gone.
+      final insert = tester
+          .widget<MobileAlert>(find.byType(MobileAlert))
+          .actions
+          .last
+          .onTap!;
+
+      insert();
+      insert();
+      await settleMobile(tester);
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(MobileEditor), findsOneWidget, reason: 'still here');
+      final (text, caret) = _planned(
+        'Groceries\nBuy flour\n',
+        const TextSelection.collapsed(offset: 19),
+        columns: 2,
+        headers: const ['Item', 'Qty'],
+      );
+      expect(
+        wi262Field(tester, rig),
+        wi262Mark(text, TextSelection.collapsed(offset: caret)),
+        reason: 'one table',
+      );
+    }, variant: _ios);
   });
 }

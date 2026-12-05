@@ -525,6 +525,74 @@ void main() {
       variant: _ios,
     );
 
+    testWidgets(
+      'above text scale 1 the nudge slides the row 35 points and no further and animates',
+      (tester) async {
+        final gate = ValueNotifier(false);
+        addTearDown(gate.dispose);
+        final rig = await pumpAccessoryEditor(
+          tester,
+          textScale: 1.3,
+          overrides: [wi333GatedBar(gate)],
+        );
+        await rig.keyboardDown(tester);
+        gate.value = true;
+        await tester.pump();
+
+        final xs = await wi333BarUp(tester);
+
+        final overflow = wi333BarScroll(tester).maxScrollExtent;
+        expect(overflow, greaterThan(40), reason: 'more overhangs than 35');
+        final rest = xs.last;
+        expect(rest - xs.reduce(math.min), closeTo(35, 0.5), reason: 'capped');
+        expect(wi333Departures(xs), 1, reason: 'once');
+        final between = xs.where((x) => x < rest - 2 && x > rest - 33);
+        expect(
+          between.length,
+          greaterThanOrEqualTo(4),
+          reason: 'the row glides, it does not jump',
+        );
+        expect(_settings(rig).tableBarNudgeShown, isTrue);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a drag during the nudge keeps the row where the person left it',
+      (tester) async {
+        final gate = ValueNotifier(false);
+        addTearDown(gate.dispose);
+        final rig = await pumpAccessoryEditor(
+          tester,
+          textScale: 1.3,
+          overrides: [wi333GatedBar(gate)],
+        );
+        await rig.keyboardDown(tester);
+        gate.value = true;
+        await tester.pump();
+        tester.view.viewInsets = const FakeViewPadding(
+          bottom: wi261KeyboardHeight,
+        );
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        final scroll = wi333BarScroll(tester);
+        expect(scroll.pixels, inExclusiveRange(1, 35), reason: 'sliding out');
+
+        // The person takes the row over mid-slide (a drag ends the slide
+        // animation the same way) and leaves it at 60.
+        scroll.jumpTo(60);
+        await wi333SettleNudge(tester);
+
+        expect(
+          scroll.pixels,
+          closeTo(60, 0.5),
+          reason: 'the row stays where it was left, not slid back to 0',
+        );
+      },
+      variant: _ios,
+    );
+
     test(
       'the nudge flag starts unset and persists across a relaunch',
       () async {
