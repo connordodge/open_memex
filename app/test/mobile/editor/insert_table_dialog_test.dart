@@ -254,6 +254,23 @@ void main() {
     );
 
     testWidgets(
+      'the Columns and Rows fields turn autocorrect and suggestions off',
+      (tester) async {
+        await _editorWith(tester, 'Buy flour|\n');
+        await _open(tester);
+        for (final key in [
+          mobileInsertTableColumnsKey,
+          mobileInsertTableRowsKey,
+        ]) {
+          final field = wi333Field(tester, key);
+          expect(field.autocorrect, isFalse, reason: '$key autocorrect');
+          expect(field.enableSuggestions, isFalse, reason: '$key suggestions');
+        }
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
       'the dialog shows Headers optional with its placeholder and help line',
       (tester) async {
         await _editorWith(tester, 'Buy flour|\n');

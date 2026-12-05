@@ -8,6 +8,8 @@
 // one request.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/mobile/note/note_actions.dart'
+    show MobileAlert;
 import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 
@@ -51,6 +53,27 @@ Color? _colorOf(WidgetTester tester, String text) => tester
     .text
     .style
     ?.color;
+
+/// The 1 point high hairlines drawn in the shown alert: above the actions
+/// and, stacked, between them.
+int _wi263Hairlines(WidgetTester tester) {
+  final alert = find.ancestor(
+    of: shown(find.text(_confirmTitle)),
+    matching: find.byType(MobileAlert),
+  );
+  expect(alert, findsOneWidget, reason: 'the confirm alert');
+  return find
+      .descendant(
+        of: alert,
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is Container &&
+              w.constraints == BoxConstraints.tightFor(height: 1),
+        ),
+      )
+      .evaluate()
+      .length;
+}
 
 void main() {
   holdFontFetches();
@@ -233,6 +256,32 @@ void main() {
         expect(ok.rect.height, greaterThanOrEqualTo(44));
         expect(ok.rect.width, greaterThanOrEqualTo(44));
         semantics.dispose();
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'the stacked delete confirm draws one hairline above Cancel and one between Cancel and Delete',
+      (tester) async {
+        await _wi263Delete(tester, textScale: 2);
+
+        expect(_wi263Hairlines(tester), 2);
+        final cancel = tester.getRect(shown(find.text('Cancel')));
+        final delete = tester.getRect(shown(find.text('Delete')));
+        expect(delete.top, greaterThan(cancel.bottom), reason: 'stacked');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'the delete confirm side by side draws one hairline above the buttons',
+      (tester) async {
+        await _wi263Delete(tester);
+
+        expect(_wi263Hairlines(tester), 1);
+        final cancel = tester.getRect(shown(find.text('Cancel')));
+        final delete = tester.getRect(shown(find.text('Delete')));
+        expect(delete.left, greaterThan(cancel.right), reason: 'side by side');
       },
       variant: _ios,
     );
