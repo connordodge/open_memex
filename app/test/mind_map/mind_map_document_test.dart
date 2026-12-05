@@ -584,11 +584,13 @@ void main() {
       final e = doc.mainBranches[1];
       final f = e.children.single;
 
-      expect((a.firstLine, a.continuationLines, a.subtreeEnd), (0, [1, 3], 7));
+      expect((a.firstLine, a.subtreeEnd), (0, 7));
+      expect(a.continuationLines, [1, 3]);
       expect((a.indent, a.contentColumn, a.marker), (0, 2, '-'));
       expect(a.numberedRun, isNull);
 
-      expect((b.firstLine, b.continuationLines, b.subtreeEnd), (4, <int>[], 7));
+      expect((b.firstLine, b.subtreeEnd), (4, 7));
+      expect(b.continuationLines, isEmpty);
       expect((b.indent, b.contentColumn), (2, 4));
       expect(b.numberedRun, isNull);
 
