@@ -13,6 +13,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/db.dart';
 import 'package:open_memex_app/src/db/tags_reads.dart';
 import 'package:open_memex_app/src/mobile/editor/accessory_bar.dart';
+import 'package:open_memex_app/src/mobile/editor/mobile_editor.dart'
+    show mobileAccessoryBarSlotProvider;
 import 'package:open_memex_app/src/state/tags_state.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
 import 'package:open_memex_app/src/vault_access/vault_scoped.dart';
@@ -292,3 +294,168 @@ void wi298UseShippedFonts() {
     await _wi298LoadFamily('JetBrainsMono');
   });
 }
+
+// ---------------------------------------------------------------------------
+// WI #333 (Spec #327 R21-R24, R26; pack 333): the Table button, the keyboard
+// row's scroll affordances and nudge, and the mobile Insert table dialog.
+// #334 builds on these (the in-table state and the action sheet).
+
+/// The Table button (TD7), ninth, after Add photo.
+const wi333TableKey = Key('mobile-accessory-table');
+
+/// The bar's nine buttons left to right with their VoiceOver labels outside
+/// a table (Spec #327 R21). [wi262Buttons] stays B5's eight.
+const wi333Buttons = <(Key, String)>[
+  ...wi262Buttons,
+  (wi333TableKey, 'Insert table'),
+];
+
+/// How long the tests give the one-time nudge (Spec #327 R23) to play out
+/// after an overflowing bar appears. Its timing is the implementer's choice
+/// within this.
+const wi333NudgeWindow = Duration(seconds: 3);
+
+const _wi333Frame = Duration(milliseconds: 16);
+
+/// Pumps frames over [wi333NudgeWindow], so any nudge has played out.
+Future<void> wi333SettleNudge(WidgetTester tester) async {
+  for (var t = Duration.zero; t < wi333NudgeWindow; t += _wi333Frame) {
+    await tester.pump(_wi333Frame);
+  }
+}
+
+/// The Scrollable that scrolls the bar sideways under "Done".
+Finder wi333BarScrollable() => find
+    .ancestor(of: find.byType(AccessoryBar), matching: find.byType(Scrollable))
+    .first;
+
+/// The bar's horizontal scroll position.
+ScrollPosition wi333BarScroll(WidgetTester tester) =>
+    tester.state<ScrollableState>(wi333BarScrollable()).position;
+
+/// Brings the Table button into view (any nudge played out first) and taps
+/// it, then lets it land.
+Future<void> wi333TapTable(WidgetTester tester) async {
+  await wi333SettleNudge(tester);
+  expect(find.byKey(wi333TableKey), findsOneWidget, reason: 'Table button');
+  await tester.ensureVisible(find.byKey(wi333TableKey));
+  await tester.pump();
+  await wi262Tap(tester, wi333TableKey);
+}
+
+/// The first [BoxDecoration] on [finder]'s widget or under it.
+BoxDecoration? wi333Decoration(WidgetTester tester, Finder finder) {
+  BoxDecoration? found;
+  void visit(Element e) {
+    if (found != null) return;
+    final w = e.widget;
+    final d = switch (w) {
+      DecoratedBox(:final decoration) => decoration,
+      Container(:final decoration) => decoration,
+      _ => null,
+    };
+    if (d is BoxDecoration) {
+      found = d;
+      return;
+    }
+    e.visitChildren(visit);
+  }
+
+  visit(finder.evaluate().single);
+  return found;
+}
+
+/// The keyboard row's accessory slot, gated: the bar is built only while
+/// [gate] holds true (an empty slot otherwise), so a test controls when an
+/// overflowing bar first appears.
+Override wi333GatedBar(ValueNotifier<bool> gate) =>
+    mobileAccessoryBarSlotProvider.overrideWithValue(
+      (controller, onAddPhoto) => ValueListenableBuilder<bool>(
+        valueListenable: gate,
+        builder: (_, on, _) => on
+            ? AccessoryBar(controller: controller, onAddPhoto: onAddPhoto)
+            : const SizedBox.shrink(),
+      ),
+    );
+
+/// The Mobile app's Today editor with the bar gated off ([wi333GatedBar])
+/// until the keyboard went down: no bar has appeared yet on this install.
+/// The gate is then open; show the bar with [wi333BarUp].
+Future<EditorRig> wi333PumpBarless(
+  WidgetTester tester, {
+  MobileSize size = MobileSize.iPhone,
+}) async {
+  final gate = ValueNotifier(false);
+  addTearDown(gate.dispose);
+  final rig = await pumpAccessoryEditor(
+    tester,
+    size: size,
+    overrides: [wi333GatedBar(gate)],
+  );
+  await rig.keyboardDown(tester);
+  gate.value = true;
+  await tester.pump();
+  expect(find.byType(AccessoryBar), findsNothing, reason: 'no bar yet');
+  return rig;
+}
+
+/// The iOS keyboard comes up (the bar appears) and every frame of
+/// [wi333NudgeWindow] is pumped; returns the Table button's left edge at
+/// each frame (none while it is not built).
+Future<List<double>> wi333BarUp(WidgetTester tester) async {
+  tester.view.viewInsets = const FakeViewPadding(bottom: wi261KeyboardHeight);
+  final xs = <double>[];
+  for (var t = Duration.zero; t < wi333NudgeWindow; t += _wi333Frame) {
+    await tester.pump(_wi333Frame);
+    final table = find.byKey(wi333TableKey);
+    if (table.evaluate().isNotEmpty) xs.add(tester.getTopLeft(table).dx);
+  }
+  return xs;
+}
+
+/// The iOS keyboard goes down: the bar leaves.
+Future<void> wi333BarDown(WidgetTester tester, EditorRig rig) async {
+  await rig.keyboardDown(tester);
+  expect(find.byType(AccessoryBar), findsNothing, reason: 'bar gone');
+}
+
+/// How many times the row left its rest position in [xs] (a nudge is one),
+/// rest being where it ends.
+int wi333Departures(List<double> xs) {
+  var departures = 0;
+  var away = false;
+  for (final x in xs) {
+    final now = (x - xs.last).abs() > 0.5;
+    if (now && !away) departures++;
+    away = now;
+  }
+  return departures;
+}
+
+/// The one EditableText under the dialog field [key].
+Finder wi333Editable(Key key) => find.descendant(
+  of: find.byKey(key),
+  matching: find.byType(EditableText),
+  matchRoot: true,
+);
+
+EditableText wi333Field(WidgetTester tester, Key key) {
+  expect(wi333Editable(key), findsOneWidget, reason: 'one field $key');
+  return tester.widget<EditableText>(wi333Editable(key));
+}
+
+/// The text the dialog field [key] shows.
+String wi333TextOf(WidgetTester tester, Key key) =>
+    wi333Field(tester, key).controller.text;
+
+/// Types [text] into the dialog field [key] as the keyboard does (the
+/// whole field), and lets it land.
+Future<void> wi333Fill(WidgetTester tester, Key key, String text) async {
+  await tester.enterText(wi333Editable(key), text);
+  await settleMobile(tester);
+}
+
+/// Whether any EditableText in the app holds the focus.
+bool wi333AnyFieldFocused(WidgetTester tester) => tester
+    .widgetList<EditableText>(find.byType(EditableText))
+    .any((e) => e.focusNode.hasFocus);
