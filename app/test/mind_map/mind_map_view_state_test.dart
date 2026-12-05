@@ -265,4 +265,67 @@ void main() {
       expect(none.forDocument(doc).sideOverride(food), isNull);
     });
   });
+
+  group('lookups before forDocument (verify)', () {
+    test('isFolded and sideOverride match by text path before forDocument', () {
+      final doc = MindMapDocument.parse(
+        'Lisbon',
+        '- Plan\n  - Hotel\n- Food\n- Plan\n  - Hotel\n',
+      );
+      final state = MindMapViewState.fromJson(<String, Object?>{
+        'collapsed': [
+          <String>[],
+          ['Plan', 'Hotel'],
+        ],
+        'sides': {'Food': 'left', 'Hotel': 'right'},
+      });
+      final plan = doc.mainBranches[0];
+      final food = doc.mainBranches[1];
+      final secondPlan = doc.mainBranches[2];
+      expect(state.isFolded(doc.central), isTrue);
+      expect(state.isFolded(plan), isFalse);
+      expect(state.isFolded(plan.children.single), isTrue);
+      expect(state.isFolded(secondPlan.children.single), isTrue);
+      expect(state.isFolded(food), isFalse);
+      expect(state.sideOverride(food), MindMapSide.left);
+      expect(state.sideOverride(plan), isNull);
+      // Only main branches take a side: a nested Hotel does not.
+      expect(state.sideOverride(plan.children.single), isNull);
+    });
+
+    test('a path that differs from the node text path in one entry does not fold it', () {
+      final doc = MindMapDocument.parse(
+        'Lisbon',
+        '- Plan\n  - Hotel\n  - Bar\n',
+      );
+      final state = MindMapViewState.fromJson(<String, Object?>{
+        'collapsed': [
+          ['Plan', 'Hotel'],
+        ],
+      });
+      final plan = doc.mainBranches.single;
+      expect(state.isFolded(plan.children[0]), isTrue);
+      expect(state.isFolded(plan.children[1]), isFalse);
+      expect(state.isFolded(plan), isFalse);
+    });
+
+    test('a state built with the constructor keeps its fields and has empty defaults', () {
+      const state = MindMapViewState(
+        layout: MindMapLayoutStyle.right,
+        collapsed: [
+          ['a'],
+        ],
+        sides: {'a': MindMapSide.left},
+      );
+      expect(state.layout, MindMapLayoutStyle.right);
+      expect(state.collapsed, [
+        ['a'],
+      ]);
+      expect(state.sides, {'a': MindMapSide.left});
+      const defaults = MindMapViewState();
+      expect(defaults.layout, MindMapLayoutStyle.balanced);
+      expect(defaults.collapsed, isEmpty);
+      expect(defaults.sides, isEmpty);
+    });
+  });
 }

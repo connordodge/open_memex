@@ -664,4 +664,184 @@ void main() {
       expect(_all(body), ['a', 'b', 'c']);
     });
   });
+
+  group('pinned parser choices (verify)', () {
+    test(
+      'a plain line goes to the deepest open item even at an ancestor indent',
+      () {
+        final doc = _parse('- a\n  - b\n  text\n');
+        final a = doc.mainBranches.single;
+        expect(a.hasNote, isFalse);
+        expect(a.children.single.noteLines, ['text']);
+      },
+    );
+
+    test('a fence line without a blank above goes to the item whose content column it reaches', () {
+      final doc = _parse('- a\n  - b\n  ```\n  code\n  ```\n');
+      final a = doc.mainBranches.single;
+      expect(a.continuationLines, [2, 3, 4]);
+      expect(a.children.single.hasNote, isFalse);
+      expect(a.subtreeEnd, 5);
+    });
+
+    test('a fence opened as a continuation line keeps its inside lines whatever their indent', () {
+      final doc = _parse('- a\n  ```\ncode\n```\n- b\n');
+      final a = doc.mainBranches.first;
+      expect(a.continuationLines, [1, 2, 3]);
+      expect(a.noteLines, ['```', 'code', '```']);
+      expect(a.subtreeEnd, 4);
+      expect(_texts(doc.mainBranches), ['a', 'b']);
+      expect(doc.offMap.isEmpty, isTrue);
+    });
+
+    test('a list marker inside a continuation fence is not an item', () {
+      const body = '- a\n  ```\n- x\n  ```\n- b\n';
+      final doc = _parse(body);
+      expect(_all(body), ['a', 'b']);
+      expect(doc.mainBranches.first.continuationLines, [1, 2, 3]);
+    });
+
+    test(
+      'blank lines inside a continuation fence are not continuation lines',
+      () {
+        final doc = _parse('- a\n  ```\n  x\n\n  y\n  ```\n- b\n');
+        final a = doc.mainBranches.first;
+        expect(a.continuationLines, [1, 2, 4, 5]);
+        expect(a.noteLines, ['```', 'x', 'y', '```']);
+        expect(doc.mainBranches[1].firstLine, 6);
+      },
+    );
+
+    test(
+      'a line after a continuation fence closed goes back to the lazy rule',
+      () {
+        final doc = _parse('- a\n  ```\n  x\n  ```\ntext\n');
+        final a = doc.mainBranches.single;
+        expect(a.noteLines, ['```', 'x', '```', 'text']);
+      },
+    );
+
+    test('a numbered run breaks when the delimiter changes', () {
+      final doc = _parse('1. a\n2) b\n3) c\n');
+      expect(doc.nodes[0].numberedRun, [0]);
+      expect(doc.nodes[1].numberedRun, [1, 2]);
+      expect(doc.nodes[2].numberedRun, [1, 2]);
+    });
+
+    test('a numbered run breaks between lists split by an off-map block', () {
+      final doc = _parse('1. a\n2. b\n\n# Heading\n\n3. c\n');
+      expect(doc.nodes[0].numberedRun, [0, 1]);
+      expect(doc.nodes[1].numberedRun, [0, 1]);
+      expect(doc.nodes[2].numberedRun, [5]);
+    });
+
+    test('a blank line alone does not break a numbered run', () {
+      final doc = _parse('1. a\n\n2. b\n');
+      expect(doc.nodes[0].numberedRun, [0, 2]);
+      expect(doc.nodes[1].numberedRun, [0, 2]);
+    });
+
+    test('quote lines count as one paragraph per block of prose lines', () {
+      final doc = _parse('> quoted\n> more\nplain\n\nlast\n');
+      expect(doc.offMap.paragraphs, 2);
+      expect(doc.offMap.headings, 0);
+      expect(doc.offMap.offset, 0);
+    });
+
+    test('a rule line counts as a paragraph with its own offset', () {
+      final doc = _parse('- a\n\n---\n\nword\n');
+      expect(doc.offMap.paragraphs, 2);
+      expect(doc.offMap.offset, '- a\n\n'.length);
+    });
+
+    test('a tab that crosses the content column leaves its extra columns as spaces', () {
+      expect(_parse('- a\n\tx\n').mainBranches.single.noteLines, ['  x']);
+      expect(_parse('1. a\n\tx\n').mainBranches.single.noteLines, [' x']);
+      expect(_parse('- a\n\t\tx\n').mainBranches.single.noteLines, ['  \tx']);
+    });
+
+    test('a tab indent adds four columns to the item indent', () {
+      final doc = _parse('\t- a\n');
+      expect(doc.nodes.single.indent, 4);
+      expect(doc.nodes.single.contentColumn, 6);
+    });
+
+    test('an Auto-added heading inside a fence or the frontmatter starts no section', () {
+      final fenced = _parse('- a\n\n```\n## Auto-added links\n```\n\n- b\n');
+      expect(_texts(fenced.mainBranches), ['a', 'b']);
+      expect(fenced.offMap.codeBlocks, 1);
+      final yaml = _parse('---\nnote: x\n## Auto-added links\n---\n- a\n');
+      expect(_texts(yaml.mainBranches), ['a']);
+      expect(yaml.offMap.yamlBlocks, 1);
+    });
+
+    test('the central node has no lines and no marker', () {
+      final c = _parse('- a\n').central;
+      expect((c.firstLine, c.subtreeEnd, c.marker), (-1, -1, ''));
+      expect(c.indexPath, isEmpty);
+      expect(c.textPath, isEmpty);
+      expect(c.numberedRun, isNull);
+      expect(c.continuationLines, isEmpty);
+      expect(c.hasNote, isFalse);
+      expect(c.task, MindMapTask.none);
+    });
+
+    test('a parenthesis marker needs one to nine digits and a space', () {
+      expect(_all('123456789) a\n'), ['a']);
+      expect(_parse('1234567890) a\n').nodes, isEmpty);
+      expect(_parse('1)\n').nodes, isEmpty);
+      expect(_parse(') a\n').nodes, isEmpty);
+      expect(_parse('1] a\n').nodes, isEmpty);
+    });
+
+    test('a marker with no text gives an empty text and a content column past the marker', () {
+      final doc = _parse('- \n  - b\n');
+      final a = doc.mainBranches.single;
+      expect(a.text, '');
+      expect(a.contentColumn, 2);
+      expect(_texts(a.children), ['b']);
+    });
+
+    test('more than four spaces after the marker give a one-column gap', () {
+      final five = _parse('-     a\n').nodes.single;
+      expect(five.contentColumn, 2);
+      expect(five.text, '    a');
+      final four = _parse('-    a\n').nodes.single;
+      expect(four.contentColumn, 5);
+      expect(four.text, 'a');
+    });
+
+    test(
+      'a task box alone or followed by text is a task and glued text is not',
+      () {
+        final alone = _parse('- [ ]\n').nodes.single;
+        expect((alone.task, alone.text), (MindMapTask.open, ''));
+        final doneAlone = _parse('- [x]\n').nodes.single;
+        expect((doneAlone.task, doneAlone.text), (MindMapTask.done, ''));
+        final numbered = _parse('1. [x] a\n').nodes.single;
+        expect((numbered.task, numbered.text), (MindMapTask.done, 'a'));
+        final other = _parse('- [y] a\n').nodes.single;
+        expect((other.task, other.text), (MindMapTask.none, '[y] a'));
+        final short = _parse('- [x\n').nodes.single;
+        expect((short.task, short.text), (MindMapTask.none, '[x'));
+      },
+    );
+
+    test('toString names the node and the run', () {
+      final node = _parse('- [[Lisbon]] a\n').nodes.single;
+      expect(node.toString(), 'MindMapNode(0, [[Lisbon]] a)');
+      expect(
+        node.displayRuns.first.toString(),
+        'MindMapRun(link, Lisbon, Lisbon)',
+      );
+      expect(node.displayRuns.last.toString(), 'MindMapRun(plain,  a, null)');
+    });
+
+    test('nodeAtTextPath of an empty path is the central node and an unknown path is null', () {
+      final doc = _parse('- a\n  - b\n');
+      expect(doc.nodeAtTextPath([]), same(doc.central));
+      expect(doc.nodeAtTextPath(['a', 'x']), isNull);
+      expect(doc.nodeAtTextPath(['x', 'b']), isNull);
+    });
+  });
 }
