@@ -90,10 +90,12 @@ class _Wi147Unit {
   /// How often the entry's own text paste ran.
   int textPastes = 0;
 
-  _Wi147RecordingController get controller => ProviderScope.containerOf(
-    context,
-    listen: false,
-  ).read(attachControllerProvider) as _Wi147RecordingController;
+  _Wi147RecordingController get controller =>
+      ProviderScope.containerOf(
+            context,
+            listen: false,
+          ).read(attachControllerProvider)
+          as _Wi147RecordingController;
 
   Future<PasteOutcome> paste() =>
       pasteOrAttach(context, pasteText: () => textPastes++);
@@ -1793,539 +1795,119 @@ void main() {
     );
   });
 
-  group(
-    'the cross row menu offers Paste only while canPasteOrAttach (AC7, AC8)',
-    () {
-      // Selection `al|pha` to `be|ta` over three rows; a right click on the
-      // selected `b` of `beta` shows the cross-row menu.
-      const body = 'Intro\n- alpha\n- beta';
-      for (final (name, clipboard, writable, offered)
-          in <(String, PasteboardContents, bool, bool)>[
-            (
-              'the cross row menu offers Paste for file URLs only',
-              PasteboardContents(files: [wi147PdfPath]),
-              true,
-              true,
-            ),
-            (
-              'the cross row menu offers Paste for an image only',
-              PasteboardContents(png: fakePngBytes()),
-              true,
-              true,
-            ),
-            (
-              'the cross row menu offers Paste for text only',
-              const PasteboardContents(hasText: true),
-              true,
-              true,
-            ),
-            (
-              'the cross row menu offers no Paste for an empty clipboard',
-              const PasteboardContents(),
-              true,
-              false,
-            ),
-            (
-              'the cross row menu offers no Paste for file URLs only on a read only vault',
-              PasteboardContents(files: [wi147PdfPath]),
-              false,
-              false,
-            ),
-            (
-              'the cross row menu offers no Paste for an image only on a read only vault',
-              PasteboardContents(png: fakePngBytes()),
-              false,
-              false,
-            ),
-            (
-              'the cross row menu still offers Paste for text on a read only vault',
-              const PasteboardContents(hasText: true),
-              false,
-              true,
-            ),
-          ]) {
-        testWidgets(name, (tester) async {
-          final g = await wi147Pump(tester, body: body);
-          await g.r.open();
-          g.pasteboard.contents = clipboard;
-          await g.setWritable(writable);
-          await g.select(10, 18);
-          final a = g.caretPoint(16);
-          final b = g.caretPoint(17);
-
-          await g.rightClick(Offset((a.dx + b.dx) / 2, a.dy));
-
-          expect(g.menuItem('Copy'), findsOneWidget, reason: 'the menu shows');
-          expect(g.menuItem('Cut'), findsOneWidget);
-          expect(
-            g.menuItem('Paste'),
-            offered ? findsOneWidget : findsNothing,
-            reason: 'Paste is offered only while canPasteOrAttach',
-          );
-          expect(g.pasteboard.reads, greaterThan(0));
-        }, variant: macOnly);
-      }
-
-      testWidgets(
-        'a press while the cross row right click still waits for the clipboard cancels its menu',
-        (tester) async {
-          final held = _Wi147HeldPasteboard(
+  group('the cross row menu offers Paste only while canPasteOrAttach (AC7, AC8)', () {
+    // Selection `al|pha` to `be|ta` over three rows; a right click on the
+    // selected `b` of `beta` shows the cross-row menu.
+    const body = 'Intro\n- alpha\n- beta';
+    for (final (name, clipboard, writable, offered)
+        in <(String, PasteboardContents, bool, bool)>[
+          (
+            'the cross row menu offers Paste for file URLs only',
+            PasteboardContents(files: [wi147PdfPath]),
+            true,
+            true,
+          ),
+          (
+            'the cross row menu offers Paste for an image only',
+            PasteboardContents(png: fakePngBytes()),
+            true,
+            true,
+          ),
+          (
+            'the cross row menu offers Paste for text only',
             const PasteboardContents(hasText: true),
-          );
-          final g = await wi147Pump(tester, body: body, pasteboardReader: held);
-          await g.r.open();
-          await g.select(10, 18);
-          final a = g.caretPoint(16);
-          final b = g.caretPoint(17);
-
-          // The right click and the press both land inside pasteOfferWait.
-          await _rightClickNoWait(g, Offset((a.dx + b.dx) / 2, a.dy));
-          expect(g.menuItem('Copy'), findsNothing, reason: 'still waiting');
-          await tester.tapAt(g.caretPoint(2), kind: PointerDeviceKind.mouse);
-          await pumpFrames(tester);
-          held.open();
-          await pumpFrames(tester);
-
-          expect(g.menuItem('Copy'), findsNothing, reason: 'cancelled');
-          expect(g.menuItem('Paste'), findsNothing);
-        },
-        variant: macOnly,
-      );
-
-      testWidgets(
-        'a cross row right click whose clipboard never answers still shows Copy and Cut but no Paste',
-        (tester) async {
-          // Never opened: the read of the clipboard never answers.
-          final held = _Wi147HeldPasteboard(
+            true,
+            true,
+          ),
+          (
+            'the cross row menu offers no Paste for an empty clipboard',
+            const PasteboardContents(),
+            true,
+            false,
+          ),
+          (
+            'the cross row menu offers no Paste for file URLs only on a read only vault',
+            PasteboardContents(files: [wi147PdfPath]),
+            false,
+            false,
+          ),
+          (
+            'the cross row menu offers no Paste for an image only on a read only vault',
+            PasteboardContents(png: fakePngBytes()),
+            false,
+            false,
+          ),
+          (
+            'the cross row menu still offers Paste for text on a read only vault',
             const PasteboardContents(hasText: true),
-          );
-          final g = await wi147Pump(tester, body: body, pasteboardReader: held);
-          await g.r.open();
-          await g.select(10, 18);
-          final a = g.caretPoint(16);
-          final b = g.caretPoint(17);
-
-          await _rightClickNoWait(g, Offset((a.dx + b.dx) / 2, a.dy));
-          expect(g.menuItem('Copy'), findsNothing, reason: 'within the wait');
-          await tester.pump(pasteOfferWait);
-          await pumpFrames(tester);
-
-          expect(g.menuItem('Copy'), findsOneWidget);
-          expect(g.menuItem('Cut'), findsOneWidget);
-          expect(g.menuItem('Paste'), findsNothing);
-        },
-        variant: macOnly,
-      );
-
-      for (final (name, text, offered) in <(String, String?, bool)>[
-        (
-          'a cross row right click whose clipboard read fails offers Paste when Flutter reports text',
-          _text,
-          true,
-        ),
-        (
-          'a cross row right click whose clipboard read fails offers no Paste when Flutter reports no text',
-          null,
-          false,
-        ),
-      ]) {
-        testWidgets(name, (tester) async {
-          final g = await wi147Pump(
-            tester,
-            body: body,
-            pasteboardReader: _Wi147ThrowingPasteboard(),
-          );
-          await g.r.open();
-          g.clip.text = text;
-          await g.select(10, 18);
-          final a = g.caretPoint(16);
-          final b = g.caretPoint(17);
-
-          await g.rightClick(Offset((a.dx + b.dx) / 2, a.dy));
-
-          expect(g.menuItem('Copy'), findsOneWidget);
-          expect(g.menuItem('Cut'), findsOneWidget);
-          expect(g.menuItem('Paste'), offered ? findsOneWidget : findsNothing);
-        }, variant: macOnly);
-      }
-
-      testWidgets(
-        'the cross row right click Paste with a text only clipboard replaces the selection once and attaches nothing',
-        (tester) async {
-          final g = await wi147Pump(tester, body: body);
-          await g.r.open();
-          g.clipboard(text: _text);
-          await g.select(10, 18);
-          final a = g.caretPoint(16);
-          final b = g.caretPoint(17);
-          await g.rightClick(Offset((a.dx + b.dx) / 2, a.dy));
-          g.r.bodyChanges.clear();
-
-          await g.choosePaste();
-
-          expect(g.body, 'Intro\n- al${_text}ta');
-          expect(g.r.bodyChanges, ['Intro\n- al${_text}ta']);
-          expect(g.attaches, 0);
-        },
-        variant: macOnly,
-      );
-    },
-  );
-
-  group(
-    'the cross row menu gains Paste when the clipboard answers late (r4)',
-    () {
-      // Selection `al|pha` to `be|ta` over three rows; a right click on the
-      // selected `b` of `beta` shows the cross-row menu.
-      const body = 'Intro\n- alpha\n- beta';
-
-      /// The point of that right click.
-      Offset onSelection(Wi147Rig g) {
-        final a = g.caretPoint(16);
-        final b = g.caretPoint(17);
-        return Offset((a.dx + b.dx) / 2, a.dy);
-      }
-
-      /// Opens the note, selects across rows and right clicks, then lets
-      /// pasteOfferWait pass: the menu shows Copy and Cut, no Paste, while the
-      /// clipboard read still waits.
-      Future<Wi147Rig> shownWithoutPaste(
-        WidgetTester tester,
-        _Wi147HeldPasteboard held, {
-        bool writable = true,
-      }) async {
-        final g = await wi147Pump(tester, body: body, pasteboardReader: held);
+            false,
+            true,
+          ),
+        ]) {
+      testWidgets(name, (tester) async {
+        final g = await wi147Pump(tester, body: body);
         await g.r.open();
+        g.pasteboard.contents = clipboard;
         await g.setWritable(writable);
         await g.select(10, 18);
-        await _rightClickNoWait(g, onSelection(g));
-        expect(g.menuItem('Copy'), findsNothing, reason: 'within the wait');
-        await tester.pump(pasteOfferWait);
-        await pumpFrames(tester);
-        expect(g.menuItem('Copy'), findsOneWidget);
+        final a = g.caretPoint(16);
+        final b = g.caretPoint(17);
+
+        await g.rightClick(Offset((a.dx + b.dx) / 2, a.dy));
+
+        expect(g.menuItem('Copy'), findsOneWidget, reason: 'the menu shows');
         expect(g.menuItem('Cut'), findsOneWidget);
-        expect(g.menuItem('Paste'), findsNothing, reason: 'the read is late');
-        return g;
-      }
-
-      testWidgets(
-        'a cross row menu shown without Paste gains Paste when the late read finds an image and its Paste attaches it',
-        (tester) async {
-          final png = fakePngBytes(12);
-          final held = _Wi147HeldPasteboard(PasteboardContents(png: png));
-          final g = await shownWithoutPaste(tester, held);
-
-          held.open();
-          await pumpFrames(tester);
-
-          expect(g.menuItem('Paste'), findsOneWidget);
-          expect(g.menuItem('Copy'), findsOneWidget);
-          expect(g.menuItem('Cut'), findsOneWidget);
-          await g.choosePaste();
-          expect(g.attaches, 1);
-          expect(g.r.attachments.addBytesCalls.single.bytes, png);
-        },
-        variant: macOnly,
-      );
-
-      testWidgets(
-        'a cross row menu shown without Paste gains Paste when the late read finds file URLs',
-        (tester) async {
-          final held = _Wi147HeldPasteboard(
-            PasteboardContents(files: [wi147PdfPath]),
-          );
-          final g = await shownWithoutPaste(tester, held);
-
-          held.open();
-          await pumpFrames(tester);
-
-          expect(g.menuItem('Paste'), findsOneWidget);
-          await g.choosePaste();
-          expect(g.addedPaths, [wi147PdfPath]);
-        },
-        variant: macOnly,
-      );
-
-      testWidgets(
-        'a cross row menu shown without Paste gains Paste when the late read finds text',
-        (tester) async {
-          final held = _Wi147HeldPasteboard(
-            const PasteboardContents(hasText: true),
-          );
-          final g = await shownWithoutPaste(tester, held);
-
-          held.open();
-          await pumpFrames(tester);
-
-          expect(g.menuItem('Paste'), findsOneWidget);
-        },
-        variant: macOnly,
-      );
-
-      testWidgets(
-        'a cross row menu shown without Paste gains no Paste when the late read finds an image on a read only vault',
-        (tester) async {
-          final held = _Wi147HeldPasteboard(
-            PasteboardContents(png: fakePngBytes()),
-          );
-          final g = await shownWithoutPaste(tester, held, writable: false);
-
-          held.open();
-          await pumpFrames(tester);
-
-          expect(g.menuItem('Copy'), findsOneWidget, reason: 'the menu stays');
-          expect(g.menuItem('Paste'), findsNothing);
-        },
-        variant: macOnly,
-      );
-
-      testWidgets(
-        'a cross row menu shown without Paste gains no Paste when the late read finds file URLs on a read only vault',
-        (tester) async {
-          final held = _Wi147HeldPasteboard(
-            PasteboardContents(files: [wi147PdfPath]),
-          );
-          final g = await shownWithoutPaste(tester, held, writable: false);
-
-          held.open();
-          await pumpFrames(tester);
-
-          expect(g.menuItem('Copy'), findsOneWidget, reason: 'the menu stays');
-          expect(g.menuItem('Paste'), findsNothing);
-        },
-        variant: macOnly,
-      );
-
-      testWidgets(
-        'a cross row menu shown without Paste gains no Paste when the late read finds nothing',
-        (tester) async {
-          final held = _Wi147HeldPasteboard(const PasteboardContents());
-          final g = await shownWithoutPaste(tester, held);
-
-          held.open();
-          await pumpFrames(tester);
-
-          expect(g.menuItem('Copy'), findsOneWidget, reason: 'the menu stays');
-          expect(g.menuItem('Paste'), findsNothing);
-        },
-        variant: macOnly,
-      );
-
-      testWidgets(
-        'a cross row menu gains no Paste after a new press even while its selection and menu stay',
-        (tester) async {
-          final held = _Wi147HeldPasteboard(
-            PasteboardContents(png: fakePngBytes()),
-          );
-          final g = await shownWithoutPaste(tester, held);
-
-          // A right button press with no release: a new press on the
-          // selection, which keeps the selection and leaves the menu open.
-          final mouse = await tester.startGesture(
-            onSelection(g),
-            kind: PointerDeviceKind.mouse,
-            buttons: kSecondaryButton,
-          );
-          await tester.pump();
-          expect(g.menuItem('Copy'), findsOneWidget, reason: 'the menu stays');
-          expect(
-            segmentEditingAt(tester, 0).selection,
-            const TextSelection(baseOffset: 10, extentOffset: 18),
-            reason: 'the selection still spans rows',
-          );
-          held.open();
-          await pumpFrames(tester);
-
-          expect(g.menuItem('Copy'), findsOneWidget);
-          expect(g.menuItem('Paste'), findsNothing);
-          await mouse.cancel();
-          await mouse.removePointer();
-        },
-        variant: macOnly,
-      );
-
-      testWidgets(
-        'a cross row menu that was hidden gains no Paste while its selection still spans rows',
-        (tester) async {
-          final held = _Wi147HeldPasteboard(
-            PasteboardContents(png: fakePngBytes()),
-          );
-          final g = await shownWithoutPaste(tester, held);
-
-          // Another selection over the same rows hides the menu; no press.
-          segmentEditingAt(
-            tester,
-            0,
-          ).select(const TextSelection(baseOffset: 9, extentOffset: 17));
-          await tester.pump();
-          expect(
-            g.menuItem('Copy'),
-            findsNothing,
-            reason: 'the menu is hidden',
-          );
-          held.open();
-          await pumpFrames(tester);
-
-          expect(
-            segmentEditingAt(tester, 0).selection,
-            const TextSelection(baseOffset: 9, extentOffset: 17),
-          );
-          expect(g.menuItem('Copy'), findsNothing, reason: 'it stays hidden');
-          expect(g.menuItem('Paste'), findsNothing);
-        },
-        variant: macOnly,
-      );
-
-      testWidgets('a cross row menu whose selection collapsed gains no Paste', (
-        tester,
-      ) async {
-        final held = _Wi147HeldPasteboard(
-          PasteboardContents(png: fakePngBytes()),
+        expect(
+          g.menuItem('Paste'),
+          offered ? findsOneWidget : findsNothing,
+          reason: 'Paste is offered only while canPasteOrAttach',
         );
-        final g = await shownWithoutPaste(tester, held);
+        expect(g.pasteboard.reads, greaterThan(0));
+      }, variant: macOnly);
+    }
 
-        segmentEditingAt(
-          tester,
-          0,
-        ).select(const TextSelection.collapsed(offset: 12));
-        await tester.pump();
+    testWidgets(
+      'a press while the cross row right click still waits for the clipboard cancels its menu',
+      (tester) async {
+        final held = _Wi147HeldPasteboard(
+          const PasteboardContents(hasText: true),
+        );
+        final g = await wi147Pump(tester, body: body, pasteboardReader: held);
+        await g.r.open();
+        await g.select(10, 18);
+        final a = g.caretPoint(16);
+        final b = g.caretPoint(17);
+
+        // The right click and the press both land inside pasteOfferWait.
+        await _rightClickNoWait(g, Offset((a.dx + b.dx) / 2, a.dy));
+        expect(g.menuItem('Copy'), findsNothing, reason: 'still waiting');
+        await tester.tapAt(g.caretPoint(2), kind: PointerDeviceKind.mouse);
+        await pumpFrames(tester);
         held.open();
         await pumpFrames(tester);
 
-        expect(g.menuItem('Copy'), findsNothing);
+        expect(g.menuItem('Copy'), findsNothing, reason: 'cancelled');
         expect(g.menuItem('Paste'), findsNothing);
-      }, variant: macOnly);
-
-      testWidgets(
-        'a late clipboard answer after the note closed shows nothing and throws nothing',
-        (tester) async {
-          final held = _Wi147HeldPasteboard(
-            PasteboardContents(png: fakePngBytes()),
-          );
-          final g = await shownWithoutPaste(tester, held);
-
-          await g.r.open(wi146OtherId);
-          expect(find.text('Other body'), findsWidgets, reason: 'another note');
-          held.open();
-          await pumpFrames(tester);
-
-          expect(g.menuItem('Copy'), findsNothing);
-          expect(g.menuItem('Paste'), findsNothing);
-          expect(tester.takeException(), isNull);
-        },
-        variant: macOnly,
-      );
-    },
-  );
-
-  group('the text menu of a row without a field offers Paste while canPasteOrAttach (AC7, AC8)', () {
-    // `showRowTextMenu` is the menu a right click on a row without a field
-    // opens; it only needs the row's controller and focus node, so the real
-    // app's focused row stands in for one.
-    Future<Wi147Rig> pumpRow(
-      WidgetTester tester, {
-      required bool writable,
-    }) async {
-      final g = await wi147Pump(tester);
-      await g.r.open();
-      await g.setWritable(writable);
-      await g.r.caretAfter(_caret);
-      return g;
-    }
-
-    Future<void> openMenu(Wi147Rig g) async {
-      await showRowTextMenu(
-        rowsHostOf(g.tester),
-        0,
-        anchor: const Offset(300, 300),
-      );
-      await pumpFrames(g.tester);
-    }
-
-    testWidgets(
-      'the text menu of a row without a field offers Paste for an image only and its Paste attaches the image once',
-      (tester) async {
-        final g = await pumpRow(tester, writable: true);
-        g.clipboard(png: _png());
-
-        await openMenu(g);
-        await g.choosePaste();
-
-        expect(g.addedNames, [wi147PastedName(g.r.h.clock.now())]);
-        expect(g.r.attachments.addCalls, isEmpty);
-        expect(g.body, _plainAfter(wi146Line(g.addedNames.single)));
       },
       variant: macOnly,
     );
 
     testWidgets(
-      'the text menu of a row without a field offers Paste for file URLs with the Finder name text and its Paste gives 1 attach and 0 text pastes',
-      (tester) async {
-        final g = await pumpRow(tester, writable: true);
-        g.clipboard(files: const [wi147PdfPath], text: _finderText);
-
-        await openMenu(g);
-        await g.choosePaste();
-
-        expect(g.addedPaths, [wi147PdfPath]);
-        expect(g.body, _plainAfter(_s), reason: 'no Finder name text');
-      },
-      variant: macOnly,
-    );
-
-    testWidgets(
-      'the text menu of a row without a field offers Paste for text only and its Paste pastes the text once',
-      (tester) async {
-        final g = await pumpRow(tester, writable: true);
-        g.clipboard(text: _text);
-
-        await openMenu(g);
-        await g.choosePaste();
-
-        expect(g.body, _plainAfter(''));
-        expect(g.attaches, 0);
-      },
-      variant: macOnly,
-    );
-
-    testWidgets(
-      'the text menu of a row without a field offers no Paste for an empty clipboard',
-      (tester) async {
-        final g = await pumpRow(tester, writable: true);
-        g.clipboard();
-
-        await openMenu(g);
-
-        expect(g.menuItem('Paste'), findsNothing);
-        expect(g.pasteboard.reads, greaterThan(0), reason: 'asked');
-      },
-      variant: macOnly,
-    );
-
-    testWidgets(
-      'the text menu of a row without a field still shows Copy and Cut but no Paste when the clipboard never answers',
+      'a cross row right click whose clipboard never answers still shows Copy and Cut but no Paste',
       (tester) async {
         // Never opened: the read of the clipboard never answers.
         final held = _Wi147HeldPasteboard(
           const PasteboardContents(hasText: true),
         );
-        final g = await wi147Pump(tester, pasteboardReader: held);
+        final g = await wi147Pump(tester, body: body, pasteboardReader: held);
         await g.r.open();
-        await g.r.caretAfter(_caret);
-        segmentEditingAt(
-          tester,
-          0,
-        ).select(const TextSelection(baseOffset: 0, extentOffset: 6));
-        await tester.pump();
+        await g.select(10, 18);
+        final a = g.caretPoint(16);
+        final b = g.caretPoint(17);
 
-        // Not awaited: the menu waits for fake time, which only a pump moves.
-        final shown = showRowTextMenu(
-          rowsHostOf(g.tester),
-          0,
-          anchor: const Offset(300, 300),
-        );
+        await _rightClickNoWait(g, Offset((a.dx + b.dx) / 2, a.dy));
+        expect(g.menuItem('Copy'), findsNothing, reason: 'within the wait');
         await tester.pump(pasteOfferWait);
-        await shown;
         await pumpFrames(tester);
 
         expect(g.menuItem('Copy'), findsOneWidget);
@@ -2335,86 +1917,100 @@ void main() {
       variant: macOnly,
     );
 
-    for (final (name, put) in <(String, void Function(Wi147Rig))>[
+    for (final (name, text, offered) in <(String, String?, bool)>[
       (
-        'the text menu of a row without a field offers no Paste for an image only on a read only vault',
-        (g) => g.clipboard(png: _png()),
+        'a cross row right click whose clipboard read fails offers Paste when Flutter reports text',
+        _text,
+        true,
       ),
       (
-        'the text menu of a row without a field offers no Paste for file URLs only on a read only vault',
-        (g) => g.clipboard(files: const [wi147PdfPath]),
+        'a cross row right click whose clipboard read fails offers no Paste when Flutter reports no text',
+        null,
+        false,
       ),
     ]) {
       testWidgets(name, (tester) async {
-        final g = await pumpRow(tester, writable: false);
-        put(g);
+        final g = await wi147Pump(
+          tester,
+          body: body,
+          pasteboardReader: _Wi147ThrowingPasteboard(),
+        );
+        await g.r.open();
+        g.clip.text = text;
+        await g.select(10, 18);
+        final a = g.caretPoint(16);
+        final b = g.caretPoint(17);
 
-        await openMenu(g);
+        await g.rightClick(Offset((a.dx + b.dx) / 2, a.dy));
 
-        expect(g.menuItem('Paste'), findsNothing);
-        expect(g.attaches, 0);
+        expect(g.menuItem('Copy'), findsOneWidget);
+        expect(g.menuItem('Cut'), findsOneWidget);
+        expect(g.menuItem('Paste'), offered ? findsOneWidget : findsNothing);
       }, variant: macOnly);
     }
 
     testWidgets(
-      'the text menu of a row without a field offers Paste for text on a read only vault',
+      'the cross row right click Paste with a text only clipboard replaces the selection once and attaches nothing',
       (tester) async {
-        final g = await pumpRow(tester, writable: false);
+        final g = await wi147Pump(tester, body: body);
+        await g.r.open();
         g.clipboard(text: _text);
+        await g.select(10, 18);
+        final a = g.caretPoint(16);
+        final b = g.caretPoint(17);
+        await g.rightClick(Offset((a.dx + b.dx) / 2, a.dy));
+        g.r.bodyChanges.clear();
 
-        await openMenu(g);
         await g.choosePaste();
 
-        expect(g.body, _plainAfter(''));
+        expect(g.body, 'Intro\n- al${_text}ta');
+        expect(g.r.bodyChanges, ['Intro\n- al${_text}ta']);
+        expect(g.attaches, 0);
       },
       variant: macOnly,
     );
   });
 
-  group('the text menu of a row without a field gains Paste when the clipboard answers late (r5)', () {
-    // `showRowTextMenu` is what a right click on a row without a field
-    // opens. Row 0 holds `_caret`; its first six characters are selected,
-    // so the menu shows Copy and Cut.
-    const first = Offset(300, 300);
-    const second = Offset(520, 420);
+  group('the cross row menu gains Paste when the clipboard answers late (r4)', () {
+    // Selection `al|pha` to `be|ta` over three rows; a right click on the
+    // selected `b` of `beta` shows the cross-row menu.
+    const body = 'Intro\n- alpha\n- beta';
 
-    Future<Wi147Rig> pumpHeld(
+    /// The point of that right click.
+    Offset onSelection(Wi147Rig g) {
+      final a = g.caretPoint(16);
+      final b = g.caretPoint(17);
+      return Offset((a.dx + b.dx) / 2, a.dy);
+    }
+
+    /// Opens the note, selects across rows and right clicks, then lets
+    /// pasteOfferWait pass: the menu shows Copy and Cut, no Paste, while the
+    /// clipboard read still waits.
+    Future<Wi147Rig> shownWithoutPaste(
       WidgetTester tester,
       _Wi147HeldPasteboard held, {
       bool writable = true,
     }) async {
-      final g = await wi147Pump(tester, pasteboardReader: held);
+      final g = await wi147Pump(tester, body: body, pasteboardReader: held);
       await g.r.open();
       await g.setWritable(writable);
-      await g.r.caretAfter(_caret);
-      segmentEditingAt(
-        tester,
-        0,
-      ).select(const TextSelection(baseOffset: 0, extentOffset: 6));
-      await tester.pump();
-      return g;
-    }
-
-    /// Asks for the menu without awaiting it (it waits for fake time, which
-    /// only a pump moves) and lets pasteOfferWait pass: Copy and Cut show,
-    /// no Paste, while the clipboard read still waits.
-    Future<void> showWithoutPaste(Wi147Rig g, Offset anchor) async {
-      final shown = showRowTextMenu(rowsHostOf(g.tester), 0, anchor: anchor);
-      await g.tester.pump(pasteOfferWait);
-      await shown;
-      await pumpFrames(g.tester);
+      await g.select(10, 18);
+      await _rightClickNoWait(g, onSelection(g));
+      expect(g.menuItem('Copy'), findsNothing, reason: 'within the wait');
+      await tester.pump(pasteOfferWait);
+      await pumpFrames(tester);
       expect(g.menuItem('Copy'), findsOneWidget);
       expect(g.menuItem('Cut'), findsOneWidget);
       expect(g.menuItem('Paste'), findsNothing, reason: 'the read is late');
+      return g;
     }
 
     testWidgets(
-      'a row menu shown without Paste gains Paste when the late read finds an image with no second read and its Paste attaches the image once',
+      'a cross row menu shown without Paste gains Paste when the late read finds an image and its Paste attaches it',
       (tester) async {
         final png = fakePngBytes(12);
         final held = _Wi147HeldPasteboard(PasteboardContents(png: png));
-        final g = await pumpHeld(tester, held);
-        await showWithoutPaste(g, first);
+        final g = await shownWithoutPaste(tester, held);
 
         held.open();
         await pumpFrames(tester);
@@ -2422,7 +2018,6 @@ void main() {
         expect(g.menuItem('Paste'), findsOneWidget);
         expect(g.menuItem('Copy'), findsOneWidget);
         expect(g.menuItem('Cut'), findsOneWidget);
-        expect(held.reads, 1, reason: 'the menu shows again without a read');
         await g.choosePaste();
         expect(g.attaches, 1);
         expect(g.r.attachments.addBytesCalls.single.bytes, png);
@@ -2431,158 +2026,561 @@ void main() {
     );
 
     testWidgets(
-      'a row menu shown without Paste gains Paste when the late read finds file URLs with no second read',
+      'a cross row menu shown without Paste gains Paste when the late read finds file URLs',
       (tester) async {
         final held = _Wi147HeldPasteboard(
           PasteboardContents(files: [wi147PdfPath]),
         );
-        final g = await pumpHeld(tester, held);
-        await showWithoutPaste(g, first);
+        final g = await shownWithoutPaste(tester, held);
 
         held.open();
         await pumpFrames(tester);
 
         expect(g.menuItem('Paste'), findsOneWidget);
-        expect(held.reads, 1);
         await g.choosePaste();
         expect(g.addedPaths, [wi147PdfPath]);
       },
       variant: macOnly,
     );
 
-    for (final (name, contents) in <(String, PasteboardContents)>[
-      (
-        'a row menu shown without Paste gains no Paste when the late read finds an image on a read only vault',
-        PasteboardContents(png: fakePngBytes()),
-      ),
-      (
-        'a row menu shown without Paste gains no Paste when the late read finds file URLs on a read only vault',
-        PasteboardContents(files: [wi147PdfPath]),
-      ),
-    ]) {
-      testWidgets(name, (tester) async {
-        final held = _Wi147HeldPasteboard(contents);
-        final g = await pumpHeld(tester, held, writable: false);
-        await showWithoutPaste(g, first);
-
-        held.open();
-        await pumpFrames(tester);
-
-        expect(g.menuItem('Copy'), findsOneWidget, reason: 'the menu stays');
-        expect(g.menuItem('Paste'), findsNothing);
-        expect(g.attaches, 0);
-      }, variant: macOnly);
-    }
-
     testWidgets(
-      'a row menu shown without Paste gains no Paste when the late read finds nothing',
-      (tester) async {
-        final held = _Wi147HeldPasteboard(const PasteboardContents());
-        final g = await pumpHeld(tester, held);
-        await showWithoutPaste(g, first);
-
-        held.open();
-        await pumpFrames(tester);
-
-        expect(g.menuItem('Copy'), findsOneWidget, reason: 'the menu stays');
-        expect(g.menuItem('Paste'), findsNothing);
-      },
-      variant: macOnly,
-    );
-
-    testWidgets(
-      'a late read of an older row menu call does not move the menu of a newer call',
+      'a cross row menu shown without Paste gains Paste when the late read finds text',
       (tester) async {
         final held = _Wi147HeldPasteboard(
-          PasteboardContents(png: fakePngBytes()),
+          const PasteboardContents(hasText: true),
         );
-        final g = await pumpHeld(tester, held);
-        await showWithoutPaste(g, first);
-        // A newer call shows its own menu at another point while the first
-        // call's read still waits.
-        await showWithoutPaste(g, second);
-        final at = tester.getTopLeft(g.menuItem('Copy'));
+        final g = await shownWithoutPaste(tester, held);
 
         held.open();
         await pumpFrames(tester);
 
         expect(g.menuItem('Paste'), findsOneWidget);
-        expect(
-          tester.getTopLeft(g.menuItem('Copy')),
-          at,
-          reason: 'the newer call keeps the menu where it put it',
-        );
-        expect(held.reads, 2, reason: 'one read per call, none per re-show');
       },
       variant: macOnly,
     );
 
     testWidgets(
-      'a row menu that was hidden gains no Paste when the late read finds an image',
+      'a cross row menu shown without Paste gains no Paste when the late read finds an image on a read only vault',
       (tester) async {
         final held = _Wi147HeldPasteboard(
           PasteboardContents(png: fakePngBytes()),
         );
-        final g = await pumpHeld(tester, held);
-        await showWithoutPaste(g, first);
+        final g = await shownWithoutPaste(tester, held, writable: false);
 
-        hideRowTextMenu();
-        await tester.pump();
-        expect(g.menuItem('Copy'), findsNothing, reason: 'it is hidden');
         held.open();
         await pumpFrames(tester);
 
+        expect(g.menuItem('Copy'), findsOneWidget, reason: 'the menu stays');
+        expect(g.menuItem('Paste'), findsNothing);
+      },
+      variant: macOnly,
+    );
+
+    testWidgets(
+      'a cross row menu shown without Paste gains no Paste when the late read finds file URLs on a read only vault',
+      (tester) async {
+        final held = _Wi147HeldPasteboard(
+          PasteboardContents(files: [wi147PdfPath]),
+        );
+        final g = await shownWithoutPaste(tester, held, writable: false);
+
+        held.open();
+        await pumpFrames(tester);
+
+        expect(g.menuItem('Copy'), findsOneWidget, reason: 'the menu stays');
+        expect(g.menuItem('Paste'), findsNothing);
+      },
+      variant: macOnly,
+    );
+
+    testWidgets(
+      'a cross row menu shown without Paste gains no Paste when the late read finds nothing',
+      (tester) async {
+        final held = _Wi147HeldPasteboard(const PasteboardContents());
+        final g = await shownWithoutPaste(tester, held);
+
+        held.open();
+        await pumpFrames(tester);
+
+        expect(g.menuItem('Copy'), findsOneWidget, reason: 'the menu stays');
+        expect(g.menuItem('Paste'), findsNothing);
+      },
+      variant: macOnly,
+    );
+
+    testWidgets(
+      'a cross row menu gains no Paste after a new press even while its selection and menu stay',
+      (tester) async {
+        final held = _Wi147HeldPasteboard(
+          PasteboardContents(png: fakePngBytes()),
+        );
+        final g = await shownWithoutPaste(tester, held);
+
+        // A right button press with no release: a new press on the
+        // selection, which keeps the selection and leaves the menu open.
+        final mouse = await tester.startGesture(
+          onSelection(g),
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryButton,
+        );
+        await tester.pump();
+        expect(g.menuItem('Copy'), findsOneWidget, reason: 'the menu stays');
+        expect(
+          segmentEditingAt(tester, 0).selection,
+          const TextSelection(baseOffset: 10, extentOffset: 18),
+          reason: 'the selection still spans rows',
+        );
+        held.open();
+        await pumpFrames(tester);
+
+        expect(g.menuItem('Copy'), findsOneWidget);
+        expect(g.menuItem('Paste'), findsNothing);
+        await mouse.cancel();
+        await mouse.removePointer();
+      },
+      variant: macOnly,
+    );
+
+    testWidgets(
+      'a cross row menu that was hidden gains no Paste while its selection still spans rows',
+      (tester) async {
+        final held = _Wi147HeldPasteboard(
+          PasteboardContents(png: fakePngBytes()),
+        );
+        final g = await shownWithoutPaste(tester, held);
+
+        // Another selection over the same rows hides the menu; no press.
+        segmentEditingAt(
+          tester,
+          0,
+        ).select(const TextSelection(baseOffset: 9, extentOffset: 17));
+        await tester.pump();
+        expect(g.menuItem('Copy'), findsNothing, reason: 'the menu is hidden');
+        held.open();
+        await pumpFrames(tester);
+
+        expect(
+          segmentEditingAt(tester, 0).selection,
+          const TextSelection(baseOffset: 9, extentOffset: 17),
+        );
         expect(g.menuItem('Copy'), findsNothing, reason: 'it stays hidden');
         expect(g.menuItem('Paste'), findsNothing);
       },
       variant: macOnly,
     );
 
+    testWidgets('a cross row menu whose selection collapsed gains no Paste', (
+      tester,
+    ) async {
+      final held = _Wi147HeldPasteboard(
+        PasteboardContents(png: fakePngBytes()),
+      );
+      final g = await shownWithoutPaste(tester, held);
+
+      segmentEditingAt(
+        tester,
+        0,
+      ).select(const TextSelection.collapsed(offset: 12));
+      await tester.pump();
+      held.open();
+      await pumpFrames(tester);
+
+      expect(g.menuItem('Copy'), findsNothing);
+      expect(g.menuItem('Paste'), findsNothing);
+    }, variant: macOnly);
+
     testWidgets(
-      'a row menu closed by a change of the segment text gains no Paste when the late read finds an image',
+      'a late clipboard answer after the note closed shows nothing and throws nothing',
       (tester) async {
         final held = _Wi147HeldPasteboard(
           PasteboardContents(png: fakePngBytes()),
         );
-        final g = await pumpHeld(tester, held);
-        await showWithoutPaste(g, first);
-
-        segmentEditingAt(tester, 0).replaceText('changed');
-        await pumpFrames(tester);
-        expect(g.menuItem('Copy'), findsNothing, reason: 'it is closed');
-        held.open();
-        await pumpFrames(tester);
-
-        expect(g.menuItem('Copy'), findsNothing, reason: 'it stays closed');
-        expect(g.menuItem('Paste'), findsNothing);
-      },
-      variant: macOnly,
-    );
-
-    testWidgets(
-      'a late clipboard answer for a row menu after the note closed shows nothing and throws nothing',
-      (tester) async {
-        final held = _Wi147HeldPasteboard(
-          PasteboardContents(png: fakePngBytes()),
-        );
-        final g = await pumpHeld(tester, held);
-        await showWithoutPaste(g, first);
+        final g = await shownWithoutPaste(tester, held);
 
         await g.r.open(wi146OtherId);
         expect(find.text('Other body'), findsWidgets, reason: 'another note');
-        // The menu of the closed note is left as it was (it is not this
-        // change's to close); what the late answer must not do is add Paste.
-        final before = g.menuItem('Copy').evaluate().length;
         held.open();
         await pumpFrames(tester);
 
-        expect(g.menuItem('Copy').evaluate().length, before);
+        expect(g.menuItem('Copy'), findsNothing);
         expect(g.menuItem('Paste'), findsNothing);
         expect(tester.takeException(), isNull);
       },
       variant: macOnly,
     );
   });
+
+  group(
+    'the text menu of a row without a field offers Paste while canPasteOrAttach (AC7, AC8)',
+    () {
+      // `showRowTextMenu` is the menu a right click on a row without a field
+      // opens; it only needs the row's controller and focus node, so the real
+      // app's focused row stands in for one.
+      Future<Wi147Rig> pumpRow(
+        WidgetTester tester, {
+        required bool writable,
+      }) async {
+        final g = await wi147Pump(tester);
+        await g.r.open();
+        await g.setWritable(writable);
+        await g.r.caretAfter(_caret);
+        return g;
+      }
+
+      Future<void> openMenu(Wi147Rig g) async {
+        await showRowTextMenu(
+          rowsHostOf(g.tester),
+          0,
+          anchor: const Offset(300, 300),
+        );
+        await pumpFrames(g.tester);
+      }
+
+      testWidgets(
+        'the text menu of a row without a field offers Paste for an image only and its Paste attaches the image once',
+        (tester) async {
+          final g = await pumpRow(tester, writable: true);
+          g.clipboard(png: _png());
+
+          await openMenu(g);
+          await g.choosePaste();
+
+          expect(g.addedNames, [wi147PastedName(g.r.h.clock.now())]);
+          expect(g.r.attachments.addCalls, isEmpty);
+          expect(g.body, _plainAfter(wi146Line(g.addedNames.single)));
+        },
+        variant: macOnly,
+      );
+
+      testWidgets(
+        'the text menu of a row without a field offers Paste for file URLs with the Finder name text and its Paste gives 1 attach and 0 text pastes',
+        (tester) async {
+          final g = await pumpRow(tester, writable: true);
+          g.clipboard(files: const [wi147PdfPath], text: _finderText);
+
+          await openMenu(g);
+          await g.choosePaste();
+
+          expect(g.addedPaths, [wi147PdfPath]);
+          expect(g.body, _plainAfter(_s), reason: 'no Finder name text');
+        },
+        variant: macOnly,
+      );
+
+      testWidgets(
+        'the text menu of a row without a field offers Paste for text only and its Paste pastes the text once',
+        (tester) async {
+          final g = await pumpRow(tester, writable: true);
+          g.clipboard(text: _text);
+
+          await openMenu(g);
+          await g.choosePaste();
+
+          expect(g.body, _plainAfter(''));
+          expect(g.attaches, 0);
+        },
+        variant: macOnly,
+      );
+
+      testWidgets(
+        'the text menu of a row without a field offers no Paste for an empty clipboard',
+        (tester) async {
+          final g = await pumpRow(tester, writable: true);
+          g.clipboard();
+
+          await openMenu(g);
+
+          expect(g.menuItem('Paste'), findsNothing);
+          expect(g.pasteboard.reads, greaterThan(0), reason: 'asked');
+        },
+        variant: macOnly,
+      );
+
+      testWidgets(
+        'the text menu of a row without a field still shows Copy and Cut but no Paste when the clipboard never answers',
+        (tester) async {
+          // Never opened: the read of the clipboard never answers.
+          final held = _Wi147HeldPasteboard(
+            const PasteboardContents(hasText: true),
+          );
+          final g = await wi147Pump(tester, pasteboardReader: held);
+          await g.r.open();
+          await g.r.caretAfter(_caret);
+          segmentEditingAt(
+            tester,
+            0,
+          ).select(const TextSelection(baseOffset: 0, extentOffset: 6));
+          await tester.pump();
+
+          // Not awaited: the menu waits for fake time, which only a pump moves.
+          final shown = showRowTextMenu(
+            rowsHostOf(g.tester),
+            0,
+            anchor: const Offset(300, 300),
+          );
+          await tester.pump(pasteOfferWait);
+          await shown;
+          await pumpFrames(tester);
+
+          expect(g.menuItem('Copy'), findsOneWidget);
+          expect(g.menuItem('Cut'), findsOneWidget);
+          expect(g.menuItem('Paste'), findsNothing);
+        },
+        variant: macOnly,
+      );
+
+      for (final (name, put) in <(String, void Function(Wi147Rig))>[
+        (
+          'the text menu of a row without a field offers no Paste for an image only on a read only vault',
+          (g) => g.clipboard(png: _png()),
+        ),
+        (
+          'the text menu of a row without a field offers no Paste for file URLs only on a read only vault',
+          (g) => g.clipboard(files: const [wi147PdfPath]),
+        ),
+      ]) {
+        testWidgets(name, (tester) async {
+          final g = await pumpRow(tester, writable: false);
+          put(g);
+
+          await openMenu(g);
+
+          expect(g.menuItem('Paste'), findsNothing);
+          expect(g.attaches, 0);
+        }, variant: macOnly);
+      }
+
+      testWidgets(
+        'the text menu of a row without a field offers Paste for text on a read only vault',
+        (tester) async {
+          final g = await pumpRow(tester, writable: false);
+          g.clipboard(text: _text);
+
+          await openMenu(g);
+          await g.choosePaste();
+
+          expect(g.body, _plainAfter(''));
+        },
+        variant: macOnly,
+      );
+    },
+  );
+
+  group(
+    'the text menu of a row without a field gains Paste when the clipboard answers late (r5)',
+    () {
+      // `showRowTextMenu` is what a right click on a row without a field
+      // opens. Row 0 holds `_caret`; its first six characters are selected,
+      // so the menu shows Copy and Cut.
+      const first = Offset(300, 300);
+      const second = Offset(520, 420);
+
+      Future<Wi147Rig> pumpHeld(
+        WidgetTester tester,
+        _Wi147HeldPasteboard held, {
+        bool writable = true,
+      }) async {
+        final g = await wi147Pump(tester, pasteboardReader: held);
+        await g.r.open();
+        await g.setWritable(writable);
+        await g.r.caretAfter(_caret);
+        segmentEditingAt(
+          tester,
+          0,
+        ).select(const TextSelection(baseOffset: 0, extentOffset: 6));
+        await tester.pump();
+        return g;
+      }
+
+      /// Asks for the menu without awaiting it (it waits for fake time, which
+      /// only a pump moves) and lets pasteOfferWait pass: Copy and Cut show,
+      /// no Paste, while the clipboard read still waits.
+      Future<void> showWithoutPaste(Wi147Rig g, Offset anchor) async {
+        final shown = showRowTextMenu(rowsHostOf(g.tester), 0, anchor: anchor);
+        await g.tester.pump(pasteOfferWait);
+        await shown;
+        await pumpFrames(g.tester);
+        expect(g.menuItem('Copy'), findsOneWidget);
+        expect(g.menuItem('Cut'), findsOneWidget);
+        expect(g.menuItem('Paste'), findsNothing, reason: 'the read is late');
+      }
+
+      testWidgets(
+        'a row menu shown without Paste gains Paste when the late read finds an image with no second read and its Paste attaches the image once',
+        (tester) async {
+          final png = fakePngBytes(12);
+          final held = _Wi147HeldPasteboard(PasteboardContents(png: png));
+          final g = await pumpHeld(tester, held);
+          await showWithoutPaste(g, first);
+
+          held.open();
+          await pumpFrames(tester);
+
+          expect(g.menuItem('Paste'), findsOneWidget);
+          expect(g.menuItem('Copy'), findsOneWidget);
+          expect(g.menuItem('Cut'), findsOneWidget);
+          expect(held.reads, 1, reason: 'the menu shows again without a read');
+          await g.choosePaste();
+          expect(g.attaches, 1);
+          expect(g.r.attachments.addBytesCalls.single.bytes, png);
+        },
+        variant: macOnly,
+      );
+
+      testWidgets(
+        'a row menu shown without Paste gains Paste when the late read finds file URLs with no second read',
+        (tester) async {
+          final held = _Wi147HeldPasteboard(
+            PasteboardContents(files: [wi147PdfPath]),
+          );
+          final g = await pumpHeld(tester, held);
+          await showWithoutPaste(g, first);
+
+          held.open();
+          await pumpFrames(tester);
+
+          expect(g.menuItem('Paste'), findsOneWidget);
+          expect(held.reads, 1);
+          await g.choosePaste();
+          expect(g.addedPaths, [wi147PdfPath]);
+        },
+        variant: macOnly,
+      );
+
+      for (final (name, contents) in <(String, PasteboardContents)>[
+        (
+          'a row menu shown without Paste gains no Paste when the late read finds an image on a read only vault',
+          PasteboardContents(png: fakePngBytes()),
+        ),
+        (
+          'a row menu shown without Paste gains no Paste when the late read finds file URLs on a read only vault',
+          PasteboardContents(files: [wi147PdfPath]),
+        ),
+      ]) {
+        testWidgets(name, (tester) async {
+          final held = _Wi147HeldPasteboard(contents);
+          final g = await pumpHeld(tester, held, writable: false);
+          await showWithoutPaste(g, first);
+
+          held.open();
+          await pumpFrames(tester);
+
+          expect(g.menuItem('Copy'), findsOneWidget, reason: 'the menu stays');
+          expect(g.menuItem('Paste'), findsNothing);
+          expect(g.attaches, 0);
+        }, variant: macOnly);
+      }
+
+      testWidgets(
+        'a row menu shown without Paste gains no Paste when the late read finds nothing',
+        (tester) async {
+          final held = _Wi147HeldPasteboard(const PasteboardContents());
+          final g = await pumpHeld(tester, held);
+          await showWithoutPaste(g, first);
+
+          held.open();
+          await pumpFrames(tester);
+
+          expect(g.menuItem('Copy'), findsOneWidget, reason: 'the menu stays');
+          expect(g.menuItem('Paste'), findsNothing);
+        },
+        variant: macOnly,
+      );
+
+      testWidgets(
+        'a late read of an older row menu call does not move the menu of a newer call',
+        (tester) async {
+          final held = _Wi147HeldPasteboard(
+            PasteboardContents(png: fakePngBytes()),
+          );
+          final g = await pumpHeld(tester, held);
+          await showWithoutPaste(g, first);
+          // A newer call shows its own menu at another point while the first
+          // call's read still waits.
+          await showWithoutPaste(g, second);
+          final at = tester.getTopLeft(g.menuItem('Copy'));
+
+          held.open();
+          await pumpFrames(tester);
+
+          expect(g.menuItem('Paste'), findsOneWidget);
+          expect(
+            tester.getTopLeft(g.menuItem('Copy')),
+            at,
+            reason: 'the newer call keeps the menu where it put it',
+          );
+          expect(held.reads, 2, reason: 'one read per call, none per re-show');
+        },
+        variant: macOnly,
+      );
+
+      testWidgets(
+        'a row menu that was hidden gains no Paste when the late read finds an image',
+        (tester) async {
+          final held = _Wi147HeldPasteboard(
+            PasteboardContents(png: fakePngBytes()),
+          );
+          final g = await pumpHeld(tester, held);
+          await showWithoutPaste(g, first);
+
+          hideRowTextMenu();
+          await tester.pump();
+          expect(g.menuItem('Copy'), findsNothing, reason: 'it is hidden');
+          held.open();
+          await pumpFrames(tester);
+
+          expect(g.menuItem('Copy'), findsNothing, reason: 'it stays hidden');
+          expect(g.menuItem('Paste'), findsNothing);
+        },
+        variant: macOnly,
+      );
+
+      testWidgets(
+        'a row menu closed by a change of the segment text gains no Paste when the late read finds an image',
+        (tester) async {
+          final held = _Wi147HeldPasteboard(
+            PasteboardContents(png: fakePngBytes()),
+          );
+          final g = await pumpHeld(tester, held);
+          await showWithoutPaste(g, first);
+
+          segmentEditingAt(tester, 0).replaceText('changed');
+          await pumpFrames(tester);
+          expect(g.menuItem('Copy'), findsNothing, reason: 'it is closed');
+          held.open();
+          await pumpFrames(tester);
+
+          expect(g.menuItem('Copy'), findsNothing, reason: 'it stays closed');
+          expect(g.menuItem('Paste'), findsNothing);
+        },
+        variant: macOnly,
+      );
+
+      testWidgets(
+        'a late clipboard answer for a row menu after the note closed shows nothing and throws nothing',
+        (tester) async {
+          final held = _Wi147HeldPasteboard(
+            PasteboardContents(png: fakePngBytes()),
+          );
+          final g = await pumpHeld(tester, held);
+          await showWithoutPaste(g, first);
+
+          await g.r.open(wi146OtherId);
+          expect(find.text('Other body'), findsWidgets, reason: 'another note');
+          // The menu of the closed note is left as it was (it is not this
+          // change's to close); what the late answer must not do is add Paste.
+          final before = g.menuItem('Copy').evaluate().length;
+          held.open();
+          await pumpFrames(tester);
+
+          expect(g.menuItem('Copy').evaluate().length, before);
+          expect(g.menuItem('Paste'), findsNothing);
+          expect(tester.takeException(), isNull);
+        },
+        variant: macOnly,
+      );
+    },
+  );
 
   group('the right click take over guards (Q3, D23)', () {
     testWidgets(
