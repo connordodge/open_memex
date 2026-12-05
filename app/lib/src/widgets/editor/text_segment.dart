@@ -754,7 +754,10 @@ Future<void> showRowTextMenu(
     onShare: null,
     onLiveTextInput: null,
   );
-  if (items.isEmpty) return;
+  // The table items show with no clipboard item too (a caret on a blank
+  // row with an empty clipboard: Spec #327 R11).
+  final leading = liveTableMenuItems(view);
+  if (items.isEmpty && leading.isEmpty) return;
   final segment = view.widget.controller;
   final seen = segment.value;
   void onSegment() {
@@ -778,7 +781,7 @@ Future<void> showRowTextMenu(
       anchor: anchor,
       buttons: items,
       hide: _rowMenu.remove,
-      leading: liveTableMenuItems(view),
+      leading: leading,
     ),
   );
   segment.addListener(onSegment);

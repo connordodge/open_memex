@@ -173,13 +173,16 @@ Widget spellingAwareContextMenu(
       );
     }
     final buttons = editable.contextMenuButtonItems;
-    if (buttons.isEmpty) return const SizedBox.shrink();
+    // The table items show with no clipboard item too (a caret in an empty
+    // note with an empty clipboard: Spec #327 R11).
+    final leading = fieldTableMenuItems(editable);
+    if (buttons.isEmpty && leading.isEmpty) return const SizedBox.shrink();
     return editorButtonsMenu(
       context,
       anchor: editable.contextMenuAnchors.primaryAnchor,
       buttons: buttons,
       hide: editable.hideToolbar,
-      leading: fieldTableMenuItems(editable),
+      leading: leading,
     );
   }
   final anchor = editable.contextMenuAnchors.primaryAnchor;
