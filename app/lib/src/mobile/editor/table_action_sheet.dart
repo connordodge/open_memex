@@ -97,10 +97,13 @@ final class _Choice {
 /// (a refill), as one value write with #328's caret. It changes nothing
 /// when that caret is no longer in a table, when the result is the text as
 /// it is, when the note became read-only or is no longer the open note.
-/// "Insert table…" opens the "Insert table" dialog. Cancel and the scrim
-/// change nothing. The focus the tap found is given back when the sheet
-/// (or the dialog it opened) closes, unless the note became read-only or
-/// is no longer the open note.
+/// "Insert table…" opens the "Insert table" dialog, whose table goes after
+/// the table that same caret is in; it opens nothing in those same cases
+/// (caret no longer in a table, read-only, not the open note). Cancel and
+/// the scrim change nothing. Once the sheet (or the dialog it opened) has
+/// closed, this requests the focus the tap found again, except when it
+/// stopped because the note became read-only or is no longer the open
+/// note; it then leaves the focus wherever the sheet's closing put it.
 Future<void> openTableActions(
   BuildContext context,
   TextEditingController controller,
@@ -129,13 +132,16 @@ Future<void> openTableActions(
     if (open == null || container.read(mobileEditorReadOnlyProvider(open))) {
       return;
     }
+    final now = controller.value;
+    final at = now.text == captured.text ? caret : _caretOf(now);
     final action = choice.action;
     if (action == null) {
-      if (!navigator.mounted) return;
-      await addTable(navigator.context, controller);
+      if (at != null &&
+          tableTargetAt(now.text, at) != null &&
+          navigator.mounted) {
+        await _insertTableAfter(navigator.context, controller, now, at);
+      }
     } else {
-      final now = controller.value;
-      final at = now.text == captured.text ? caret : _caretOf(now);
       final edit = at == null
           ? null
           : applyTableAction(now.text, target: at, action: action, caret: at);
@@ -150,6 +156,34 @@ Future<void> openTableActions(
   if (focus != null && focus.context?.mounted == true && !focus.hasFocus) {
     focus.requestFocus();
   }
+}
+
+/// Opens the "Insert table" dialog (`addTable`) so the new table goes after
+/// the table [caret] (the sheet's caret in [now], the field's value) is in.
+///
+/// `addTable` places the table by the line of the selection's end. When
+/// that is not [caret] (a range selection whose extent is its start, or a
+/// selection that moved while the sheet was up with the text unchanged),
+/// the selection collapses to [caret] first; if the dialog then writes
+/// nothing, the selection [now] had comes back.
+Future<void> _insertTableAfter(
+  BuildContext context,
+  TextEditingController controller,
+  TextEditingValue now,
+  int caret,
+) async {
+  final selection = now.selection;
+  if (selection.isValid && selection.end == caret) {
+    await addTable(context, controller);
+    return;
+  }
+  final pinned = now.copyWith(
+    selection: TextSelection.collapsed(offset: caret),
+    composing: TextRange.empty,
+  );
+  controller.value = pinned;
+  await addTable(context, controller);
+  if (controller.value == pinned) controller.value = now;
 }
 
 /// The sheet's route: the scrim, the sheet sliding up; the choice, or null
