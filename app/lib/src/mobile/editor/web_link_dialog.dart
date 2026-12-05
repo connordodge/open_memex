@@ -61,7 +61,7 @@ Future<void> addWebLink(
         FadeTransition(opacity: animation, child: child),
   );
   if (input != null) {
-    final open = noteId == null ? null : _stillOpen(container, noteId);
+    final open = noteId == null ? null : stillOpenNoteId(container, noteId);
     if (open == null || container.read(mobileEditorReadOnlyProvider(open))) {
       return;
     }
@@ -98,8 +98,8 @@ SegmentSelection _segmentSelection(TextEditingValue value) {
 /// The id note [noteId] is open under now, or null when it is no longer
 /// the open note: [noteId] while the editor holds it, or the Daily note a
 /// virtual Today [noteId] became meanwhile (the same note going on, as the
-/// editor treats it).
-String? _stillOpen(ProviderContainer container, String noteId) {
+/// editor treats it). The Insert table dialog applies the same rule.
+String? stillOpenNoteId(ProviderContainer container, String noteId) {
   final active = container.read(editorControllerProvider.notifier).activeNoteId;
   if (active == noteId) return noteId;
   final date = VirtualTodayTab.dateOf(noteId);

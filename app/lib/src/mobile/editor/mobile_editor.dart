@@ -1,4 +1,4 @@
-import 'dart:async' show scheduleMicrotask;
+import 'dart:async' show scheduleMicrotask, unawaited;
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart' show RenderEditable;
@@ -19,6 +19,7 @@ import '../../state/mobile/mobile_selection.dart';
 import '../../state/mobile/note_actions_state.dart';
 import '../../state/mobile/photo_insert.dart' show photoPillSuffix;
 import '../../state/pending_saves.dart';
+import '../../state/settings.dart' show settingsProvider;
 import '../../state/tabs_state.dart' show VirtualTodayTab;
 import '../../state/vault_access_state.dart';
 import '../../state/vault_state.dart';
@@ -942,11 +943,67 @@ class _SavePill extends StatelessWidget {
 /// The keyboard row (A1.1, A2.7) sitting on the keyboard: 44 high,
 /// `surface3` under a hairline; B5's [accessory] bar at its leading end
 /// (null: none), "Done" at its trailing end.
-class _KeyboardRow extends StatelessWidget {
+///
+/// While the bar does not fit beside "Done" (Spec #327 R22, pack 333 M1)
+/// it scrolls sideways under the pinned Done, which then has a 1x28
+/// `line3` hairline on its left edge with a 10 wide shadow left of it, and
+/// a 2 high `line3` thumb runs along the row's bottom. A bar that fits
+/// (M9) has none of them. The first overflowing bar on an install nudges
+/// the row left and back once and records it in [settingsProvider] (R23);
+/// under Reduce Motion it does not, and leaves the flag unset.
+class _KeyboardRow extends ConsumerStatefulWidget {
   const _KeyboardRow({required this.accessory, required this.onDone});
 
   final Widget? accessory;
   final VoidCallback onDone;
+
+  @override
+  ConsumerState<_KeyboardRow> createState() => _KeyboardRowState();
+}
+
+class _KeyboardRowState extends ConsumerState<_KeyboardRow> {
+  /// How far the nudge slides the row at most (R23: 35 px).
+  static const _nudgeReach = 35.0;
+
+  /// Each leg of the nudge (out, then back).
+  static const _nudgeLeg = Duration(milliseconds: 250);
+
+  final _scroll = ScrollController();
+
+  /// Whether the bar is wider than the room beside "Done".
+  var _overflows = false;
+
+  /// Whether this row has taken its one chance at the nudge.
+  var _nudgeTaken = false;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  bool _onMetrics(ScrollMetricsNotification notification) {
+    if (notification.depth != 0) return false;
+    final overflow = notification.metrics.maxScrollExtent;
+    final overflows = overflow > 0;
+    if (overflows != _overflows) setState(() => _overflows = overflows);
+    if (overflows) unawaited(_nudge(overflow));
+    return false;
+  }
+
+  /// The one-time nudge (R23): left by [overflow] (at most 35) and back.
+  Future<void> _nudge(double overflow) async {
+    if (_nudgeTaken || MediaQuery.disableAnimationsOf(context)) return;
+    _nudgeTaken = true;
+    if (ref.read(settingsProvider).tableBarNudgeShown) return;
+    unawaited(ref.read(settingsProvider.notifier).setTableBarNudgeShown(true));
+    final reach = math.min(_nudgeReach, overflow);
+    await _scroll.animateTo(reach, duration: _nudgeLeg, curve: Curves.easeOut);
+    // A drag that took the row over keeps it.
+    if (!mounted || !_scroll.hasClients) return;
+    if ((_scroll.offset - reach).abs() > 0.5) return;
+    await _scroll.animateTo(0, duration: _nudgeLeg, curve: Curves.easeInOut);
+  }
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
@@ -958,19 +1015,93 @@ class _KeyboardRow extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: 44),
       child: Row(
         children: [
-          // B5's bar scrolls sideways when it does not fit beside "Done"
-          // (large text).
+          // B5's bar scrolls sideways when it does not fit beside "Done".
           Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: accessory,
+            child: Stack(
+              children: [
+                NotificationListener<ScrollMetricsNotification>(
+                  onNotification: _onMetrics,
+                  child: SingleChildScrollView(
+                    controller: _scroll,
+                    scrollDirection: Axis.horizontal,
+                    child: widget.accessory,
+                  ),
+                ),
+                if (_overflows) ...[
+                  ListenableBuilder(
+                    listenable: _scroll,
+                    builder: (context, _) => _thumb(),
+                  ),
+                  // The soft shadow left of Done's hairline.
+                  Positioned(
+                    top: 0,
+                    bottom: 0,
+                    right: 1,
+                    width: 10,
+                    child: const IgnorePointer(
+                      child: DecoratedBox(
+                        key: mobileAccessoryEdgeShadowKey,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [Color(0x00000000), Color(0x73000000)],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Done's left edge.
+                  Positioned(
+                    top: 8,
+                    right: 0,
+                    width: 1,
+                    height: 28,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        key: mobileAccessoryEdgeKey,
+                        decoration: BoxDecoration(color: OmColors.line3),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
-          _DoneButton(onTap: onDone),
+          _DoneButton(onTap: widget.onDone),
         ],
       ),
     ),
   );
+
+  /// The scroll thumb: track = the viewport, full length = viewport^2 /
+  /// contents, drawn 8 shorter from 4 in, 2 high, 1 above the bottom.
+  Widget _thumb() {
+    if (!_scroll.hasClients) return const SizedBox.shrink();
+    final position = _scroll.position;
+    if (!position.hasContentDimensions || !position.hasViewportDimension) {
+      return const SizedBox.shrink();
+    }
+    final viewport = position.viewportDimension;
+    final overflow = position.maxScrollExtent;
+    final full = viewport * viewport / (viewport + overflow);
+    final progress = overflow > 0
+        ? (position.pixels / overflow).clamp(0.0, 1.0)
+        : 0.0;
+    return Positioned(
+      left: 4 + (viewport - full) * progress,
+      width: math.max(0, full - 8),
+      bottom: 1,
+      height: 2,
+      child: IgnorePointer(
+        child: DecoratedBox(
+          key: mobileAccessoryThumbKey,
+          decoration: BoxDecoration(
+            color: OmColors.line3,
+            borderRadius: BorderRadius.circular(1),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// "Done" (Key `mobile-editor-done`, VoiceOver "Done"): Inter Tight 600 17

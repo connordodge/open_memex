@@ -197,6 +197,10 @@ class SettingsController extends StateNotifier<AppSettings> {
   static const _kCheckSpelling = 'memex.check_spelling';
   static const _kCheckGrammar = 'memex.check_grammar';
 
+  // Whether the mobile keyboard bar's one-time nudge played on this install
+  // (Spec #327 R23, TD6). Absent = not yet.
+  static const _kTableBarNudgeShown = 'memex.table_bar_nudge_shown';
+
   static const _maxRecents = 8;
 
   /// Loads settings. [tokenStore] keeps the saved servers' access tokens
@@ -279,6 +283,7 @@ class SettingsController extends StateNotifier<AppSettings> {
         desktopDestinations: destinations,
         checkSpelling: _boolOrOn(prefs.get(_kCheckSpelling)),
         checkGrammar: _boolOrOn(prefs.get(_kCheckGrammar)),
+        tableBarNudgeShown: prefs.get(_kTableBarNudgeShown) == true,
       ),
     );
   }
@@ -422,9 +427,12 @@ class SettingsController extends StateNotifier<AppSettings> {
     state = state.copyWith(checkGrammar: value);
   }
 
-  /// Records that the mobile keyboard bar's nudge played (Spec #327 R23)
-  /// and persists it. WI #333 skeleton: not implemented yet.
-  Future<void> setTableBarNudgeShown(bool value) async {}
+  /// Records whether the mobile keyboard bar's nudge played (Spec #327 R23)
+  /// and persists it.
+  Future<void> setTableBarNudgeShown(bool value) async {
+    await _prefs.setBool(_kTableBarNudgeShown, value);
+    state = state.copyWith(tableBarNudgeShown: value);
+  }
 
   Future<void> setMemexBinary(String? path) async {
     if (path == null || path.isEmpty) {
