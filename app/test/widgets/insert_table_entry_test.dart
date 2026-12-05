@@ -453,6 +453,38 @@ void main() {
       variant: macOnly,
     );
 
+    testWidgets(
+      'Insert in Source mode opened from the note menu with no prior focus puts focus and the caret in the table',
+      (tester) async {
+        final r = await wi331Pump(tester);
+        await r.robot.toggleSource();
+        expect(r.robot.sourceSurface, findsOneWidget);
+        expect(
+          _wi331SourceField(tester, r).focusNode.hasFocus,
+          isFalse,
+          reason: 'the Source field has not been focused',
+        );
+        await _wi331FromMenu(r);
+        r.bodyChanges.clear();
+
+        await wi331PressInsert(tester);
+
+        final want = wi331Expected(wi146Example, null);
+        expect(r.robot.sourceText, want.body);
+        expect(r.bodyChanges, [want.body], reason: 'reported once');
+        expect(
+          r.sourceController.selection,
+          TextSelection.collapsed(offset: want.caret),
+        );
+        expect(
+          _wi331SourceField(tester, r).focusNode.hasPrimaryFocus,
+          isTrue,
+          reason: 'Insert puts focus in the Source field',
+        );
+      },
+      variant: macOnly,
+    );
+
     testWidgets('one Cmd Z removes the inserted table in Source mode', (
       tester,
     ) async {
@@ -503,17 +535,42 @@ void main() {
         const body =
             'Intro\n\n| a   | b   |\n| --- | --- |\n| c   | d   |\n\nOutro';
         final r = await wi331Pump(tester, body: body);
-        await r.caretAfter('| c');
+        // The header line, the table's first: a placement after the caret
+        // line, or inside the table, would differ from after the table.
+        await r.caretAfter('| a');
         await wi331ShowDialog(r);
 
         await wi331PressInsert(tester);
 
-        final want = wi331Expected(body, 4);
+        final want = wi331Expected(body, 2);
         expect(
           want.body,
           'Intro\n\n| a   | b   |\n| --- | --- |\n| c   | d   |\n\n'
           '$wi331D11\n\nOutro',
         );
+        expect(r.body, want.body);
+      },
+      variant: macOnly,
+    );
+
+    testWidgets(
+      'with the caret on a table delimiter line in Source mode the new table goes after that table',
+      (tester) async {
+        const body =
+            'Intro\n\n| a   | b   |\n| --- | --- |\n| c   | d   |\n\nOutro';
+        final r = await wi331Pump(tester, body: body);
+        await r.sourceCaret(body.indexOf('| --- |') + 3);
+        await wi331ShowDialog(r);
+
+        await wi331PressInsert(tester);
+
+        final want = wi331Expected(body, 3);
+        expect(
+          want.body,
+          'Intro\n\n| a   | b   |\n| --- | --- |\n| c   | d   |\n\n'
+          '$wi331D11\n\nOutro',
+        );
+        expect(r.robot.sourceText, want.body);
         expect(r.body, want.body);
       },
       variant: macOnly,
@@ -559,7 +616,11 @@ void main() {
         final want = wi331Expected(wi146Example, null);
         expect(want.body, '$wi146Example\n\n$wi331D11');
         expect(r.body, want.body);
+        // Nothing in the editor had focus before the dialog, so no route can
+        // hand it back: Insert itself puts focus and the caret in the table.
+        _wi331ExpectCaretInRevealedTable(tester, want.caret);
       },
+      variant: macOnly,
     );
   });
 
