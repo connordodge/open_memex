@@ -12,6 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/db.dart';
 import 'package:open_memex_app/src/db/tags_reads.dart';
+import 'package:open_memex_app/src/editor/table_edits.dart'
+    show TableAction, applyTableAction;
 import 'package:open_memex_app/src/mobile/editor/accessory_bar.dart';
 import 'package:open_memex_app/src/mobile/editor/mobile_editor.dart'
     show mobileAccessoryBarSlotProvider;
@@ -459,3 +461,160 @@ Future<void> wi333Fill(WidgetTester tester, Key key, String text) async {
 bool wi333AnyFieldFocused(WidgetTester tester) => tester
     .widgetList<EditableText>(find.byType(EditableText))
     .any((e) => e.focusNode.hasFocus);
+
+// ---------------------------------------------------------------------------
+// WI #334 (Spec #327 R4, R5, R9, R21 inside a table, R25, R26, TD7; pack
+// 334 M2, M7, M8): the Table button's in-table state and the Table action
+// sheet. Field texts holding tables mark the caret with `‸` (a table's own
+// `|` would read as wi262's caret).
+
+/// The Table action sheet and its items (TD7).
+const wi334SheetKey = Key('mobile-table-sheet');
+const wi334AddRowAboveKey = Key('mobile-table-action-add-row-above');
+const wi334AddRowBelowKey = Key('mobile-table-action-add-row-below');
+const wi334DeleteRowKey = Key('mobile-table-action-delete-row');
+const wi334AddColumnLeftKey = Key('mobile-table-action-add-column-left');
+const wi334AddColumnRightKey = Key('mobile-table-action-add-column-right');
+const wi334DeleteColumnKey = Key('mobile-table-action-delete-column');
+const wi334AlignLeftKey = Key('mobile-table-action-align-left');
+const wi334AlignCenterKey = Key('mobile-table-action-align-center');
+const wi334AlignRightKey = Key('mobile-table-action-align-right');
+const wi334InsertTableKey = Key('mobile-table-action-insert-table');
+const wi334CancelKey = Key('mobile-table-action-cancel');
+
+/// The sheet's table actions top to bottom, then the Align segments left
+/// to right: each item's Key, its label (Spec #327 R25, pack 334) and the
+/// #328 action it applies.
+const wi334Actions = <(Key, String, TableAction)>[
+  (wi334AddRowAboveKey, 'Add Row Above', TableAction.addRowAbove),
+  (wi334AddRowBelowKey, 'Add Row Below', TableAction.addRowBelow),
+  (wi334DeleteRowKey, 'Delete Row', TableAction.deleteRow),
+  (wi334AddColumnLeftKey, 'Add Column Left', TableAction.addColumnLeft),
+  (wi334AddColumnRightKey, 'Add Column Right', TableAction.addColumnRight),
+  (wi334DeleteColumnKey, 'Delete Column', TableAction.deleteColumn),
+  (wi334AlignLeftKey, 'Left', TableAction.alignLeft),
+  (wi334AlignCenterKey, 'Center', TableAction.alignCenter),
+  (wi334AlignRightKey, 'Right', TableAction.alignRight),
+];
+
+/// The caret marker of #334's field texts.
+const wi334Caret = '‸';
+
+/// [marked] without its `‸`, and the caret it marks (the end when none).
+(String, int) wi334Parse(String marked) {
+  final caret = marked.indexOf(wi334Caret);
+  if (caret < 0) return (marked, marked.length);
+  return (marked.replaceFirst(wi334Caret, ''), caret);
+}
+
+/// [text] with a `‸` at [selection]'s caret, or `«`/`»` around a range.
+String wi334Mark(String text, TextSelection selection) {
+  if (selection.isCollapsed) {
+    return text.replaceRange(
+      selection.baseOffset,
+      selection.baseOffset,
+      wi334Caret,
+    );
+  }
+  return text
+      .replaceRange(selection.end, selection.end, '»')
+      .replaceRange(selection.start, selection.start, '«');
+}
+
+/// The editor field's text with its selection marked (`‸` for a caret).
+String wi334Field(WidgetTester tester) =>
+    wi334Mark(wi262Controller(tester).text, wi262Controller(tester).selection);
+
+/// Types [marked] into the editor field as the keyboard does (the whole
+/// text, then the caret where `‸` is), and lets the frame land.
+Future<void> wi334Type(WidgetTester tester, String marked) async {
+  final (text, caret) = wi334Parse(marked);
+  await tester.showKeyboard(wi262Editable());
+  tester.testTextInput.updateEditingValue(
+    TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: caret),
+    ),
+  );
+  await settleMobile(tester);
+  expect(wi262Controller(tester).text, text, reason: 'typed');
+  expect(
+    wi262Controller(tester).selection,
+    TextSelection.collapsed(offset: caret),
+    reason: 'the caret where it was typed',
+  );
+}
+
+/// The Mobile app's Today editor with the keyboard up (B5's rig), its field
+/// holding [marked].
+Future<EditorRig> wi334EditorWith(
+  WidgetTester tester,
+  String marked, {
+  MobileSize size = MobileSize.iPhone,
+}) async {
+  final rig = await pumpAccessoryEditor(tester, size: size);
+  await wi334Type(tester, marked);
+  return rig;
+}
+
+/// Taps the Table button and expects the Table action sheet up. Then, as
+/// iOS does when the field gives up the focus to the sheet, the keyboard
+/// goes down (the bottom inset is 0), unless [keyboardDrops] is false; the
+/// keyboard row, and the bar in it, leave the tree.
+Future<void> wi334OpenSheet(
+  WidgetTester tester, {
+  bool keyboardDrops = true,
+}) async {
+  await wi333TapTable(tester);
+  expect(find.byKey(wi334SheetKey), findsOneWidget, reason: 'the sheet is up');
+  if (keyboardDrops) await wi334KeyboardDrops(tester);
+}
+
+/// The iOS keyboard goes down under the sheet: the bottom inset is 0 (the
+/// field already gave up the focus).
+Future<void> wi334KeyboardDrops(WidgetTester tester) async {
+  tester.view.viewInsets = FakeViewPadding.zero;
+  await settleMobile(tester);
+}
+
+/// Taps the sheet item [key] (shown) and lets it land.
+Future<void> wi334Tap(WidgetTester tester, Key key) async {
+  final target = shown(find.byKey(key));
+  expect(target, findsOneWidget, reason: '$key is shown');
+  await tester.tap(target);
+  await settleMobile(tester);
+}
+
+/// [marked] (a caret `‸` in a table) after #328's [action] at that caret,
+/// marked with the caret #328 places; null when #328 makes no edit.
+String? wi334Applied(String marked, TableAction action) {
+  final (text, caret) = wi334Parse(marked);
+  final edit = applyTableAction(text, target: caret, action: action);
+  if (edit == null) return null;
+  return wi334Mark(
+    text.replaceRange(edit.start, edit.end, edit.replacement),
+    TextSelection.collapsed(offset: edit.caret),
+  );
+}
+
+/// Starts recording every distinct value [controller] takes; the returned
+/// function stops recording and returns them in order.
+List<TextEditingValue> Function() wi334RecordValues(
+  TextEditingController controller,
+) {
+  final values = <TextEditingValue>[];
+  var last = controller.value;
+  void listen() {
+    // Distinct values only: the field may notify again, unchanged, as the
+    // focus returns.
+    if (controller.value == last) return;
+    last = controller.value;
+    values.add(last);
+  }
+
+  controller.addListener(listen);
+  return () {
+    controller.removeListener(listen);
+    return values;
+  };
+}
