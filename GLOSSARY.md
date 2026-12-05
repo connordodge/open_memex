@@ -117,6 +117,14 @@ A user-curated board where notes are placed as draggable nodes and wikilinks bet
 A note shown and edited as a radiating map: its title is the central node and the nested bullet list in its body holds every other node, with nesting as parent and child and list order as sibling order.
 _Avoid_: canvas (a board of whole notes), graph view (automatic, read-only), mindmap, brainstorm
 
+**Map view**:
+A mind map shown as its radiating map, where nodes are selected, edited, folded and dragged.
+_Avoid_: map mode, diagram view
+
+**Text view**:
+A mind map shown in the note editor as its nested list and any other body text. Map view and Text view show the same note; switching between them changes only how it is shown.
+_Avoid_: raw view, source view, outline view (the heading Outline is a different thing)
+
 **Vault server**:
 A `memex` process that owns the vaults in one vault root on its own disk and serves them over the network to apps and agents, through MCP over HTTP and the app API.
 _Avoid_: sync server, cloud, backend, NAS mode
