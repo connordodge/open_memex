@@ -24,6 +24,7 @@ import '../../theme/typography.dart';
 import '../agent_edits_keys.dart';
 import '../atoms.dart';
 import '../find/find_in_note_host.dart' show FindBodyField, FindEditorLink;
+import 'insert_table_dialog.dart';
 import 'segment_view.dart' show SegmentViewState;
 
 /// The editor toolbar's ellipsis button (Key `note-menu-button`). It opens
@@ -105,6 +106,7 @@ class NoteMenu extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _AttachFileItem(hostContext: hostContext),
+        _InsertTableItem(hostContext: hostContext),
         // The Vault Guide cannot be deleted.
         if (note.role != 'guide')
           MenuItemButton(
@@ -364,6 +366,28 @@ class _AttachFileItem extends ConsumerWidget {
   }
 }
 
+/// `Insert table…` (Key `note-menu-insert-table`, Spec #327 R11): opens the
+/// Insert table dialog. Shown exactly while [_AttachFileItem] is.
+class _InsertTableItem extends ConsumerWidget {
+  const _InsertTableItem({required this.hostContext});
+  final BuildContext hostContext;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!(ref.watch(vaultAccessProvider)?.canWrite ?? false)) {
+      return const SizedBox.shrink();
+    }
+    return MenuItemButton(
+      key: const Key('note-menu-insert-table'),
+      leadingIcon: const Icon(LucideIcons.table2, size: 14),
+      // The menu's own context goes with the menu: the dialog uses the
+      // host's.
+      onPressed: () => unawaited(showInsertTableDialog(hostContext)),
+      child: const Text('Insert table…'),
+    );
+  }
+}
+
 /// The attach action's link to the note editor showing [note] (WI #146):
 /// registers itself as [attachEditorProvider]'s [AttachEditor] while
 /// [active], and draws nothing. The editor places it beside its body, as it
@@ -375,7 +399,9 @@ class _AttachFileItem extends ConsumerWidget {
 /// the ⋯ menu or the palette taking focus keeps the caret line. Inserts go
 /// through the segment's `SegmentEditing.applyEdit` in live preview, and in
 /// Source mode as one value of [sourceController] reported to the editor
-/// controller, so one undo removes the group in either mode.
+/// controller, so one undo removes the group in either mode. The Insert
+/// table dialog (WI #331) inserts its own plan the same way
+/// ([PlanInsertEditor]), then puts focus back in the editor at its caret.
 class NoteAttachHost extends ConsumerStatefulWidget {
   const NoteAttachHost({
     super.key,
@@ -408,7 +434,7 @@ class NoteAttachHost extends ConsumerStatefulWidget {
 }
 
 class _NoteAttachHostState extends ConsumerState<NoteAttachHost>
-    implements AttachEditor {
+    implements AttachEditor, PlanInsertEditor {
   late final ProviderContainer _container;
 
   /// The open-editor registry, read once while the scope is alive so
@@ -634,15 +660,45 @@ class _NoteAttachHostState extends ConsumerState<NoteAttachHost>
   }
 
   @override
-  bool insert(List<String> lines, int? anchorLine) {
+  bool insert(List<String> lines, int? anchorLine) =>
+      _insert(
+        (body, daily) => planAttachmentInsert(
+          body: body,
+          anchorLine: anchorLine,
+          lines: lines,
+          daily: daily,
+        ),
+      ) !=
+      null;
+
+  @override
+  bool insertPlan(
+    AttachmentInsertPlan? Function(String body, bool daily) plan,
+  ) {
+    final refocus = _insert(plan);
+    if (refocus == null) return false;
+    // After the frame: a dialog that asked for the insert is still the
+    // current route until then (a second Return it gets stays its own),
+    // and the route it pops hands focus back to the node focused before.
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (mounted) refocus();
+      })
+      ..ensureVisualUpdate();
+    return true;
+  }
+
+  /// Makes [planFor]'s edit (one edit, one undo step) and returns what puts
+  /// focus back in the editor at the edit's caret: the Source field, or the
+  /// edited text segment (it hands focus to the row holding the caret).
+  /// Null, changing nothing, when there is no plan or no field takes it.
+  VoidCallback? _insert(
+    AttachmentInsertPlan? Function(String body, bool daily) planFor,
+  ) {
     if (widget.sourceMode) {
       final ctrl = widget.sourceController;
-      final plan = planAttachmentInsert(
-        body: ctrl.text,
-        anchorLine: anchorLine,
-        lines: lines,
-        daily: _daily,
-      );
+      final plan = planFor(ctrl.text, _daily);
+      if (plan == null) return null;
       final text = ctrl.text.replaceRange(
         plan.start,
         plan.end,
@@ -654,22 +710,19 @@ class _NoteAttachHostState extends ConsumerState<NoteAttachHost>
         selection: TextSelection.collapsed(offset: plan.caret),
       );
       _container.read(editorControllerProvider.notifier).onContentChanged(text);
-      return true;
+      return () {
+        final caret = TextSelection.collapsed(offset: plan.caret);
+        if (ctrl.text == text) ctrl.selection = caret;
+        widget.bodyFocus.requestFocus();
+      };
     }
     final layout = _layout();
-    final plan = _pastCardLine(
-      layout.body,
-      [
-        for (final MapEntry(key: i, value: start) in layout.starts.entries)
-          (start: start, end: start + layout.texts[i]!.length),
-      ],
-      planAttachmentInsert(
-        body: layout.body,
-        anchorLine: anchorLine,
-        lines: lines,
-        daily: _daily,
-      ),
-    );
+    final planned = planFor(layout.body, _daily);
+    if (planned == null) return null;
+    final plan = _pastCardLine(layout.body, [
+      for (final MapEntry(key: i, value: start) in layout.starts.entries)
+        (start: start, end: start + layout.texts[i]!.length),
+    ], planned);
     for (final field in _fields()) {
       final start = layout.starts[field.segment];
       final text = layout.texts[field.segment];
@@ -677,14 +730,14 @@ class _NoteAttachHostState extends ConsumerState<NoteAttachHost>
       if (plan.start < start || plan.end > start + text.length) continue;
       final handle = field.focus.context
           ?.findAncestorStateOfType<SegmentViewState>();
-      if (handle == null) return false;
+      if (handle == null) return null;
       // The field may lack the `\n` the save adds to a text ending right
       // before a card or the Note footer (`SegmentedBody`, `join`).
       final shown = handle.text;
       final saveAddsNewline = shown != text;
-      if (saveAddsNewline && '$shown\n' != text) return false;
+      if (saveAddsNewline && '$shown\n' != text) return null;
       final end = plan.end - start;
-      if (end > shown.length) return false;
+      if (end > shown.length) return null;
       handle.applyEdit(
         SegmentEdit(
           start: plan.start - start,
@@ -696,9 +749,16 @@ class _NoteAttachHostState extends ConsumerState<NoteAttachHost>
           selection: SegmentSelection.collapsed(plan.caret - start),
         ),
       );
-      return true;
+      final edited = handle.text;
+      return () {
+        // Focus coming back to the row focused before may have moved it.
+        if (handle.mounted && handle.text == edited) {
+          handle.select(TextSelection.collapsed(offset: plan.caret - start));
+        }
+        field.focus.requestFocus();
+      };
     }
-    return false;
+    return null;
   }
 
   @override

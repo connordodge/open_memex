@@ -29,6 +29,7 @@ import '../../theme/typography.dart';
 import '../agents_sheet/agents_sheet.dart';
 import '../backups/backups_sheet.dart';
 import '../editor/attachment_row.dart' show showAttachmentOpenFailure;
+import '../editor/insert_table_dialog.dart';
 import '../note_editor.dart';
 import '../picker/vault_picker_modal.dart';
 import '../vault_settings_dialog.dart';
@@ -350,6 +351,8 @@ void _runCommand(
       unawaited(
         container.read(attachControllerProvider).attachFromPicker(host),
       );
+    case PaletteCommand.insertTable:
+      unawaited(showInsertTableDialog(host));
     case PaletteCommand.openToday:
       unawaited(_openToday(container, show));
     case PaletteCommand.openVaultGraph:

@@ -18,6 +18,10 @@ enum PaletteCommand {
   /// `Attach file…` (Spec #123 R10, R11): only while a note is open on a
   /// vault the app can write.
   attachFile,
+
+  /// `Insert table…` (Spec #327 R11, TD5): listed exactly while
+  /// [attachFile] is.
+  insertTable,
   openToday,
   openVaultGraph,
   switchVault,
@@ -37,6 +41,7 @@ enum PaletteCommand {
     newNote => 'New note',
     newCanvas => 'New canvas',
     attachFile => 'Attach file…',
+    insertTable => 'Insert table…',
     openToday => 'Open today',
     openVaultGraph => 'Open vault graph',
     switchVault => 'Switch vault…',
@@ -64,6 +69,9 @@ enum PaletteCommand {
       'Makes an empty canvas in $vaultName and shows it in this tab.',
     attachFile =>
       'Opens the file picker to add files to the open note, at the caret.',
+    insertTable =>
+      'Opens the Insert table dialog: choose columns and rows, and a '
+          'markdown table goes in at the caret.',
     openToday => 'Shows today’s daily note, $today, in this tab.',
     openVaultGraph => 'Shows how the notes in $vaultName link to each other.',
     switchVault =>
