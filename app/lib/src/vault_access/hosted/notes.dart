@@ -47,7 +47,7 @@ class HostedNotesAccess implements NotesAccess {
   // ---------- reads ----------
 
   @override
-  Future<List<NoteListItem>> listNotes({int limit = 200}) async {
+  Future<List<NoteListItem>> listNotes({int limit = 200, String? role}) async {
     final json = await _call(
       'GET',
       '/notes',
@@ -234,6 +234,7 @@ class HostedNotesAccess implements NotesAccess {
     String? title,
     required String contentMd,
     bool noRenameLinks = false,
+    Map<String, Object?>? mindMap,
   }) async {
     final json = await _call(
       'PATCH',

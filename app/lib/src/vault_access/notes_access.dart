@@ -17,7 +17,7 @@ abstract interface class NotesAccess {
   // ---------- reads ----------
 
   /// `VaultDb.listNotes`: newest `updated_at` first.
-  Future<List<NoteListItem>> listNotes({int limit = 200});
+  Future<List<NoteListItem>> listNotes({int limit = 200, String? role});
 
   /// `VaultDb.getNote`: the note with its tags, or null.
   Future<Note?> getNote(String id);
@@ -60,6 +60,7 @@ abstract interface class NotesAccess {
     String? title,
     required String contentMd,
     bool noRenameLinks = false,
+    Map<String, Object?>? mindMap,
   });
 
   /// `memex rm` (`NoteCli.deleteNote`).

@@ -34,9 +34,9 @@ class _Wi86RecordingNotes extends LocalNotesAccess {
   final limits = <int>[];
 
   @override
-  Future<List<NoteListItem>> listNotes({int limit = 200}) {
+  Future<List<NoteListItem>> listNotes({int limit = 200, String? role}) {
     limits.add(limit);
-    return super.listNotes(limit: limit);
+    return super.listNotes(limit: limit, role: role);
   }
 }
 
@@ -47,7 +47,7 @@ class _Wi86GatedNotes extends LocalNotesAccess {
   final gates = <Completer<List<NoteListItem>>>[];
 
   @override
-  Future<List<NoteListItem>> listNotes({int limit = 200}) {
+  Future<List<NoteListItem>> listNotes({int limit = 200, String? role}) {
     final gate = Completer<List<NoteListItem>>();
     gates.add(gate);
     return gate.future;

@@ -146,8 +146,16 @@ class _Wi77Route {
 const _transportHeaders = {'content-type', 'content-length'};
 
 class FakeVaultServer {
-  FakeVaultServer({this.token = fakeServerToken, String url = fakeServerUrl})
-    : url = Uri.parse(url);
+  FakeVaultServer({
+    this.token = fakeServerToken,
+    String url = fakeServerUrl,
+    this.features,
+  }) : url = Uri.parse(url);
+
+  /// Spec #349 D6: the `features` list `GET /api/v1/info` answers with; null
+  /// (the default) answers today's body, with no `features` key (an older
+  /// server).
+  List<String>? features;
 
   /// The server's access token. Change it to make the client's token wrong.
   String token;

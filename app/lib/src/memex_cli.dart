@@ -216,6 +216,7 @@ class MemexCli {
     required String contentMd,
     bool withEmbeddings = false,
     bool noRenameLinks = false,
+    Map<String, Object?>? mindMap,
   }) async {
     final args = <String>[
       'update',

@@ -33,10 +33,14 @@ enum ServerProbeKind {
 /// `server_version` for [ServerProbeKind.connected] and
 /// [ServerProbeKind.apiMismatch] (the L9 message names it), else null.
 class ServerProbe {
-  const ServerProbe(this.kind, {this.serverVersion});
+  const ServerProbe(this.kind, {this.serverVersion, this.features = const []});
 
   final ServerProbeKind kind;
   final String? serverVersion;
+
+  /// The string entries of a connected server's info `features` list (D6);
+  /// empty when the list is missing or not a list.
+  final List<String> features;
 }
 
 /// What `GET /api/v1/agent-token` answered (Spec #197 R63, R65-R67;

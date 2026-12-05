@@ -19,7 +19,7 @@ class LocalNotesAccess implements NotesAccess {
   // ---------- reads ----------
 
   @override
-  Future<List<NoteListItem>> listNotes({int limit = 200}) async =>
+  Future<List<NoteListItem>> listNotes({int limit = 200, String? role}) async =>
       db?.listNotes(limit: limit) ?? const [];
 
   @override
@@ -99,6 +99,7 @@ class LocalNotesAccess implements NotesAccess {
     String? title,
     required String contentMd,
     bool noRenameLinks = false,
+    Map<String, Object?>? mindMap,
   }) async => _cli.updateNote(
     vaultPath: vaultPath,
     noteId: noteId,

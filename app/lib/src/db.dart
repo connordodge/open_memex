@@ -70,7 +70,7 @@ class VaultDb {
     return m['vault_id'] as String;
   }
 
-  List<NoteListItem> listNotes({int limit = 200}) {
+  List<NoteListItem> listNotes({int limit = 200, String? role}) {
     final rows = db.select(
       'SELECT id, title, content_md, version, updated_at FROM notes ORDER BY updated_at DESC LIMIT ?',
       [limit],
@@ -448,12 +448,16 @@ class NoteListItem {
     required this.snippet,
     required this.version,
     required this.updatedAt,
+    this.role,
   });
   final String id;
   final String title;
   final String snippet;
   final int version;
   final int updatedAt;
+
+  /// The note's frontmatter `role` when it is a string, else null.
+  final String? role;
 }
 
 class Note {
@@ -504,6 +508,9 @@ class Note {
     final role = decoded['role'];
     return role is String ? role : null;
   }
+
+  /// The frontmatter's `mind_map` value when it is a JSON object, else null.
+  Map<String, Object?>? get mindMap => null;
 }
 
 /// One agent-edit revision of a note (`note_revisions`, V8), as `memex
@@ -525,10 +532,18 @@ class NoteRevision {
 }
 
 class NoteTitle {
-  NoteTitle({required this.id, required this.title, required this.updatedAt});
+  NoteTitle({
+    required this.id,
+    required this.title,
+    required this.updatedAt,
+    this.role,
+  });
   final String id;
   final String title;
   final int updatedAt;
+
+  /// The note's frontmatter `role` when it is a string, else null.
+  final String? role;
 }
 
 class LinkRow {

@@ -136,10 +136,13 @@ int supersedeHostedOpens(Ref ref) =>
 /// which read the access token, so `vaultAccessProvider` can build the
 /// composite synchronously. Memory only: the token is never persisted.
 class HostedSession {
-  const HostedSession(this.vault, this.client);
+  const HostedSession(this.vault, this.client, {this.features = const []});
 
   final HostedVaultRef vault;
   final HostedClient client;
+
+  /// The `features` the open's server probe reported (D6); empty when none.
+  final List<String> features;
 
   @override
   String toString() => 'HostedSession($vault)';
