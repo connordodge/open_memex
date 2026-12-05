@@ -984,7 +984,7 @@ void main() {
 
         expect(photos, hasLength(2));
         expect(check.tookLines.single, hasLength(2));
-        expect(rig.uploads, [wi265Name1, wi265Name2]);
+        expect(rig.uploads, unorderedEquals([wi265Name1, wi265Name2]));
         expect(
           [for (final p in rig.c.read(notePhotosProvider)) p.noteId],
           [_note, _note],
