@@ -321,3 +321,11 @@ _Avoid_: update feed, manifest, releases.json
 **Mind map**:
 A note shown and edited as a radiating map: its title is the central node and the nested bullet list in its body holds every other node, with nesting as parent and child and list order as sibling order.
 _Avoid_: canvas (a board of whole notes), graph view (automatic, read-only), mindmap, brainstorm
+
+**Map view**:
+A mind map shown as its radiating map, where nodes are selected, edited, folded and dragged.
+_Avoid_: map mode, diagram view
+
+**Text view**:
+A mind map shown in the note editor as its nested list and any other body text. Map view and Text view show the same note; switching between them changes only how it is shown.
+_Avoid_: raw view, source view, outline view (the heading Outline is a different thing)
