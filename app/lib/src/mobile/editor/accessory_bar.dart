@@ -18,6 +18,7 @@ import '../../theme/typography.dart';
 import 'accessory_edits.dart';
 import 'insert_table_dialog.dart';
 import 'link_suggestions.dart';
+import 'table_action_sheet.dart';
 import 'tag_suggestions.dart';
 import 'web_link_dialog.dart';
 
@@ -26,9 +27,11 @@ import 'web_link_dialog.dart';
 /// photo and Table, editing the editor field through [controller]. Web
 /// link opens the "Add web link" dialog ([addWebLink]); Add photo calls
 /// [onAddPhoto]; Table (VoiceOver "Insert table") opens the "Insert table"
-/// dialog ([addTable]). Buttons are 39 wide at text scale 1.0 or less and
-/// 44 wide above it, always 44 tall; the keyboard row scrolls them under
-/// "Done" when they do not fit.
+/// dialog ([addTable]), and while the caret is on a table line it shows
+/// the pressed fill, reads "Table actions" (selected) and opens the Table
+/// action sheet ([openTableActions]). Buttons are 39 wide at text scale
+/// 1.0 or less and 44 wide above it, always 44 tall; the keyboard row
+/// scrolls them under "Done" when they do not fit.
 ///
 /// While the field's caret sits in an unclosed `[[`, the "LINK TO NOTE"
 /// panel floats 10 above the bar; in a `#tag` outside fenced code, the "TAG"
@@ -62,9 +65,14 @@ class _AccessoryBarState extends ConsumerState<AccessoryBar> {
   /// second tap (two landing in one frame) opens no second dialog.
   var _webLinkOpen = false;
 
-  /// Whether the "Insert table" dialog this bar opened is still up: a
-  /// second tap (two landing in one frame) opens no second dialog.
+  /// Whether the "Insert table" dialog or the Table action sheet this bar
+  /// opened is still up: a second tap (two landing in one frame) opens no
+  /// second one.
   var _tableOpen = false;
+
+  /// The field value [_inTable] was last worked out for, and its result.
+  TextEditingValue? _tableValue;
+  var _tableAtCaret = false;
 
   @override
   void initState() {
@@ -169,13 +177,29 @@ class _AccessoryBarState extends ConsumerState<AccessoryBar> {
     }
   }
 
-  /// The Table button (Spec #327 R21): outside a table, opens the "Insert
-  /// table" dialog for the field (once at a time; none on a read-only note).
+  /// Whether the field's caret is on a table line (header, delimiter or
+  /// body; #328's mapping), worked out once per field value.
+  bool get _inTable {
+    final value = _value;
+    if (value != _tableValue) {
+      _tableValue = value;
+      _tableAtCaret = tableAtCaret(value) != null;
+    }
+    return _tableAtCaret;
+  }
+
+  /// The Table button (Spec #327 R21): in a table, opens the Table action
+  /// sheet for the field; outside one, the "Insert table" dialog (once at
+  /// a time; none on a read-only note).
   Future<void> _table() async {
     if (_tableOpen) return;
     _tableOpen = true;
     try {
-      await addTable(context, widget.controller);
+      if (_inTable) {
+        await openTableActions(context, widget.controller);
+      } else {
+        await addTable(context, widget.controller);
+      }
     } finally {
       _tableOpen = false;
     }
@@ -246,6 +270,7 @@ class _AccessoryBarState extends ConsumerState<AccessoryBar> {
   Widget build(BuildContext context) {
     // 44 above text scale 1.0 (L6), else 39 (Req 10).
     final width = MediaQuery.textScalerOf(context).scale(1) > 1 ? 44.0 : 39.0;
+    final inTable = _inTable;
     final panel = _panel(
       watchVaultValue(ref, noteTitlesAsyncProvider, const <NoteTitle>[]),
       watchVaultValue(ref, tagsAsyncProvider, const <TagRow>[]),
@@ -337,9 +362,10 @@ class _AccessoryBarState extends ConsumerState<AccessoryBar> {
               ),
               _BarButton(
                 key: const Key('mobile-accessory-table'),
-                label: 'Insert table',
+                label: inTable ? 'Table actions' : 'Insert table',
                 icon: LucideIcons.table2,
                 width: width,
+                selected: inTable,
                 onTap: () => unawaited(_table()),
               ),
             ],
@@ -352,7 +378,8 @@ class _AccessoryBarState extends ConsumerState<AccessoryBar> {
 
 /// One [width]x44 bar button: a VoiceOver button leaf named [label], drawing
 /// [glyph] (JetBrains Mono 700 16, not scaled with text, like the icons) or
-/// [icon] (22) in `fg0`, over a `surface5` r8 fill while pressed.
+/// [icon] (22) in `fg0`, over a `surface5` r8 fill while pressed or
+/// [selected] (reported selected to VoiceOver).
 class _BarButton extends StatefulWidget {
   const _BarButton({
     super.key,
@@ -361,6 +388,7 @@ class _BarButton extends StatefulWidget {
     required this.onTap,
     this.glyph,
     this.icon,
+    this.selected = false,
   });
 
   final String label;
@@ -368,6 +396,7 @@ class _BarButton extends StatefulWidget {
   final String? glyph;
   final IconData? icon;
   final VoidCallback onTap;
+  final bool selected;
 
   @override
   State<_BarButton> createState() => _BarButtonState();
@@ -386,6 +415,7 @@ class _BarButtonState extends State<_BarButton> {
     return Semantics(
       container: true,
       button: true,
+      selected: widget.selected ? true : null,
       label: widget.label,
       excludeSemantics: true,
       onTap: widget.onTap,
@@ -404,7 +434,7 @@ class _BarButtonState extends State<_BarButton> {
               height: 36,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: _pressed ? OmColors.surface5 : null,
+                color: _pressed || widget.selected ? OmColors.surface5 : null,
                 borderRadius: BorderRadius.circular(8),
               ),
               child: glyph != null
