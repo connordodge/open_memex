@@ -57,6 +57,7 @@ class MindMapNode {
     this.task = MindMapTask.none,
     this.hasNote = false,
     this.noteLines = const [],
+    this.noteText = '',
     this.children = const [],
     this.firstLine = -1,
     this.continuationLines = const [],
@@ -89,6 +90,15 @@ class MindMapNode {
   /// The continuation lines' text, without terminators, with the item's
   /// content-column indent removed.
   final List<String> noteLines;
+
+  /// The note as Markdown, for Turn into note (R46): [noteLines] joined
+  /// with `\n`, plus an empty line for each blank line between two
+  /// continuation lines (a blank line inside a continuation fence
+  /// included). Where a child's lines sit between two continuation lines,
+  /// one empty line stands for them, so the two parts stay separate
+  /// paragraphs. Never starts or ends with a blank line; `''` without a
+  /// note.
+  final String noteText;
 
   /// Child nodes in list order (R4). For the central node: the main
   /// branches.
@@ -247,6 +257,9 @@ class _Item {
 
   final List<int> continuation = [];
   final List<String> noteLines = [];
+
+  /// [noteLines] with the blank-line gaps kept (see [MindMapNode.noteText]).
+  final List<String> noteBody = [];
   final List<_Item> children = [];
 
   bool get isNumbered => !_bullets.contains(marker);
@@ -288,12 +301,20 @@ class _Parser {
   var _yamlBlocks = 0;
   int? _offset;
 
+  // Whether each md line is blank (whitespace only), fence lines included.
+  var _blank = const <bool>[];
+
   MindMapDocument run() {
     final lines = _splitLines(body);
     final mapText = splitNoteFooter(body).body;
     final md = classifyLines(mapText, atSegmentStart: true);
     // A final terminator (or an empty text) leaves an empty last line.
     if (md.last.start == mapText.length) md.removeLast();
+
+    _blank = [
+      for (final line in md)
+        mapText.substring(line.start, line.contentEnd).trim().isEmpty,
+    ];
 
     final contents = [
       for (final line in md)
@@ -467,8 +488,20 @@ class _Parser {
 
   void _continue(_Item owner, int i, String content) {
     if (content.trim().isEmpty) return;
+    if (owner.continuation.isNotEmpty) {
+      final gap = [
+        for (var j = owner.continuation.last + 1; j < i; j++) _blank[j],
+      ];
+      if (gap.contains(false)) {
+        owner.noteBody.add('');
+      } else {
+        owner.noteBody.addAll(gap.map((_) => ''));
+      }
+    }
+    final text = _stripColumns(content, owner.contentColumn);
     owner.continuation.add(i);
-    owner.noteLines.add(_stripColumns(content, owner.contentColumn));
+    owner.noteLines.add(text);
+    owner.noteBody.add(text);
   }
 
   List<MindMapNode> _build(
@@ -508,6 +541,7 @@ class _Parser {
       task: item.task,
       hasNote: item.continuation.isNotEmpty,
       noteLines: List.unmodifiable(item.noteLines),
+      noteText: item.noteBody.join('\n'),
       children: children,
       firstLine: item.firstLine,
       continuationLines: List.unmodifiable(item.continuation),
