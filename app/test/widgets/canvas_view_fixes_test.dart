@@ -10,6 +10,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:open_memex_app/src/db.dart';
 import 'package:open_memex_app/src/memex_cli.dart';
 import 'package:open_memex_app/src/state/canvas_state.dart';
@@ -657,6 +658,35 @@ void main() {
               .text,
           'ties',
         );
+      },
+    );
+
+    testWidgets(
+      'the edge inspector close button clears the selection and leaves the link unchanged',
+      (tester) async {
+        final h = await _wi368Pump(
+          tester,
+          _Wi368Canvas(
+            details: {
+              _id: _wi368Detail([_wi368E1(), _wi368E2()]),
+            },
+          ),
+        );
+        await CanvasRobot(tester, _id).selectEdge(h.container, _e2);
+        expect(_inspector, findsOneWidget);
+
+        await tester.tap(
+          find.descendant(
+            of: _inspector,
+            matching: find.widgetWithIcon(IconButton, LucideIcons.x),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        expect(_wi368Selected(h), isNull);
+        expect(_inspector, findsNothing);
+        expect(h.notesA.updatedLinks, isEmpty);
       },
     );
   });
