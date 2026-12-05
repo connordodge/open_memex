@@ -25,6 +25,8 @@ import 'package:material_ui/material_ui.dart' hide TableCell;
 import 'package:open_memex_app/src/theme/app_theme.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 import 'package:open_memex_app/src/widgets/editor/editor_context_menu.dart';
+import 'package:open_memex_app/src/widgets/editor/spelling_menu.dart'
+    show spellingAwareContextMenu;
 
 import '../../support/app_harness.dart' show pumpFrames;
 import '../../support/font_fetch_hold.dart';
@@ -408,6 +410,69 @@ void main() {
 
   // ----------------------------------------------------- pointer contracts
 
+  Future<void> clickInSubmenus(
+    WidgetTester tester, {
+    required bool takes,
+  }) async {
+    for (final nested in [false, true]) {
+      final r = await _c330Show(
+        tester,
+        (r) => [
+          r.item('c-top', 'Top Item'),
+          r.item(
+            'c-table',
+            'Table',
+            children: [
+              r.item('c-above', 'Add Row Above'),
+              r.item(
+                'c-align',
+                'Align Column',
+                children: [
+                  r.item('c-left', 'Left'),
+                  r.item('c-center', 'Center'),
+                ],
+              ),
+            ],
+          ),
+        ],
+        takesFocus: takes,
+        withField: true,
+      );
+      if (!takes) {
+        r.fieldFocus.requestFocus();
+        await tester.pump();
+      }
+      final mouse = await _c330MouseIn(
+        tester,
+        tester.getCenter(_c330Item('c-table')),
+      );
+      expect(_c330Item('c-above'), findsOneWidget, reason: 'fixture');
+      if (nested) {
+        await _c330MouseTo(
+          tester,
+          mouse,
+          tester.getCenter(_c330Item('c-align')),
+        );
+        expect(_c330Item('c-center'), findsOneWidget, reason: 'level 2');
+      }
+      final target = nested ? 'c-center' : 'c-above';
+      final at = tester.getCenter(_c330Item(target));
+      await _c330MouseTo(tester, mouse, at);
+      await mouse.down(at);
+      await tester.pump();
+      await mouse.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      final label = nested ? 'Center' : 'Add Row Above';
+      expect(r.ran, [label], reason: 'nested $nested: chosen once');
+      expect(r.closes, hasLength(1));
+      expect(r.closes.single.chosen?.label, label);
+      expect(_c330Item('c-top'), findsNothing, reason: 'menu closed');
+      await mouse.removePointer();
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  }
+
   group('pointer contracts', () {
     testWidgets(
       'a submenu stays open and its trigger highlighted while the pointer leaves the trigger',
@@ -503,6 +568,17 @@ void main() {
         expect(r.closes, isEmpty);
         expect(r.ran, isEmpty);
       },
+      variant: macOnly,
+    );
+    testWidgets(
+      'a mouse click on a submenu item and on a nested submenu item chooses each once when the menu took the focus',
+      (tester) => clickInSubmenus(tester, takes: true),
+      variant: macOnly,
+    );
+
+    testWidgets(
+      'a mouse click on a submenu item and on a nested submenu item chooses each once when the menu left the focus in a field',
+      (tester) => clickInSubmenus(tester, takes: false),
       variant: macOnly,
     );
   });
@@ -942,5 +1018,84 @@ void main() {
         TextSelection(baseOffset: 0, extentOffset: body.length),
       );
     }, variant: macOnly);
+  });
+
+  // ----------------------------- a menu left open when the focus leaves
+
+  group('focus leaving a menu that keeps the focus in its row', () {
+    testWidgets(
+      'a row menu closes when the focus leaves its row and the keys then cut nothing',
+      (tester) async {
+        final m = await wi438Pump(
+          tester,
+          body: '- alpha plain words\n- beta field row',
+        );
+        final host = m.rowOf('alpha plain words')!;
+        expect(host.$1.rowField(host.$2), isNull, reason: 'fixture: no field');
+        await m.focus('beta field row');
+        await m.rightClickWord('alpha plain words', 'plain');
+        expect(find.byType(EditorContextMenu), findsOneWidget, reason: 'open');
+        final focused = FocusManager.instance.primaryFocus;
+        expect(focused, isNotNull, reason: 'a row holds the focus');
+
+        focused!.unfocus();
+        await tester.pump();
+        await tester.pump();
+        await tester.pump();
+        expect(find.byType(EditorContextMenu), findsNothing, reason: 'closed');
+
+        final before = m.body;
+        await wi438Key(tester, wi438Down);
+        await wi438Key(tester, wi438Enter);
+        await pumpFrames(tester);
+        expect(m.clip.text, wi438Clip, reason: 'no Cut or Copy ran');
+        expect(m.body, before, reason: 'the stale menu cut nothing');
+      },
+      variant: macOnly,
+    );
+
+    testWidgets(
+      'a long press on a field on Android shows the platform toolbar and not the shared menu',
+      (tester) async {
+        final text = TextEditingController(text: 'hello world');
+        addTearDown(text.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildOmTheme(),
+            home: Scaffold(
+              body: Center(
+                child: TextField(
+                  key: const Key('a-field'),
+                  controller: text,
+                  contextMenuBuilder: spellingAwareContextMenu,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.longPress(find.byKey(const Key('a-field')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(
+          find.byType(AdaptiveTextSelectionToolbar),
+          findsOneWidget,
+          reason: 'the platform toolbar',
+        );
+        expect(find.byType(EditorContextMenu), findsNothing);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
+    testWidgets(
+      'a right click on a field on macOS shows the shared menu and not the platform toolbar',
+      (tester) async {
+        final m = await wi438Pump(tester, body: 'Plain words here.');
+        await m.focus('Plain words here.');
+        await m.rightClickWord('Plain words here.', 'words');
+        expect(find.byType(EditorContextMenu), findsOneWidget);
+        expect(find.byType(AdaptiveTextSelectionToolbar), findsNothing);
+      },
+      variant: macOnly,
+    );
   });
 }
