@@ -600,8 +600,9 @@ void main() {
     testWidgets(
       'each item is one button node with its label and enabled state and the checked item reports checked',
       (tester) async {
+        // TEST-CHANGE (WI #330): the handle is disposed in the body; a
+        // tear-down runs after the end-of-test semantics check and failed it.
         final semantics = tester.ensureSemantics();
-        addTearDown(semantics.dispose);
         await _m330Show(
           tester,
           (r) => [
@@ -634,6 +635,7 @@ void main() {
           tester.getSemantics(_m330Label('m-center', 'Center')),
           isSemantics(label: 'Center', hasCheckedState: true, isChecked: true),
         );
+        semantics.dispose();
       },
       variant: macOnly,
     );
