@@ -41,8 +41,7 @@ pub mod words;
 pub enum Role {
     Daily,
     Topic,
-    /// WI #363 skeleton: not parsed or stored yet.
-    #[value(skip)]
+    #[value(name = "mind-map")]
     MindMap,
 }
 
@@ -52,7 +51,7 @@ impl Role {
         match self {
             Role::Daily => "daily",
             Role::Topic => "topic",
-            Role::MindMap => "",
+            Role::MindMap => "mind-map",
         }
     }
 

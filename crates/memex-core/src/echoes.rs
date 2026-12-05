@@ -35,6 +35,7 @@ const BLOCK_TEXT_CAP: usize = 64;
 const EMPTY_NOTE: &str = "empty_note";
 const DAILY_ROLE: &str = "daily";
 const TOPIC_ROLE: &str = "topic";
+const MIND_MAP_ROLE: &str = "mind-map";
 
 /// What one [`echoes`] read returns (Spec #391 req 15). Field names are a
 /// wire contract: the CLI and the vault server print this as JSON.
@@ -661,7 +662,9 @@ fn loose_prefix_len(hay: &str, needle: &str) -> Option<usize> {
 
 fn echo(note: NoteMeta, passage: String, start_byte: Option<usize>) -> Echo {
     let day = note.day().map(|_| note.title.clone());
-    let note_role = note.role.filter(|r| r == DAILY_ROLE || r == TOPIC_ROLE);
+    let note_role = note
+        .role
+        .filter(|r| [DAILY_ROLE, TOPIC_ROLE, MIND_MAP_ROLE].contains(&r.as_str()));
     Echo {
         note_id: note.id,
         note_title: note.title,

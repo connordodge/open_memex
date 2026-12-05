@@ -416,6 +416,13 @@ pub fn add_member_added(
                 note.title
             )))
         }
+        // R77b: membership for maps is follow-up #350; an agent keeps the
+        // not-a-topic message below.
+        Some(MIND_MAP) if caller == Caller::Person => {
+            return Err(MemexError::RoleRule(
+                "Mind maps can't go in Smart Folders yet.".into(),
+            ))
+        }
         _ => {
             return Err(MemexError::RoleRule(format!(
                 "\"{}\" is not a topic note; an agent can add only notes with role: topic",
@@ -547,6 +554,7 @@ pub fn remove_member_removed(
 
 const TOPIC: &str = "topic";
 const DAILY: &str = "daily";
+const MIND_MAP: &str = "mind-map";
 
 /// A `smart_folders` row.
 struct FolderRow {

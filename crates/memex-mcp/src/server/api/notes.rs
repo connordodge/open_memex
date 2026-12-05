@@ -60,13 +60,28 @@ struct LimitQuery {
     limit: i64,
 }
 
-/// `GET /notes?limit=N`: `{"notes": [{id, title, snippet, version,
-/// updated_at}]}`, newest first.
+/// `?limit=N[&role=R]` of `GET /notes` (`GET /titles` takes no role).
+#[derive(Deserialize)]
+struct ListNotesQuery {
+    limit: i64,
+    role: Option<String>,
+}
+
+/// `GET /notes?limit=N[&role=R]`: `{"notes": [{id, title, snippet, version,
+/// updated_at, role}]}`, newest first; with `role`, only the notes whose
+/// frontmatter `role` is exactly `R`.
 async fn list_notes(
     ServedVault(entry): ServedVault,
-    ApiQuery(q): ApiQuery<LimitQuery>,
+    ApiQuery(q): ApiQuery<ListNotesQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let notes = with_vault(&entry, move |vault| Ok(reads::list_notes(vault, q.limit)?)).await?;
+    let notes = with_vault(&entry, move |vault| {
+        Ok(reads::list_notes_with_role(
+            vault,
+            q.limit,
+            q.role.as_deref(),
+        )?)
+    })
+    .await?;
     Ok(Json(json!({ "notes": notes })))
 }
 
@@ -84,8 +99,8 @@ async fn get_note(
     Ok(Json(serde_json::to_value(note)?))
 }
 
-/// `GET /titles?limit=N`: `{"titles": [{id, title, updated_at}]}`, newest
-/// first.
+/// `GET /titles?limit=N`: `{"titles": [{id, title, updated_at, role}]}`,
+/// newest first.
 async fn all_titles(
     ServedVault(entry): ServedVault,
     ApiQuery(q): ApiQuery<LimitQuery>,
@@ -211,7 +226,7 @@ async fn add_note(
         None => None,
         Some(r) => Some(Role::parse(r).ok_or_else(|| {
             ApiError::from(InvalidArgument(format!(
-                "invalid role: {r} (daily or topic)"
+                "invalid role: {r} (daily, topic or mind-map)"
             )))
         })?),
     };

@@ -22,14 +22,37 @@ pub struct NoteListItem {
     pub role: Option<String>,
 }
 
+/// The frontmatter `role` of a `notes` row as SQL: the value when the
+/// frontmatter is valid JSON and `role` is a JSON string, else `NULL`
+/// (role-less, invalid-JSON frontmatter, or a non-text role such as a
+/// number). The nested `CASE` keeps `json_type` off invalid JSON.
+const ROLE_SQL: &str = "CASE WHEN json_valid(frontmatter) THEN \
+     CASE WHEN json_type(frontmatter, '$.role') = 'text' \
+     THEN json_extract(frontmatter, '$.role') END END";
+
 /// `VaultDb.listNotes`: up to `limit` notes, newest `updated_at` first,
-/// each with its [`snippet`].
+/// each with its [`snippet`] and text `role`.
 pub fn list_notes(vault: &Vault, limit: i64) -> Result<Vec<NoteListItem>> {
-    let mut stmt = vault.connection_ref().prepare(
-        "SELECT id, title, content_md, version, updated_at FROM notes \
-         ORDER BY updated_at DESC LIMIT ?",
-    )?;
-    let rows = stmt.query_map(params![limit], |r| {
+    list_notes_with_role(vault, limit, None)
+}
+
+/// [`list_notes`], keeping only the notes whose frontmatter `role` equals
+/// `role` exactly (case-sensitive) when it is given. `limit` caps the
+/// filtered rows, still newest `updated_at` first.
+pub fn list_notes_with_role(
+    vault: &Vault,
+    limit: i64,
+    role: Option<&str>,
+) -> Result<Vec<NoteListItem>> {
+    let sql = format!(
+        "SELECT id, title, content_md, version, updated_at, role FROM ( \
+             SELECT id, title, content_md, version, updated_at, {ROLE_SQL} AS role \
+             FROM notes) \
+         WHERE ?2 IS NULL OR role = ?2 \
+         ORDER BY updated_at DESC LIMIT ?1"
+    );
+    let mut stmt = vault.connection_ref().prepare(&sql)?;
+    let rows = stmt.query_map(params![limit, role], |r| {
         let content_md: String = r.get(2)?;
         Ok(NoteListItem {
             id: r.get(0)?,
@@ -37,7 +60,7 @@ pub fn list_notes(vault: &Vault, limit: i64) -> Result<Vec<NoteListItem>> {
             snippet: snippet(&content_md),
             version: r.get(3)?,
             updated_at: r.get(4)?,
-            role: None,
+            role: r.get(5)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -218,17 +241,20 @@ pub struct NoteTitle {
     pub role: Option<String>,
 }
 
-/// `VaultDb.allTitles`: up to `limit` (id, title) rows, newest first.
+/// `VaultDb.allTitles`: up to `limit` (id, title) rows, newest first, each
+/// with its text `role`.
 pub fn all_titles(vault: &Vault, limit: i64) -> Result<Vec<NoteTitle>> {
-    let mut stmt = vault
-        .connection_ref()
-        .prepare("SELECT id, title, updated_at FROM notes ORDER BY updated_at DESC LIMIT ?")?;
+    let sql = format!(
+        "SELECT id, title, updated_at, {ROLE_SQL} FROM notes \
+         ORDER BY updated_at DESC LIMIT ?"
+    );
+    let mut stmt = vault.connection_ref().prepare(&sql)?;
     let rows = stmt.query_map(params![limit], |r| {
         Ok(NoteTitle {
             id: r.get(0)?,
             title: r.get(1)?,
             updated_at: r.get(2)?,
-            role: None,
+            role: r.get(3)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
