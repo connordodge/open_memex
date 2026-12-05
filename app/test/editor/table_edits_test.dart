@@ -1043,6 +1043,20 @@ void main() {
       expect(right.caretCell, const TableCellRef(2, 0));
     });
 
+    test('a caret in a column right of a deleted column shifts one column left and keeps its offset', () {
+      final edit = _edit(
+        _t,
+        target: _t.indexOf('Name'),
+        action: TableAction.deleteColumn,
+        caret: _t.indexOf('10') + 1,
+      );
+      expect(
+        _applied(_t, edit),
+        _lines(['| Qty |', '| --- |', '| 2   |', '| 1‸0  |']),
+      );
+      expect(edit.caretCell, const TableCellRef(2, 0));
+    });
+
     test(
       'a caret before the table stays where it was after Delete and Align',
       () {
