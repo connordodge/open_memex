@@ -701,4 +701,156 @@ void main() {
       },
     );
   });
+
+  group('WI 366 mind map view state in the queue file', () {
+    /// The keys a v0.11 queue entry holds, in order.
+    const v011Keys = [
+      'server',
+      'vault',
+      'noteId',
+      'title',
+      'text',
+      'baseVersion',
+      'sinceUs',
+      'sinceUtc',
+      'serverName',
+      'sendTitle',
+      'heldStatus',
+      'heldMessage',
+      'baseText',
+      'baseTitle',
+    ];
+
+    QueuedSave mapEntry({
+      required String noteId,
+      Map<String, Object?>? mindMap,
+      Map<String, Object?>? baseMindMap,
+    }) => QueuedSave(
+      vault: _home,
+      save: PendingSave(
+        noteId: noteId,
+        title: 'Trip plan',
+        text: 'Getting there\nWhere to stay\n',
+        baseVersion: 3,
+        since: wi254Start,
+        serverName: 'nas',
+      ),
+      sendTitle: 'Trip plan',
+      baseText: 'Getting there\nWhere to stay\n',
+      baseTitle: 'Trip plan',
+      mindMap: mindMap,
+      baseMindMap: baseMindMap,
+    );
+
+    test('an entry and a draft with mindMap and baseMindMap round trip through the queue file', () async {
+      final tmp = UnsentTempDir.create();
+      final store = tmp.open();
+      final fold = <String, Object?>{
+        'layout': 'balanced',
+        'collapsed': [
+          ['Getting there'],
+        ],
+        'sides': {'Where to stay': 'left'},
+      };
+      final base = <String, Object?>{'layout': 'balanced'};
+
+      await store.writeEntries(_nasId, [
+        mapEntry(noteId: _noteA, mindMap: fold, baseMindMap: base),
+      ]);
+      await store.writeDraft(
+        mapEntry(noteId: _noteB, mindMap: base, baseMindMap: fold),
+      );
+      await store.flush();
+
+      final loaded = await tmp.open().load();
+      expect(_ids(loaded.entries), [_noteA]);
+      expect(loaded.entries.single.mindMap, fold);
+      expect(loaded.entries.single.baseMindMap, base);
+      expect(loaded.entries.single.save.text, 'Getting there\nWhere to stay\n');
+      expect(loaded.drafts.single.save.noteId, _noteB);
+      expect(loaded.drafts.single.mindMap, base);
+      expect(loaded.drafts.single.baseMindMap, fold);
+    });
+
+    test('a text entry writes exactly the v0.11 keys and a map entry adds only its non-null view state keys in a format 1 file', () async {
+      final tmp = UnsentTempDir.create();
+      final store = tmp.open();
+      final fold = <String, Object?>{
+        'collapsed': [
+          ['Where to stay'],
+        ],
+      };
+
+      await store.writeEntries(_nasId, [
+        wi254Entry(vault: _home, noteId: _noteA, text: 'plain text'),
+        mapEntry(
+          noteId: _noteB,
+          mindMap: fold,
+          baseMindMap: {'layout': 'right'},
+        ),
+        mapEntry(noteId: _noteC, mindMap: fold),
+      ]);
+      await store.flush();
+
+      final json = jsonDecode(
+        File(_queuePathOf(tmp.dir, _nasId)).readAsStringSync(),
+      ) as Map<String, Object?>;
+      expect(json['format'], 1);
+      final entries = [
+        for (final e in json['entries']! as List<Object?>)
+          e! as Map<String, Object?>,
+      ];
+      expect(entries[0].keys.toList(), v011Keys);
+      expect(entries[0].containsKey('mindMap'), isFalse);
+      expect(entries[0].containsKey('baseMindMap'), isFalse);
+      expect(entries[1]['mindMap'], fold);
+      expect(entries[1]['baseMindMap'], {'layout': 'right'});
+      expect(entries[2]['mindMap'], fold);
+      expect(entries[2].containsKey('baseMindMap'), isFalse);
+      expect(entries[2].keys.where((k) => !v011Keys.contains(k)).toList(), [
+        'mindMap',
+      ]);
+    });
+
+    test('a v0.11 queue file loads every entry with null view state and sets nothing aside', () async {
+      final tmp = UnsentTempDir.create();
+      tmp.dir.createSync(recursive: true);
+      Map<String, Object?> v011Entry(String noteId, String text) => {
+        'server': _nasId,
+        'vault': 'home',
+        'noteId': noteId,
+        'title': 'Plan',
+        'text': text,
+        'baseVersion': 3,
+        'sinceUs': wi254Start.microsecondsSinceEpoch,
+        'sinceUtc': false,
+        'serverName': 'nas',
+        'sendTitle': 'Plan',
+        'heldStatus': null,
+        'heldMessage': null,
+        'baseText': 'old',
+        'baseTitle': 'Plan',
+      };
+      _overwriteQueue(tmp, _nasId, {
+        'format': 1,
+        'serverId': _nasId,
+        'entries': [
+          v011Entry(_noteA, 'first queued'),
+          v011Entry(_noteB, 'second queued'),
+        ],
+        'drafts': [v011Entry(_noteC, 'drafted')],
+        'photos': <Object?>[],
+      });
+
+      final loaded = await tmp.open().load();
+
+      expect(_texts(loaded.entries), ['first queued', 'second queued']);
+      expect(_texts(loaded.drafts), ['drafted']);
+      for (final q in [...loaded.entries, ...loaded.drafts]) {
+        expect(q.mindMap, isNull);
+        expect(q.baseMindMap, isNull);
+      }
+      expect(_queueNames(tmp.dir), ['queue-${_hex(_nasId)}.json']);
+    });
+  });
 }

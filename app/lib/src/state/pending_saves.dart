@@ -64,10 +64,20 @@ class QueuedSave {
     this.heldMessage,
     this.baseText,
     this.baseTitle,
+    this.mindMap,
+    this.baseMindMap,
   });
 
   final HostedVaultRef vault;
   final PendingSave save;
+
+  /// The queued `mind_map` (Spec #349 TD6): the latest view state, replaced
+  /// by further edits as [PendingSave.text] is. Null when the note has none.
+  final Map<String, Object?>? mindMap;
+
+  /// The note's `mind_map` at [PendingSave.baseVersion]: a retry sends
+  /// [mindMap] only when it differs from this. Null when the note had none.
+  final Map<String, Object?>? baseMindMap;
 
   /// Two uses, by the entry's kind:
   ///
@@ -114,6 +124,8 @@ class QueuedSave {
     heldMessage: clearHeld ? null : (heldMessage ?? this.heldMessage),
     baseText: baseText == null ? this.baseText : baseText.$1,
     baseTitle: baseTitle == null ? this.baseTitle : baseTitle.$1,
+    mindMap: mindMap,
+    baseMindMap: baseMindMap,
   );
 }
 
@@ -474,6 +486,8 @@ class UnconfirmedSave {
     required this.baseVersion,
     this.baseText,
     this.baseTitle,
+    this.mindMap,
+    this.baseMindMap,
   });
 
   final HostedVaultRef vault;
@@ -483,6 +497,12 @@ class UnconfirmedSave {
   final int? baseVersion;
   final String? baseText;
   final String? baseTitle;
+
+  /// The editor's `mind_map` (null when the note has none).
+  final Map<String, Object?>? mindMap;
+
+  /// The `mind_map` at [baseVersion] (null when the note had none).
+  final Map<String, Object?>? baseMindMap;
 }
 
 /// A saved server's unsent items: queued text [edits] and queued [photos],

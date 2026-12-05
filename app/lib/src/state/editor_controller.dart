@@ -559,6 +559,12 @@ class EditorController extends StateNotifier<EditorStateValue> {
     _scheduleSave();
   }
 
+  /// The map side's view-state change (Spec #349 TD6): sets the editor's
+  /// `mindMap` to [mindMap], marks the editor dirty and schedules the
+  /// debounced save. A no-op without an active note or when [mindMap] is
+  /// deep-equal (key order ignored) to the current one.
+  void onViewStateChanged(Map<String, Object?> mindMap) {}
+
   /// Discards the open note's local text: reads the note from the server
   /// and shows its text and title on the server's version, clean, with the
   /// conflict cleared, and removes the note's queued save. Cancels a save

@@ -26,6 +26,7 @@ import 'package:open_memex_app/src/state/vault_access_state.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
 
 import '../support/daily_seed.dart';
+import '../support/editor_mind_map_rig.dart';
 import '../support/fake_clock.dart';
 import '../support/fake_memex_cli.dart';
 import '../support/fake_vault_db.dart';
@@ -3851,6 +3852,107 @@ void main() {
         q.release(vault, 'n1');
         expect(q.entryFor(vault, 'n1')!.baseText, 'base');
         expect(q.entryFor(vault, 'n1')!.save.text, 'typed again');
+      },
+    );
+  });
+
+  group('WI 366 mind map view state in the queue', () {
+    Future<_H> mapEditor() async {
+      final db = wi366Vault();
+      final h = await _hosted(db, cli: FakeMemexCli()..onWi366UpdateWrites(db));
+      h.ctrl.loadNote(h.stored(wi366MapId));
+      return h;
+    }
+
+    QueuedSave? entry(_H h) => h.c
+        .read(pendingSaveQueueProvider.notifier)
+        .entryFor(hostedPlanVault, wi366MapId);
+
+    test('a fold-only save that cannot reach the server queues its mindMap and the retry sends the latest one once', () async {
+      final h = await mapEditor();
+      h.serverDown();
+      final fold = wi366Fold('Getting there');
+
+      h.ctrl.onViewStateChanged(fold);
+      await h.fireDebounce();
+
+      expect(h.notes.updateMindMaps, [fold]);
+      expect(entry(h), isNotNull);
+      final queued = entry(h)!;
+      expect(queued.mindMap, fold);
+      expect(queued.baseMindMap, {'layout': 'right'});
+      expect(queued.save.text, wi366MapBody);
+      expect(queued.save.baseVersion, 3);
+      expect(h.state.status, SaveStatus.dirty);
+
+      final later = wi366Fold('What to pack');
+      h.ctrl.onViewStateChanged(later);
+      expect(entry(h)?.mindMap, later);
+      expect(entry(h)?.baseMindMap, {'layout': 'right'});
+      await h.fireDebounce();
+      expect(h.notes.updateMindMaps, [fold]);
+
+      final writesBefore = h.notes.writes.length;
+      await h.serverAnswers();
+      await pumpEventQueue();
+
+      expect(h.notes.writes.sublist(writesBefore), [
+        'updateNote:$wi366MapId@3',
+      ]);
+      expect(h.notes.updateMindMaps, [fold, later]);
+      expect(wi366StoredMindMap(h.db, wi366MapId), later);
+      expect(entry(h), isNull);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.lastSavedVersion, 4);
+      expect(h.state.mindMap, later);
+      expect(h.state.baseMindMap, later);
+    });
+
+    test(
+      'a queued text-only edit of a map note retries with no mindMap',
+      () async {
+        final h = await mapEditor();
+        h.serverDown();
+        const body = 'Getting there\nWhere to stay\nWhat to pack\nBudget\n';
+
+        await h.typeAndSave(body);
+
+        expect(entry(h), isNotNull);
+        final queued = entry(h)!;
+        expect(queued.save.text, body);
+        expect(queued.mindMap, {'layout': 'right'});
+        expect(queued.baseMindMap, {'layout': 'right'});
+
+        await h.serverAnswers();
+        await pumpEventQueue();
+
+        expect(h.notes.updateMindMaps, [null, null]);
+        expect(h.stored(wi366MapId).contentMd, body);
+        expect(wi366StoredMindMap(h.db, wi366MapId), {'layout': 'right'});
+        expect(entry(h), isNull);
+        expect(h.state.mindMap, {'layout': 'right'});
+      },
+    );
+
+    test(
+      'a queued fold taken back to its base retries with no mindMap',
+      () async {
+        final h = await mapEditor();
+        h.serverDown();
+        h.ctrl.onViewStateChanged(wi366Fold('Where to stay'));
+        await h.fireDebounce();
+        expect(entry(h)?.mindMap, wi366Fold('Where to stay'));
+
+        h.ctrl.onViewStateChanged(wi366LoadedMap());
+        expect(entry(h)?.mindMap, {'layout': 'right'});
+        await h.serverAnswers();
+        await pumpEventQueue();
+
+        expect(h.notes.updateMindMaps.last, isNull);
+        expect(wi366StoredMindMap(h.db, wi366MapId), {'layout': 'right'});
+        expect(entry(h), isNull);
+        expect(h.state.mindMap, {'layout': 'right'});
+        expect(h.state.baseMindMap, {'layout': 'right'});
       },
     );
   });
