@@ -1899,6 +1899,36 @@ void main() {
       variant: macOnly,
     );
 
+    testWidgets(
+      'the Source Undo override is not enabled where no field Undo sits below it so Cmd+Z falls through',
+      (tester) async {
+        await _w332Pump(tester, source: true);
+        // The Listener the body's Actions wraps: inside the override's
+        // scope, outside the text field and its own Undo.
+        final outside = tester.element(
+          find
+              .descendant(
+                of: find.byKey(const Key('editor-body')),
+                matching: find.byType(Listener),
+              )
+              .first,
+        );
+        const intent = UndoTextIntent(SelectionChangedCause.keyboard);
+
+        expect(
+          Actions.maybeFind<UndoTextIntent>(outside),
+          isNotNull,
+          reason: 'fixture: the Source override is the Undo found here',
+        );
+        expect(
+          Actions.handler<UndoTextIntent>(outside, intent),
+          isNull,
+          reason: 'no field Undo to run: not enabled, the key is not eaten',
+        );
+      },
+      variant: macOnly,
+    );
+
     const startBody =
         '| Title | Author |\n'
         '| --- | --- |\n'
