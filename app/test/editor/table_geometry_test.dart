@@ -1,8 +1,15 @@
 // WI #203 (T2): table geometry (Spec #197 R18, R19, R21 mapping, TD5;
 // rulings D13, D18, D21). Every design number comes from the design pack
 // `design/192-md-tables/packs/203.md` (its "Design pack corrections" win over
-// the WI text): padding c = 8.1 left and right, header band inset 4 + 4, body
-// cells no vertical inset, the rule in the last pixel inside its row.
+// the WI text): padding c = 8.1 left and right, header band inset 4 + 4, the
+// rule in the last pixel inside its row.
+//
+// WI #329 (Spec #327 R19, R20, R20a, TD4; design pack
+// `design/325-table-insert/packs/329.md`, boards P1-P4) supersedes pack 203's
+// body-row heights and Spec #197 R18's constant reveal delta: a body row is
+// its tallest cell's lines x L + H, with its text inset H / 2 from its top
+// and bottom like the header band's, and `tableRevealDelta` is the raw
+// lines' height minus the grid's (L - (n + 1) H for n one-line body rows).
 //
 // Boundary and mutation tests use exact binary metrics (L 24, H 8, c 8,
 // t 1) so a point on an edge is exactly on it; design-number tests use the
@@ -102,12 +109,13 @@ TableLayout _oneLine(
 );
 
 /// The hit-mapping fixture (exact metrics): widths 100 / 200 / 50.
-/// Header cells 1, 1, empty. Body row 1: 1, 2, 1 lines (48 high). Body
-/// row 2: 1, empty, 1. Body row 3: 1, 1, 1.
+/// Header cells 1, 1, empty. Body row 1: 1, 2, 1 lines (2 x 24 + 8 = 56
+/// high). Body row 2: 1, empty, 1. Body row 3: 1, 1, 1.
 ///
-/// Band 0..32 (header text block 4..28); row 1 32..80 (rule 79..80); row 2
-/// 80..104 (rule 103..104); row 3 104..128 (no rule). Content x: column 0
-/// 8..92, column 1 108..292, column 2 308..342.
+/// Band 0..32 (header text block 4..28); row 1 32..88 (text 36..84, rule
+/// 87..88); row 2 88..120 (text 92..116, rule 119..120); row 3 120..152
+/// (text 124..148, no rule). Content x: column 0 8..92, column 1 108..292,
+/// column 2 308..342.
 TableLayout _hitFixture({TableMetrics metrics = _exact}) => TableLayout(
   columnWidths: const [100, 200, 50],
   headerLines: const [1, 1, 0],
@@ -237,7 +245,7 @@ void main() {
   });
 
   group('body rows (AC R18)', () {
-    test('a body row is its tallest cell line count times the line height', () {
+    test('a body row is its tallest cell line count times the line height plus the hidden line height', () {
       final layout = TableLayout(
         columnWidths: const [100, 100, 100],
         headerLines: const [1, 1, 1],
@@ -250,12 +258,12 @@ void main() {
         ],
         metrics: _design,
       );
-      expect(layout.rowHeight(1), _px(22.95));
-      expect(layout.rowHeight(2), _px(45.9));
-      expect(layout.rowHeight(3), _px(68.85));
+      expect(layout.rowHeight(1), _px(30.95));
+      expect(layout.rowHeight(2), _px(53.9));
+      expect(layout.rowHeight(3), _px(76.85));
       // An empty cell is one line.
-      expect(layout.rowHeight(4), _px(22.95));
-      expect(layout.rowHeight(5), _px(45.9));
+      expect(layout.rowHeight(4), _px(30.95));
+      expect(layout.rowHeight(5), _px(53.9));
     });
 
     test('body row tops are cumulative after the header band', () {
@@ -270,9 +278,9 @@ void main() {
         metrics: _design,
       );
       expect(layout.rowTop(1), _px(30.95));
-      expect(layout.rowTop(2), _px(30.95 + 22.95));
-      expect(layout.rowTop(3), _px(30.95 + 22.95 + 45.9));
-      expect(layout.height, _px(30.95 + 22.95 + 45.9 + 68.85));
+      expect(layout.rowTop(2), _px(30.95 + 30.95));
+      expect(layout.rowTop(3), _px(30.95 + 30.95 + 53.9));
+      expect(layout.height, _px(30.95 + 30.95 + 53.9 + 76.85));
       for (var r = 1; r < 3; r++) {
         expect(
           layout.rowTop(r) + layout.rowHeight(r),
@@ -288,45 +296,42 @@ void main() {
       expect(layout.rules, isEmpty);
     });
 
-    test(
-      'rules sit in the last pixel inside each body row except the last and add no height',
-      () {
-        final layout = _oneLine(const [290.11, 300.47, 82.89, 72.53], 4);
-        // B1: band 0-30.95, rows to 53.9, 76.85, 99.8, 122.75.
-        expect(layout.height, _px(122.75));
-        expect(layout.width, _px(746));
-        final rules = layout.rules;
-        expect(rules, hasLength(3));
-        final ys = [52.9, 75.85, 98.8];
-        for (var i = 0; i < 3; i++) {
-          _expectRect(rules[i], 0, ys[i], 746, ys[i] + 1, reason: 'rule $i');
-        }
-        // Rules add no height: the table is the band plus its rows.
-        expect(
-          layout.height,
-          _px(
-            layout.bandHeight +
-                _sum([for (var r = 1; r <= 4; r++) layout.rowHeight(r)]),
-          ),
-        );
+    test('rules sit in the last pixel inside each body row except the last and add no height', () {
+      final layout = _oneLine(const [290.11, 300.47, 82.89, 72.53], 4);
+      // B1: band 0-30.95, rows to 61.9, 92.85, 123.8, 154.75.
+      expect(layout.height, _px(154.75));
+      expect(layout.width, _px(746));
+      final rules = layout.rules;
+      expect(rules, hasLength(3));
+      final ys = [60.9, 91.85, 122.8];
+      for (var i = 0; i < 3; i++) {
+        _expectRect(rules[i], 0, ys[i], 746, ys[i] + 1, reason: 'rule $i');
+      }
+      // Rules add no height: the table is the band plus its rows.
+      expect(
+        layout.height,
+        _px(
+          layout.bandHeight +
+              _sum([for (var r = 1; r <= 4; r++) layout.rowHeight(r)]),
+        ),
+      );
 
-        // One body row: no rule under the last (only) row.
-        expect(_oneLine(const [100, 100], 1).rules, isEmpty);
+      // One body row: no rule under the last (only) row.
+      expect(_oneLine(const [100, 100], 1).rules, isEmpty);
 
-        // Two rows of 2 and 1 lines (exact metrics): one rule at 32 + 48 - 1.
-        final exact = TableLayout(
-          columnWidths: const [100, 60],
-          headerLines: const [1, 1],
-          bodyLines: const [
-            [2, 1],
-            [1, 1],
-          ],
-          metrics: _exact,
-        );
-        expect(exact.rules, hasLength(1));
-        _expectRect(exact.rules.single, 0, 79, 160, 80);
-      },
-    );
+      // Two rows of 2 and 1 lines (exact metrics): one rule at 32 + 56 - 1.
+      final exact = TableLayout(
+        columnWidths: const [100, 60],
+        headerLines: const [1, 1],
+        bodyLines: const [
+          [2, 1],
+          [1, 1],
+        ],
+        metrics: _exact,
+      );
+      expect(exact.rules, hasLength(1));
+      _expectRect(exact.rules.single, 0, 87, 160, 88);
+    });
 
     test('a rule is as thick as the passed rule thickness', () {
       const thick = TableMetrics(
@@ -336,35 +341,323 @@ void main() {
         ruleThickness: 2,
       );
       final layout = _oneLine(const [100, 60], 3, metrics: thick);
-      // Rows 32-56, 56-80, 80-104.
+      // Rows 32-64, 64-96, 96-128.
       expect(layout.rules, hasLength(2));
-      _expectRect(layout.rules[0], 0, 54, 160, 56);
-      _expectRect(layout.rules[1], 0, 78, 160, 80);
-      expect(layout.height, 104);
+      _expectRect(layout.rules[0], 0, 62, 160, 64);
+      _expectRect(layout.rules[1], 0, 94, 160, 96);
+      expect(layout.height, 128);
     });
   });
 
-  group('reveal delta (AC R18)', () {
-    test('the reveal delta is 14.95 for 0, 1 and 5 one line body rows', () {
-      expect(tableRevealDelta(_design), _px(14.95));
-      for (final n in [0, 1, 5]) {
+  group('reveal delta (Spec 327 R20a, supersedes 197 R18)', () {
+    // TEST-CHANGE (WI #329): this test asserted a constant 14.95 for 0, 1
+    // and 5 rows; Spec #327 R20a supersedes #197 R18.
+    test('the reveal delta is 14.95 for 0, 6.95 for 1 and -25.05 for 5 one line body rows', () {
+      for (final (n, delta) in [(0, 14.95), (1, 6.95), (5, -25.05)]) {
         final layout = _oneLine(const [200, 100], n);
         final revealed = (n + 2) * 22.95;
-        final rendered = 30.95 + n * 22.95;
+        final rendered = 30.95 + n * 30.95;
         expect(layout.height, _px(rendered), reason: 'N = $n');
-        expect(revealed - layout.height, _px(14.95), reason: 'N = $n');
+        expect(revealed - layout.height, _px(delta), reason: 'N = $n');
+        expect(tableRevealDelta(layout), _px(delta), reason: 'N = $n');
+      }
+      // Exact metrics: L - (n + 1) H = 24 - 8 (n + 1).
+      expect(tableRevealDelta(_oneLine(const [100], 0, metrics: _exact)), 16);
+      expect(tableRevealDelta(_oneLine(const [100], 3, metrics: _exact)), -8);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // WI #329: body-row padding and the reveal delta (Spec #327 R19, R20,
+  // R20a, TD4; pack design/325-table-insert/packs/329.md, boards P1-P4).
+  // -------------------------------------------------------------------------
+  group('body row padding (WI 329)', () {
+    /// The metrics at text scale [scale], built at run time: L 22.95, H 8,
+    /// c 8.1 scaled, the rule never scaled (pack 329).
+    TableMetrics scaled(double scale) => TableMetrics(
+      lineHeight: 22.95 * scale,
+      hiddenLineHeight: 8 * scale,
+      cellPadding: 8.1 * scale,
+      ruleThickness: 1,
+    );
+
+    /// Board P2's table: columns 170 / 110 / 90 (x the scale), a one-line
+    /// header, body rows of 1, 1, 2 (`Letters from the / Lighthouse
+    /// Keeper`) and 1 lines.
+    TableLayout p2(double scale) => TableLayout(
+      columnWidths: [170 * scale, 110 * scale, 90 * scale],
+      headerLines: const [1, 1, 1],
+      bodyLines: const [
+        [1, 1, 1],
+        [1, 1, 1],
+        [2, 1, 1],
+        [1, 1, 1],
+      ],
+      metrics: scaled(scale),
+    );
+
+    test('a one line body row is L plus H and a two line body row is 2L plus H at text scale 1 and 2', () {
+      for (final scale in [1.0, 2.0]) {
+        final layout = p2(scale);
+        final why = 'text scale $scale';
+        // The header band is unchanged: L + H.
+        expect(layout.bandHeight, _px(30.95 * scale), reason: why);
+        expect(layout.rowHeight(1), _px(30.95 * scale), reason: why);
+        expect(layout.rowHeight(2), _px(30.95 * scale), reason: why);
+        expect(layout.rowHeight(3), _px(53.9 * scale), reason: why);
+        expect(layout.rowHeight(4), _px(30.95 * scale), reason: why);
+        final tops = [0.0, 30.95, 61.9, 92.85, 146.75];
+        for (var r = 0; r < tops.length; r++) {
+          expect(layout.rowTop(r), _px(tops[r] * scale), reason: '$why $r');
+        }
+        // P2: 177.70 (P1 before: 145.70).
+        expect(layout.height, _px(177.7 * scale), reason: why);
+      }
+      // Exact metrics: k x 24 + 8; an empty cell is one line.
+      final exact = TableLayout(
+        columnWidths: const [100, 100],
+        headerLines: const [1, 1],
+        bodyLines: const [
+          [1, 1],
+          [2, 3],
+          [0, 0],
+        ],
+        metrics: _exact,
+      );
+      expect(exact.rowHeight(1), 32);
+      expect(exact.rowHeight(2), 80);
+      expect(exact.rowHeight(3), 32);
+      expect(exact.height, 32 + 32 + 80 + 32);
+    });
+
+    test('a body cell content rect is inset H over 2 from its row top and bottom and the header inset is unchanged', () {
+      for (final scale in [1.0, 2.0]) {
+        final layout = p2(scale);
+        final inset = 4 * scale;
+        for (var r = 0; r <= 4; r++) {
+          final top = layout.rowTop(r);
+          final bottom = top + layout.rowHeight(r);
+          for (var j = 0; j < 3; j++) {
+            final cell = layout.cellRect(r, j);
+            final why = 'scale $scale row $r column $j';
+            // The cell spans its whole row; the content is inset.
+            _expectRect(
+              cell,
+              layout.columnLeft(j),
+              top,
+              layout.columnLeft(j) + layout.columnWidths[j],
+              bottom,
+              reason: why,
+            );
+            _expectRect(
+              layout.contentRect(r, j),
+              cell.left + 8.1 * scale,
+              top + inset,
+              cell.right - 8.1 * scale,
+              bottom - inset,
+              reason: why,
+            );
+          }
+        }
+        // The header band: 4..26.95 at text scale 1, as before.
+        _expectRect(
+          layout.contentRect(0, 0),
+          8.1 * scale,
+          4 * scale,
+          (170 - 8.1) * scale,
+          26.95 * scale,
+          reason: 'header at $scale',
+        );
+        // A one-line body text block is exactly L tall inside its row.
         expect(
-          revealed - layout.height,
-          _px(tableRevealDelta(_design)),
-          reason: 'N = $n',
+          layout.contentRect(1, 0).height,
+          _px(22.95 * scale),
+          reason: 'scale $scale',
+        );
+        // The two-line row's block is 2L.
+        expect(
+          layout.contentRect(3, 1).height,
+          _px(2 * 22.95 * scale),
+          reason: 'scale $scale',
         );
       }
-      expect(tableRevealDelta(_exact), 16);
+    });
+
+    test('a point in a body cell top or bottom inset band hits that cell', () {
+      // _hitFixture: row 1 32..88 (text 36..84 in column 1, 36..60 in 0 and
+      // 2, rule 87..88), row 2 88..120 (text 92..116, rule 119..120), row 3
+      // 120..152 (text 124..148).
+      _expectHits(_hitFixture(), [
+        // Top inset bands.
+        (const Offset(50, 32), _cell(1, 0, end: true)),
+        (const Offset(150, 35.9), _cell(1, 1, end: true)),
+        (const Offset(50, 88), _cell(2, 0, end: true)),
+        (const Offset(320, 91.9), _cell(2, 2, end: true)),
+        (const Offset(150, 120), _cell(3, 1, end: true)),
+        (const Offset(50, 123.9), _cell(3, 0, end: true)),
+        // The text starts H / 2 down.
+        (const Offset(150, 36), _cell(1, 1)),
+        (const Offset(50, 92), _cell(2, 0)),
+        (const Offset(320, 124), _cell(3, 2)),
+        // Bottom inset bands, above the rule.
+        (const Offset(150, 84), _cell(1, 1, end: true)),
+        (const Offset(150, 86.9), _cell(1, 1, end: true)),
+        (const Offset(50, 116), _cell(2, 0, end: true)),
+        (const Offset(320, 118.9), _cell(2, 2, end: true)),
+        (const Offset(50, 148), _cell(3, 0, end: true)),
+        (const Offset(150, 151.9), _cell(3, 1, end: true)),
+        // The text ends H / 2 above the row bottom.
+        (const Offset(150, 83.9), _cell(1, 1)),
+        (const Offset(50, 115.9), _cell(2, 0)),
+        (const Offset(320, 147.9), _cell(3, 2)),
+      ]);
+      // At the design metrics (text scale 1 and 2): every body row's top and
+      // bottom 4 px (x the scale) hit that row's cell.
+      for (final scale in [1.0, 2.0]) {
+        final layout = p2(scale);
+        for (var r = 1; r <= 4; r++) {
+          final top = layout.rowTop(r);
+          final bottom = top + layout.rowHeight(r);
+          for (var j = 0; j < 3; j++) {
+            final x = layout.contentRect(r, j).left + 1;
+            for (final y in [top + 0.5, top + 3.5 * scale, bottom - 2.5]) {
+              expect(
+                layout.hitTest(Offset(x, y)),
+                _cell(r, j, end: true),
+                reason: 'scale $scale row $r column $j y $y',
+              );
+            }
+            expect(
+              layout.hitTest(Offset(x, top + 4.5 * scale)),
+              _cell(r, j),
+              reason: 'scale $scale row $r column $j text top',
+            );
+          }
+        }
+      }
+    });
+
+    test('the reveal delta for n one line body rows is L minus n plus 1 times H at text scale 1 and 2', () {
+      final cases = [(0, 14.95), (1, 6.95), (2, -1.05), (5, -25.05)];
+      for (final scale in [1.0, 2.0]) {
+        for (final (n, delta) in cases) {
+          final layout = _oneLine(const [200, 100], n, metrics: scaled(scale));
+          final why = 'scale $scale, $n body rows';
+          expect(tableRevealDelta(layout), _px(delta * scale), reason: why);
+          // Raw lines' height minus the grid's: (n + 2) L - (n + 1)(L + H).
+          expect(
+            tableRevealDelta(layout),
+            _px((n + 2) * 22.95 * scale - layout.height),
+            reason: why,
+          );
+        }
+      }
+    });
+
+    test('the reveal delta with multi line cells is the raw lines height minus the grid height', () {
+      // Raw: one source line per grid row plus the delimiter line, each L.
+      final cases = <(List<int>, List<List<int>>, double)>[
+        // Grid 30.95 + 53.9 + 76.85; raw 4 x 22.95.
+        (
+          [1, 1],
+          [
+            [2, 1],
+            [1, 3],
+          ],
+          4 * 22.95 - (30.95 + 53.9 + 76.85),
+        ),
+        // A two-line header: grid 53.9 + 30.95; raw 3 x 22.95.
+        (
+          [2, 1],
+          [
+            [1, 1],
+          ],
+          3 * 22.95 - (53.9 + 30.95),
+        ),
+        // Header only, two lines: grid 53.9; raw 2 x 22.95.
+        ([1, 2], <List<int>>[], 2 * 22.95 - 53.9),
+      ];
+      for (final (header, body, delta) in cases) {
+        final layout = TableLayout(
+          columnWidths: const [100, 100],
+          headerLines: header,
+          bodyLines: body,
+          metrics: _design,
+        );
+        expect(tableRevealDelta(layout), _px(delta), reason: '$header $body');
+      }
+      // P2 (one two-line row of four): 6 x 22.95 - 177.70.
+      expect(tableRevealDelta(p2(1)), _px(6 * 22.95 - 177.7));
+      expect(tableRevealDelta(p2(2)), _px(2 * (6 * 22.95 - 177.7)));
+    });
+
+    test('the rule under each padded body row sits in its last pixel and is one rule thickness thick', () {
+      for (final scale in [1.0, 2.0]) {
+        final layout = p2(scale);
+        final rules = layout.rules;
+        // One under every body row but the last; none under the band.
+        expect(rules, hasLength(3), reason: 'scale $scale');
+        final bottoms = [61.9, 92.85, 146.75];
+        for (var i = 0; i < 3; i++) {
+          final bottom = bottoms[i] * scale;
+          expect(
+            layout.rowTop(i + 1) + layout.rowHeight(i + 1),
+            _px(bottom),
+            reason: 'scale $scale row ${i + 1} bottom',
+          );
+          // The rule is not scaled: 1 px inside the row's last pixel.
+          _expectRect(
+            rules[i],
+            0,
+            bottom - 1,
+            370 * scale,
+            bottom,
+            reason: 'scale $scale rule $i',
+          );
+        }
+      }
+      // The rule still adds no height.
+      expect(p2(1).height, _px(30.95 + 3 * 30.95 + 53.9));
+    });
+
+    test('tableOffsetTarget maps every offset of a table to the same cell as before the row padding', () {
+      // Every offset of a table with a dropped cell and a short row,
+      // against the D13 rule spelled out per offset: the header line is
+      // 0..10 (`Qty` from 7), the delimiter line 11..20, body line 1
+      // 21..35 (`1` from 28, the dropped `x` from 32), body line 2 36..41.
+      const text = 'Name | Qty\n--- | ---\n| ab | 1 | x |\n| c |';
+      final src = _source(text);
+      TableCellTarget want(int offset) {
+        if (offset < 11) return offset < 7 ? _cell(0, 0) : _cell(0, 1);
+        if (offset < 21) {
+          return const TableCellTarget(row: 0, column: 0, headerBand: true);
+        }
+        if (offset < 36) {
+          if (offset < 28) return _cell(1, 0);
+          return offset < 32 ? _cell(1, 1) : _cell(1, 1, end: true);
+        }
+        return _cell(2, 0);
+      }
+
+      for (var offset = 0; offset <= text.length; offset++) {
+        expect(
+          tableOffsetTarget(
+            offset,
+            rowLines: src.rowLines,
+            delimiterLine: src.delimiterLine,
+            rowCells: src.rowCells,
+            headerCount: 2,
+          ),
+          want(offset),
+          reason: 'offset $offset',
+        );
+      }
     });
   });
 
   group('column widths (AC R19)', () {
     // Pack 203 worked examples: n and m in glyph columns, widths by the rule.
+    // Heights are pack 329's (WI #329 TEST-CHANGE): each body row + H.
     final examples =
         <
           (
@@ -386,7 +679,7 @@ void main() {
             [false, false, true, true],
             [290.11, 300.47, 82.89, 72.53],
             [1, 1, 1, 1],
-            122.75,
+            154.75,
           ),
           (
             'B2 table 1',
@@ -396,7 +689,7 @@ void main() {
             [false, false, true, true],
             [252.78, 261.81, 72.22, 63.19],
             [1, 1, 1, 1],
-            122.75,
+            154.75,
           ),
           (
             'B2 table 2',
@@ -406,7 +699,7 @@ void main() {
             [false, false, false, false, true, true],
             [153.58, 88.94, 143.63, 158.55, 56.70, 48.60],
             [2, 2, 2],
-            168.65,
+            192.65,
           ),
           (
             'B3-G',
@@ -416,7 +709,7 @@ void main() {
             [false, false, false, false, true, true],
             [139.71, 82.01, 130.83, 144.15, 56.70, 48.60],
             [2, 2, 2],
-            168.65,
+            192.65,
           ),
           (
             'B3-H card',
@@ -426,7 +719,7 @@ void main() {
             [false, false, true, true],
             [224.25, 232.25, 64.80, 56.70],
             [2, 2, 1],
-            145.7,
+            169.7,
           ),
           (
             'B3-C',
@@ -436,7 +729,7 @@ void main() {
             [false, false, false],
             [301.00, 160.53, 140.47],
             [1, 1, 1],
-            99.8,
+            123.8,
           ),
           (
             'B3-D rendered',
@@ -446,7 +739,7 @@ void main() {
             [false, false, false],
             [140.48, 80.28, 70.24],
             [1, 1],
-            76.85,
+            92.85,
           ),
         ];
 
@@ -472,48 +765,42 @@ void main() {
       });
     }
 
-    test(
-      'natural widths that fit are widened in proportion to span the available width',
-      () {
-        // B1: sum N = 583.2, factor 746 / 583.2. No-wrap columns spread too.
-        final got = tableColumnWidths(
-          _glyphs(const [26, 27, 6, 5], const [13, 11, 4, 5], const [
-            false,
-            false,
-            true,
-            true,
-          ]),
-          availableWidth: 746,
-          cellPadding: 8.1,
-        );
-        final natural = [28 * 8.1, 29 * 8.1, 8 * 8.1, 7 * 8.1];
-        for (var i = 0; i < 4; i++) {
-          expect(got[i] / natural[i], _px(746 / 583.2), reason: 'column $i');
-        }
-      },
-    );
+    test('natural widths that fit are widened in proportion to span the available width', () {
+      // B1: sum N = 583.2, factor 746 / 583.2. No-wrap columns spread too.
+      final got = tableColumnWidths(
+        _glyphs(const [26, 27, 6, 5], const [13, 11, 4, 5], const [
+          false,
+          false,
+          true,
+          true,
+        ]),
+        availableWidth: 746,
+        cellPadding: 8.1,
+      );
+      final natural = [28 * 8.1, 29 * 8.1, 8 * 8.1, 7 * 8.1];
+      for (var i = 0; i < 4; i++) {
+        expect(got[i] / natural[i], _px(746 / 583.2), reason: 'column $i');
+      }
+    });
 
-    test(
-      'column widths at the fit boundary: natural sum equal to the available width and one unit over',
-      () {
-        const columns = [
-          TableColumnMeasure(naturalWidth: 100, minWidth: 20),
-          TableColumnMeasure(naturalWidth: 50, minWidth: 10),
-        ];
-        // N = 116, 66: sum 182. At W = 182 every column is its natural width.
-        _expectWidths(
-          tableColumnWidths(columns, availableWidth: 182, cellPadding: 8),
-          const [116, 66],
-        );
-        // One unit over (W = 181): shrink from B = 24 toward N, f = 133 / 134
-        // (a spread would give 115.36 / 65.64).
-        const f = 133 / 134;
-        _expectWidths(
-          tableColumnWidths(columns, availableWidth: 181, cellPadding: 8),
-          const [24 + 92 * f, 24 + 42 * f],
-        );
-      },
-    );
+    test('column widths at the fit boundary: natural sum equal to the available width and one unit over', () {
+      const columns = [
+        TableColumnMeasure(naturalWidth: 100, minWidth: 20),
+        TableColumnMeasure(naturalWidth: 50, minWidth: 10),
+      ];
+      // N = 116, 66: sum 182. At W = 182 every column is its natural width.
+      _expectWidths(
+        tableColumnWidths(columns, availableWidth: 182, cellPadding: 8),
+        const [116, 66],
+      );
+      // One unit over (W = 181): shrink from B = 24 toward N, f = 133 / 134
+      // (a spread would give 115.36 / 65.64).
+      const f = 133 / 134;
+      _expectWidths(
+        tableColumnWidths(columns, availableWidth: 181, cellPadding: 8),
+        const [24 + 92 * f, 24 + 42 * f],
+      );
+    });
 
     test(
       'widths that do not fit shrink but never below each column min width',
@@ -555,31 +842,28 @@ void main() {
       },
     );
 
-    test(
-      'a no-wrap column keeps its natural width as its floor while the floors fit',
-      () {
-        // N = 176, 96; M = 56, 32; no-wrap F = 56, 96 (sum 152). W = 153:
-        // column 1 freezes at 96, column 0 takes the rest.
-        const columns = [
-          TableColumnMeasure(naturalWidth: 160, minWidth: 40),
-          TableColumnMeasure(naturalWidth: 80, minWidth: 16, noWrap: true),
-        ];
-        _expectWidths(
-          tableColumnWidths(columns, availableWidth: 153, cellPadding: 8),
-          const [57, 96],
-        );
-        // The same columns without no-wrap shrink together from B = 24.
-        const wrapping = [
-          TableColumnMeasure(naturalWidth: 160, minWidth: 40),
-          TableColumnMeasure(naturalWidth: 80, minWidth: 16),
-        ];
-        const f = 105 / 224;
-        _expectWidths(
-          tableColumnWidths(wrapping, availableWidth: 153, cellPadding: 8),
-          const [24 + 152 * f, 24 + 72 * f],
-        );
-      },
-    );
+    test('a no-wrap column keeps its natural width as its floor while the floors fit', () {
+      // N = 176, 96; M = 56, 32; no-wrap F = 56, 96 (sum 152). W = 153:
+      // column 1 freezes at 96, column 0 takes the rest.
+      const columns = [
+        TableColumnMeasure(naturalWidth: 160, minWidth: 40),
+        TableColumnMeasure(naturalWidth: 80, minWidth: 16, noWrap: true),
+      ];
+      _expectWidths(
+        tableColumnWidths(columns, availableWidth: 153, cellPadding: 8),
+        const [57, 96],
+      );
+      // The same columns without no-wrap shrink together from B = 24.
+      const wrapping = [
+        TableColumnMeasure(naturalWidth: 160, minWidth: 40),
+        TableColumnMeasure(naturalWidth: 80, minWidth: 16),
+      ];
+      const f = 105 / 224;
+      _expectWidths(
+        tableColumnWidths(wrapping, availableWidth: 153, cellPadding: 8),
+        const [24 + 152 * f, 24 + 72 * f],
+      );
+    });
 
     test(
       'the no-wrap floor is dropped when the floors sum to the available width',
@@ -613,55 +897,49 @@ void main() {
       );
     });
 
-    test(
-      'when min widths alone exceed the available width the widths still sum to it',
-      () {
-        // N = 96, 48; M = 80, 48; B = 24. sum M = 128 >= 88 > sum B = 48:
-        // g = 40 / 80, widths B + (M - B) g. Column 0 drops below its M
-        // (its words break between characters).
-        const columns = [
-          TableColumnMeasure(naturalWidth: 80, minWidth: 64),
-          TableColumnMeasure(naturalWidth: 32, minWidth: 32),
-        ];
-        final got = tableColumnWidths(
-          columns,
-          availableWidth: 88,
-          cellPadding: 8,
-        );
-        _expectWidths(got, const [52, 36]);
-        expect(_sum(got), _px(88));
+    test('when min widths alone exceed the available width the widths still sum to it', () {
+      // N = 96, 48; M = 80, 48; B = 24. sum M = 128 >= 88 > sum B = 48:
+      // g = 40 / 80, widths B + (M - B) g. Column 0 drops below its M
+      // (its words break between characters).
+      const columns = [
+        TableColumnMeasure(naturalWidth: 80, minWidth: 64),
+        TableColumnMeasure(naturalWidth: 32, minWidth: 32),
+      ];
+      final got = tableColumnWidths(
+        columns,
+        availableWidth: 88,
+        cellPadding: 8,
+      );
+      _expectWidths(got, const [52, 36]);
+      expect(_sum(got), _px(88));
 
-        // sum B > W: widths are B scaled to W. N = 20, 56; B = 20, 24.
-        const tiny = [
-          TableColumnMeasure(naturalWidth: 4, minWidth: 4),
-          TableColumnMeasure(naturalWidth: 40, minWidth: 40),
-        ];
-        _expectWidths(
-          tableColumnWidths(tiny, availableWidth: 22, cellPadding: 8),
-          const [10, 12],
-        );
-      },
-    );
+      // sum B > W: widths are B scaled to W. N = 20, 56; B = 20, 24.
+      const tiny = [
+        TableColumnMeasure(naturalWidth: 4, minWidth: 4),
+        TableColumnMeasure(naturalWidth: 40, minWidth: 40),
+      ];
+      _expectWidths(
+        tableColumnWidths(tiny, availableWidth: 22, cellPadding: 8),
+        const [10, 12],
+      );
+    });
 
-    test(
-      'min widths at the break anywhere floor sum exactly to the available width',
-      () {
-        // N = 32, M = B = 24 per column: sum B = 48 = W. Every column is B.
-        const columns = [
-          TableColumnMeasure(naturalWidth: 16, minWidth: 8),
-          TableColumnMeasure(naturalWidth: 16, minWidth: 8),
-        ];
-        final got = tableColumnWidths(
-          columns,
-          availableWidth: 48,
-          cellPadding: 8,
-        );
-        _expectWidths(got, const [24, 24]);
-        for (final w in got) {
-          expect(w.isFinite, isTrue, reason: '$got');
-        }
-      },
-    );
+    test('min widths at the break anywhere floor sum exactly to the available width', () {
+      // N = 32, M = B = 24 per column: sum B = 48 = W. Every column is B.
+      const columns = [
+        TableColumnMeasure(naturalWidth: 16, minWidth: 8),
+        TableColumnMeasure(naturalWidth: 16, minWidth: 8),
+      ];
+      final got = tableColumnWidths(
+        columns,
+        availableWidth: 48,
+        cellPadding: 8,
+      );
+      _expectWidths(got, const [24, 24]);
+      for (final w in got) {
+        expect(w.isFinite, isTrue, reason: '$got');
+      }
+    });
 
     test('an empty column is twice the cell padding wide', () {
       // Empty column: n = m = 0, so N = M = B = 2c = 16.
@@ -755,52 +1033,49 @@ void main() {
   });
 
   group('cell rects (AC cell rects)', () {
-    test(
-      'each cell rect is its column x-range and its row y-range inset by the design pack padding',
-      () {
-        final layout = TableLayout(
-          columnWidths: const [290.11, 300.47, 82.89, 72.53],
-          headerLines: const [1, 1, 1, 1],
-          bodyLines: const [
-            [1, 1, 1, 1],
-            [2, 1, 1, 1],
-          ],
-          metrics: _design,
+    test('each cell rect is its column x-range and its row y-range inset by the design pack padding', () {
+      final layout = TableLayout(
+        columnWidths: const [290.11, 300.47, 82.89, 72.53],
+        headerLines: const [1, 1, 1, 1],
+        bodyLines: const [
+          [1, 1, 1, 1],
+          [2, 1, 1, 1],
+        ],
+        metrics: _design,
+      );
+      final lefts = [0.0, 290.11, 590.58, 673.47];
+      final rights = [290.11, 590.58, 673.47, 746.0];
+      for (var j = 0; j < 4; j++) {
+        expect(layout.columnLeft(j), _px(lefts[j]), reason: 'column $j');
+        // Header: band 0-30.95; content inset 8.1 l/r and 4 t/b.
+        _expectRect(layout.cellRect(0, j), lefts[j], 0, rights[j], 30.95);
+        _expectRect(
+          layout.contentRect(0, j),
+          lefts[j] + 8.1,
+          4,
+          rights[j] - 8.1,
+          26.95,
         );
-        final lefts = [0.0, 290.11, 590.58, 673.47];
-        final rights = [290.11, 590.58, 673.47, 746.0];
-        for (var j = 0; j < 4; j++) {
-          expect(layout.columnLeft(j), _px(lefts[j]), reason: 'column $j');
-          // Header: band 0-30.95; content inset 8.1 l/r and 4 t/b.
-          _expectRect(layout.cellRect(0, j), lefts[j], 0, rights[j], 30.95);
-          _expectRect(
-            layout.contentRect(0, j),
-            lefts[j] + 8.1,
-            4,
-            rights[j] - 8.1,
-            26.95,
-          );
-          // Body row 1: 30.95-53.9; no vertical inset.
-          _expectRect(layout.cellRect(1, j), lefts[j], 30.95, rights[j], 53.9);
-          _expectRect(
-            layout.contentRect(1, j),
-            lefts[j] + 8.1,
-            30.95,
-            rights[j] - 8.1,
-            53.9,
-          );
-          // Body row 2 is two lines (column 0): every cell shares its y-range.
-          _expectRect(layout.cellRect(2, j), lefts[j], 53.9, rights[j], 99.8);
-          _expectRect(
-            layout.contentRect(2, j),
-            lefts[j] + 8.1,
-            53.9,
-            rights[j] - 8.1,
-            99.8,
-          );
-        }
-      },
-    );
+        // Body row 1: 30.95-61.9; inset 4 top and bottom (pack 329).
+        _expectRect(layout.cellRect(1, j), lefts[j], 30.95, rights[j], 61.9);
+        _expectRect(
+          layout.contentRect(1, j),
+          lefts[j] + 8.1,
+          34.95,
+          rights[j] - 8.1,
+          57.9,
+        );
+        // Body row 2 is two lines (column 0): every cell shares its y-range.
+        _expectRect(layout.cellRect(2, j), lefts[j], 61.9, rights[j], 115.8);
+        _expectRect(
+          layout.contentRect(2, j),
+          lefts[j] + 8.1,
+          65.9,
+          rights[j] - 8.1,
+          111.8,
+        );
+      }
+    });
 
     test('cells of one row share top and bottom', () {
       final layout = _hitFixture();
@@ -818,9 +1093,9 @@ void main() {
           expect(layout.cellRect(r, j).bottom, bottom, reason: 'row $r col $j');
         }
       }
-      // Header content rect inset by H / 2 = 4: 4..28.
+      // Header content rect inset by H / 2 = 4: 4..28; body row 1 too.
       _expectRect(layout.contentRect(0, 1), 108, 4, 292, 28);
-      _expectRect(layout.contentRect(1, 1), 108, 32, 292, 80);
+      _expectRect(layout.contentRect(1, 1), 108, 36, 292, 84);
     });
 
     test('line left follows the column alignment inside the content rect', () {
@@ -865,46 +1140,43 @@ void main() {
       _expectHits(_hitFixture(), [
         (const Offset(50, 40), _cell(1, 0)),
         (const Offset(150, 60), _cell(1, 1)),
-        (const Offset(320, 110), _cell(3, 2)),
+        (const Offset(320, 130), _cell(3, 2)),
         (const Offset(50, 10), _cell(0, 0)),
         (const Offset(150, 10), _cell(0, 1)),
         // Content x-range [8, 92) for column 0, [108, 292) for column 1.
         (const Offset(8, 40), _cell(1, 0)),
         (const Offset(91.5, 40), _cell(1, 0)),
         (const Offset(108, 40), _cell(1, 1)),
-        // Row edges: y = 32 is body row 1, y = 80 row 2, y = 104 row 3.
-        (const Offset(50, 32), _cell(1, 0)),
-        (const Offset(50, 80), _cell(2, 0)),
-        (const Offset(50, 104), _cell(3, 0)),
+        // Text tops: y = 36 in body row 1, y = 92 row 2, y = 124 row 3.
+        (const Offset(50, 36), _cell(1, 0)),
+        (const Offset(50, 92), _cell(2, 0)),
+        (const Offset(50, 124), _cell(3, 0)),
         // Header text block [4, 28).
         (const Offset(50, 4), _cell(0, 0)),
         (const Offset(50, 27.9), _cell(0, 0)),
       ]);
     });
 
-    test(
-      'a point in the left or right padding of a cell maps to that cell text end',
-      () {
-        _expectHits(_hitFixture(), [
-          (const Offset(4, 40), _cell(1, 0, end: true)),
-          (const Offset(7.9, 40), _cell(1, 0, end: true)),
-          (const Offset(92, 40), _cell(1, 0, end: true)),
-          (const Offset(96, 40), _cell(1, 0, end: true)),
-          (const Offset(100, 40), _cell(1, 1, end: true)),
-          (const Offset(104, 40), _cell(1, 1, end: true)),
-          (const Offset(292, 60), _cell(1, 1, end: true)),
-          (const Offset(300, 40), _cell(1, 2, end: true)),
-          (const Offset(4, 10), _cell(0, 0, end: true)),
-          (const Offset(296, 10), _cell(0, 1, end: true)),
-        ]);
-      },
-    );
+    test('a point in the left or right padding of a cell maps to that cell text end', () {
+      _expectHits(_hitFixture(), [
+        (const Offset(4, 40), _cell(1, 0, end: true)),
+        (const Offset(7.9, 40), _cell(1, 0, end: true)),
+        (const Offset(92, 40), _cell(1, 0, end: true)),
+        (const Offset(96, 40), _cell(1, 0, end: true)),
+        (const Offset(100, 40), _cell(1, 1, end: true)),
+        (const Offset(104, 40), _cell(1, 1, end: true)),
+        (const Offset(292, 60), _cell(1, 1, end: true)),
+        (const Offset(300, 40), _cell(1, 2, end: true)),
+        (const Offset(4, 10), _cell(0, 0, end: true)),
+        (const Offset(296, 10), _cell(0, 1, end: true)),
+      ]);
+    });
 
     test('a point in an empty cell maps to that cell text end', () {
       _expectHits(_hitFixture(), [
-        // Body row 2, column 1 is empty.
-        (const Offset(150, 90), _cell(2, 1, end: true)),
-        (const Offset(150, 81), _cell(2, 1, end: true)),
+        // Body row 2 (88-120), column 1 is empty.
+        (const Offset(150, 100), _cell(2, 1, end: true)),
+        (const Offset(150, 89), _cell(2, 1, end: true)),
         // Header column 2 is empty.
         (const Offset(320, 10), _cell(0, 2, end: true)),
       ]);
@@ -912,112 +1184,107 @@ void main() {
 
     test('a point on a rule maps to the nearest cell text end', () {
       _expectHits(_hitFixture(), [
-        // Row 1 (32-80) has its rule at 79-80; column 1 has 2 lines (32-80).
-        (const Offset(150, 79), _cell(1, 1, end: true)),
-        (const Offset(150, 79.5), _cell(1, 1, end: true)),
-        (const Offset(150, 78.9), _cell(1, 1)),
-        // Row 2 (80-104), rule at 103-104.
-        (const Offset(50, 103), _cell(2, 0, end: true)),
-        (const Offset(50, 102.9), _cell(2, 0)),
-        // The last row has no rule: its last pixel is text.
-        (const Offset(50, 127.5), _cell(3, 0)),
+        // Row 1 (32-88) has its rule at 87-88; column 1 has 2 lines (36-84).
+        (const Offset(150, 87), _cell(1, 1, end: true)),
+        (const Offset(150, 87.5), _cell(1, 1, end: true)),
+        (const Offset(150, 83.9), _cell(1, 1)),
+        // Row 2 (88-120), rule at 119-120.
+        (const Offset(50, 119), _cell(2, 0, end: true)),
+        (const Offset(50, 115.9), _cell(2, 0)),
+        // The last row (120-152) has no rule: its text ends at 148.
+        (const Offset(50, 147.9), _cell(3, 0)),
       ]);
-      // A thicker rule covers more of the row: t = 2 is 78-80.
+      // A rule thicker than the H / 2 inset covers the text's last pixels:
+      // t = 6 is 82-88 in row 1, over column 1's text (36-84).
       const thick = TableMetrics(
         lineHeight: 24,
         hiddenLineHeight: 8,
         cellPadding: 8,
-        ruleThickness: 2,
+        ruleThickness: 6,
       );
       _expectHits(_hitFixture(metrics: thick), [
-        (const Offset(150, 78.5), _cell(1, 1, end: true)),
-        (const Offset(150, 77.9), _cell(1, 1)),
+        (const Offset(150, 82.5), _cell(1, 1, end: true)),
+        (const Offset(150, 82), _cell(1, 1, end: true)),
+        (const Offset(150, 81.9), _cell(1, 1)),
       ]);
     });
 
-    test(
-      'a point in the header band blank area maps to the nearest header cell text end',
-      () {
-        _expectHits(_hitFixture(), [
-          // Top 4 px and bottom 4 px of the band (0-32; text 4-28).
-          (const Offset(50, 0), _cell(0, 0, end: true)),
-          (const Offset(50, 3.9), _cell(0, 0, end: true)),
-          (const Offset(50, 28), _cell(0, 0, end: true)),
-          (const Offset(150, 31.9), _cell(0, 1, end: true)),
-        ]);
-        // A two-line header band (0-56): column 1 has one line (text 4-28),
-        // so below it is blank; column 0 has two (text 4-52).
-        final tall = TableLayout(
-          columnWidths: const [100, 200, 50],
-          headerLines: const [2, 1, 1],
-          bodyLines: const [
-            [1, 1, 1],
-          ],
-          metrics: _exact,
-        );
-        _expectHits(tall, [
-          (const Offset(50, 40), _cell(0, 0)),
-          (const Offset(150, 40), _cell(0, 1, end: true)),
-          (const Offset(150, 27.9), _cell(0, 1)),
-          (const Offset(50, 52), _cell(0, 0, end: true)),
-          (const Offset(50, 56), _cell(1, 0)),
-        ]);
-      },
-    );
+    test('a point in the header band blank area maps to the nearest header cell text end', () {
+      _expectHits(_hitFixture(), [
+        // Top 4 px and bottom 4 px of the band (0-32; text 4-28).
+        (const Offset(50, 0), _cell(0, 0, end: true)),
+        (const Offset(50, 3.9), _cell(0, 0, end: true)),
+        (const Offset(50, 28), _cell(0, 0, end: true)),
+        (const Offset(150, 31.9), _cell(0, 1, end: true)),
+      ]);
+      // A two-line header band (0-56): column 1 has one line (text 4-28),
+      // so below it is blank; column 0 has two (text 4-52).
+      final tall = TableLayout(
+        columnWidths: const [100, 200, 50],
+        headerLines: const [2, 1, 1],
+        bodyLines: const [
+          [1, 1, 1],
+        ],
+        metrics: _exact,
+      );
+      _expectHits(tall, [
+        (const Offset(50, 40), _cell(0, 0)),
+        (const Offset(150, 40), _cell(0, 1, end: true)),
+        (const Offset(150, 27.9), _cell(0, 1)),
+        (const Offset(50, 52), _cell(0, 0, end: true)),
+        // Body row 1 (56-88): its text starts H / 2 down, at 60.
+        (const Offset(50, 56), _cell(1, 0, end: true)),
+        (const Offset(50, 60), _cell(1, 0)),
+      ]);
+    });
 
     test(
       'a point below its own text in a taller row maps to that cell text end',
       () {
         _expectHits(_hitFixture(), [
-          // Row 1 is 48 high (column 1 has 2 lines); column 0 has 1 (32-56).
-          (const Offset(50, 55.9), _cell(1, 0)),
-          (const Offset(50, 56), _cell(1, 0, end: true)),
+          // Row 1 is 56 high (column 1 has 2 lines); column 0 has 1 (36-60).
+          (const Offset(50, 59.9), _cell(1, 0)),
+          (const Offset(50, 60), _cell(1, 0, end: true)),
           (const Offset(50, 70), _cell(1, 0, end: true)),
-          (const Offset(320, 60), _cell(1, 2, end: true)),
+          (const Offset(320, 64), _cell(1, 2, end: true)),
         ]);
       },
     );
 
-    test(
-      'points left of the grid and right of the last column clamp to the first and last column',
-      () {
-        _expectHits(_hitFixture(), [
-          (const Offset(-10, 40), _cell(1, 0, end: true)),
-          (const Offset(-0.5, 10), _cell(0, 0, end: true)),
-          (const Offset(350, 40), _cell(1, 2, end: true)),
-          (const Offset(1000, 110), _cell(3, 2, end: true)),
-          (const Offset(349.9, 40), _cell(1, 2, end: true)),
-          // Column edges: x = 100 is column 1, x = 300 column 2.
-          (const Offset(99.9, 40), _cell(1, 0, end: true)),
-          (const Offset(300, 110), _cell(3, 2, end: true)),
-          (const Offset(299.9, 110), _cell(3, 1, end: true)),
-        ]);
-      },
-    );
+    test('points left of the grid and right of the last column clamp to the first and last column', () {
+      _expectHits(_hitFixture(), [
+        (const Offset(-10, 40), _cell(1, 0, end: true)),
+        (const Offset(-0.5, 10), _cell(0, 0, end: true)),
+        (const Offset(350, 40), _cell(1, 2, end: true)),
+        (const Offset(1000, 130), _cell(3, 2, end: true)),
+        (const Offset(349.9, 40), _cell(1, 2, end: true)),
+        // Column edges: x = 100 is column 1, x = 300 column 2.
+        (const Offset(99.9, 40), _cell(1, 0, end: true)),
+        (const Offset(300, 130), _cell(3, 2, end: true)),
+        (const Offset(299.9, 130), _cell(3, 1, end: true)),
+      ]);
+    });
 
-    test(
-      'points above and below the grid clamp to the header and the last body row',
-      () {
-        _expectHits(_hitFixture(), [
-          (const Offset(50, -5), _cell(0, 0, end: true)),
-          (const Offset(50, 31.9), _cell(0, 0, end: true)),
-          (const Offset(50, 128), _cell(3, 0, end: true)),
-          (const Offset(150, 500), _cell(3, 1, end: true)),
-        ]);
-        // A header-only table clamps below to the header.
-        final headerOnly = TableLayout(
-          columnWidths: const [100, 200],
-          headerLines: const [1, 1],
-          bodyLines: const [],
-          metrics: _exact,
-        );
-        _expectHits(headerOnly, [
-          (const Offset(50, 32), _cell(0, 0, end: true)),
-          (const Offset(150, 100), _cell(0, 1, end: true)),
-          (const Offset(50, 10), _cell(0, 0)),
-        ]);
-      },
-    );
+    test('points above and below the grid clamp to the header and the last body row', () {
+      _expectHits(_hitFixture(), [
+        (const Offset(50, -5), _cell(0, 0, end: true)),
+        (const Offset(50, 31.9), _cell(0, 0, end: true)),
+        (const Offset(50, 152), _cell(3, 0, end: true)),
+        (const Offset(150, 500), _cell(3, 1, end: true)),
+      ]);
+      // A header-only table clamps below to the header.
+      final headerOnly = TableLayout(
+        columnWidths: const [100, 200],
+        headerLines: const [1, 1],
+        bodyLines: const [],
+        metrics: _exact,
+      );
+      _expectHits(headerOnly, [
+        (const Offset(50, 32), _cell(0, 0, end: true)),
+        (const Offset(150, 100), _cell(0, 1, end: true)),
+        (const Offset(50, 10), _cell(0, 0)),
+      ]);
+    });
   });
 
   group('offset mapping (AC D13)', () {
@@ -1139,12 +1406,12 @@ void main() {
       );
       expect(layout.bandHeight, _px(37.14));
       expect(layout.rowTop(1), _px(37.14));
-      expect(layout.rowHeight(1), _px(55.08));
-      expect(layout.height, _px(37.14 + 3 * 55.08));
-      expect(layout.height, _px(168.65 * scale));
+      expect(layout.rowHeight(1), _px(64.68));
+      expect(layout.height, _px(37.14 + 3 * 64.68));
+      expect(layout.height, _px(192.65 * scale));
       expect(layout.width, _px(780));
-      _expectRect(layout.rules.first, 0, 37.14 + 55.08 - 1, 780, 37.14 + 55.08);
-      // Padding 9.72 left and right; header inset H / 2 = 4.8.
+      _expectRect(layout.rules.first, 0, 37.14 + 64.68 - 1, 780, 37.14 + 64.68);
+      // Padding 9.72 left and right; header and body inset H / 2 = 4.8.
       final x = layout.columnLeft(1);
       _expectRect(
         layout.contentRect(0, 1),
@@ -1156,48 +1423,46 @@ void main() {
       _expectRect(
         layout.contentRect(1, 1),
         x + 9.72,
-        37.14,
+        37.14 + 4.8,
         x + scaled[1] - 9.72,
-        37.14 + 55.08,
+        37.14 + 64.68 - 4.8,
       );
-      expect(tableRevealDelta(metrics), _px(17.94));
+      // Raw lines 5 x 27.54 minus the grid.
+      expect(tableRevealDelta(layout), _px(5 * 27.54 - (37.14 + 3 * 64.68)));
       // Hit mapping uses the scaled inset: header top 4.8 px is blank.
       expect(layout.hitTest(Offset(x + 20, 4.7)), _cell(0, 1, end: true));
       expect(layout.hitTest(Offset(x + 20, 4.9)), _cell(0, 1));
       expect(layout.hitTest(Offset(x + 9.6, 50)), _cell(1, 1, end: true));
     });
 
-    test(
-      'table_geometry.dart has no literal design numbers and imports no Flutter',
-      () {
-        final file = File('lib/src/editor/table_geometry.dart');
-        expect(file.existsSync(), isTrue);
-        final lines = file.readAsLinesSync();
-        final code = lines
-            .map((l) => l.contains('//') ? l.substring(0, l.indexOf('//')) : l)
-            .join('\n');
-        final literal = RegExp(
-          r'(?<![\w.])(22\.95|30\.95|14\.95|53\.9|8\.1|13\.5|0\.6|8(\.0+)?)(?![\w.])',
-        );
+    test('table_geometry.dart has no literal design numbers and imports no Flutter', () {
+      final file = File('lib/src/editor/table_geometry.dart');
+      expect(file.existsSync(), isTrue);
+      final lines = file.readAsLinesSync();
+      final code = lines
+          .map((l) => l.contains('//') ? l.substring(0, l.indexOf('//')) : l)
+          .join('\n');
+      final literal = RegExp(
+        r'(?<![\w.])(22\.95|30\.95|14\.95|53\.9|8\.1|13\.5|0\.6|8(\.0+)?)(?![\w.])',
+      );
+      expect(
+        literal.allMatches(code).map((m) => m.group(0)).toList(),
+        isEmpty,
+        reason: 'every number comes from a parameter (D21)',
+      );
+      // No ternary max/min (TD8): no `? a : b` comparisons of widths.
+      final imports = lines
+          .map((l) => l.trim())
+          .where((l) => l.startsWith('import ') || l.startsWith('export '))
+          .toList();
+      for (final line in imports) {
         expect(
-          literal.allMatches(code).map((m) => m.group(0)).toList(),
-          isEmpty,
-          reason: 'every number comes from a parameter (D21)',
+          line.startsWith("import 'dart:math'") ||
+              line.startsWith("import 'dart:ui'"),
+          isTrue,
+          reason: 'only dart:math and dart:ui value types: $line',
         );
-        // No ternary max/min (TD8): no `? a : b` comparisons of widths.
-        final imports = lines
-            .map((l) => l.trim())
-            .where((l) => l.startsWith('import ') || l.startsWith('export '))
-            .toList();
-        for (final line in imports) {
-          expect(
-            line.startsWith("import 'dart:math'") ||
-                line.startsWith("import 'dart:ui'"),
-            isTrue,
-            reason: 'only dart:math and dart:ui value types: $line',
-          );
-        }
-      },
-    );
+      }
+    });
   });
 }

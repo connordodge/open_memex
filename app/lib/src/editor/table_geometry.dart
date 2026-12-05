@@ -145,11 +145,13 @@ List<double> tableColumnWidths(
   ];
 }
 
-/// How much a table grows when it reveals (revealed height minus rendered
-/// height) when its header and body cells are one line each: `L - H`
-/// (14.95 at text scale 1), the same for any number of body rows.
-double tableRevealDelta(TableMetrics metrics) =>
-    metrics.lineHeight - metrics.hiddenLineHeight;
+/// How much a table grows when it reveals (Spec #327 R20a): the raw lines'
+/// height (one L per source line: the header, the delimiter and each body
+/// line) minus [layout]'s grid height. For n one-line body rows that is
+/// `L - (n + 1) H` (+14.95 for 0, +6.95 for 1, -1.05 for 2, -25.05 for 5 at
+/// text scale 1); negative when the table gets shorter.
+// WI #329 skeleton (test author): stub, no behavior yet.
+double tableRevealDelta(TableLayout layout) => 0;
 
 /// A cell of a rendered table that a point or a field offset maps to
 /// (R21, D13).

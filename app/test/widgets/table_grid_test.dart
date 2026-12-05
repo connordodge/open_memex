@@ -2,8 +2,10 @@
 // TD8; rulings D13, D15, D16, D18, D19a, D21): the rendered table grid,
 // design B "Ruled rows".
 // - Heights on the line grid: header band = header lines x L + H, body row
-//   = tallest cell lines x L (L 22.95, H 8, c 8.1 at text scale 1, all
-//   scaled by the text scale; design packs #203 and #205).
+//   = tallest cell lines x L + H with its text H / 2 below the row top (WI
+//   #329, Spec #327 R19, pack 329, superseding pack 203's body rows) (L
+//   22.95, H 8, c 8.1 at text scale 1, all scaled by the text scale; design
+//   packs #203, #205 and #329).
 // - The grid spans the text column, wraps cell text inside its column and
 //   never overflows; alignment per column; uneven rows (R6).
 // - Paint (D15): band, then code pills, then rules, then text; no
@@ -53,6 +55,9 @@ const double _c = 8.1;
 
 /// The header band of a one-line header at text scale 1: L + H.
 const double _band = _l + _h;
+
+/// A one-line body row at text scale 1: L + H (WI #329, Spec #327 R19).
+const double _row = _l + _h;
 
 const double _eps = 0.01;
 
@@ -573,21 +578,21 @@ void main() {
   // -------------------------------------------------------------------------
   group('heights (AC1, R18)', () {
     testWidgets(
-      'a one-line header and three one-line body rows are 30.95 plus 3 x 22.95 high at text scale 1',
+      'a one-line header and three one-line body rows are 30.95 plus 3 x 30.95 high at text scale 1',
       (tester) async {
         await pumpTable(tester, _doc(_heightTable));
         expectTableRendered(0, 1);
 
         expect(
           tester.getSize(tableGrid(0, 1)).height,
-          moreOrLessEquals(_band + 3 * _l, epsilon: _eps),
+          moreOrLessEquals(_band + 3 * _row, epsilon: _eps),
         );
       },
       variant: macOnly,
     );
 
     testWidgets(
-      'a body row whose longest cell wraps to two lines is 45.9 high and its shorter cell starts at the row top',
+      'a body row whose longest cell wraps to two lines is 53.9 high and its shorter cell starts at the row text top',
       (tester) async {
         await pumpTable(tester, _doc(_wrapTable));
         final long = _cellParagraph(tester, 1, 1);
@@ -597,22 +602,20 @@ void main() {
         final grid = tester.getRect(tableGrid(0, 1));
         expect(
           grid.height,
-          moreOrLessEquals(_band + 2 * _l + _l, epsilon: _eps),
-          reason: 'band 30.95, wrapped row 45.9, last row 22.95',
+          moreOrLessEquals(_band + 2 * _l + _h + _row, epsilon: _eps),
+          reason: 'band 30.95, wrapped row 53.9, last row 30.95',
         );
         // Vertical-align top: the one-line cell of the wrapped row sits on
-        // the row's first line.
+        // the row's first text line, H / 2 below the row top.
+        final textTop = grid.top + _band + _h / 2;
         final short = _glyphs(_cellParagraph(tester, 1, 0));
-        expect(short.top, greaterThanOrEqualTo(grid.top + _band - _eps));
-        expect(short.bottom, lessThanOrEqualTo(grid.top + _band + _l + _eps));
+        expect(short.top, greaterThanOrEqualTo(textTop - _eps));
+        expect(short.bottom, lessThanOrEqualTo(textTop + _l + _eps));
         // The wrapped cell spans both lines of its row and starts each line
         // at the content left (no hanging indent), wrapping at a space.
         final both = _glyphs(long);
-        expect(both.top, greaterThanOrEqualTo(grid.top + _band - _eps));
-        expect(
-          both.bottom,
-          lessThanOrEqualTo(grid.top + _band + 2 * _l + _eps),
-        );
+        expect(both.top, greaterThanOrEqualTo(textTop - _eps));
+        expect(both.bottom, lessThanOrEqualTo(textTop + 2 * _l + _eps));
         final text = long.text.toPlainText();
         final lastBox = long
             .getBoxesForSelection(
@@ -645,12 +648,20 @@ void main() {
               _gridRel(tester, boxes, Rect.fromLTRB(0, l.top, 0, l.bottom)),
         ];
         expect(wrapped, hasLength(2), reason: 'two visual lines');
+        // The line boxes tile the row: the first takes in the top inset,
+        // the last the bottom one.
         expect(wrapped[0].top, moreOrLessEquals(_band, epsilon: _eps));
-        expect(wrapped[0].bottom, moreOrLessEquals(_band + _l, epsilon: _eps));
-        expect(wrapped[1].top, moreOrLessEquals(_band + _l, epsilon: _eps));
+        expect(
+          wrapped[0].bottom,
+          moreOrLessEquals(_band + _h / 2 + _l, epsilon: _eps),
+        );
+        expect(
+          wrapped[1].top,
+          moreOrLessEquals(_band + _h / 2 + _l, epsilon: _eps),
+        );
         expect(
           wrapped[1].bottom,
-          moreOrLessEquals(_band + 2 * _l, epsilon: _eps),
+          moreOrLessEquals(_band + 2 * _l + _h, epsilon: _eps),
         );
       },
       variant: macOnly,
@@ -663,19 +674,19 @@ void main() {
         expectTableRendered(0, 1);
         expect(
           tester.getSize(tableGrid(0, 1)).height,
-          moreOrLessEquals(_band + 3 * _l, epsilon: _eps),
+          moreOrLessEquals(_band + 3 * _row, epsilon: _eps),
         );
 
         await body.serverWrite(_doc('$_heightTable\n| g | h |'));
         expectTableRendered(0, 1);
 
         final grid = tester.getRect(tableGrid(0, 1));
-        expect(grid.height, moreOrLessEquals(_band + 4 * _l, epsilon: _eps));
+        expect(grid.height, moreOrLessEquals(_band + 4 * _row, epsilon: _eps));
         expect(_cellParagraph(tester, 4, 0).text.toPlainText(), 'g');
         expect(_cellParagraph(tester, 4, 1).text.toPlainText(), 'h');
         // Body row 3 is no longer the last: it gets its rule.
         final px = await _wi205Capture(tester, tableGrid(0, 1));
-        final y = _band + 3 * _l - 0.5;
+        final y = _band + 3 * _row - 0.5;
         final bg = px.at(grid.topLeft + Offset(_c / 2, y - 3));
         expect(px.at(grid.topLeft + Offset(_c / 2, y)), _isRuleOver(bg));
       },
@@ -692,7 +703,7 @@ void main() {
         final grid = tester.getRect(tableGrid(0, 1));
         expect(
           grid.height,
-          moreOrLessEquals(scale * (_l + _h) + 3 * scale * _l, epsilon: _eps),
+          moreOrLessEquals(scale * (_l + _h) + 3 * scale * _row, epsilon: _eps),
         );
         // Left-aligned text starts one scaled mono column in.
         expect(
@@ -791,7 +802,7 @@ void main() {
             final glyphs = _glyphs(p);
             expect(glyphs.left, greaterThanOrEqualTo(grid.left - 0.5));
             expect(glyphs.right, lessThanOrEqualTo(grid.right + 0.5));
-            expect(glyphs.top, greaterThanOrEqualTo(top - 0.5));
+            expect(glyphs.top, greaterThanOrEqualTo(top + _h / 2 - 0.5));
             if (previous != null) {
               expect(
                 glyphs.left,
@@ -802,8 +813,8 @@ void main() {
             previous = glyphs;
           }
           expect(tallest, greaterThan(1), reason: 'fixture: row $g wraps');
-          top += tallest * _l;
-          expectedHeight += tallest * _l;
+          top += tallest * _l + _h;
+          expectedHeight += tallest * _l + _h;
           for (var col = 0; col < t.columnCount; col++) {
             expect(
               _glyphs(_cellParagraph(tester, g, col)).bottom,
@@ -866,7 +877,7 @@ void main() {
         await pumpTable(tester, _doc(_unevenTable));
         expectTableRendered(0, 1);
         final grid = tester.getRect(tableGrid(0, 1));
-        expect(grid.height, moreOrLessEquals(_band + 2 * _l, epsilon: _eps));
+        expect(grid.height, moreOrLessEquals(_band + 2 * _row, epsilon: _eps));
 
         expect(
           _gridTexts(tester),
@@ -888,7 +899,7 @@ void main() {
 
         // The rule under the short row still crosses the full width.
         final px = await _wi205Capture(tester, tableGrid(0, 1));
-        final ruleY = _band + _l - 0.5;
+        final ruleY = _band + _row - 0.5;
         final bg = px.at(grid.topLeft + Offset(grid.width - _c / 2, ruleY - 3));
         expect(
           px.at(grid.topLeft + Offset(grid.width - _c / 2, ruleY)),
@@ -939,17 +950,17 @@ void main() {
         expect(at(_c / 2, _band - 0.5), _isColor(OmColors.surface3));
 
         for (var i = 0; i < 3; i++) {
-          final rowTop = _band + i * _l;
-          final rowBottom = rowTop + _l;
-          final bg = at(_c / 2, rowTop + _l / 2);
+          final rowTop = _band + i * _row;
+          final rowBottom = rowTop + _row;
+          final bg = at(_c / 2, rowTop + _row / 2);
           expect(
             bg,
             isNot(_isColor(OmColors.surface3)),
             reason: 'body row $i is not banded',
           );
           // No vertical rule at the column boundary.
-          expect(at(w / 2, rowTop + _l / 2), _isPixel(bg), reason: 'row $i');
-          expect(at(w / 2, rowTop + _l / 2), isNot(_isRuleOver(bg)));
+          expect(at(w / 2, rowTop + _row / 2), _isPixel(bg), reason: 'row $i');
+          expect(at(w / 2, rowTop + _row / 2), isNot(_isRuleOver(bg)));
           for (final x in [_c / 2, w / 2 + _c / 2, w - _c / 2]) {
             final last = at(x, rowBottom - 0.5);
             if (i < 2) {
@@ -1032,7 +1043,7 @@ void main() {
         final rule = rules.single.rect!;
         expect(rule.left, moreOrLessEquals(0, epsilon: _eps));
         expect(rule.right, moreOrLessEquals(w, epsilon: _eps));
-        expect(rule.top, moreOrLessEquals(_band + _l - 1, epsilon: _eps));
+        expect(rule.top, moreOrLessEquals(_band + _row - 1, epsilon: _eps));
         expect(rule.height, moreOrLessEquals(1, epsilon: _eps));
         final bandRect = band
             .map((o) => o.rect!)
@@ -1217,7 +1228,7 @@ void main() {
         final pill = pills.single.rect!;
         expect(pill.left, moreOrLessEquals(code.left - 3, epsilon: 0.5));
         expect(pill.right, moreOrLessEquals(code.right + 3, epsilon: 0.5));
-        expect(pill.top, moreOrLessEquals(_band + 2, epsilon: 0.5));
+        expect(pill.top, moreOrLessEquals(_band + _h / 2 + 2, epsilon: 0.5));
         expect(pill.height, moreOrLessEquals(17, epsilon: 0.5));
         final paragraphs = [
           for (final op in ops)
@@ -1249,10 +1260,10 @@ void main() {
           Offset(x, _band - 2),
         for (var g = 0; g < 4; g++)
           for (final x in [_c / 2, w / 2 - _c / 2, w / 2 + _c / 2, w - _c / 2])
-            Offset(x, g == 0 ? _band / 2 : _band + (g - 1) * _l + _l / 2),
+            Offset(x, g == 0 ? _band / 2 : _band + (g - 1) * _row + _row / 2),
         for (var i = 0; i < 2; i++)
           for (final x in [_c / 2, w - _c / 2])
-            Offset(x, _band + (i + 1) * _l - 0.5),
+            Offset(x, _band + (i + 1) * _row - 0.5),
       ];
       final before = await _wi205Capture(tester, tableGrid(0, 1));
       final unselected = [for (final p in probes) before.at(grid.topLeft + p)];
@@ -1292,7 +1303,7 @@ void main() {
     /// Grid-relative top and bottom of grid row [g] of [_seamTable] (every
     /// row one line).
     (double, double) rowSpan(int g) =>
-        g == 0 ? (0.0, _band) : (_band + (g - 1) * _l, _band + g * _l);
+        g == 0 ? (0.0, _band) : (_band + (g - 1) * _row, _band + g * _row);
 
     testWidgets(
       'grid line boxes tile the grid top to bottom and each grid row starts at its source line start',
@@ -1303,7 +1314,7 @@ void main() {
         final boxes = _gridBoxes(tester);
         final lines = boxes.lines;
         final height = tester.getSize(tableGrid(0, 1)).height;
-        expect(height, moreOrLessEquals(_band + 3 * _l, epsilon: _eps));
+        expect(height, moreOrLessEquals(_band + 3 * _row, epsilon: _eps));
         expect(lines, isNotEmpty);
         Rect rel(LineBox l) =>
             _gridRel(tester, boxes, Rect.fromLTRB(0, l.top, 0, l.bottom));
@@ -1503,8 +1514,11 @@ void main() {
           final r = rects.single;
           expect(r.left, moreOrLessEquals(glyphs.left, epsilon: 0.5));
           expect(r.right, moreOrLessEquals(glyphs.right, epsilon: 0.5));
-          expect(r.top, greaterThanOrEqualTo(gridTop + _band - _eps));
-          expect(r.bottom, lessThanOrEqualTo(gridTop + _band + _l + _eps));
+          expect(r.top, greaterThanOrEqualTo(gridTop + _band + _h / 2 - _eps));
+          expect(
+            r.bottom,
+            lessThanOrEqualTo(gridTop + _band + _h / 2 + _l + _eps),
+          );
         }
 
         // A whole body line: one rect per drawn cell, around its glyphs.
@@ -1648,9 +1662,8 @@ void main() {
         MaterialApp(
           theme: buildOmTheme(),
           builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(
-              context,
-            ).copyWith(textScaler: TextScaler.linear(scale)),
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(scale)),
             child: child!,
           ),
           home: Material(
@@ -1698,7 +1711,7 @@ void main() {
         await pumpScaled(tester, _heightTable, scale: 1);
         expect(
           tester.getSize(find.byKey(_bareKey)).height,
-          moreOrLessEquals(_band + 3 * _l, epsilon: _eps),
+          moreOrLessEquals(_band + 3 * _row, epsilon: _eps),
         );
         expect(headerText().dx, moreOrLessEquals(_c, epsilon: _eps));
         expect(headerText().dy, moreOrLessEquals(_h / 2, epsilon: _eps));
@@ -1706,7 +1719,7 @@ void main() {
         await pumpScaled(tester, _heightTable, scale: 2);
         expect(
           tester.getSize(find.byKey(_bareKey)).height,
-          moreOrLessEquals(2 * _band + 3 * 2 * _l, epsilon: _eps),
+          moreOrLessEquals(2 * _band + 3 * 2 * _row, epsilon: _eps),
           reason: 'the same grid, laid out again from the scaled metrics',
         );
         expect(headerText().dx, moreOrLessEquals(2 * _c, epsilon: _eps));
@@ -1715,7 +1728,7 @@ void main() {
         await pumpScaled(tester, _heightTable, scale: 1);
         expect(
           tester.getSize(find.byKey(_bareKey)).height,
-          moreOrLessEquals(_band + 3 * _l, epsilon: _eps),
+          moreOrLessEquals(_band + 3 * _row, epsilon: _eps),
         );
         expect(headerText().dx, moreOrLessEquals(_c, epsilon: _eps));
         expect(headerText().dy, moreOrLessEquals(_h / 2, epsilon: _eps));
@@ -1750,15 +1763,14 @@ void main() {
         expect(cells, hasLength(8));
         final natural = [
           for (var j = 0; j < 2; j++)
-            [
-              for (var i = j; i < cells.length; i += 2) _glyphs(cells[i]).width,
-            ].reduce(math.max),
+            [for (var i = j; i < cells.length; i += 2) _glyphs(cells[i]).width]
+                .reduce(math.max),
         ];
         expect(
           size.width,
           moreOrLessEquals(natural[0] + natural[1] + 4 * _c, epsilon: 0.5),
         );
-        expect(size.height, moreOrLessEquals(_band + 3 * _l, epsilon: _eps));
+        expect(size.height, moreOrLessEquals(_band + 3 * _row, epsilon: _eps));
       },
       variant: macOnly,
     );
@@ -1824,7 +1836,7 @@ void main() {
         expectTableRendered(0, 1);
         expect(
           tester.getSize(tableGrid(0, 1)).height,
-          moreOrLessEquals(_band + _l, epsilon: _eps),
+          moreOrLessEquals(_band + _row, epsilon: _eps),
         );
       },
       variant: macOnly,
@@ -1902,8 +1914,8 @@ void main() {
         for (var at = empty.start; at <= empty.end; at++) {
           final caret = _gridRel(tester, boxes, boxes.caretRect(at));
           expect(caret.height, greaterThan(0), reason: 'caret at $at');
-          expect(caret.top, moreOrLessEquals(_band, epsilon: _eps));
-          expect(caret.bottom, lessThanOrEqualTo(_band + _l + _eps));
+          expect(caret.top, moreOrLessEquals(_band + _h / 2, epsilon: _eps));
+          expect(caret.bottom, lessThanOrEqualTo(_band + _row + _eps));
         }
         expect(
           boxes.offsetAt(
@@ -1941,9 +1953,12 @@ void main() {
         Rect caretAt(int at) => _gridRel(tester, boxes, boxes.caretRect(at));
         expect(
           caretAt(second).top,
-          moreOrLessEquals(_band + _l, epsilon: _eps),
+          moreOrLessEquals(_band + _h / 2 + _l, epsilon: _eps),
         );
-        expect(caretAt(second - 1).top, moreOrLessEquals(_band, epsilon: _eps));
+        expect(
+          caretAt(second - 1).top,
+          moreOrLessEquals(_band + _h / 2, epsilon: _eps),
+        );
         expect(caretAt(second).left, lessThan(caretAt(second - 1).left));
 
         // A point on the second line maps into the second line's text.
@@ -2000,11 +2015,11 @@ void main() {
         ]);
         expect(span(lines[2]), [
           moreOrLessEquals(band, epsilon: _eps),
-          moreOrLessEquals(band + _l, epsilon: _eps),
+          moreOrLessEquals(band + _row, epsilon: _eps),
         ]);
         expect(
           tester.getSize(tableGrid(0, 1)).height,
-          moreOrLessEquals(band + _l, epsilon: _eps),
+          moreOrLessEquals(band + _row, epsilon: _eps),
         );
 
         final caret = _gridRel(tester, boxes, boxes.caretRect(second));
@@ -2122,8 +2137,8 @@ void main() {
         final t = _parsed(_paddingTable);
         final columns = t.columnCount;
         for (var g = 0; g <= t.body.length; g++) {
-          final top = g == 0 ? 0.0 : _band + (g - 1) * _l;
-          final bottom = g == 0 ? _band : _band + g * _l;
+          final top = g == 0 ? 0.0 : _band + (g - 1) * _row;
+          final bottom = g == 0 ? _band : _band + g * _row;
           for (var col = 0; col < columns; col++) {
             final r = cellRect(tester, g, col);
             final where = 'cell ($g, $col)';
@@ -2154,8 +2169,8 @@ void main() {
             }
           }
         }
-        // The paragraph box sits c in from the cell's left, H / 2 down in
-        // the header band and flush with the top of a body cell.
+        // The paragraph box sits c in from the cell's left and H / 2 down,
+        // in the header band and in a body cell alike (WI #329).
         for (var g = 0; g <= t.body.length; g++) {
           for (var col = 0; col < columns; col++) {
             final inset =
@@ -2168,7 +2183,7 @@ void main() {
             );
             expect(
               inset.dy,
-              moreOrLessEquals(g == 0 ? _h / 2 : 0, epsilon: _eps),
+              moreOrLessEquals(_h / 2, epsilon: _eps),
               reason: 'cell ($g, $col) text box top inset',
             );
           }
