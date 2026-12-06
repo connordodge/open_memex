@@ -59,6 +59,17 @@ memex canvas move --vault ~/Documents/MyMemex \
     --canvas-id <ULID> --note-id <ULID> --x 800 --y 400
 ```
 
+### Select nodes
+
+Click a node to select it; it alone is selected. ⇧-click adds a node to
+the selection, or drops it when it is already selected. Click empty
+canvas to clear the selection. With two or more nodes selected, a chip
+in the bottom-right corner gives the count, for example
+`2 selected · ⌫ removes both`.
+
+A drag still moves one node: ⇧-click selects several, but there is no
+group drag.
+
 ### Draw a link
 
 Hover a node — a small blue handle appears on its right border. Drag
@@ -109,22 +120,49 @@ to the canvas at the same pan and zoom you left it at.
 
 ### Remove a node
 
-There's no UI affordance for this in v1 — use the CLI:
+Select a node and press ⌫ (or Delete), or right-click it and choose
+**Remove from canvas**. With several nodes selected, ⌫ removes them all.
+This removes the placement only: the note and all its wikilinks are
+untouched. A toast says what left the canvas (for example
+`Removed “Field notes” from the canvas. The note is unchanged.`) with
+an **Undo** button for 6 seconds; ⌘Z undoes the remove after the toast
+is gone too.
+
+From the CLI:
 
 ```bash
 memex canvas remove --vault ~/Documents/MyMemex \
     --canvas-id <ULID> --note-id <ULID>
 ```
 
-This removes the placement only. The note and all its wikilinks are
-untouched. Removing a note that isn't placed succeeds and changes
-nothing.
+Removing a note that isn't placed succeeds and changes nothing.
 
 On a [hosted vault](hosted-vault.md), the same remove is
 `DELETE /vaults/<name>/api/v1/canvases/{canvas_id}/nodes/{note_id}`
-(no body). It answers the `memex canvas remove` object.
+(no body). It answers the `memex canvas remove` object. If the
+server predates canvas edits, the app says
+`Update memex to rename or delete canvases` and removes nothing.
+
+### Undo and redo on a canvas
+
+While the canvas has keyboard focus, ⌘Z undoes the last move, add or
+remove on that canvas, and ⇧⌘Z redoes it. Each canvas keeps its own
+history. Creating or editing a link is not part of it. A step that can
+no longer apply (its note or the canvas was deleted elsewhere) is
+dropped with the message `Can't undo: the note or canvas is gone.`
 
 ### Rename a canvas
+
+In the desktop app, right-click the canvas in the sidebar's `canvases`
+section and choose **Rename…**. The dialog holds the current title,
+selected. Type the new one and press Return, or press Esc to cancel.
+Spaces around the title are dropped, and `Rename` stays off until the
+title differs from the current one. If another canvas already has that
+title, the dialog says `A canvas called “Research Q3” already exists`
+and stays open with your text. The sidebar and any open tab of the
+canvas show the new title at once.
+
+From the CLI:
 
 ```bash
 memex canvas rename --vault ~/Documents/MyMemex \
@@ -140,6 +178,15 @@ canvas's new `title` and `version`. A stale `expected_version` is a
 
 ### Delete a canvas
 
+In the desktop app, right-click the canvas in the sidebar and choose
+**Delete…**. The confirm reads `Delete canvas “Research Q3”?` and
+`Its notes and links stay. This can’t be undone.` `Cancel` is the
+default: Return and Esc both cancel. Press ⌘⌫ or click `Delete` to
+delete it. Every tab showing the canvas closes, zoomed into a note or
+not.
+
+From the CLI:
+
 ```bash
 memex canvas rm --vault ~/Documents/MyMemex \
     --canvas-id <ULID> --expected-version <N>
@@ -153,6 +200,19 @@ cascades placements only; notes and wikilinks survive.
 On a hosted vault, the same delete is
 `DELETE /vaults/<name>/api/v1/canvases/{canvas_id}?expected_version=N`
 (no body). The `expected_version` query parameter is required.
+
+### When a rename or delete can't apply
+
+The sidebar's **Rename…** and **Delete…** send the version of the
+canvas the sidebar last read. If the canvas changed or was deleted
+elsewhere since then (on another device, or by an agent), nothing is
+changed, the dialog closes, the sidebar reads the canvases again, and a
+message says `Canvas “Research Q3” changed elsewhere. Try again.`
+
+On a [hosted vault](hosted-vault.md) whose server predates canvas
+edits, both items and their dialogs still show, but confirming changes
+nothing and says `Update memex to rename or delete canvases`. Update
+memex on the server to rename and delete canvases from the app.
 
 ## What the MCP server exposes
 
@@ -201,7 +261,6 @@ machine-local UI state.
   always manual.
 - Off-canvas wikilinks are hidden entirely — no ghost stub nodes or
   "off-canvas" badges. Open the note to see its full Connections.
-- Removing a node uses the CLI; the canvas UI has no delete affordance.
 - Performance is targeted at ~500 nodes / ~1000 edges on Apple Silicon
   Macs. Above that, no v1 guarantee.
 - The animated zoom-in uses `AnimatedSwitcher`, not `Hero`. The two
