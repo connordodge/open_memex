@@ -14,6 +14,7 @@ import 'package:open_memex_app/src/state/mind_map_support.dart';
 import 'package:open_memex_app/src/state/tabs_state.dart';
 import 'package:open_memex_app/src/state/ui_state_store.dart';
 import 'package:open_memex_app/src/state/vault_access_state.dart';
+import 'package:open_memex_app/src/state/vault_open_hosted.dart';
 import 'package:open_memex_app/src/state/vault_open_controller.dart';
 
 import '../support/api_fixtures.dart';
@@ -157,6 +158,21 @@ void main() {
       },
     );
 
+    test('a vault that cannot write refuses without a message', () async {
+      final e = await wi358Map(canWrite: false);
+
+      e.map.run(const ToggleFold([0]));
+      e.map.select([2]);
+      e.map.startEdit();
+
+      expect(e.ms.refusal, isNull);
+      expect(
+        e.ms.editing,
+        isNull,
+        reason: 'no edit session on a read only map',
+      );
+    });
+
     test(
       'a writable vault runs the same fold the read only vault refuses',
       () async {
@@ -219,6 +235,32 @@ void main() {
         expect(_wi358HostedState(h).selection, [2]);
       },
     );
+
+    test('the refusal is cleared by the next command that runs', () async {
+      final h = await _wi358Hosted(['canvas_edits']);
+      final map = _wi358HostedMap(h);
+      map.run(const ToggleFold([0]));
+      expect(_wi358HostedState(h).refusal, kUpdateMemexForMindMaps);
+
+      h.read(hostedSessionFeaturesProvider.notifier).state = ['mind_maps'];
+      expect(h.read(mindMapSupportProvider), isTrue);
+      map.run(const Indent([0]));
+      expect(
+        _wi358HostedState(h).refusal,
+        isNull,
+        reason: 'a command A2 refuses still clears the message',
+      );
+      expect(_wi358HostedState(h).canUndo, isFalse);
+
+      h.read(hostedSessionFeaturesProvider.notifier).state = ['canvas_edits'];
+      map.run(const ToggleFold([0]));
+      expect(_wi358HostedState(h).refusal, kUpdateMemexForMindMaps);
+
+      h.read(hostedSessionFeaturesProvider.notifier).state = ['mind_maps'];
+      map.run(const ToggleFold([0]));
+      expect(_wi358HostedState(h).refusal, isNull);
+      expect(_wi358HostedState(h).canUndo, isTrue);
+    });
 
     test('a hosted server that lists mind_maps saves a fold in one updateNote with no refusal', () async {
       final h = await _wi358Hosted(['mind_maps', 'canvas_edits']);
