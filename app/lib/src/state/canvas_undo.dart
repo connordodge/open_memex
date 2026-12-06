@@ -1,6 +1,12 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../memex_cli.dart';
+import '../vault_access/canvas_access.dart';
+import 'tabs_state.dart';
+import 'vault_access_state.dart';
+import 'vault_state.dart';
+
 /// The snackbar shown when an undo or redo can no longer apply: its replay
 /// failed with `not_found` (the note or the canvas is gone).
 const kCanvasUndoGone = "Can't undo: the note or canvas is gone.";
@@ -82,19 +88,120 @@ class CanvasUndoHistory {
 /// inverse of the newest step through the canvas ops (`moveNode`,
 /// `removeFromCanvas`, `addToCanvas`), redo replays the step; a new step
 /// clears the redo stack.
-// WI #369 skeleton: stubs, no behaviour yet.
+///
+/// A replay that fails with `not_found` (the note or the canvas is gone)
+/// drops the step: it is on neither stack afterwards and the outcome is
+/// [CanvasUndoOutcome.gone]. Any other failure puts the step back where it
+/// was and rethrows. Every replay that sends a write bumps
+/// `vaultRevisionProvider` once so the canvas refetches.
 class CanvasUndoNotifier extends FamilyNotifier<CanvasUndoHistory, String> {
   @override
-  CanvasUndoHistory build(String canvasId) => const CanvasUndoHistory();
+  CanvasUndoHistory build(String canvasId) {
+    // The history lives as long as some tab shows the canvas (zoomed or not,
+    // active or not); the moment none does, it is dropped.
+    ref.listen<TabsState>(tabsProvider, (_, tabs) {
+      if (!_shownIn(tabs, canvasId)) state = const CanvasUndoHistory();
+    });
+    return const CanvasUndoHistory();
+  }
+
+  static bool _shownIn(TabsState tabs, String canvasId) =>
+      tabs.tabs.any((t) => t is CanvasTab && t.id == canvasId);
 
   /// Pushes [step] and clears the redo stack.
-  void record(CanvasUndoStep step) {}
+  void record(CanvasUndoStep step) {
+    state = CanvasUndoHistory(undoSteps: [...state.undoSteps, step]);
+  }
 
   /// Replays the inverse of the newest step.
-  Future<CanvasUndoOutcome> undo() => Future.value(CanvasUndoOutcome.nothing);
+  Future<CanvasUndoOutcome> undo() => _replay(redo: false);
 
   /// Replays the newest undone step.
-  Future<CanvasUndoOutcome> redo() => Future.value(CanvasUndoOutcome.nothing);
+  Future<CanvasUndoOutcome> redo() => _replay(redo: true);
+
+  Future<CanvasUndoOutcome> _replay({required bool redo}) async {
+    final from = redo ? state.redoSteps : state.undoSteps;
+    if (from.isEmpty) return CanvasUndoOutcome.nothing;
+    final access = ref.read(vaultAccessProvider);
+    if (access == null || !access.canWrite) return CanvasUndoOutcome.nothing;
+    final revision = ref.read(vaultRevisionProvider.notifier);
+    final step = from.last;
+    // Off its stack before the first write, so a second ⌘Z while this one
+    // runs replays the step before it.
+    state = redo
+        ? CanvasUndoHistory(
+            undoSteps: state.undoSteps,
+            redoSteps: from.sublist(0, from.length - 1),
+          )
+        : CanvasUndoHistory(
+            undoSteps: from.sublist(0, from.length - 1),
+            redoSteps: state.redoSteps,
+          );
+    var gone = false;
+    try {
+      for (final write in _writes(access.canvas, step, redo: redo)) {
+        try {
+          await write();
+        } on MemexException catch (e) {
+          if (e.code != 'not_found') rethrow;
+          gone = true;
+        }
+      }
+    } catch (_) {
+      // Earlier writes of the step may have landed: refetch.
+      revision.state++;
+      // Not a stale step: put it back so the user can try again.
+      state = redo
+          ? CanvasUndoHistory(
+              undoSteps: state.undoSteps,
+              redoSteps: [...state.redoSteps, step],
+            )
+          : CanvasUndoHistory(
+              undoSteps: [...state.undoSteps, step],
+              redoSteps: state.redoSteps,
+            );
+      rethrow;
+    }
+    revision.state++;
+    if (gone) return CanvasUndoOutcome.gone;
+    state = redo
+        ? CanvasUndoHistory(
+            undoSteps: [...state.undoSteps, step],
+            redoSteps: state.redoSteps,
+          )
+        : CanvasUndoHistory(
+            undoSteps: state.undoSteps,
+            redoSteps: [...state.redoSteps, step],
+          );
+    return CanvasUndoOutcome.applied;
+  }
+
+  /// The canvas writes that replay [step] ([redo]) or its inverse.
+  List<Future<void> Function()> _writes(
+    CanvasAccess canvas,
+    CanvasUndoStep step, {
+    required bool redo,
+  }) {
+    final canvasId = arg;
+    Future<void> move(String noteId, Offset at) =>
+        canvas.moveNode(canvasId: canvasId, noteId: noteId, x: at.dx, y: at.dy);
+    Future<void> add(String noteId, double x, double y) =>
+        canvas.addToCanvas(canvasId: canvasId, noteId: noteId, x: x, y: y);
+    Future<void> remove(String noteId) =>
+        canvas.removeFromCanvas(canvasId: canvasId, noteId: noteId);
+    return switch (step) {
+      CanvasMoveStep(:final noteId, :final from, :final to) => [
+        () => move(noteId, redo ? to : from),
+      ],
+      CanvasAddStep(:final noteId, :final at) => [
+        redo ? () => add(noteId, at.dx, at.dy) : () => remove(noteId),
+      ],
+      CanvasRemoveStep(:final placements) => [
+        for (final p in placements)
+          redo ? () => remove(p.noteId) : () => add(p.noteId, p.x, p.y),
+      ],
+    };
+  }
 }
 
 /// Family keyed by canvas id.

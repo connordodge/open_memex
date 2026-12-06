@@ -43,6 +43,21 @@ class CanvasSelection {
       CanvasSelection(selectedNodeIds: ids);
   CanvasSelection withEdge(String? linkId) =>
       CanvasSelection(selectedEdgeId: linkId);
+
+  /// A click on node [noteId] (R82): with [shift] it toggles the node in the
+  /// node selection (adds it, or drops it when selected); without, the node
+  /// alone is selected. Either way the edge selection is cleared.
+  CanvasSelection clickNode(String noteId, {required bool shift}) {
+    if (!shift) return withNodes({noteId});
+    final ids = {...selectedNodeIds};
+    if (!ids.remove(noteId)) ids.add(noteId);
+    return withNodes(ids);
+  }
+
+  /// A right-click on node [noteId]: a node inside the node selection keeps
+  /// it; any other node is selected alone.
+  CanvasSelection secondaryClickNode(String noteId) =>
+      selectedNodeIds.contains(noteId) ? this : withNodes({noteId});
 }
 
 final canvasSelectionProvider = StateProvider.family<CanvasSelection, String>((
