@@ -3,7 +3,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../db.dart';
+import '../mind_map/mind_map_document.dart' show mindMapRole;
 import '../vault_access/vault_scoped.dart';
+import 'vault_access_state.dart';
 import 'vault_state.dart';
 
 /// The open vault's mind maps: `access.notes.listNotes(limit: 200, role:
@@ -11,7 +13,16 @@ import 'vault_state.dart';
 /// server ignores `?role=`), in the order the access answers (most recently
 /// edited first), stamped with the vault they were read for. Reads again on
 /// every `vaultRevisionProvider` bump and on a vault switch.
-// WI #371 skeleton: reads nothing yet.
-final mindMapsAsyncProvider = FutureProvider<VaultScoped<List<NoteListItem>>>(
-  (ref) async => VaultScoped(ref.watch(currentVaultProvider), const []),
-);
+final mindMapsAsyncProvider = FutureProvider<VaultScoped<List<NoteListItem>>>((
+  ref,
+) async {
+  ref.watch(vaultRevisionProvider);
+  final vault = ref.watch(currentVaultProvider);
+  final access = ref.watch(vaultAccessProvider);
+  if (access == null) return VaultScoped(vault, const []);
+  final notes = await access.notes.listNotes(limit: 200, role: mindMapRole);
+  return VaultScoped(vault, [
+    for (final note in notes)
+      if (note.role == mindMapRole) note,
+  ]);
+});

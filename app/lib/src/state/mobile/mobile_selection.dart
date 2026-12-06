@@ -12,7 +12,8 @@ import '../today_state.dart' show virtualTodayNote;
 import '../vault_access_state.dart';
 import '../vault_state.dart';
 
-/// The Mobile app's five tabs, in tab-bar order (Req 22).
+/// The Mobile app's six tabs, in tab-bar order (Req 22; Maps, Spec #349
+/// TD14).
 enum MobileTab { today, days, topics, notes, tags, maps }
 
 /// One note on a tab's push stack.

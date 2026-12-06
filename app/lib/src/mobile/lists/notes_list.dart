@@ -11,10 +11,11 @@ import '../../state/mobile/mobile_selection.dart';
 import '../../state/mobile/note_actions_state.dart';
 import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
-import '../../theme/typography.dart';
 import '../note/new_note_screen.dart';
 import '../shell/mobile_chrome.dart';
 import 'list_parts.dart';
+
+export 'list_parts.dart' show MobileNotesSort;
 
 /// What the Notes tab's "+" does (ruling Q1): B6 wires it to New note
 /// (A2.6), one line. [context] is the "+" button's.
@@ -84,9 +85,6 @@ class MobileNewNoteButton extends ConsumerWidget {
   }
 }
 
-/// The Notes list's order: the server's "Recently edited", or "A–Z".
-enum MobileNotesSort { recentlyEdited, az }
-
 /// The Notes list's sort, per open vault (in memory). "A–Z" re-orders the
 /// same notes locally: it never changes `sidebarSortProvider`, whose
 /// change would read the notes again.
@@ -137,7 +135,8 @@ class MobileNotesList extends ConsumerWidget {
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 2),
-                child: _SortControl(
+                child: MobileSortControl(
+                  key: const Key('mobile-notes-sort'),
                   sort: sort,
                   onChanged: (s) =>
                       ref.read(mobileNotesSortProvider.notifier).state = s,
@@ -160,116 +159,9 @@ class MobileNotesList extends ConsumerWidget {
   }
 }
 
-/// The sort control (Key `mobile-notes-sort`): "Recently edited" | "A–Z",
-/// drawn 36 high (`surface3`, r9, padded 2) inside a 44 pt target; each
-/// segment is a VoiceOver button marked selected when chosen.
-class _SortControl extends StatelessWidget {
-  const _SortControl({required this.sort, required this.onChanged});
-
-  final MobileNotesSort sort;
-  final ValueChanged<MobileNotesSort> onChanged;
-
-  @override
-  Widget build(BuildContext context) => ConstrainedBox(
-    key: const Key('mobile-notes-sort'),
-    constraints: const BoxConstraints(minHeight: 44),
-    child: Stack(
-      children: [
-        Positioned.fill(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: OmColors.surface3,
-                borderRadius: BorderRadius.circular(9),
-              ),
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2),
-          child: IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (value, label) in const [
-                  (MobileNotesSort.recentlyEdited, 'Recently edited'),
-                  (MobileNotesSort.az, 'A–Z'),
-                ])
-                  Expanded(
-                    child: _Segment(
-                      label: label,
-                      selected: sort == value,
-                      onTap: () => onChanged(value),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-/// One segment: a 44 pt target holding the 32 high pill (`surface5`, r7,
-/// `fg0` when selected; else `fg1` on the control's fill), Inter Tight 500
-/// 14/1.2.
-class _Segment extends StatelessWidget {
-  const _Segment({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    button: true,
-    selected: selected,
-    label: label,
-    excludeSemantics: true,
-    onTap: onTap,
-    child: GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 44),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 32),
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(
-              color: selected ? OmColors.surface5 : null,
-              borderRadius: BorderRadius.circular(7),
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              label,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: OmType.sans(
-                size: 14,
-                height: 1.2,
-                weight: FontWeight.w500,
-                color: selected ? OmColors.fg0 : OmColors.fg1,
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-/// A Notes row (Key `mobile-notes-row-<id>`): `fileText` 16, the title,
-/// a chevron; 52 high (the title wraps to 2 lines at large text).
+/// A Notes row (Key `mobile-notes-row-<id>`): `fileText` 16 (the map icon
+/// for a mind map, R69), the title, a chevron; 52 high (the title wraps to 2
+/// lines at large text).
 class _NoteRow extends StatelessWidget {
   const _NoteRow({required this.note, required this.onTap});
 
@@ -283,7 +175,7 @@ class _NoteRow extends StatelessWidget {
     onTap: onTap,
     child: Row(
       children: [
-        const Icon(LucideIcons.fileText, size: 16, color: OmColors.fg2),
+        Icon(mobileNoteIcon(note.role), size: 16, color: OmColors.fg2),
         const SizedBox(width: 12),
         Expanded(
           child: Text(

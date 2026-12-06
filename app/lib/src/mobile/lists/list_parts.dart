@@ -1,18 +1,33 @@
 // WI #259 (B2, pack 259): the parts the Mobile lists share: a list row,
-// the empty and "Not loaded" states, and the async list body.
+// the empty and "Not loaded" states, and the async list body. WI #371 (C1,
+// pack 371): the Notes and Maps tabs' shared sort control and a note's icon
+// by its role.
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../mind_map/mind_map_document.dart' show mindMapRole;
 import '../../state/hosted_connection_state.dart';
 import '../../state/hosted_identity.dart';
 import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../../vault_access/vault_scoped.dart';
-import 'notes_list.dart' show MobileNotesSort;
+
+/// The map icon (pack 371, `361.md`: Lucide `network`): the Maps tab, its
+/// rows and empty state, and a mind map's row on every phone surface that
+/// lists notes (R69, R76).
+const mobileMapIcon = LucideIcons.network;
+
+/// A note row's icon (R69, R76): [mobileMapIcon] for a [role] of
+/// `mind-map`, else `calendar` when [daily] (search marks its daily rows),
+/// else `fileText`.
+IconData mobileNoteIcon(String? role, {bool daily = false}) {
+  if (role == mindMapRole) return mobileMapIcon;
+  return daily ? LucideIcons.calendar : LucideIcons.fileText;
+}
 
 /// A row title: Inter Tight 17/1.29 `fg0`.
 TextStyle mobileRowTitleStyle() =>
@@ -271,10 +286,14 @@ class MobileAsyncList<T> extends ConsumerWidget {
   }
 }
 
+/// The Notes and Maps lists' order: the server's "Recently edited", or
+/// "A–Z".
+enum MobileNotesSort { recentlyEdited, az }
+
 /// The lists' shared sort control (WI #371: the Notes and Maps tabs), keyed
 /// by its list (`mobile-notes-sort`, `mobile-maps-sort`): "Recently edited" |
-/// "A–Z", each segment a VoiceOver button marked selected when chosen.
-// WI #371 skeleton: the implementer moves the Notes tab's control here.
+/// "A–Z", drawn 34 high (`surface3`, r8, padded 2; pack 371) inside a 44 pt
+/// target; each segment is a VoiceOver button marked selected when chosen.
 class MobileSortControl extends StatelessWidget {
   const MobileSortControl({
     super.key,
@@ -286,5 +305,99 @@ class MobileSortControl extends StatelessWidget {
   final ValueChanged<MobileNotesSort> onChanged;
 
   @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 44),
+    child: Stack(
+      children: [
+        Positioned.fill(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: OmColors.surface3,
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (value, label) in const [
+                  (MobileNotesSort.recentlyEdited, 'Recently edited'),
+                  (MobileNotesSort.az, 'A–Z'),
+                ])
+                  Expanded(
+                    child: _SortSegment(
+                      label: label,
+                      selected: sort == value,
+                      onTap: () => onChanged(value),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// One segment: a 44 pt target holding the 30 high pill (`surface5`, r6,
+/// `fg0` when selected; else `fg1` on the control's fill), Inter Tight 500
+/// 14/1.2.
+class _SortSegment extends StatelessWidget {
+  const _SortSegment({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    button: true,
+    selected: selected,
+    label: label,
+    excludeSemantics: true,
+    onTap: onTap,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 7),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 30),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: selected ? OmColors.surface5 : null,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: OmType.sans(
+                size: 14,
+                height: 1.2,
+                weight: FontWeight.w500,
+                color: selected ? OmColors.fg0 : OmColors.fg1,
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }

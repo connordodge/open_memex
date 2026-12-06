@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/mobile/mobile_selection.dart';
 import '../lists/days_list.dart';
+import '../lists/maps_list.dart';
 import '../lists/notes_list.dart';
 import '../lists/tags_list.dart';
 import '../lists/topics_list.dart';
@@ -57,11 +58,10 @@ final mobileTagsRootSlotProvider = Provider<WidgetBuilder>(
       (_) => const MobileTagsList(),
 );
 
-/// The Maps tab's root list (WI #371).
-// WI #371 skeleton: the implementer fills it with `MobileMapsList`.
+/// The Maps tab's root list (WI #371): shown under the "Maps" large title.
 final mobileMapsRootSlotProvider = Provider<WidgetBuilder>(
   (ref) =>
-      (_) => const SizedBox.shrink(),
+      (_) => const MobileMapsList(),
 );
 
 /// The root slot of [tab].
@@ -75,12 +75,17 @@ Provider<WidgetBuilder> mobileTabRootSlot(MobileTab tab) => switch (tab) {
 };
 
 /// Extra trailing actions of a tab root's nav bar, after its search button
-/// (pack 258: Notes adds "+" once B2 or B6 wires `onNewNote`). Null: none.
+/// (pack 258: Notes adds "+" once B2 or B6 wires `onNewNote`; pack 371: Maps
+/// adds "+" once #373 wires the new-map slot). Null: none.
 /// Each 44x44 with its own VoiceOver label. On iPad they sit in the top
 /// bar while that tab's right column shows no note.
 final mobileRootNavActionsSlotProvider =
     Provider.family<WidgetBuilder?, MobileTab>(
-      (ref, tab) => tab == MobileTab.notes ? mobileNotesNavActions(ref) : null,
+      (ref, tab) => switch (tab) {
+        MobileTab.notes => mobileNotesNavActions(ref),
+        MobileTab.maps => mobileMapsNavActions(ref),
+        _ => null,
+      },
     );
 
 /// A page a list tab's root shows in place of its list (lead ruling on

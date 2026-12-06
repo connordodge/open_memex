@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../state/mobile/mobile_selection.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
+import '../lists/list_parts.dart' show mobileMapIcon;
 import 'mobile_chrome.dart';
 
 /// A tab's label, sentence case (A1.9).
@@ -16,19 +17,17 @@ String mobileTabLabel(MobileTab tab) => switch (tab) {
   MobileTab.topics => 'Topics',
   MobileTab.notes => 'Notes',
   MobileTab.tags => 'Tags',
-  // WI #371 skeleton: the implementer gives Maps its label.
-  MobileTab.maps => '',
+  MobileTab.maps => 'Maps',
 };
 
-/// A tab's icon (pack 258).
+/// A tab's icon (pack 258; Maps: the map icon, pack 371).
 IconData mobileTabIcon(MobileTab tab) => switch (tab) {
   MobileTab.today => LucideIcons.sun,
   MobileTab.days => LucideIcons.calendar,
   MobileTab.topics => LucideIcons.folderTree,
   MobileTab.notes => LucideIcons.fileText,
   MobileTab.tags => LucideIcons.hash,
-  // WI #371 skeleton: the implementer gives Maps the map icon.
-  MobileTab.maps => const IconData(0),
+  MobileTab.maps => mobileMapIcon,
 };
 
 /// The robot Key of [tab]'s item, in the tab bar or the iPad's tab pill.
@@ -39,7 +38,7 @@ void _select(WidgetRef ref, MobileTab tab) =>
     unawaited(ref.read(mobileSelectionProvider.notifier).selectTab(tab));
 
 /// The bottom tab bar (one column, A1.9): `surface2` with a top hairline,
-/// padded h4, five items 49 high with a 3 pt gap, then the bottom safe-area
+/// padded h4, six items 49 high with a 3 pt gap, then the bottom safe-area
 /// inset. Each item: icon 22 and its label (Inter Tight 500 11/1.2),
 /// `accent` when selected, else `fg2`. In the 200% layouts: icons only (26),
 /// each still labelled for VoiceOver.
@@ -138,7 +137,7 @@ class _TabBarItem extends StatelessWidget {
 }
 
 /// The iPad's floating tab pill (A5.1): 44 high, `surface3`, r22, ringed
-/// `line2`, padded 4, five tabs 36 high padded h16 with a 6 pt gap: icon 16
+/// `line2`, padded 4, six tabs 36 high padded h16 with a 6 pt gap: icon 16
 /// and the label (Inter Tight 500 15/1.2), `fg1`, the selected one on
 /// `surface5` in `accent`. Where the full pill doesn't fit (or in the 200%
 /// layouts) the tabs show their icons only, each still labelled for
