@@ -5,12 +5,16 @@
 // `paintMindMap(..., decorations: MindMapDecorations.none)` into a
 // `PictureRecorder` (no mounted render tree): the whole map, bounds plus
 // [kMindMapExportMargin] on every side, on the paint style's paper colour.
-//
-// WI #377 red-mode skeleton: signatures and neutral stubs only.
+// The PDF holds that same raster, drawn to fill one page of the bounds plus
+// margin in pt (1 logical px = 1 pt), scaled down when a side passes
+// [kMindMapExportMaxPoints].
 
+import 'dart:math' show max, min;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
+import 'package:pdf/pdf.dart';
 
 import 'mind_map_document.dart';
 import 'mind_map_layout.dart';
@@ -91,13 +95,21 @@ Future<MindMapPngExport> composeMindMapPng({
   MindMapMetrics metrics = MindMapMetrics.desktop,
   MindMapPaintStyle? style,
   MindMapMeasurer? measurer,
-}) async => MindMapPngExport(
-  bytes: Uint8List(0),
-  width: 0,
-  height: 0,
-  pixelRatio: 0,
-  logicalSize: Size.zero,
-);
+}) async {
+  final raster = await _render(doc, viewState, metrics, style, measurer);
+  try {
+    final data = await raster.image.toByteData(format: ui.ImageByteFormat.png);
+    return MindMapPngExport(
+      bytes: data!.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+      width: raster.image.width,
+      height: raster.image.height,
+      pixelRatio: raster.pixelRatio,
+      logicalSize: raster.logicalSize,
+    );
+  } finally {
+    raster.image.dispose();
+  }
+}
 
 /// A one-page PDF of the same map as [composeMindMapPng]: the page is the
 /// bounds plus the margin in pt (scaled so neither side passes 14,400 pt)
@@ -108,9 +120,117 @@ Future<MindMapPdfExport> composeMindMapPdf({
   MindMapMetrics metrics = MindMapMetrics.desktop,
   MindMapPaintStyle? style,
   MindMapMeasurer? measurer,
-}) async => MindMapPdfExport(bytes: Uint8List(0), pageSize: Size.zero);
+}) async {
+  final raster = await _render(doc, viewState, metrics, style, measurer);
+  final Uint8List rgba;
+  final int width;
+  final int height;
+  try {
+    final data = await raster.image.toByteData(
+      format: ui.ImageByteFormat.rawRgba,
+    );
+    rgba = data!.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    width = raster.image.width;
+    height = raster.image.height;
+  } finally {
+    raster.image.dispose();
+  }
+  final logical = raster.logicalSize;
+  final scale = min(
+    1.0,
+    kMindMapExportMaxPoints / max(logical.width, logical.height),
+  );
+  final page = Size(logical.width * scale, logical.height * scale);
+  final pdf = PdfDocument();
+  // The paper is opaque: no soft mask, one image XObject.
+  final image = PdfImage(
+    pdf,
+    image: rgba,
+    width: width,
+    height: height,
+    alpha: false,
+  );
+  PdfPage(
+    pdf,
+    pageFormat: PdfPageFormat(page.width, page.height),
+  ).getGraphics().drawImage(image, 0, 0, page.width, page.height);
+  return MindMapPdfExport(bytes: await pdf.save(), pageSize: page);
+}
+
+/// The whole map rasterised at the export pixel ratio.
+typedef _Raster = ({ui.Image image, double pixelRatio, Size logicalSize});
+
+Future<_Raster> _render(
+  MindMapDocument doc,
+  MindMapViewState viewState,
+  MindMapMetrics metrics,
+  MindMapPaintStyle? style,
+  MindMapMeasurer? measurer,
+) async {
+  final paintStyle = style ?? MindMapPaintStyle.standard;
+  final layout = layoutMindMap(
+    doc,
+    viewState.forDocument(doc),
+    metrics,
+    measurer ?? mindMapTextMeasurer(metrics, textScaler: paintStyle.textScaler),
+  );
+  final bounds = layout.bounds;
+  final logical = Size(
+    bounds.width + 2 * kMindMapExportMargin,
+    bounds.height + 2 * kMindMapExportMargin,
+  );
+  final ratio = min(
+    kMindMapExportPixelRatio,
+    kMindMapExportMaxPixels / max(logical.width, logical.height),
+  );
+  final width = max(
+    1,
+    min(kMindMapExportMaxPixels, logical.width * ratio).round(),
+  );
+  final height = max(
+    1,
+    min(kMindMapExportMaxPixels, logical.height * ratio).round(),
+  );
+
+  final recorder = ui.PictureRecorder();
+  final canvas = Canvas(recorder)
+    // paintMindMap fills no background: the paper first, over every pixel.
+    ..drawRect(
+      Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+      Paint()..color = paintStyle.background,
+    )
+    ..scale(ratio)
+    ..translate(
+      kMindMapExportMargin - bounds.left,
+      kMindMapExportMargin - bounds.top,
+    );
+  paintMindMap(
+    canvas,
+    layout,
+    paintStyle,
+    decorations: MindMapDecorations.none,
+  );
+  final picture = recorder.endRecording();
+  try {
+    return (
+      image: await picture.toImage(width, height),
+      pixelRatio: ratio,
+      logicalSize: logical,
+    );
+  } finally {
+    picture.dispose();
+  }
+}
 
 /// The export file name of a map titled [title]: `<title>.png` or
 /// `<title>.pdf`, `/` and `:` replaced by `-`, `Mind map` for an empty title
 /// (pack 377).
-String mindMapExportFileName(String title, MapExportFormat format) => '';
+String mindMapExportFileName(String title, MapExportFormat format) {
+  final name = mindMapExportTitle(title).replaceAll(RegExp('[/:]'), '-');
+  return '$name.${format.extension}';
+}
+
+/// The name an export gives a map titled [title]: [title], or `Mind map`
+/// when it is blank (pack 377).
+String mindMapExportTitle(String title) =>
+    title.trim().isEmpty ? 'Mind map' : title;

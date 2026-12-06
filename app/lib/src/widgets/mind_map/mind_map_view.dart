@@ -38,6 +38,7 @@ import 'mind_map_cards.dart';
 import 'mind_map_cluster.dart';
 import 'mind_map_conflict_banner.dart';
 import 'mind_map_editing_layer.dart';
+import 'mind_map_export_menu.dart';
 import 'mind_map_key_hints.dart' show MindMapEditingHint;
 import 'mind_map_key_map.dart';
 import 'mind_map_reveal.dart';
@@ -493,8 +494,10 @@ class _MindMapViewState extends ConsumerState<MindMapView>
                       ref.read(mindMapViewModeProvider(_tabId).notifier).state =
                           mode,
                   // MOUNT #376 (Find in map): the Find button here, its layer in the map area.
-                  // MOUNT #377 (Export): the Export button here.
-                  actions: const [],
+                  actions: [
+                    // #377: Export.
+                    MindMapExportButton(noteId: _noteId, title: ms.doc.title),
+                  ],
                 ),
                 Expanded(
                   child: _canvas(
