@@ -387,7 +387,7 @@ void main() {
       expectUnchanged(
         body,
         command,
-        refusal: command is ToggleDone ? null : MindMapRefusal.centralNode,
+        refusal: MindMapRefusal.centralNode,
         reason: command.runtimeType.toString(),
       );
     }
