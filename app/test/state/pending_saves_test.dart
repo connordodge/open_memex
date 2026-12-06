@@ -26,6 +26,7 @@ import 'package:open_memex_app/src/state/vault_access_state.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
 
 import '../support/daily_seed.dart';
+import '../support/editor_mind_map_rig.dart';
 import '../support/fake_clock.dart';
 import '../support/fake_memex_cli.dart';
 import '../support/fake_vault_db.dart';
@@ -3853,5 +3854,907 @@ void main() {
         expect(q.entryFor(vault, 'n1')!.save.text, 'typed again');
       },
     );
+  });
+
+  group('WI 366 mind map view state in the queue', () {
+    Future<_H> mapEditor() async {
+      final db = wi366Vault();
+      final h = await _hosted(db, cli: FakeMemexCli()..onWi366UpdateWrites(db));
+      h.ctrl.loadNote(h.stored(wi366MapId));
+      return h;
+    }
+
+    QueuedSave? entry(_H h) => h.c
+        .read(pendingSaveQueueProvider.notifier)
+        .entryFor(hostedPlanVault, wi366MapId);
+
+    test('a fold-only save that cannot reach the server queues its mindMap and the retry sends the latest one once', () async {
+      final h = await mapEditor();
+      h.serverDown();
+      final fold = wi366Fold('Getting there');
+
+      h.ctrl.onViewStateChanged(fold);
+      await h.fireDebounce();
+
+      expect(h.notes.updateMindMaps, [fold]);
+      expect(entry(h), isNotNull);
+      final queued = entry(h)!;
+      expect(queued.mindMap, fold);
+      expect(queued.baseMindMap, {'layout': 'right'});
+      expect(queued.save.text, wi366MapBody);
+      expect(queued.save.baseVersion, 3);
+      expect(h.state.status, SaveStatus.dirty);
+
+      final later = wi366Fold('What to pack');
+      h.ctrl.onViewStateChanged(later);
+      expect(entry(h)?.mindMap, later);
+      expect(entry(h)?.baseMindMap, {'layout': 'right'});
+      await h.fireDebounce();
+      expect(h.notes.updateMindMaps, [fold]);
+
+      final writesBefore = h.notes.writes.length;
+      await h.serverAnswers();
+      await pumpEventQueue();
+
+      expect(h.notes.writes.sublist(writesBefore), [
+        'updateNote:$wi366MapId@3',
+      ]);
+      expect(h.notes.updateMindMaps, [fold, later]);
+      expect(wi366StoredMindMap(h.db, wi366MapId), later);
+      expect(entry(h), isNull);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.lastSavedVersion, 4);
+      expect(h.state.mindMap, later);
+      expect(h.state.baseMindMap, later);
+    });
+
+    test(
+      'a queued text-only edit of a map note retries with no mindMap',
+      () async {
+        final h = await mapEditor();
+        h.serverDown();
+        const body = 'Getting there\nWhere to stay\nWhat to pack\nBudget\n';
+
+        await h.typeAndSave(body);
+
+        expect(entry(h), isNotNull);
+        final queued = entry(h)!;
+        expect(queued.save.text, body);
+        expect(queued.mindMap, {'layout': 'right'});
+        expect(queued.baseMindMap, {'layout': 'right'});
+
+        await h.serverAnswers();
+        await pumpEventQueue();
+
+        expect(h.notes.updateMindMaps, [null, null]);
+        expect(h.stored(wi366MapId).contentMd, body);
+        expect(wi366StoredMindMap(h.db, wi366MapId), {'layout': 'right'});
+        expect(entry(h), isNull);
+        expect(h.state.mindMap, {'layout': 'right'});
+      },
+    );
+
+    test(
+      'a queued fold taken back to its base retries with no mindMap',
+      () async {
+        final h = await mapEditor();
+        h.serverDown();
+        h.ctrl.onViewStateChanged(wi366Fold('Where to stay'));
+        await h.fireDebounce();
+        expect(entry(h)?.mindMap, wi366Fold('Where to stay'));
+
+        h.ctrl.onViewStateChanged(wi366LoadedMap());
+        expect(entry(h)?.mindMap, {'layout': 'right'});
+        await h.serverAnswers();
+        await pumpEventQueue();
+
+        expect(h.notes.updateMindMaps.last, isNull);
+        expect(wi366StoredMindMap(h.db, wi366MapId), {'layout': 'right'});
+        expect(entry(h), isNull);
+        expect(h.state.mindMap, {'layout': 'right'});
+        expect(h.state.baseMindMap, {'layout': 'right'});
+      },
+    );
+  });
+
+  group('WI 366 viewStateEquals and the queue view state', () {
+    final cases = <(String, Object?, Object?, bool)>[
+      ('two nulls', null, null, true),
+      ('null and a map', null, <String, Object?>{}, false),
+      ('a map and null', <String, Object?>{}, null, false),
+      ('two empty maps', <String, Object?>{}, <String, Object?>{}, true),
+      ('keys in another order', {'a': 1, 'b': 2}, {'b': 2, 'a': 1}, true),
+      ('one more key', {'a': 1}, {'a': 1, 'b': 2}, false),
+      ('one fewer key', {'a': 1, 'b': 2}, {'a': 1}, false),
+      ('the same count of other keys', {'a': null}, {'b': null}, false),
+      ('another value', {'a': 1}, {'a': 2}, false),
+      (
+        'nested maps in another key order',
+        {
+          'x': {'p': 1, 'q': 2},
+        },
+        {
+          'x': {'q': 2, 'p': 1},
+        },
+        true,
+      ),
+      (
+        'a nested value that differs',
+        {
+          'x': {'p': 1},
+        },
+        {
+          'x': {'p': 2},
+        },
+        false,
+      ),
+      (
+        'equal lists',
+        {
+          'c': ['a', 'b'],
+        },
+        {
+          'c': ['a', 'b'],
+        },
+        true,
+      ),
+      (
+        'lists in another order',
+        {
+          'c': ['a', 'b'],
+        },
+        {
+          'c': ['b', 'a'],
+        },
+        false,
+      ),
+      (
+        'lists of another length',
+        {
+          'c': ['a'],
+        },
+        {
+          'c': ['a', 'b'],
+        },
+        false,
+      ),
+      (
+        'equal lists of lists',
+        {
+          'c': [
+            ['a'],
+            ['b'],
+          ],
+        },
+        {
+          'c': [
+            ['a'],
+            ['b'],
+          ],
+        },
+        true,
+      ),
+      (
+        'a list and a map',
+        {'c': <Object?>[]},
+        {'c': <String, Object?>{}},
+        false,
+      ),
+      (
+        'a map and a list',
+        {'c': <String, Object?>{}},
+        {'c': <Object?>[]},
+        false,
+      ),
+      ('a list and a scalar', {'c': <Object?>[]}, {'c': 0}, false),
+      ('a map and a scalar', {'c': <String, Object?>{}}, {'c': 0}, false),
+      ('a scalar and a map', {'c': 0}, {'c': <String, Object?>{}}, false),
+      ('equal strings', {'c': 'a'}, {'c': 'a'}, true),
+      ('another string', {'c': 'a'}, {'c': 'b'}, false),
+      ('a null and a value', {'c': null}, {'c': 0}, false),
+    ];
+    for (final (name, a, b, equal) in cases) {
+      test('viewStateEquals gives $equal for $name', () {
+        // Built at run time, so neither side is the other's instance.
+        expect(viewStateEquals(a, b), equal);
+        expect(viewStateEquals(b, a), equal);
+      });
+    }
+
+    const vault = HostedVaultRef(hostedServerId, 'wi366');
+    final now = DateTime(2026, 12, 5, 9);
+
+    PendingSaveQueue queued({
+      Map<String, Object?>? mindMap,
+      Map<String, Object?>? baseMindMap,
+    }) {
+      final q = PendingSaveQueue();
+      addTearDown(q.dispose);
+      q.put(
+        vault: vault,
+        noteId: 'n1',
+        title: 'T',
+        text: 'typed',
+        baseVersion: 3,
+        mindMap: mindMap,
+        baseMindMap: baseMindMap,
+        now: now,
+        serverName: 'host',
+      );
+      return q;
+    }
+
+    test('a queued save holds the mindMap and base it was put with and a put of the note replaces them', () {
+      final q = queued(
+        mindMap: wi366Fold('A'),
+        baseMindMap: {'layout': 'right'},
+      );
+      expect(q.entryFor(vault, 'n1')!.mindMap, wi366Fold('A'));
+      expect(q.entryFor(vault, 'n1')!.baseMindMap, {'layout': 'right'});
+
+      q.put(
+        vault: vault,
+        noteId: 'n1',
+        title: 'T',
+        text: 'typed again',
+        baseVersion: 3,
+        mindMap: wi366Fold('B'),
+        baseMindMap: {'layout': 'left'},
+        now: now,
+        serverName: 'host',
+      );
+
+      expect(q.entryFor(vault, 'n1')!.mindMap, wi366Fold('B'));
+      expect(q.entryFor(vault, 'n1')!.baseMindMap, {'layout': 'left'});
+      expect(q.entryFor(vault, 'n1')!.save.text, 'typed again');
+
+      q.put(
+        vault: vault,
+        noteId: 'n1',
+        title: 'T',
+        text: 'typed again',
+        baseVersion: 3,
+        now: now,
+        serverName: 'host',
+      );
+      expect(q.entryFor(vault, 'n1')!.mindMap, isNull);
+      expect(q.entryFor(vault, 'n1')!.baseMindMap, isNull);
+    });
+
+    test('updateText with another mindMap and the same text replaces the mindMap and a deep-equal one changes nothing', () {
+      final q = queued(
+        mindMap: wi366Fold('A'),
+        baseMindMap: {'layout': 'right'},
+      );
+      var notified = 0;
+      q.addListener((_) => notified++, fireImmediately: false);
+
+      q.updateText(vault, 'n1', 'typed', mindMap: (wi366Fold('B'),));
+      expect(q.entryFor(vault, 'n1')!.mindMap, wi366Fold('B'));
+      expect(q.entryFor(vault, 'n1')!.baseMindMap, {'layout': 'right'});
+      expect(notified, 1);
+
+      q.updateText(vault, 'n1', 'typed', mindMap: (wi366Fold('B'),));
+      expect(notified, 1, reason: 'a deep-equal view state is no change');
+
+      q.updateText(vault, 'n1', 'typed', mindMap: (null,));
+      expect(q.entryFor(vault, 'n1')!.mindMap, isNull);
+      expect(notified, 2);
+
+      q.updateText(vault, 'n1', 'typed again');
+      expect(q.entryFor(vault, 'n1')!.mindMap, isNull);
+      expect(q.entryFor(vault, 'n1')!.save.text, 'typed again');
+    });
+
+    test('a rebase with a baseMindMap moves it and one without keeps the entry base', () {
+      final q = queued(
+        mindMap: wi366Fold('A'),
+        baseMindMap: {'layout': 'right'},
+      );
+
+      q.rebase(
+        vault,
+        'n1',
+        4,
+        baseText: 'saved',
+        baseMindMap: (wi366Fold('A'),),
+      );
+      expect(q.entryFor(vault, 'n1')!.baseMindMap, wi366Fold('A'));
+      expect(q.entryFor(vault, 'n1')!.mindMap, wi366Fold('A'));
+
+      q.rebase(vault, 'n1', 5, baseText: 'saved 2');
+      expect(q.entryFor(vault, 'n1')!.baseMindMap, wi366Fold('A'));
+
+      q.rebase(vault, 'n1', 6, baseText: 'saved 3', baseMindMap: (null,));
+      expect(q.entryFor(vault, 'n1')!.baseMindMap, isNull);
+      expect(q.entryFor(vault, 'n1')!.mindMap, wi366Fold('A'));
+    });
+  });
+
+  group('WI 366 adoptStoredMindMap on the queue', () {
+    const vault = HostedVaultRef(hostedServerId, 'wi366');
+    final now = DateTime(2026, 12, 5, 9);
+
+    PendingSaveQueue queued({
+      Map<String, Object?>? mindMap,
+      Map<String, Object?>? baseMindMap,
+    }) {
+      final q = PendingSaveQueue();
+      addTearDown(q.dispose);
+      q.put(
+        vault: vault,
+        noteId: 'n1',
+        title: 'T',
+        text: 'typed',
+        baseVersion: 3,
+        mindMap: mindMap,
+        baseMindMap: baseMindMap,
+        now: now,
+        serverName: 'host',
+      );
+      return q;
+    }
+
+    test('an entry with no view state takes the stored map as both its mindMap and base and notifies once', () {
+      final q = queued();
+      var notified = 0;
+      q.addListener((_) => notified++, fireImmediately: false);
+
+      q.adoptStoredMindMap(vault, 'n1', wi366LoadedMap());
+
+      expect(q.entryFor(vault, 'n1')!.mindMap, {'layout': 'right'});
+      expect(q.entryFor(vault, 'n1')!.baseMindMap, {'layout': 'right'});
+      expect(q.entryFor(vault, 'n1')!.save.text, 'typed');
+      expect(notified, 1);
+    });
+
+    test('an entry with a mindMap or a base one keeps them', () {
+      final onlyMap = queued(mindMap: wi366Fold('A'));
+      onlyMap.adoptStoredMindMap(vault, 'n1', wi366LoadedMap());
+      expect(onlyMap.entryFor(vault, 'n1')!.mindMap, wi366Fold('A'));
+      expect(onlyMap.entryFor(vault, 'n1')!.baseMindMap, isNull);
+
+      final onlyBase = queued(baseMindMap: {'layout': 'left'});
+      onlyBase.adoptStoredMindMap(vault, 'n1', wi366LoadedMap());
+      expect(onlyBase.entryFor(vault, 'n1')!.mindMap, isNull);
+      expect(onlyBase.entryFor(vault, 'n1')!.baseMindMap, {'layout': 'left'});
+    });
+
+    test('a null stored map and a note that is not queued change nothing', () {
+      final q = queued();
+      var notified = 0;
+      q.addListener((_) => notified++, fireImmediately: false);
+
+      q.adoptStoredMindMap(vault, 'n1', null);
+      q.adoptStoredMindMap(vault, 'other', wi366LoadedMap());
+      q.adoptStoredMindMap(
+        const HostedVaultRef(hostedServerId, 'elsewhere'),
+        'n1',
+        wi366LoadedMap(),
+      );
+
+      expect(q.entryFor(vault, 'n1')!.mindMap, isNull);
+      expect(q.entryFor(vault, 'n1')!.baseMindMap, isNull);
+      expect(q.entryFor(vault, 'other'), isNull);
+      expect(notified, 0);
+    });
+  });
+
+  group('WI 366 hosted queue and retry of view state', () {
+    final body = '${wi366MapBody}Budget\n';
+    const light = 'Getting there\nWhere to stay\nWhat to pack light\n';
+    const serverFirst = 'Getting there by train\nWhere to stay\nWhat to pack\n';
+
+    QueuedSave? entryOf(_H h) => h.c
+        .read(pendingSaveQueueProvider.notifier)
+        .entryFor(hostedPlanVault, wi366MapId);
+
+    Future<_H> mapEditor({bool open = true}) async {
+      final db = wi366Vault();
+      final h = await _hosted(db, cli: FakeMemexCli()..onWi366UpdateWrites(db));
+      if (open) h.ctrl.loadNote(h.stored(wi366MapId));
+      return h;
+    }
+
+    void queueV011Entry(_H h, String noteId, String text) {
+      h.c
+          .read(pendingSaveQueueProvider.notifier)
+          .put(
+            vault: hostedPlanVault,
+            noteId: noteId,
+            title: h.stored(noteId).title,
+            text: text,
+            baseVersion: h.stored(noteId).version,
+            sendTitle: h.stored(noteId).title,
+            baseText: h.stored(noteId).contentMd,
+            baseTitle: h.stored(noteId).title,
+            now: h.clock.now(),
+            serverName: 'host',
+          );
+    }
+
+    test('an entry queued without a mindMap shows the stored mind_map as both and its retry sends none', () async {
+      final h = await mapEditor(open: false);
+      h.serverDown();
+      setHostedStatus(h.c, HostedConnectionStatus.unreachable);
+      queueV011Entry(h, wi366MapId, body);
+
+      h.ctrl.loadNote(h.stored(wi366MapId));
+
+      expect(h.state.contentMd, body);
+      expect(h.state.mindMap, {'layout': 'right'});
+      expect(h.state.baseMindMap, {'layout': 'right'});
+      expect(h.state.status, SaveStatus.dirty);
+
+      await h.serverAnswers();
+      await pumpEventQueue();
+
+      expect(h.notes.updateMindMaps, [null]);
+      expect(h.stored(wi366MapId).contentMd, body);
+      expect(wi366StoredMindMap(h.db, wi366MapId), {'layout': 'right'});
+      expect(h.state.mindMap, {'layout': 'right'});
+
+      // Nothing was typed since: the retry left nothing to save again.
+      await h.fireDebounce();
+      expect(h.notes.updatesOf(wi366MapId), hasLength(1));
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.queue, isEmpty);
+      expect(h.stored(wi366MapId).version, 4);
+    });
+
+    test('opening an entry queued without a mindMap puts the stored mind_map into the entry as both and a text edit then retries with no mind_map', () async {
+      final h = await mapEditor(open: false);
+      h.serverDown();
+      setHostedStatus(h.c, HostedConnectionStatus.unreachable);
+      queueV011Entry(h, wi366MapId, body);
+      expect(entryOf(h)?.mindMap, isNull);
+      expect(entryOf(h)?.baseMindMap, isNull);
+
+      h.ctrl.loadNote(h.stored(wi366MapId));
+
+      expect(entryOf(h)?.mindMap, {'layout': 'right'});
+      expect(entryOf(h)?.baseMindMap, {'layout': 'right'});
+
+      await h.typeAndSave('${body}Snacks\n');
+      expect(entryOf(h)?.save.text, '${body}Snacks\n');
+      expect(entryOf(h)?.mindMap, {'layout': 'right'});
+      expect(entryOf(h)?.baseMindMap, {'layout': 'right'});
+      await h.serverAnswers();
+      await pumpEventQueue();
+
+      expect(h.notes.updateMindMaps, isNotEmpty);
+      expect(h.notes.updateMindMaps, everyElement(isNull));
+      expect(h.stored(wi366MapId).contentMd, '${body}Snacks\n');
+      expect(wi366StoredMindMap(h.db, wi366MapId), {'layout': 'right'});
+      expect(h.queue, isEmpty);
+      expect(h.state.status, SaveStatus.clean);
+    });
+
+    test('a retry already in flight when its entry without a mindMap opens ends clean with no second update', () async {
+      final h = await mapEditor(open: false);
+      h.serverDown();
+      setHostedStatus(h.c, HostedConnectionStatus.unreachable);
+      queueV011Entry(h, wi366MapId, body);
+      final gate = Completer<void>();
+      h.notes.writeGate = gate;
+      await h.serverAnswers();
+      expect(h.notes.updatesOf(wi366MapId), hasLength(1));
+
+      h.ctrl.loadNote(h.stored(wi366MapId));
+      h.notes.writeGate = null;
+      gate.complete();
+      await pumpEventQueue();
+      await h.fireDebounce();
+
+      expect(h.notes.updatesOf(wi366MapId), hasLength(1));
+      expect(h.notes.updateMindMaps, [null]);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.mindMap, {'layout': 'right'});
+      expect(h.queue, isEmpty);
+      expect(wi366StoredMindMap(h.db, wi366MapId), {'layout': 'right'});
+    });
+
+    test('an entry of a note without mind_map queued with a fold shows the fold with no base and its retry sends it', () async {
+      final h = await mapEditor(open: false);
+      h.serverDown();
+      setHostedStatus(h.c, HostedConnectionStatus.unreachable);
+      final fold = <String, Object?>{
+        'collapsed': [
+          ['socks'],
+        ],
+      };
+      h.c
+          .read(pendingSaveQueueProvider.notifier)
+          .put(
+            vault: hostedPlanVault,
+            noteId: wi366TextId,
+            title: 'Packing list',
+            text: 'socks\nmap\n',
+            baseVersion: 2,
+            sendTitle: 'Packing list',
+            baseText: 'socks\nmap\n',
+            baseTitle: 'Packing list',
+            mindMap: fold,
+            now: h.clock.now(),
+            serverName: 'host',
+          );
+
+      h.ctrl.loadNote(h.stored(wi366TextId));
+
+      expect(h.state.mindMap, fold);
+      expect(h.state.baseMindMap, isNull);
+
+      await h.serverAnswers();
+      await pumpEventQueue();
+
+      expect(h.notes.updateMindMaps, [fold]);
+      expect(wi366StoredMindMap(h.db, wi366TextId), fold);
+    });
+
+    test('a retry whose conflict finds the same body and another mind_map still sends the fold', () async {
+      final h = await mapEditor();
+      h.serverDown();
+      final fold = wi366Fold('Getting there');
+      h.ctrl.onViewStateChanged(fold);
+      await h.fireDebounce();
+      expect(h.queued(wi366MapId), isNotNull);
+      wi366ForeignWrite(
+        h.db,
+        wi366MapId,
+        version: 4,
+        mindMapJson: '{"layout":"left"}',
+      );
+
+      await h.serverAnswers();
+      await pumpEventQueue();
+
+      expect(h.notes.updatesOf(wi366MapId), [
+        'updateNote:$wi366MapId@3',
+        'updateNote:$wi366MapId@3',
+        'updateNote:$wi366MapId@4',
+      ]);
+      expect(wi366StoredMindMap(h.db, wi366MapId), fold);
+      expect(h.stored(wi366MapId).version, 5);
+      expect(h.queue, isEmpty);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.mindMap, fold);
+      expect(h.state.baseMindMap, fold);
+    });
+
+    test('a retry whose conflict finds the same body and the same mind_map counts as saved with no further update', () async {
+      final h = await mapEditor();
+      h.serverDown();
+      final fold = wi366Fold('Getting there');
+      h.ctrl.onViewStateChanged(fold);
+      await h.fireDebounce();
+      wi366ForeignWrite(
+        h.db,
+        wi366MapId,
+        version: 4,
+        mindMapJson: '{"collapsed":[["Getting there"]],"layout":"right"}',
+      );
+
+      await h.serverAnswers();
+      await pumpEventQueue();
+
+      expect(h.notes.updatesOf(wi366MapId), [
+        'updateNote:$wi366MapId@3',
+        'updateNote:$wi366MapId@3',
+      ]);
+      expect(h.stored(wi366MapId).version, 4);
+      expect(h.queue, isEmpty);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.lastSavedVersion, 4);
+      expect(h.state.mindMap, fold);
+      expect(h.state.baseMindMap, fold);
+    });
+
+    test('a text-only retry that conflicts with a server mind_map change adopts the server mind_map and bumps once', () async {
+      final h = await mapEditor();
+      h.serverDown();
+      await h.typeAndSave(light);
+      expect(h.queued(wi366MapId), isNotNull);
+      wi366ForeignWrite(
+        h.db,
+        wi366MapId,
+        version: 4,
+        body: serverFirst,
+        mindMapJson: '{"layout":"left"}',
+      );
+
+      await h.serverAnswers();
+      await pumpEventQueue();
+
+      const merged =
+          'Getting there by train\nWhere to stay\nWhat to pack light\n';
+      expect(h.notes.updateMindMaps.last, isNull);
+      expect(h.stored(wi366MapId).contentMd, merged);
+      expect(wi366StoredMindMap(h.db, wi366MapId), {'layout': 'left'});
+      expect(h.queue, isEmpty);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.contentMd, merged);
+      expect(h.state.mindMap, {'layout': 'left'});
+      expect(h.state.baseMindMap, {'layout': 'left'});
+      expect(h.state.externalRevision, 1);
+    });
+
+    test('a fold queued offline that meets a body change merges once with the local mindMap and bumps once', () async {
+      final h = await mapEditor();
+      h.serverDown();
+      final fold = wi366Fold('What to pack');
+      h.ctrl.onViewStateChanged(fold);
+      await h.fireDebounce();
+      wi366ForeignWrite(h.db, wi366MapId, version: 4, body: serverFirst);
+
+      await h.serverAnswers();
+      await pumpEventQueue();
+
+      expect(h.stored(wi366MapId).contentMd, serverFirst);
+      expect(wi366StoredMindMap(h.db, wi366MapId), fold);
+      expect(h.notes.updateMindMaps.last, fold);
+      expect(h.queue, isEmpty);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.mindMap, fold);
+      expect(h.state.baseMindMap, fold);
+      expect(h.state.externalRevision, 1);
+    });
+
+    test('a fold made during a merged retry keeps its mindMap on the merged body and saves next', () async {
+      final h = await mapEditor();
+      h.serverDown();
+      final first = wi366Fold('Getting there');
+      final second = wi366Fold('What to pack');
+      h.ctrl.onViewStateChanged(first);
+      await h.fireDebounce();
+      wi366ForeignWrite(h.db, wi366MapId, version: 4, body: serverFirst);
+      final retryGate = Completer<void>();
+      h.notes.writeGate = retryGate;
+      await h.serverAnswers();
+      final mergedGate = Completer<void>();
+      h.notes.writeGate = mergedGate;
+      retryGate.complete();
+      await pumpEventQueue();
+
+      h.ctrl.onViewStateChanged(second);
+      h.notes.writeGate = null;
+      mergedGate.complete();
+      await pumpEventQueue();
+
+      expect(h.stored(wi366MapId).contentMd, serverFirst);
+      expect(wi366StoredMindMap(h.db, wi366MapId), first);
+      expect(h.state.status, SaveStatus.dirty);
+      expect(h.state.mindMap, second);
+      expect(h.state.baseMindMap, first);
+      expect(h.state.lastSavedVersion, 5);
+      expect(entryOf(h)?.mindMap, second);
+      expect(entryOf(h)?.baseMindMap, first);
+      expect(entryOf(h)?.save.baseVersion, 5);
+
+      await h.fireDebounce();
+
+      expect(h.notes.updateMindMaps.last, second);
+      expect(wi366StoredMindMap(h.db, wi366MapId), second);
+      expect(h.stored(wi366MapId).version, 6);
+      expect(h.queue, isEmpty);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.baseMindMap, second);
+    });
+
+    test('an older fold save that lands after a newer fold of the note queued keeps the newer mindMap queued and sends it', () async {
+      final h = await mapEditor();
+      final older = Completer<void>();
+      h.notes.writeGate = older;
+      final first = wi366Fold('Getting there');
+      final second = wi366Fold('What to pack');
+      h.ctrl.onViewStateChanged(first);
+      await h.fireDebounce();
+
+      // Away and back while the first save is in flight; the next fold
+      // can't reach the server and queues on the version it read.
+      h.ctrl.loadNote(h.stored(wi366TextId));
+      h.ctrl.loadNote(h.stored(wi366MapId));
+      h.notes.writeGate = null;
+      h.serverDown();
+      h.ctrl.onViewStateChanged(second);
+      await h.fireDebounce();
+      expect(entryOf(h)?.mindMap, second);
+      expect(entryOf(h)?.save.baseVersion, 3);
+
+      // The first save then lands, and the retry sends the queued fold.
+      h.notes.writeError = null;
+      older.complete();
+      await pumpEventQueue();
+      await h.serverAnswers();
+      await pumpEventQueue();
+
+      expect(h.notes.updateMindMaps, contains(first));
+      expect(h.notes.updateMindMaps.last, second);
+      expect(wi366StoredMindMap(h.db, wi366MapId), second);
+      expect(h.stored(wi366MapId).version, 5);
+      expect(h.queue, isEmpty);
+      expect(h.state.mindMap, second);
+      expect(h.state.baseMindMap, second);
+      expect(h.state.status, SaveStatus.clean);
+    });
+
+    test('a fold made during a plain retry keeps its mindMap and saves next on the version the retry stored', () async {
+      final h = await mapEditor();
+      h.serverDown();
+      final first = wi366Fold('Getting there');
+      final second = wi366Fold('What to pack');
+      h.ctrl.onViewStateChanged(first);
+      await h.fireDebounce();
+      final gate = Completer<void>();
+      h.notes.writeGate = gate;
+      await h.serverAnswers();
+      h.ctrl.onViewStateChanged(second);
+      h.notes.writeGate = null;
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(wi366StoredMindMap(h.db, wi366MapId), first);
+      expect(h.state.mindMap, second);
+      expect(h.state.baseMindMap, first);
+      expect(h.state.status, SaveStatus.dirty);
+      expect(entryOf(h)?.mindMap, second);
+      expect(entryOf(h)?.baseMindMap, first);
+
+      await h.fireDebounce();
+
+      expect(h.notes.updateMindMaps.last, second);
+      expect(wi366StoredMindMap(h.db, wi366MapId), second);
+      expect(h.queue, isEmpty);
+      expect(h.state.status, SaveStatus.clean);
+    });
+
+    test('a text typed during a merged retry takes the server mind_map into the entry and the editor and the next save sends none', () async {
+      final h = await mapEditor();
+      h.serverDown();
+      await h.typeAndSave(light);
+      wi366ForeignWrite(
+        h.db,
+        wi366MapId,
+        version: 4,
+        body: serverFirst,
+        mindMapJson: '{"layout":"left"}',
+      );
+      final retryGate = Completer<void>();
+      h.notes.writeGate = retryGate;
+      await h.serverAnswers();
+      final mergedGate = Completer<void>();
+      h.notes.writeGate = mergedGate;
+      retryGate.complete();
+      await pumpEventQueue();
+
+      h.ctrl.onContentChanged('${light}Snacks\n');
+      h.notes.writeGate = null;
+      mergedGate.complete();
+      await pumpEventQueue();
+
+      expect(h.state.status, SaveStatus.dirty);
+      expect(h.state.mindMap, {'layout': 'left'});
+      expect(h.state.baseMindMap, {'layout': 'left'});
+      expect(entryOf(h)?.mindMap, {'layout': 'left'});
+      expect(entryOf(h)?.baseMindMap, {'layout': 'left'});
+      expect(entryOf(h)?.save.baseVersion, 5);
+
+      await h.fireDebounce();
+
+      expect(h.notes.updateMindMaps.last, isNull);
+      expect(wi366StoredMindMap(h.db, wi366MapId), {'layout': 'left'});
+      expect(h.stored(wi366MapId).contentMd, contains('Snacks'));
+      expect(h.queue, isEmpty);
+      expect(h.state.status, SaveStatus.clean);
+    });
+
+    test('a text typed during a retry that finds its text already saved takes the server mind_map and the next save sends none', () async {
+      final h = await mapEditor();
+      h.serverDown();
+      await h.typeAndSave(light);
+      // An earlier attempt committed this very text, and another writer
+      // then changed the view state.
+      wi366ForeignWrite(
+        h.db,
+        wi366MapId,
+        version: 4,
+        body: light,
+        mindMapJson: '{"layout":"left"}',
+      );
+      final gate = Completer<void>();
+      h.notes.writeGate = gate;
+      await h.serverAnswers();
+
+      h.ctrl.onContentChanged('${light}Snacks\n');
+      h.notes.writeGate = null;
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(h.state.status, SaveStatus.dirty);
+      expect(h.state.lastSavedVersion, 4);
+      expect(h.state.mindMap, {'layout': 'left'});
+      expect(h.state.baseMindMap, {'layout': 'left'});
+      expect(entryOf(h)?.mindMap, {'layout': 'left'});
+      expect(entryOf(h)?.baseMindMap, {'layout': 'left'});
+      expect(entryOf(h)?.save.baseVersion, 4);
+
+      await h.fireDebounce();
+
+      expect(h.notes.updateMindMaps.last, isNull);
+      expect(wi366StoredMindMap(h.db, wi366MapId), {'layout': 'left'});
+      expect(h.stored(wi366MapId).contentMd, '${light}Snacks\n');
+      expect(h.queue, isEmpty);
+      expect(h.state.status, SaveStatus.clean);
+    });
+  });
+
+  group('WI 366 view state of a save whose text was discarded or held back', () {
+    Future<_H> mapEditor() async {
+      final db = wi366Vault();
+      final h = await _hosted(db, cli: FakeMemexCli()..onWi366UpdateWrites(db));
+      h.ctrl.loadNote(h.stored(wi366MapId));
+      return h;
+    }
+
+    test('a fold save still in flight when the person reloads shows the mind_map it stored once it lands', () async {
+      final h = await mapEditor();
+      final gate = Completer<void>();
+      h.notes.writeGate = gate;
+      final fold = wi366Fold('Getting there');
+      h.ctrl.onViewStateChanged(fold);
+      await h.fireDebounce();
+      expect(h.notes.updatesOf(wi366MapId), ['updateNote:$wi366MapId@3']);
+
+      await h.ctrl.reloadFromServer();
+      expect(h.state.mindMap, {'layout': 'right'});
+      expect(h.state.status, SaveStatus.clean);
+      // The reload discarded the fold shown: one change.
+      expect(h.state.externalRevision, 1);
+      h.notes.writeGate = null;
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(wi366StoredMindMap(h.db, wi366MapId), fold);
+      expect(h.state.mindMap, fold);
+      expect(h.state.baseMindMap, fold);
+      expect(h.state.status, SaveStatus.clean);
+      expect(h.state.lastSavedVersion, 4);
+      // The landed save changed what the editor shows again.
+      expect(h.state.externalRevision, 2);
+
+      // The editor's base is what the server holds: a text-only save sends
+      // no map and leaves it.
+      await h.typeAndSave('${wi366MapBody}Budget\n');
+      expect(h.notes.updateMindMaps, [fold, null]);
+      expect(wi366StoredMindMap(h.db, wi366MapId), fold);
+      expect(h.state.status, SaveStatus.clean);
+    });
+
+    test('an unfold held back behind a fold save in flight when the person leaves the note is sent after it lands', () async {
+      final h = await mapEditor();
+      final gate = Completer<void>();
+      h.notes.writeGate = gate;
+      final fold = wi366Fold('Getting there');
+      h.ctrl.onViewStateChanged(fold);
+      await h.fireDebounce();
+      h.ctrl.onViewStateChanged(wi366LoadedMap());
+      await h.fireDebounce();
+      expect(h.notes.updatesOf(wi366MapId), hasLength(1), reason: 'held back');
+
+      h.ctrl.loadNote(h.stored(wi366TextId));
+      h.notes.writeGate = null;
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(h.notes.updateMindMaps, [
+        fold,
+        {'layout': 'right'},
+      ]);
+      expect(h.notes.updatesOf(wi366MapId), [
+        'updateNote:$wi366MapId@3',
+        'updateNote:$wi366MapId@4',
+      ]);
+      expect(wi366StoredMindMap(h.db, wi366MapId), {'layout': 'right'});
+      expect(h.stored(wi366MapId).version, 5);
+    });
   });
 }

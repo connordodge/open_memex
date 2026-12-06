@@ -22,6 +22,8 @@ import 'package:open_memex_app/src/state/today_state.dart';
 import 'package:open_memex_app/src/state/vault_open_controller.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
 
+import '../../support/editor_mind_map_rig.dart';
+import '../../support/fake_memex_cli.dart';
 import '../../support/fake_vault_server.dart';
 import '../../support/hosted_harness.dart';
 import '../../support/hosted_notes_fakes.dart';
@@ -613,6 +615,141 @@ void main() {
       );
       expect(wi254FilesContaining(rig.appSupport, planted), isEmpty);
       expect(wi254FilesContaining(rig.appSupport, 'Bearer'), isEmpty);
+    });
+  });
+
+  group('WI 366 mind map view state in drafts', () {
+    Future<UnsentEditorRig> mapRig(RecordingUnsentStore store) async {
+      final db = wi366Vault();
+      final h = await unsentEditorRig(
+        db: db,
+        store: store,
+        cli: FakeMemexCli()..onWi366UpdateWrites(db),
+      );
+      h.ctrl.loadNote(h.stored(wi366MapId));
+      return h;
+    }
+
+    test('unconfirmedSave carries the mindMap and baseMindMap of the open map note', () async {
+      final h = await mapRig(RecordingUnsentStore());
+      final fold = wi366Fold('Getting there');
+
+      h.ctrl.onViewStateChanged(fold);
+
+      final u = h.ctrl.unconfirmedSave;
+      expect(u, isNotNull);
+      expect(u?.mindMap, fold);
+      expect(u?.baseMindMap, {'layout': 'right'});
+      expect(u?.text, wi366MapBody);
+      expect(u?.baseVersion, 3);
+    });
+
+    test('a view state only edit writes a journal draft with mindMap and baseMindMap', () async {
+      final store = RecordingUnsentStore();
+      final h = await mapRig(store);
+      final gate = Completer<void>();
+      h.notes.writeGate = gate;
+      addTearDown(() async {
+        if (!gate.isCompleted) gate.complete();
+        await pumpEventQueue();
+      });
+      final fold = wi366Fold('What to pack');
+
+      h.ctrl.onViewStateChanged(fold);
+      await h.fireDebounce();
+
+      expect(store.callsOf('writeDraft'), hasLength(1));
+      final draft = store.draftsWritten.single;
+      expect(draft.save.noteId, wi366MapId);
+      expect(draft.save.text, wi366MapBody);
+      expect(draft.save.baseVersion, 3);
+      expect(draft.mindMap, fold);
+      expect(draft.baseMindMap, {'layout': 'right'});
+
+      gate.complete();
+      await pumpEventQueue();
+      expect(h.notes.updateMindMaps, [fold]);
+      await h.queue.flush();
+      expect(store.callsOf('removeDraft'), hasLength(1));
+    });
+
+    test('a changed mindMap alone writes a new draft and the same values again write none', () async {
+      final store = RecordingUnsentStore();
+      final h = await mapRig(store);
+      const body = 'Getting there\nWhere to stay\nWhat to pack\nBudget\n';
+      final fold = wi366Fold('Getting there');
+
+      h.ctrl.onContentChanged(body);
+      await h.journal.flush();
+      expect(store.callsOf('writeDraft'), hasLength(1));
+      expect(store.draftsWritten.last.mindMap, {'layout': 'right'});
+
+      h.ctrl.onViewStateChanged(fold);
+      await h.journal.flush();
+      expect(store.callsOf('writeDraft'), hasLength(2));
+      expect(store.draftsWritten.last.save.text, body);
+      expect(store.draftsWritten.last.mindMap, fold);
+      expect(store.draftsWritten.last.baseMindMap, {'layout': 'right'});
+
+      await h.journal.flush();
+      h.ctrl.onViewStateChanged(wi366Fold('Getting there'));
+      await h.journal.flush();
+      expect(store.callsOf('writeDraft'), hasLength(2));
+    });
+
+    test('a view state changed away and back to a deep-equal copy before the next draft writes no new draft', () async {
+      final store = RecordingUnsentStore();
+      final h = await mapRig(store);
+      final fold = wi366Fold('Getting there');
+
+      h.ctrl.onViewStateChanged(fold);
+      await h.journal.flush();
+      expect(store.callsOf('writeDraft'), hasLength(1));
+      expect(store.draftsWritten.single.mindMap, fold);
+
+      // Away and back to a fresh map holding the same values: the journal
+      // compares them deep, not by identity.
+      h.ctrl.onViewStateChanged(wi366Fold('What to pack'));
+      h.ctrl.onViewStateChanged(wi366Fold('Getting there'));
+      expect(identical(h.ctrl.unconfirmedSave?.mindMap, fold), isFalse);
+      await h.journal.flush();
+
+      expect(store.callsOf('writeDraft'), hasLength(1));
+
+      // A different value still writes.
+      h.ctrl.onViewStateChanged(wi366Fold('Where to stay'));
+      await h.journal.flush();
+      expect(store.callsOf('writeDraft'), hasLength(2));
+      expect(store.draftsWritten.last.mindMap, wi366Fold('Where to stay'));
+    });
+
+    test('a fold typed while an earlier save is in flight writes its draft on the debounce before the first response lands', () async {
+      final store = RecordingUnsentStore();
+      final h = await mapRig(store);
+      final gate = h.notes.writeGate = Completer<void>();
+      addTearDown(() async {
+        if (!gate.isCompleted) gate.complete();
+        await pumpEventQueue();
+      });
+      final first = wi366Fold('Getting there');
+      final second = wi366Fold('What to pack');
+      h.ctrl.onViewStateChanged(first);
+      await h.fireDebounce();
+      final before = store.draftsWritten.length;
+      expect(store.draftsWritten.last.mindMap, first);
+
+      h.ctrl.onViewStateChanged(second);
+      h.clock.advance(saveDebounce - const Duration(milliseconds: 100));
+      await pumpEventQueue();
+      expect(store.draftsWritten, hasLength(before), reason: 'not yet');
+      h.clock.advance(const Duration(milliseconds: 100));
+      await pumpEventQueue();
+
+      expect(h.notes.writes, ['updateNote:$wi366MapId@3'], reason: 'one save');
+      expect(store.draftsWritten, hasLength(before + 1));
+      expect(store.draftsWritten.last.mindMap, second);
+      expect(store.draftsWritten.last.baseMindMap, {'layout': 'right'});
+      expect(store.callsOf('removeDraft'), isEmpty);
     });
   });
 }

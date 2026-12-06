@@ -164,6 +164,9 @@ class EditorStateValue {
     this.conflictServerText,
     this.conflictServerVersion,
     this.conflictHunks = const [],
+    this.mindMap,
+    this.baseMindMap,
+    this.externalRevision = 0,
   });
   final String title;
   final String contentMd;
@@ -183,6 +186,18 @@ class EditorStateValue {
   /// [status] is not [SaveStatus.conflict].
   final List<ConflictHunk> conflictHunks;
 
+  /// The editor's current `mind_map` object (Spec #349 TD6); null when the
+  /// note has none.
+  final Map<String, Object?>? mindMap;
+
+  /// The `mind_map` as last loaded or saved (write-through: a landed save
+  /// stores the [mindMap] it sent); null when the note has none.
+  final Map<String, Object?>? baseMindMap;
+
+  /// Bumped exactly when the controller applies a change this device did
+  /// not send (D9, L22); monotonic for the controller's life.
+  final int externalRevision;
+
   /// A copy with the given fields replaced. The conflict data
   /// ([conflictServerText], [conflictServerVersion], [conflictHunks]) is
   /// cleared whenever the copy's status is not [SaveStatus.conflict], even
@@ -200,6 +215,9 @@ class EditorStateValue {
     int? conflictServerVersion,
     List<ConflictHunk>? conflictHunks,
     bool clearConflict = false,
+    (Map<String, Object?>?,)? mindMap,
+    (Map<String, Object?>?,)? baseMindMap,
+    int? externalRevision,
   }) {
     final next = status ?? this.status;
     final inConflict = next == SaveStatus.conflict && !clearConflict;
@@ -218,6 +236,9 @@ class EditorStateValue {
       conflictHunks: inConflict
           ? conflictHunks ?? this.conflictHunks
           : const [],
+      mindMap: mindMap == null ? this.mindMap : mindMap.$1,
+      baseMindMap: baseMindMap == null ? this.baseMindMap : baseMindMap.$1,
+      externalRevision: externalRevision ?? this.externalRevision,
     );
   }
 }

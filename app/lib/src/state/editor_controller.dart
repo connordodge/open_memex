@@ -10,6 +10,8 @@ import '../vault_access/errors.dart';
 import '../vault_access/vault_access.dart';
 import 'clock.dart';
 import 'hosted_connection_state.dart';
+import 'mind_map_support.dart'
+    show isMindMapUnsupported, kUpdateMemexForMindMaps;
 import 'pending_saves.dart';
 import 'tabs_state.dart' show VirtualTodayTab, tabsProvider;
 import 'today_state.dart';
@@ -56,10 +58,18 @@ class _DeferredSave {
     required this.baseVersion,
     required this.baseText,
     required this.baseTitle,
+    required this.mindMap,
+    required this.baseMindMap,
   });
 
   final VaultAccess access;
   final int loadSeq;
+
+  /// The editor's `mind_map` when the save was held back (Spec #349 TD6).
+  final Map<String, Object?>? mindMap;
+
+  /// The note's `mind_map` at [baseVersion]: moves with it.
+  Map<String, Object?>? baseMindMap;
 
   /// Moves onto the merged body when the earlier save merged (Req 34a).
   String text;
@@ -150,6 +160,38 @@ class EditorController extends StateNotifier<EditorStateValue> {
   final Ref _ref;
   Timer? _debounce;
   String? _activeNoteId;
+
+  /// Every state the controller sets keeps [EditorStateValue.externalRevision]
+  /// monotonic for the controller's life (D9, L22): a value built fresh (a
+  /// load, a reload, a held or queued opening) carries the current count on;
+  /// only [_showing] raises it.
+  @override
+  set state(EditorStateValue value) {
+    final revision = super.state.externalRevision;
+    super.state = value.externalRevision >= revision
+        ? value
+        : value.copyWith(externalRevision: revision);
+  }
+
+  /// [next], with [EditorStateValue.externalRevision] one above the current
+  /// state's when it shows another body, title or `mind_map` than the editor
+  /// shows now: the controller applies a change this device did not send
+  /// (D9: [serverChanged], [reloadFromServer], a conflict merge).
+  EditorStateValue _showing(EditorStateValue next) {
+    final now = state;
+    final changed =
+        next.contentMd != now.contentMd ||
+        next.title != now.title ||
+        !viewStateEquals(next.mindMap, now.mindMap);
+    return changed
+        ? next.copyWith(externalRevision: now.externalRevision + 1)
+        : next;
+  }
+
+  /// True while the editor's only edits since it was last clean are
+  /// view-state changes ([onViewStateChanged]): a due save whose `mindMap`
+  /// is back at its base then sends nothing and the editor is clean again.
+  bool _viewOnly = false;
 
   /// The [holdSaves] holds not yet released.
   int _saveHolds = 0;
@@ -306,6 +348,8 @@ class EditorController extends StateNotifier<EditorStateValue> {
       baseVersion: version,
       baseText: version == null ? null : _baseTextOf(id, version),
       baseTitle: version == null ? null : _baseTitleOf(id, version),
+      mindMap: state.mindMap,
+      baseMindMap: state.baseMindMap,
     );
   }
 
@@ -448,6 +492,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
     _base = null;
     _mergedText = null;
     _resolvedNoteId = null;
+    _viewOnly = false;
     final leaving = _virtualDate;
     final leavingVault = _virtualVault;
     _virtualDate = null;
@@ -491,7 +536,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
     // server copy (D16).
     final queued = _queuedOf(note.id);
     if (queued != null) {
-      _showQueued(queued);
+      _showQueued(queued, stored: note.mindMap);
       return;
     }
     // A local save of this note that failed after it was left: opening the
@@ -514,18 +559,34 @@ class EditorController extends StateNotifier<EditorStateValue> {
         return;
       }
     }
+    final mindMap = note.mindMap;
+    // Loading the shown note again (a rebase onto a new version; the caller
+    // puts the editor's title and text back on top) keeps a view state not
+    // yet saved on top of the stored one, dirty, and its save comes due.
+    final shown = state.mindMap;
+    final keepMap =
+        previous == note.id &&
+        !viewStateEquals(shown, state.baseMindMap) &&
+        !viewStateEquals(shown, mindMap);
     state = EditorStateValue(
       title: note.title,
       contentMd: note.contentMd,
-      status: SaveStatus.clean,
+      status: keepMap ? SaveStatus.dirty : SaveStatus.clean,
       lastSavedVersion: note.version,
+      mindMap: keepMap ? shown : mindMap,
+      baseMindMap: mindMap,
     );
     _setBase(note.id, note.version, note.contentMd, note.title);
+    if (keepMap) {
+      _viewOnly = true;
+      _scheduleSave();
+    }
   }
 
   void onTitleChanged(String value) {
     if (_activeNoteId == null) return;
     if (value == state.title) return; // no-op (e.g. programmatic re-hydration)
+    _viewOnly = false;
     state = state.copyWith(
       title: value,
       status: SaveStatus.dirty,
@@ -538,6 +599,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
   void onContentChanged(String value) {
     if (_activeNoteId == null) return;
     if (value == state.contentMd) return; // no-op (programmatic re-hydration)
+    _viewOnly = false;
     _mergedText = null;
     state = state.copyWith(
       contentMd: value,
@@ -559,11 +621,35 @@ class EditorController extends StateNotifier<EditorStateValue> {
     _scheduleSave();
   }
 
+  /// The map side's view-state change (Spec #349 TD6): sets the editor's
+  /// `mindMap` to [mindMap], marks the editor dirty and schedules the
+  /// debounced save. A no-op without an active note or when [mindMap] is
+  /// deep-equal (key order ignored) to the current one.
+  ///
+  /// [onContentChanged] returns early on an unchanged body, so a fold-only
+  /// change saves through here. A queued save of the note takes the new
+  /// `mindMap` as it takes new text. Never for the virtual Today note.
+  void onViewStateChanged(Map<String, Object?> mindMap) {
+    if (_activeNoteId == null || _virtualDate != null) return;
+    if (viewStateEquals(mindMap, state.mindMap)) return;
+    if (state.status == SaveStatus.clean) _viewOnly = true;
+    state = state.copyWith(
+      mindMap: (mindMap,),
+      status: SaveStatus.dirty,
+      clearError: true,
+    );
+    _updateQueued();
+    _scheduleSave();
+  }
+
   /// Discards the open note's local text: reads the note from the server
   /// and shows its text and title on the server's version, clean, with the
   /// conflict cleared, and removes the note's queued save. Cancels a save
   /// debounce waiting, so no older text is sent afterwards; writes nothing.
   /// The server body becomes the merge base of the next save's conflict.
+  /// The server's `mind_map` becomes the editor's `mindMap` and its base;
+  /// `externalRevision` rises by one when the server's body, title or
+  /// `mind_map` differ from what the editor showed (Spec #349 TD6).
   ///
   /// While the read is in flight no write of the note merges or is sent
   /// again (a conflict it meets stands), and its debounced save, held-back
@@ -616,11 +702,17 @@ class EditorController extends StateNotifier<EditorStateValue> {
     _loadSeq++;
     _mergeBase = null;
     _mergedText = null;
-    state = EditorStateValue(
-      title: note.title,
-      contentMd: note.contentMd,
-      status: SaveStatus.clean,
-      lastSavedVersion: note.version,
+    _viewOnly = false;
+    final mindMap = note.mindMap;
+    state = _showing(
+      EditorStateValue(
+        title: note.title,
+        contentMd: note.contentMd,
+        status: SaveStatus.clean,
+        lastSavedVersion: note.version,
+        mindMap: mindMap,
+        baseMindMap: mindMap,
+      ),
     );
     _setBase(id, note.version, note.contentMd, note.title);
     // The held-back save dropped above no longer runs into the vault: a
@@ -641,15 +733,18 @@ class EditorController extends StateNotifier<EditorStateValue> {
 
   /// A write of note [id] in [vault] whose text the person discarded while
   /// it was in flight landed: the server took [body] (titled [title], null
-  /// when not known) at [version]. While the editor shows the note clean on
-  /// an older version, it shows that instead, the text the server holds;
-  /// nothing is written to undo it.
+  /// when not known, and with `mind_map` [mindMap]'s `.$1`, null when not
+  /// known) at [version]. While the editor shows the note clean on an older
+  /// version, it shows that instead, the text the server holds; nothing is
+  /// written to undo it. Like the reload it completes, it raises
+  /// `externalRevision` when what the editor shows changes.
   void _showLanded(
     VaultRef? vault,
     String id, {
     required String body,
     required int version,
     required String? title,
+    required (Map<String, Object?>?,)? mindMap,
   }) {
     if (_activeNoteId != id ||
         _virtualDate != null ||
@@ -661,13 +756,18 @@ class EditorController extends StateNotifier<EditorStateValue> {
       return;
     }
     final storedTitle = title ?? state.title;
+    final storedMap = mindMap == null ? state.baseMindMap : mindMap.$1;
     _mergeBase = null;
     _mergedText = null;
-    state = EditorStateValue(
-      title: storedTitle,
-      contentMd: body,
-      status: SaveStatus.clean,
-      lastSavedVersion: version,
+    state = _showing(
+      EditorStateValue(
+        title: storedTitle,
+        contentMd: body,
+        status: SaveStatus.clean,
+        lastSavedVersion: version,
+        mindMap: storedMap,
+        baseMindMap: storedMap,
+      ),
     );
     _setBase(id, version, body, storedTitle);
   }
@@ -713,8 +813,11 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// or the editor shows another note (also when it switched notes while the
   /// read was in flight), true for a foreign change. A foreign change to the
   /// open note is applied when the editor is clean as the read lands: the
-  /// server body becomes the editor's text and its version the base. A dirty
-  /// editor keeps its text; its next save conflicts and merges.
+  /// server body, title and `mind_map` become the editor's (and the bases),
+  /// its version the base, and `externalRevision` rises by one when any of
+  /// the three differs from what the editor showed (a version-only change
+  /// moves the version alone). A dirty editor keeps its text, title and
+  /// `mindMap`; its next save conflicts and merges.
   Future<bool> serverChanged(String noteId) async {
     if (_activeNoteId != noteId) return false;
     final access = _ref.read(vaultAccessProvider);
@@ -727,9 +830,21 @@ class EditorController extends StateNotifier<EditorStateValue> {
     }
     if (state.status == SaveStatus.clean) {
       _mergedText = null;
-      state = state.copyWith(
-        contentMd: note.contentMd,
-        lastSavedVersion: note.version,
+      final serverMap = note.mindMap;
+      // A deep-equal map keeps the editor's instance.
+      final mindMap = viewStateEquals(serverMap, state.mindMap)
+          ? state.mindMap
+          : serverMap;
+      state = _showing(
+        state.copyWith(
+          contentMd: note.contentMd,
+          // The server stores the title trimmed: the editor's own title,
+          // saved, stays as typed.
+          title: note.title == state.title.trim() ? null : note.title,
+          lastSavedVersion: note.version,
+          mindMap: (mindMap,),
+          baseMindMap: (mindMap,),
+        ),
       );
       _setBase(noteId, note.version, note.contentMd, note.title);
     }
@@ -904,9 +1019,21 @@ class EditorController extends StateNotifier<EditorStateValue> {
     final access = _ref.read(vaultAccessProvider);
     final version = state.lastSavedVersion;
     if (access == null || !access.canWrite || version == null) return;
+    final viewOnly = _viewOnly;
+    _viewOnly = false;
+    if (viewOnly &&
+        state.status == SaveStatus.dirty &&
+        viewStateEquals(state.mindMap, state.baseMindMap)) {
+      // Only view-state changes since the editor was clean, and the map is
+      // back at its base: nothing to send (Spec #349 TD6).
+      state = state.copyWith(status: SaveStatus.clean);
+      return;
+    }
 
     final local = state.contentMd;
     final rawTitle = state.title;
+    final mindMap = state.mindMap;
+    final baseMindMap = state.baseMindMap;
     final title = rawTitle.trim().isEmpty ? null : rawTitle.trim();
     final vault = _ref.read(currentVaultProvider);
     final hosted = vault is HostedVaultRef ? vault : null;
@@ -915,7 +1042,14 @@ class EditorController extends StateNotifier<EditorStateValue> {
       if (queued != null) {
         // Queued: the text waits in the queue until the server answers,
         // then goes as the retry.
-        _queue.updateText(hosted, id, local, title: rawTitle, sendTitle: title);
+        _queue.updateText(
+          hosted,
+          id,
+          local,
+          title: rawTitle,
+          sendTitle: title,
+          mindMap: (mindMap,),
+        );
         if (_retrying.contains((hosted, id))) {
           if (queued.heldStatus == null) {
             state = state.copyWith(status: SaveStatus.dirty, clearError: true);
@@ -960,6 +1094,8 @@ class EditorController extends StateNotifier<EditorStateValue> {
         baseVersion: version,
         baseText: _baseTextOf(id, version),
         baseTitle: _baseTitleOf(id, version),
+        mindMap: mindMap,
+        baseMindMap: baseMindMap,
       );
       return;
     }
@@ -974,6 +1110,8 @@ class EditorController extends StateNotifier<EditorStateValue> {
       version: version,
       baseText: _baseTextOf(id, version),
       baseTitle: _baseTitleOf(id, version),
+      mindMap: mindMap,
+      baseMindMap: baseMindMap,
       merging: _mergeBase != null,
     );
   }
@@ -991,6 +1129,17 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// shows in load [seq] is queued as a held conflict ([_queueFailedSave]);
   /// on a local vault any failure of such a save is held for the note
   /// ([_holdLocal]). Neither is dropped.
+  ///
+  /// Spec #349 TD6: the save sends [mindMap] (the editor's `mind_map`) only
+  /// when it is not deep-equal to [baseMindMap] (the one at [version]), in
+  /// the same update as the body. On a conflict `mind_map` is
+  /// last-writer-wins: a sent map goes with the merged save, and with none
+  /// sent the editor adopts the refetched server's. The server counts as
+  /// already holding this save only when its `mind_map` also deep-equals
+  /// the sent one. A landed save makes the stored map the base
+  /// (write-through); a conflict merge that shows a body or map this device
+  /// did not send raises `externalRevision`. An older local CLI's refusal
+  /// of the flag shows [kUpdateMemexForMindMaps].
   Future<void> _send(
     VaultAccess access,
     VaultRef? vault,
@@ -1002,9 +1151,12 @@ class EditorController extends StateNotifier<EditorStateValue> {
     required int version,
     required String? baseText,
     required String? baseTitle,
+    required Map<String, Object?>? mindMap,
+    required Map<String, Object?>? baseMindMap,
     required bool merging,
   }) async {
     final hosted = vault is HostedVaultRef ? vault : null;
+    final sendMap = viewStateEquals(mindMap, baseMindMap) ? null : mindMap;
     final sendSeq = _sent(vault, id);
     _sending(vault, id, sendSeq);
     _sentInLoad[sendSeq] = seq;
@@ -1024,6 +1176,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
             expectedVersion: version,
             title: title,
             contentMd: local,
+            mindMap: sendMap,
           );
           saved = (result: result, body: local);
         } on MemexException catch (e) {
@@ -1041,9 +1194,10 @@ class EditorController extends StateNotifier<EditorStateValue> {
           if (server.role == 'daily') {
             merging = true;
           } else if (server.contentMd == local &&
-              (title == null || server.title == title)) {
-            // The server already holds this text: saved, on its version,
-            // with no merge.
+              (title == null || server.title == title) &&
+              (sendMap == null || viewStateEquals(server.mindMap, sendMap))) {
+            // The server already holds this text (and the sent map): saved,
+            // on its version, with no merge.
             saved = (
               result: NoteUpdateResult(
                 noteId: id,
@@ -1067,7 +1221,13 @@ class EditorController extends StateNotifier<EditorStateValue> {
             }
             if (merge is! NonDailyMerged) rethrow;
             merging = true;
-            saved = await _saveMerged(access, server, title, merge.text);
+            saved = await _saveMerged(
+              access,
+              server,
+              title,
+              merge.text,
+              mindMap: sendMap,
+            );
           }
         }
       } else {
@@ -1107,7 +1267,13 @@ class EditorController extends StateNotifier<EditorStateValue> {
               code: 'version_conflict',
             );
           }
-          saved = await _saveMerged(access, server, title, merge.text);
+          saved = await _saveMerged(
+            access,
+            server,
+            title,
+            merge.text,
+            mindMap: sendMap,
+          );
         }
       }
       saved ??= await _mergeAndSave(
@@ -1121,6 +1287,14 @@ class EditorController extends StateNotifier<EditorStateValue> {
       final mergedNonDaily = merging && refetched?.role != 'daily';
       // The title the save left on the server (null when not known).
       final storedTitle = title ?? (merging ? refetched?.title : baseTitle);
+      // The `mind_map` the save left on the server: the sent one, else the
+      // refetched server's; null when unchanged since [baseMindMap].
+      final storedMap = sendMap != null
+          ? (sendMap,)
+          : refetched == null
+          ? null
+          : (refetched.mindMap,);
+      final landedMap = storedMap ?? (baseMindMap,);
       if (_discardedBy(vault, id, sendSeq)) {
         // The person discarded this text while it was in flight.
         _showLanded(
@@ -1129,6 +1303,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
           body: saved.body,
           version: saved.result.version,
           title: storedTitle,
+          mindMap: storedMap,
         );
         _bumpRevision();
         return;
@@ -1145,13 +1320,15 @@ class EditorController extends StateNotifier<EditorStateValue> {
           deferred
             ..baseVersion = saved.result.version
             ..baseText = local
-            ..baseTitle = storedTitle;
+            ..baseTitle = storedTitle
+            ..baseMindMap = landedMap.$1;
         } else if (moved != null) {
           deferred
             ..text = moved
             ..baseVersion = saved.result.version
             ..baseText = saved.body
-            ..baseTitle = storedTitle;
+            ..baseTitle = storedTitle
+            ..baseMindMap = landedMap.$1;
         }
       }
       // An older failed save of the note held its text: this later one
@@ -1167,13 +1344,19 @@ class EditorController extends StateNotifier<EditorStateValue> {
             id,
             sendSeq,
             sent: local,
+            sentMindMap: (mindMap,),
             baseVersion: version,
             savedVersion: saved.result.version,
             merged: merging,
             savedTitle: storedTitle,
+            savedMindMap: landedMap,
           );
       if (_activeNoteId != id) return;
       _mergeBase = null;
+      // The editor's `mindMap` is still the one this save carried: it takes
+      // the stored map (the server's, when none was sent). Otherwise the
+      // newer view state stays, dirty.
+      final mapSame = viewStateEquals(state.mindMap, mindMap);
       final later = stillQueued ? _queue.entryFor(hosted, id) : null;
       if (later != null) {
         // A later save of this note queued newer text: the editor keeps
@@ -1183,6 +1366,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
           lastSavedVersion: later.save.baseVersion,
           errorMessage: later.heldMessage,
           clearError: later.heldMessage == null,
+          baseMindMap: (later.baseMindMap,),
         );
         _setBase(id, later.save.baseVersion, later.baseText, later.baseTitle);
       } else if (merging && state.contentMd != local && !mergedNonDaily) {
@@ -1208,24 +1392,34 @@ class EditorController extends StateNotifier<EditorStateValue> {
             );
           case NonDailyMerged(text: final moved):
             _mergedText = moved;
-            state = state.copyWith(
-              contentMd: moved,
-              status: SaveStatus.dirty,
-              lastSavedVersion: saved.result.version,
+            state = _showing(
+              state.copyWith(
+                contentMd: moved,
+                status: SaveStatus.dirty,
+                lastSavedVersion: saved.result.version,
+                mindMap: mapSame ? landedMap : null,
+                baseMindMap: landedMap,
+              ),
             );
             _setBase(id, saved.result.version, saved.body, storedTitle);
             if (_debounce?.isActive != true) _scheduleSave();
         }
       } else if (merging ||
-          (state.contentMd == local && state.title == rawTitle)) {
+          (state.contentMd == local && state.title == rawTitle && mapSame)) {
         if (mergedNonDaily) _mergedText = saved.body;
-        state = state.copyWith(
+        final next = state.copyWith(
           contentMd: merging ? saved.body : null,
-          status: SaveStatus.clean,
+          status: mapSame ? SaveStatus.clean : SaveStatus.dirty,
           lastSavedVersion: saved.result.version,
           clearError: true,
+          mindMap: mapSame ? landedMap : null,
+          baseMindMap: landedMap,
         );
+        // A conflict refetch: what the server stored may show more than
+        // this device sent.
+        state = refetched == null ? next : _showing(next);
         _setBase(id, saved.result.version, saved.body, storedTitle);
+        if (!mapSame && _debounce?.isActive != true) _scheduleSave();
       } else if (_loadSeq != seq &&
           state.status == SaveStatus.clean &&
           state.lastSavedVersion == version) {
@@ -1236,6 +1430,8 @@ class EditorController extends StateNotifier<EditorStateValue> {
           contentMd: local,
           lastSavedVersion: saved.result.version,
           clearError: true,
+          mindMap: landedMap,
+          baseMindMap: landedMap,
         );
         _setBase(id, saved.result.version, local, storedTitle);
       } else if (state.status != SaveStatus.saving) {
@@ -1246,6 +1442,8 @@ class EditorController extends StateNotifier<EditorStateValue> {
         state = state.copyWith(
           status: SaveStatus.dirty,
           lastSavedVersion: rebased ? saved.result.version : null,
+          mindMap: rebased && mapSame ? landedMap : null,
+          baseMindMap: rebased ? landedMap : null,
         );
         if (rebased) {
           _setBase(id, saved.result.version, local, storedTitle);
@@ -1257,6 +1455,10 @@ class EditorController extends StateNotifier<EditorStateValue> {
       // The person discarded this text while it was in flight: its failure
       // queues, holds and shows nothing.
       if (_discardedBy(vault, id, sendSeq)) return;
+      // An older local CLI refused `--mind-map-json` (R55).
+      final message = isMindMapUnsupported(e)
+          ? kUpdateMemexForMindMaps
+          : e.message;
       if (hosted != null && _couldNotReach(e)) {
         return _queueFailedSave(
           hosted,
@@ -1270,6 +1472,8 @@ class EditorController extends StateNotifier<EditorStateValue> {
           e,
           baseText: baseText,
           baseTitle: baseTitle,
+          mindMap: mindMap,
+          baseMindMap: baseMindMap,
         );
       }
       final conflict = e.kind == MemexErrorKind.versionConflict;
@@ -1291,6 +1495,8 @@ class EditorController extends StateNotifier<EditorStateValue> {
           held: true,
           baseText: baseText,
           baseTitle: baseTitle,
+          mindMap: mindMap,
+          baseMindMap: baseMindMap,
         );
       }
       if (hosted == null && !_showsLoad(id, seq)) {
@@ -1303,8 +1509,10 @@ class EditorController extends StateNotifier<EditorStateValue> {
           baseVersion: version,
           baseText: baseText,
           baseTitle: baseTitle,
+          mindMap: mindMap,
+          baseMindMap: baseMindMap,
           status: conflict ? SaveStatus.conflict : SaveStatus.error,
-          message: merging && conflict ? couldNotSaveMessage : e.message,
+          message: merging && conflict ? couldNotSaveMessage : message,
         );
       }
       if (_activeNoteId != id) return;
@@ -1322,7 +1530,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
       }
       state = state.copyWith(
         status: conflict ? SaveStatus.conflict : SaveStatus.error,
-        errorMessage: e.message,
+        errorMessage: message,
         conflictServerText: overlap?.server.contentMd,
         conflictServerVersion: overlap?.server.version,
         conflictHunks: overlap?.hunks,
@@ -1345,6 +1553,8 @@ class EditorController extends StateNotifier<EditorStateValue> {
           e,
           baseText: baseText,
           baseTitle: baseTitle,
+          mindMap: mindMap,
+          baseMindMap: baseMindMap,
         );
       }
       if (hosted == null && !_showsLoad(id, seq)) {
@@ -1357,6 +1567,8 @@ class EditorController extends StateNotifier<EditorStateValue> {
           baseVersion: version,
           baseText: baseText,
           baseTitle: baseTitle,
+          mindMap: mindMap,
+          baseMindMap: baseMindMap,
           status: SaveStatus.error,
           message: e.toString(),
         );
@@ -1377,7 +1589,8 @@ class EditorController extends StateNotifier<EditorStateValue> {
 
   /// A local save of note [id] in [vault] (send [sendSeq]) failed after the
   /// person left the note or opened it again: hold [text] (titled
-  /// [rawTitle], on [baseVersion], whose body is [baseText]) with the
+  /// [rawTitle], with `mind_map` [mindMap], on [baseVersion], whose body is
+  /// [baseText] and `mind_map` [baseMindMap]) with the
   /// failure's [status] and [message], so opening the note shows them
   /// ([loadNote]).
   /// A save superseded by a later write of the note (sent, or waiting in
@@ -1393,6 +1606,8 @@ class EditorController extends StateNotifier<EditorStateValue> {
     required int baseVersion,
     required String? baseText,
     required String? baseTitle,
+    required Map<String, Object?>? mindMap,
+    required Map<String, Object?>? baseMindMap,
     required SaveStatus status,
     required String message,
   }) {
@@ -1405,6 +1620,8 @@ class EditorController extends StateNotifier<EditorStateValue> {
       status: status,
       errorMessage: message,
       lastSavedVersion: baseVersion,
+      mindMap: mindMap,
+      baseMindMap: baseMindMap,
     );
     _heldLocal[key] = (
       shown: shown,
@@ -1437,7 +1654,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// [error]'s conflict instead (see [QueuedSave.heldStatus]): it retries on
   /// the next edit of the note, not on its own. [baseText] and [baseTitle]
   /// are the note's body and title at [baseVersion] (see
-  /// [QueuedSave.baseText] and [QueuedSave.baseTitle]).
+  /// [QueuedSave.baseText] and [QueuedSave.baseTitle]); [mindMap] and
+  /// [baseMindMap] the save's `mind_map` and the one at [baseVersion] (the
+  /// open editor's `mindMap` is queued instead, as its text is).
   void _queueFailedSave(
     HostedVaultRef vault,
     String id,
@@ -1451,6 +1670,8 @@ class EditorController extends StateNotifier<EditorStateValue> {
     bool held = false,
     required String? baseText,
     required String? baseTitle,
+    required Map<String, Object?>? mindMap,
+    required Map<String, Object?>? baseMindMap,
   }) {
     // A later write of this note was sent after this one: its text is
     // newer, and its outcome decides (saved, or queued itself). This older
@@ -1475,6 +1696,8 @@ class EditorController extends StateNotifier<EditorStateValue> {
       baseVersion: baseVersion,
       baseText: baseText,
       baseTitle: baseTitle,
+      mindMap: open ? state.mindMap : mindMap,
+      baseMindMap: baseMindMap,
       now: _ref.read(clockProvider).now(),
       serverName: _serverNameOf(error, vault),
     );
@@ -1504,6 +1727,10 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// rename elsewhere conflicts); any other conflict
   /// or error holds the save and, when open, shows today's conflict or
   /// error state. Couldn't-reach keeps it queued for the next recovery.
+  ///
+  /// Spec #349 TD6: the retry sends the queued `mind_map` only when it is
+  /// not deep-equal to the entry's base one, and the save path's
+  /// last-writer-wins and already-saved rules hold as in [_send].
   Future<void> _retry(
     HostedVaultRef vault,
     VaultAccess access,
@@ -1515,6 +1742,10 @@ class EditorController extends StateNotifier<EditorStateValue> {
     if (base == null || !_retrying.add(key)) return;
     final sendSeq = _sent(vault, id);
     final sent = queued.save.text;
+    final sentMap = queued.mindMap;
+    final sendMap = viewStateEquals(sentMap, queued.baseMindMap)
+        ? null
+        : sentMap;
     bool isOpen() =>
         _activeNoteId == id &&
         _virtualDate == null &&
@@ -1532,23 +1763,28 @@ class EditorController extends StateNotifier<EditorStateValue> {
       int version;
       // The title the save left on the server (null when not known).
       String? storedTitle;
+      // The conflict refetch, when the retry met one.
+      Note? refetched;
       try {
         final result = await access.notes.updateNote(
           noteId: id,
           expectedVersion: base,
           title: queued.sendTitle,
           contentMd: sent,
+          mindMap: sendMap,
         );
         version = result.version;
         storedTitle = queued.sendTitle ?? queued.baseTitle;
       } on MemexException catch (e) {
         if (e.kind != MemexErrorKind.versionConflict) rethrow;
-        final server = await access.notes.getNote(id);
+        final server = refetched = await access.notes.getNote(id);
         // The person is discarding this text ([reloadFromServer]): nothing
         // merges or is sent again.
         if (_mergeBlocked(vault, id, sendSeq)) rethrow;
         storedTitle = queued.sendTitle ?? server?.title;
-        if (server != null && server.contentMd == sent) {
+        if (server != null &&
+            server.contentMd == sent &&
+            (sendMap == null || viewStateEquals(server.mindMap, sendMap))) {
           // L17 self-heal: an earlier attempt committed this text.
           version = server.version;
           storedTitle = server.title;
@@ -1585,6 +1821,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
             server,
             queued.sendTitle,
             merge.text,
+            mindMap: sendMap,
           );
           version = saved.result.version;
           body = saved.body;
@@ -1592,6 +1829,13 @@ class EditorController extends StateNotifier<EditorStateValue> {
           mergedNonDaily = true;
         }
       }
+      // The `mind_map` the retry left on the server: the sent one, else the
+      // refetched server's; null when unchanged since the entry's base.
+      final storedMap = sendMap != null
+          ? (sendMap,)
+          : refetched == null
+          ? null
+          : (refetched.mindMap,);
       if (_discardedBy(vault, id, sendSeq)) {
         // The person discarded this text while it was in flight: the
         // queue's entry of the note, if any, is a later one.
@@ -1601,12 +1845,31 @@ class EditorController extends StateNotifier<EditorStateValue> {
           body: body,
           version: version,
           title: storedTitle,
+          mindMap: storedMap,
         );
         _bumpRevision();
         return;
       }
       final latest = _queue.entryFor(vault, id);
-      var typed = latest != null && latest.save.text != sent;
+      // A newer view state than the one sent: the open editor's, else the
+      // queue's. An entry with no view state (one an older build queued)
+      // sent none, so only a change from the base the editor or the queue
+      // holds ([_showQueued] fills it with the stored map) is newer.
+      final mapUnknown = sentMap == null && queued.baseMindMap == null;
+      final mapTyped = isOpen()
+          ? !viewStateEquals(
+              state.mindMap,
+              mapUnknown ? state.baseMindMap : sentMap,
+            )
+          : latest != null &&
+                !viewStateEquals(
+                  latest.mindMap,
+                  mapUnknown ? latest.baseMindMap : sentMap,
+                );
+      // With no newer view state, the queue and the editor take the stored
+      // map (the server's after a conflict refetch), as [_send] does.
+      final adoptedMap = mapTyped ? null : storedMap;
+      var typed = latest != null && (latest.save.text != sent || mapTyped);
       // After a non-daily merge the newest text (the open editor's, which
       // may be newer than the queue's) moves onto the merged body; null
       // when it changed a line the merge touched ([overlap] then holds the
@@ -1615,7 +1878,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
       List<ConflictHunk>? overlap;
       if (mergedNonDaily) {
         final now = isOpen() ? state.contentMd : latest?.save.text;
-        if (now != null && now != sent) {
+        // A view-state-only change moves the unchanged text onto the merged
+        // body too.
+        if (now != null && (now != sent || mapTyped)) {
           typed = true;
           switch (_carry(sent, now, body)) {
             case NonDailyMerged(:final text):
@@ -1630,17 +1895,27 @@ class EditorController extends StateNotifier<EditorStateValue> {
       } else if (!merged) {
         // Typed during the retry: the newer text stays queued on the
         // version just saved.
-        _queue.rebase(
-          vault,
-          id,
-          version,
-          baseText: sent,
-          baseTitle: storedTitle,
-        );
+        _queue
+          ..updateText(vault, id, latest!.save.text, mindMap: adoptedMap)
+          ..rebase(
+            vault,
+            id,
+            version,
+            baseText: sent,
+            baseTitle: storedTitle,
+            baseMindMap: storedMap,
+          );
       } else if (moved != null) {
         _queue
-          ..updateText(vault, id, moved)
-          ..rebase(vault, id, version, baseText: body, baseTitle: storedTitle);
+          ..updateText(vault, id, moved, mindMap: adoptedMap)
+          ..rebase(
+            vault,
+            id,
+            version,
+            baseText: body,
+            baseTitle: storedTitle,
+            baseMindMap: storedMap,
+          );
       } else if (overlap != null) {
         // The conflict is held, on the old base.
         _queue.hold(vault, id, SaveStatus.conflict, _overlapMessage);
@@ -1648,12 +1923,20 @@ class EditorController extends StateNotifier<EditorStateValue> {
       // (After a daily merge the newer text stays on the old base, so its
       // save merges again.)
       if (isOpen()) {
+        // A conflict refetch: what the server stored may show more than
+        // this device sent.
+        EditorStateValue applied(EditorStateValue next) =>
+            refetched == null ? next : _showing(next);
         if (moved != null) {
           _mergedText = moved;
-          state = state.copyWith(
-            contentMd: moved,
-            status: SaveStatus.dirty,
-            lastSavedVersion: version,
+          state = applied(
+            state.copyWith(
+              contentMd: moved,
+              status: SaveStatus.dirty,
+              lastSavedVersion: version,
+              mindMap: adoptedMap,
+              baseMindMap: storedMap,
+            ),
           );
           _setBase(id, version, body, storedTitle);
           if (_debounce?.isActive != true) _scheduleSave();
@@ -1667,17 +1950,23 @@ class EditorController extends StateNotifier<EditorStateValue> {
           );
         } else if (!typed) {
           if (mergedNonDaily) _mergedText = body;
-          state = state.copyWith(
-            contentMd: merged ? body : null,
-            status: SaveStatus.clean,
-            lastSavedVersion: version,
-            clearError: true,
+          state = applied(
+            state.copyWith(
+              contentMd: merged ? body : null,
+              status: SaveStatus.clean,
+              lastSavedVersion: version,
+              clearError: true,
+              mindMap: storedMap,
+              baseMindMap: storedMap,
+            ),
           );
           _setBase(id, version, body, storedTitle);
         } else {
           state = state.copyWith(
             status: SaveStatus.dirty,
             lastSavedVersion: merged ? null : version,
+            mindMap: merged ? null : adoptedMap,
+            baseMindMap: merged ? null : storedMap,
           );
           if (!merged) _setBase(id, version, sent, storedTitle);
           if (_debounce?.isActive != true) _scheduleSave();
@@ -1883,6 +2172,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
         d.text,
         title: d.rawTitle,
         sendTitle: d.title,
+        mindMap: (d.mindMap,),
       );
       return;
     }
@@ -1898,6 +2188,8 @@ class EditorController extends StateNotifier<EditorStateValue> {
         version: d.baseVersion,
         baseText: d.baseText,
         baseTitle: d.baseTitle,
+        mindMap: d.mindMap,
+        baseMindMap: d.baseMindMap,
         merging: false,
       ),
     );
@@ -1930,15 +2222,25 @@ class EditorController extends StateNotifier<EditorStateValue> {
   }
 
   /// Fills the editor from queued save [queued] of the open note: its text,
-  /// title and base version, never the server copy (D16), and its held
-  /// status and message when held.
-  void _showQueued(QueuedSave queued) {
+  /// title, `mind_map` and base version, never the server copy (D16), and
+  /// its held status and message when held. An entry with no `mind_map` and
+  /// no base one (also one an older build queued) shows [stored], the note's
+  /// stored `mind_map`, as both, and takes it as both
+  /// ([PendingSaveQueue.adoptStoredMindMap]): its retry then sends none
+  /// until the view state changes.
+  void _showQueued(QueuedSave queued, {Map<String, Object?>? stored}) {
+    final unknown = queued.mindMap == null && queued.baseMindMap == null;
+    if (unknown) {
+      _queue.adoptStoredMindMap(queued.vault, queued.save.noteId, stored);
+    }
     state = EditorStateValue(
       title: queued.save.title,
       contentMd: queued.save.text,
       status: queued.heldStatus ?? SaveStatus.dirty,
       errorMessage: queued.heldMessage,
       lastSavedVersion: queued.save.baseVersion,
+      mindMap: unknown ? stored : queued.mindMap,
+      baseMindMap: unknown ? stored : queued.baseMindMap,
     );
     _setBase(
       queued.save.noteId,
@@ -1975,28 +2277,34 @@ class EditorController extends StateNotifier<EditorStateValue> {
   bool _supersededBy(HostedVaultRef vault, String id, int sendSeq) =>
       (_latestSent[(vault, id)] ?? 0) > sendSeq;
 
-  /// Hosted save [sendSeq] of note [id] in [vault], sent with [sent] on
-  /// [baseVersion], saved at [savedVersion] ([merged]: through the daily
-  /// merge). A queued entry of the note holding [sent] is saved and
+  /// Hosted save [sendSeq] of note [id] in [vault], sent with [sent] (and
+  /// `mind_map` [sentMindMap]'s `.$1` when given) on [baseVersion], saved at
+  /// [savedVersion] ([merged]: through the daily merge). A queued entry of
+  /// the note holding [sent] (and that `mind_map`) is saved and
   /// removed. Any other entry stays: one a later write queued holds newer
   /// text and moves onto [savedVersion] when it was based on [baseVersion]
   /// and this save did not merge; an older one keeps its base, so its retry
   /// meets this save's text as a conflict (a daily note merges). A rebased
   /// entry takes [savedTitle] (the title the save stored, null when not
-  /// known) as its base title. Returns true when an entry stays queued.
+  /// known) as its base title, and [savedMindMap]'s `.$1` (when given) as
+  /// its base `mind_map`. Returns true when an entry stays queued.
   bool _afterSave(
     HostedVaultRef vault,
     String id,
     int sendSeq, {
     required String sent,
+    (Map<String, Object?>?,)? sentMindMap,
     required int baseVersion,
     required int savedVersion,
     required bool merged,
     String? savedTitle,
+    (Map<String, Object?>?,)? savedMindMap,
   }) {
     final entry = _queue.entryFor(vault, id);
     if (entry == null) return false;
-    if (entry.save.text == sent) {
+    if (entry.save.text == sent &&
+        (sentMindMap == null ||
+            viewStateEquals(entry.mindMap, sentMindMap.$1))) {
       _queue.remove(vault, id);
       return false;
     }
@@ -2010,6 +2318,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
         savedVersion,
         baseText: sent,
         baseTitle: savedTitle ?? entry.baseTitle,
+        baseMindMap: savedMindMap,
       );
     }
     return true;
@@ -2021,7 +2330,8 @@ class EditorController extends StateNotifier<EditorStateValue> {
     return hosted == null ? null : _queue.entryFor(hosted, noteId);
   }
 
-  /// Copies the open note's text (and title) into its queued save, if any.
+  /// Copies the open note's text (and title and `mind_map`) into its
+  /// queued save, if any.
   void _updateQueued() {
     final id = _activeNoteId;
     final hosted = _hostedVault();
@@ -2034,6 +2344,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
       state.contentMd,
       title: real ? state.title : null,
       sendTitle: real && title.isNotEmpty ? title : null,
+      mindMap: real ? (state.mindMap,) : null,
     );
   }
 
@@ -2086,19 +2397,21 @@ class EditorController extends StateNotifier<EditorStateValue> {
         NonDailyOverlap() => null,
       };
 
-  /// Saves merged [body] (sending [title]) to [server]'s note on the
-  /// refetched version.
+  /// Saves merged [body] (sending [title], and [mindMap] when not null) to
+  /// [server]'s note on the refetched version.
   Future<({NoteUpdateResult result, String body})> _saveMerged(
     VaultAccess access,
     Note server,
     String? title,
-    String body,
-  ) async {
+    String body, {
+    required Map<String, Object?>? mindMap,
+  }) async {
     final result = await access.notes.updateNote(
       noteId: server.id,
       expectedVersion: server.version,
       title: title,
       contentMd: body,
+      mindMap: mindMap,
     );
     return (result: result, body: body);
   }
