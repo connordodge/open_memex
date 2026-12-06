@@ -122,6 +122,37 @@ void main() {
       });
 
       test(
+        'renameOpenNote keeps the view state of the map in the editor',
+        () async {
+          final db = wi366Vault(mindMap: wi366Fold('Where to stay'));
+          final e = await wi366Editor(db);
+          _wi360Update(e);
+          e.open(wi366MapId);
+          expect(e.state.mindMap, wi366Fold('Where to stay'));
+
+          expect(await renameOpenNote(e.c, wi366MapId, 'Trip plan 2026'), null);
+
+          expect(e.state.title, 'Trip plan 2026');
+          expect(
+            e.state.mindMap,
+            wi366Fold('Where to stay'),
+            reason: 'the folds and layout stay after the reload',
+          );
+          expect(
+            e.state.baseMindMap,
+            wi366Fold('Where to stay'),
+            reason: 'the base is the stored map, so nothing is resent',
+          );
+          expect(
+            wi366StoredMindMap(db, wi366MapId),
+            wi366Fold('Where to stay'),
+          );
+          await e.fireDebounce();
+          expect(e.updateCalls, hasLength(1), reason: 'no view-state save');
+        },
+      );
+
+      test(
         'a second rename of the same note while one is in flight sends nothing',
         () async {
           final e = await wi366Editor();

@@ -611,7 +611,97 @@ void main() {
         expect(_shown(h, '2.0'), isFalse);
         await h.press(_period, wi360Alt);
         expect(_shown(h, '2.0'), isTrue, reason: 'two presses fold, unfold');
+      },
+    );
+  });
 
+  group('AC17 every once-only key holds once (D13, review r1)', () {
+    testWidgets('holding Delete deletes one branch', (tester) async {
+      final h = await pumpMindMap(tester);
+      final count = h.nodeCount;
+      await h.select('0.1');
+
+      await h.hold(_delete);
+
+      expect(h.nodeCount, count - 1);
+      expect(h.selectedKey, '0.0');
+      expect(h.textOf('0.0'), 'Flights booked');
+    });
+
+    testWidgets(
+      'holding Option Backspace deletes one node and keeps its children',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        final count = h.nodeCount;
+        await h.select('2.0');
+
+        await h.hold(_backspace, mods: wi360Alt);
+
+        expect(h.nodeCount, count - 1, reason: 'one node, not the next ones');
+        expect(h.textOf('2.0'), 'Manteigaria');
+        expect(h.textOf('2.1'), 'Belém bakery');
+        expect(h.textOf('2.2'), 'Time Out Market');
+      },
+    );
+
+    testWidgets('holding Option Command period folds the siblings once', (
+      tester,
+    ) async {
+      final h = await pumpMindMap(tester);
+      await h.select('0');
+
+      await h.hold(_period, mods: wi360MetaAlt);
+
+      expect(h.nodeKeys, ['0', '1', '2', '3', '4', 'c'], reason: 'folded once');
+    });
+
+    testWidgets('holding Shift Command T and Control Command T toggles once', (
+      tester,
+    ) async {
+      final h = await pumpMindMap(tester);
+      await h.select('3.1');
+      await h.hold(LogicalKeyboardKey.keyT, mods: wi360MetaShift);
+      expect(h.body, contains('  - [ ] Belém Tower\n'));
+
+      await h.select('1.1');
+      await h.hold(LogicalKeyboardKey.keyT, mods: wi360MetaControl);
+      expect(h.body, contains('  - [x] Book by Friday\n'));
+    });
+
+    testWidgets('holding Command slash hides the key hints once', (
+      tester,
+    ) async {
+      final h = await pumpMindMap(tester);
+      await h.select('3.1');
+      expect(h.keyHints, findsOneWidget);
+
+      await h.hold(LogicalKeyboardKey.slash, mods: wi360Meta);
+
+      expect(h.keyHints, findsNothing, reason: 'toggled once, not flickered');
+    });
+  });
+
+  group('AC4 keys with nothing selected (D13, review r1)', () {
+    testWidgets(
+      'with nothing selected Tab Return Delete typing and the arrows do nothing',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        await h.tapEmpty();
+        expect(h.selectedKey, isNull);
+        final count = h.nodeCount;
+
+        for (final k in [_tab, _enter, _backspace, _delete, _down, _right]) {
+          await h.press(k);
+        }
+        await h.press(LogicalKeyboardKey.keyX);
+
+        expect(h.ms.editing, isNull);
+        expect(h.editField, findsNothing);
+        expect(h.selectedKey, isNull);
+        expect(h.nodeCount, count);
+        expect(h.body, _d1Body);
+        await h.fireDebounce();
+        expect(h.updates, isEmpty);
       },
     );
   });

@@ -10,6 +10,8 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/state/mind_map_support.dart';
+import 'package:open_memex_app/src/widgets/wikilink_autocomplete.dart';
 
 import '../../support/editor_mind_map_rig.dart';
 import '../../support/fake_memex_cli.dart';
@@ -94,6 +96,34 @@ void main() {
         expect(h.selectedKey, 'c');
         await h.fireDebounce();
         expect(h.cliUpdates, hasLength(2), reason: 'nothing more to save');
+      },
+    );
+
+    testWidgets(
+      'renaming the central node keeps the folds sides and layout of the map',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        final shown = h.nodeKeys;
+        final collapsed = h.ms.viewState.collapsed;
+        expect(collapsed, isNotEmpty, reason: 'Miradouros is folded');
+        expect(shown, isNot(contains('3.2.0')));
+        final layout = h.ms.viewState.layout;
+
+        await _editCentral(h);
+        await h.type('Lisbon trip');
+        await h.press(_enter);
+
+        expect(h.textOf('c'), 'Lisbon trip');
+        expect(h.ms.viewState.collapsed, collapsed);
+        expect(h.ms.viewState.layout, layout);
+        expect(h.nodeKeys, shown, reason: 'Miradouros stays folded');
+        await h.fireDebounce();
+        expect(
+          h.cliUpdates,
+          hasLength(1),
+          reason: 'no view-state write follows the rename',
+        );
+        expect(h.cliUpdates.single.has('mind-map-json'), isFalse);
       },
     );
   });
@@ -204,14 +234,12 @@ void main() {
 
         await h.type('Lisbon [[');
         expect(
-          find.byWidgetPredicate(
-            (w) =>
-                w.key is ValueKey<String> &&
-                (w.key! as ValueKey<String>).value.contains('suggest'),
-          ),
+          find.byKey(const Key('wikilink-popover')),
           findsNothing,
-          reason: 'no [[ suggestion list on the central node',
+          reason: 'no [[ suggestion popover on the central node',
         );
+        expect(find.byType(WikilinkAutocomplete), findsNothing);
+        expect(find.byKey(const Key('wikilink-popover-create')), findsNothing);
         expect(h.fieldText, 'Lisbon [[');
 
         await h.type('');
@@ -238,5 +266,138 @@ void main() {
       expect(h.cliUpdates, isEmpty);
       expect(h.textOf('c'), lisbonTitle);
     });
+  });
+
+  group('review r1 central rename leaving the field (R14, D3-02)', () {
+    testWidgets(
+      'a central title typed and left by Command 2 is sent as a rename',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        await _editCentral(h);
+        await h.type('Lisbon trip');
+        expect(h.cliUpdates, isEmpty);
+
+        await h.shortcut(2);
+        await h.fireDebounce();
+
+        expect(h.view, findsNothing, reason: 'the map view was left');
+        final renames = [
+          for (final c in h.cliUpdates)
+            if (c.title == 'Lisbon trip') c,
+        ];
+        expect(renames, hasLength(1), reason: 'the typed title is not lost');
+        expect(h.db.getNote(h.noteId)!.title, 'Lisbon trip');
+      },
+    );
+
+    testWidgets('a central title left unchanged by Command 2 sends nothing', (
+      tester,
+    ) async {
+      final h = await pumpMindMap(tester);
+      await _editCentral(h);
+
+      await h.shortcut(2);
+      await h.fireDebounce();
+
+      expect(h.cliUpdates, isEmpty);
+      expect(h.db.getNote(h.noteId)!.title, lisbonTitle);
+    });
+
+    testWidgets(
+      'clicking another node commits the central rename and that node stays selected',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        await _editCentral(h);
+        await h.type('Lisbon trip');
+
+        await h.tapNode('3.0');
+
+        expect(
+          h.cliUpdates.where((c) => c.title == 'Lisbon trip'),
+          hasLength(1),
+        );
+        expect(h.textOf('c'), 'Lisbon trip');
+        expect(h.editField, findsNothing);
+        expect(h.selectedKey, '3.0');
+        expect(h.renameError, findsNothing);
+      },
+    );
+
+    testWidgets(
+      'a refusal after a click on another node keeps the field in edit mode and the map answers to its keys afterwards',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        _refuseTitles(h);
+        final count = h.nodeCount;
+        await _editCentral(h);
+        await h.type('Lisbon');
+
+        await h.tapNode('3.0');
+
+        expect(h.renameError, findsOneWidget);
+        expect(h.shows('A note called “Lisbon” already exists'), isTrue);
+        expect(h.editField, findsOneWidget, reason: 'still in edit mode');
+        expect(h.fieldFocused, isTrue, reason: 'the field has the focus back');
+        expect(h.fieldText, 'Lisbon');
+        expect(h.nodeCount, count);
+
+        await h.press(_escape);
+
+        expect(h.editField, findsNothing);
+        expect(h.renameError, findsNothing);
+        expect(h.textOf('c'), lisbonTitle);
+        expect(h.db.getNote(h.noteId)!.title, lisbonTitle);
+        await h.fireDebounce();
+        expect(h.cliUpdates, hasLength(1), reason: 'no further writes');
+
+        // The map's keys work again, and a right-click opens the menu.
+        await h.select('3.0');
+        await h.press(_tab);
+        expect(h.editingKey, '3.0.0');
+        await h.press(_escape);
+        await h.rightClick('3.1');
+        expect(h.nodeMenu, findsOneWidget);
+        expect(h.selectedKey, '3.1');
+      },
+    );
+
+    testWidgets(
+      'in a read-only vault the central node cannot be renamed and a key or double click does nothing',
+      (tester) async {
+        final h = await pumpMindMap(tester, canWrite: false);
+        await h.select('c');
+
+        await h.press(_enter, wi360Meta);
+        expect(h.editField, findsNothing);
+        await h.press(LogicalKeyboardKey.keyX);
+        expect(h.editField, findsNothing);
+        await h.doubleClick('c');
+        expect(h.editField, findsNothing);
+        expect(h.ms.editing, isNull);
+        expect(h.textOf('c'), lisbonTitle);
+        await h.fireDebounce();
+        expect(h.cliUpdates, isEmpty);
+        expect(h.db.getNote(h.noteId)!.title, lisbonTitle);
+      },
+    );
+
+    testWidgets(
+      'on a server without mind map support the central node cannot be renamed',
+      (tester) async {
+        final h = await pumpMindMap(
+          tester,
+          overrides: [mindMapSupportProvider.overrideWithValue(false)],
+        );
+        await h.select('c');
+
+        await h.press(_enter, wi360Meta);
+
+        expect(h.editField, findsNothing);
+        expect(h.ms.editing, isNull);
+        await h.fireDebounce();
+        expect(h.cliUpdates, isEmpty);
+        expect(h.db.getNote(h.noteId)!.title, lisbonTitle);
+      },
+    );
   });
 }

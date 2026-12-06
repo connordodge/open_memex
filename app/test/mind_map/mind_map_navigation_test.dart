@@ -57,6 +57,13 @@ void main() {
       ('0.1', _down, '1.0'),
       ('1.0', _up, '0.1'),
       ('3.2', _down, '4.0'),
+      // The last (first) main branch of a side has no sibling on its side:
+      // the next one over is on the other side, and its own children below
+      // (above) it are not "the nearest node".
+      ('2', _down, null),
+      ('3', _up, null),
+      ('4', _down, null),
+      ('2.0.1', _down, '2.1'),
       // Nothing above the topmost node of a side.
       ('0.0', _up, null),
       ('3.0', _up, null),

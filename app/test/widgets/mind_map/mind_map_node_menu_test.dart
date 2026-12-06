@@ -9,6 +9,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/mind_map/mind_map_edits.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 import 'package:open_memex_app/src/widgets/mind_map/mind_map_node_menu.dart';
 
@@ -301,5 +302,160 @@ void main() {
       expect(narrow.dx, 0, reason: 'clamped at the left edge');
       expect(narrow.dy, 0, reason: 'clamped at the top edge');
     });
+  });
+
+  group('AC18 the menu follows the node and the keys (R30, review r1)', () {
+    testWidgets(
+      'right-clicking a node while a new empty node is edited opens the menu on that node and Delete removes it',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        final count = h.nodeCount;
+        await h.select('0.0');
+        await h.press(LogicalKeyboardKey.enter);
+        expect(h.editingKey, '0.1', reason: 'a new empty sibling');
+        expect(h.textOf('0.2'), 'Metro from airport', reason: 'moved down');
+
+        // The empty node goes when the click ends its edit: every node
+        // after it moves back up.
+        await h.rightClick('0.2');
+
+        expect(h.ms.editing, isNull);
+        expect(h.nodeCount, count, reason: 'the empty node is gone');
+        expect(h.selectedKey, '0.1');
+        expect(h.textOf('0.1'), 'Metro from airport');
+        expect(h.nodeMenu, findsOneWidget);
+
+        await _tapRow(h, 'Delete');
+        expect(h.nodeCount, count - 1);
+        expect(h.textOf('0.0'), 'Flights booked', reason: 'kept');
+        expect(h.nodeAt('0.1'), isNull, reason: 'Metro from airport went');
+        expect(h.body, isNot(contains('Metro from airport')));
+        expect(h.body, contains('Flights booked'));
+      },
+    );
+
+    testWidgets(
+      'right-clicking a node while a node is edited keeps the typed text and acts on the node clicked',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        await h.select('3.0');
+        await h.press(LogicalKeyboardKey.enter, wi360Meta);
+        await h.type('Tram 28 at dawn');
+
+        await h.rightClick('3.1');
+
+        expect(h.ms.editing, isNull);
+        expect(h.textOf('3.0'), 'Tram 28 at dawn');
+        expect(h.selectedKey, '3.1');
+        await _tapRow(h, 'Task');
+        expect(h.body, contains('  - [ ] Belém Tower\n'));
+        expect(h.body, contains('  - Tram 28 at dawn\n'));
+      },
+    );
+
+    testWidgets(
+      'with the menu open a map key acts on the selected node and closes the menu',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        await h.rightClick('0.1');
+        expect(h.nodeMenu, findsOneWidget);
+
+        await h.press(LogicalKeyboardKey.tab);
+
+        expect(h.nodeMenu, findsNothing, reason: 'a key closes the menu');
+        expect(h.editingKey, '0.1.0');
+        expect(h.ms.editing!.isNew, isTrue);
+      },
+    );
+
+    testWidgets(
+      'Esc closes the menu and keeps the node selected and Esc with no menu changes nothing',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        await h.rightClick('0.1');
+        expect(h.nodeMenu, findsOneWidget);
+
+        await h.press(LogicalKeyboardKey.escape);
+
+        expect(h.nodeMenu, findsNothing);
+        expect(h.selectedKey, '0.1');
+        expect(h.ms.editing, isNull);
+
+        await h.press(LogicalKeyboardKey.escape);
+        expect(h.selectedKey, '0.1');
+        expect(h.body, _d1Body);
+        await h.fireDebounce();
+        expect(h.updates, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'the menu rows act on the node selected now after the node moves under the open menu',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        await h.rightClick('2.1');
+        expect(h.selectedKey, '2.1');
+        expect(h.textOf('2.1'), 'Time Out Market');
+
+        h.map.run(const MoveUp([2, 1]));
+        await h.settle();
+        expect(h.nodeMenu, findsOneWidget);
+        expect(h.textOf('2.0'), 'Time Out Market', reason: 'moved up');
+        expect(h.selectedKey, '2.0', reason: 'the selection follows it');
+
+        await _tapRow(h, 'Delete');
+
+        expect(h.body, isNot(contains('Time Out Market')));
+        expect(h.body, contains('Pastéis de nata'), reason: 'not that one');
+      },
+    );
+  });
+
+  group('AC18 a read-only vault disables the editing rows (R54)', () {
+    testWidgets(
+      'in a read-only vault every row of the menu is disabled and a tap writes nothing',
+      (tester) async {
+        final h = await pumpMindMap(tester, canWrite: false);
+
+        await h.rightClick('2.0');
+
+        expect(h.nodeMenu, findsOneWidget, reason: 'the map stays viewable');
+        expect(h.selectedKey, '2.0');
+        for (final label in _labels) {
+          expect(_colorOf(h, label), OmColors.fg3, reason: '$label disabled');
+        }
+        for (final label in _labels) {
+          if (h.nodeMenu.evaluate().isEmpty) await h.rightClick('2.0');
+          await _tapRow(h, label);
+        }
+        expect(h.ms.editing, isNull);
+        expect(h.body, _d1Body);
+        await h.fireDebounce();
+        expect(h.updates, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'in a read-only vault a selected node shows no add handle and no key hints and Tab and typing edit nothing',
+      (tester) async {
+        final h = await pumpMindMap(tester, canWrite: false);
+        await h.select('3.0');
+
+        expect(h.selectedKey, '3.0');
+        expect(h.addHandle, findsNothing);
+        expect(h.keyHints, findsNothing);
+
+        await h.press(LogicalKeyboardKey.tab);
+        await h.press(LogicalKeyboardKey.keyX);
+        await h.press(LogicalKeyboardKey.backspace);
+        await h.press(LogicalKeyboardKey.enter, wi360Meta);
+
+        expect(h.ms.editing, isNull);
+        expect(h.editField, findsNothing);
+        expect(h.body, _d1Body);
+        await h.fireDebounce();
+        expect(h.updates, isEmpty);
+      },
+    );
   });
 }

@@ -4,6 +4,7 @@
 // a printable character on the selected node; Return and Esc end it and
 // keep the text, Tab ends it and adds a child; while editing the key map is
 // off. Board D1's map through A5's pump (see mind_map_key_map_test.dart).
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -277,6 +278,99 @@ void main() {
         await h.press(_enter);
         expect(h.shows(_hint, under: h.statusBar), isFalse);
         expect(h.textOf('3.0'), 'Tram 2');
+      },
+    );
+  });
+
+  group('AC6 which clicks make a double-click (D14, review r1)', () {
+    Future<void> twoClicks(
+      MindMapHarness h,
+      String first,
+      String second,
+      Duration between,
+    ) async {
+      await h.tester.tapAt(
+        h.tester.getCenter(h.node(first)),
+        kind: PointerDeviceKind.mouse,
+      );
+      await h.tester.pump(between);
+      await h.tester.tapAt(
+        h.tester.getCenter(h.node(second)),
+        kind: PointerDeviceKind.mouse,
+      );
+      await h.settle();
+    }
+
+    testWidgets(
+      'two clicks on a node within the double-click time open the edit field',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        await twoClicks(h, '3.0', '3.0', const Duration(milliseconds: 200));
+        expect(h.editingKey, '3.0');
+      },
+    );
+
+    testWidgets('two slow clicks on a node only select it', (tester) async {
+      final h = await pumpMindMap(tester);
+      await twoClicks(h, '3.0', '3.0', const Duration(milliseconds: 600));
+      expect(h.editField, findsNothing);
+      expect(h.ms.editing, isNull);
+      expect(h.selectedKey, '3.0');
+    });
+
+    testWidgets('two quick clicks on two nodes only select the second', (
+      tester,
+    ) async {
+      final h = await pumpMindMap(tester);
+      await twoClicks(h, '3.0', '3.1', const Duration(milliseconds: 100));
+      expect(h.editField, findsNothing);
+      expect(h.selectedKey, '3.1');
+    });
+  });
+
+  group('AC10 held keys in the field (D13, review r1)', () {
+    testWidgets(
+      'a held Backspace in the edit field removes a character per repeat and changes nothing on the map',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        final count = h.nodeCount;
+        await h.select('3.0');
+        await h.press(_enter, wi360Meta);
+        expect(h.fieldText, 'Tram 28');
+
+        await h.hold(LogicalKeyboardKey.backspace, repeats: 2);
+
+        expect(h.fieldText, 'Tram', reason: 'the press and 2 repeats');
+        expect(h.editingKey, '3.0');
+        expect(h.nodeCount, count, reason: 'no branch deleted');
+        expect(h.textOf('3.0'), 'Tram');
+      },
+    );
+
+    testWidgets(
+      'Delete and the arrows in the edit field move the text and never the selection',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        final count = h.nodeCount;
+        await h.select('3.0');
+        await h.press(_enter, wi360Meta);
+
+        await h.press(LogicalKeyboardKey.arrowLeft);
+        await h.press(LogicalKeyboardKey.delete);
+        expect(h.fieldText, 'Tram 2');
+        for (final k in [
+          LogicalKeyboardKey.arrowRight,
+          LogicalKeyboardKey.arrowUp,
+          LogicalKeyboardKey.arrowDown,
+        ]) {
+          await h.press(k);
+        }
+        expect(h.editingKey, '3.0');
+        expect(h.selectedKey, '3.0');
+        expect(h.nodeCount, count);
+        await h.press(LogicalKeyboardKey.period, wi360Alt);
+        await h.press(LogicalKeyboardKey.keyT, wi360MetaShift);
+        expect(h.editingKey, '3.0', reason: 'map keys are off while editing');
       },
     );
   });
