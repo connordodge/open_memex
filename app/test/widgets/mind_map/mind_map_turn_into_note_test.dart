@@ -20,12 +20,16 @@ import 'package:open_memex_app/src/theme/colors.dart';
 import '../../support/editor_access_doubles.dart';
 import '../../support/fake_memex_cli.dart';
 import '../../support/font_fetch_hold.dart';
+import '../../support/footer_cli_fakes.dart';
 import '../../support/mind_map_keyboard_rig.dart';
 import '../../support/mind_map_pump.dart';
 import '../../support/wi362_links_rig.dart';
 
 const _z = LogicalKeyboardKey.keyZ;
 const _turn = 'Turn into note';
+
+/// The id the fake `memex add` gives a second created note.
+const _secondNoteId = '01J9TEXT0000000000000004362';
 
 /// Keys: c, 0 Eat & drink, 0.0 Ginjinha in Rossio (one child, 0.0.0 By the
 /// square), 0.1 Tram 28 (continuation lines with a blank line between),
@@ -180,6 +184,41 @@ void main() {
     );
   });
 
+  group('AC15 text a link would not reach (R46)', () {
+    const body =
+        '- Eat & drink\n'
+        '  - Tea | coffee\n'
+        '  - Tea ~ coffee\n'
+        '  - Read [draft]\n'
+        '  - Time Out Market\n';
+
+    testWidgets(
+      'Turn into note is disabled on text holding a bar a tilde or a bracket and makes no note',
+      (tester) async {
+        final h = await wi362Pump(tester, body: body);
+
+        for (final key in ['0.0', '0.1', '0.2']) {
+          await h.rightClick(key);
+          expect(h.menuRowColor(_turn), OmColors.fg3, reason: '$key disabled');
+          await tester.tap(h.menuRow(_turn), kind: PointerDeviceKind.mouse);
+          await h.settle();
+          if (h.nodeMenu.evaluate().isNotEmpty) {
+            await h.press(LogicalKeyboardKey.escape);
+          }
+        }
+        expect(h.adds, isEmpty);
+        expect(h.addWrites, isEmpty);
+        expect(h.body, body);
+        expect(h.ms.canUndo, isFalse);
+
+        // Plain text still turns into a note.
+        await h.menuAction('0.3', _turn);
+        expect(h.adds, hasLength(1));
+        expect(h.textOf('0.3'), '[[Time Out Market]]');
+      },
+    );
+  });
+
   group('AC16 AC18 refused creates (R46, R54)', () {
     testWidgets(
       'a title conflict shows A note called Ginjinha in Rossio already exists and writes nothing',
@@ -208,6 +247,11 @@ void main() {
         expect(h.ms.canUndo, isFalse);
         await h.fireDebounce();
         expect(h.updates.length - saved, 0);
+
+        // The refusal released the busy flag: another node still turns.
+        await h.menuAction('0.2', _turn);
+        expect(h.adds, hasLength(2));
+        expect(h.textOf('0.2'), '[[Time Out Market]]');
       },
     );
 
@@ -283,6 +327,12 @@ void main() {
         expect(h.addWrites, hasLength(1));
         expect(find.byType(SnackBar), findsNothing, reason: 'no refusal');
         expect(h.textOf('0.0'), '[[Ginjinha in Rossio]]');
+
+        // The create finished: the guard is open again.
+        h.cli.onAddCreates(h.db, plainId: _secondNoteId);
+        await h.menuAction('0.2', _turn);
+        expect(h.adds, hasLength(2));
+        expect(h.textOf('0.2'), '[[Time Out Market]]');
         semantics.dispose();
       },
     );

@@ -11,9 +11,13 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/state/mind_map_support.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 
+import '../../support/editor_access_doubles.dart';
+import '../../support/fake_memex_cli.dart';
 import '../../support/font_fetch_hold.dart';
+import '../../support/footer_cli_fakes.dart';
 import '../../support/mind_map_keyboard_rig.dart';
 import '../../support/mind_map_pump.dart';
 import '../../support/wi362_links_rig.dart';
@@ -37,6 +41,18 @@ const _body =
 String _with(String line, String replacement) {
   expect(_body, contains(line));
   return _body.replaceFirst(line, replacement);
+}
+
+/// The picker's create row.
+Finder _createRow(MindMapHarness h) => h.byKey('mind-map-link-picker-create');
+
+/// Opens the picker on node [key] and types [query] into it.
+Future<void> _typeInPicker(MindMapHarness h, String key, String query) async {
+  await h.select(key);
+  await h.press(_l, wi360Meta);
+  expect(h.linkPicker, findsOneWidget);
+  await h.tester.enterText(_pickerEditable(h), query);
+  await h.settle();
 }
 
 /// The EditableText of the picker's query field.
@@ -312,8 +328,8 @@ void main() {
         expect(h.menuRowColor('Link…'), OmColors.fg3);
         expect(
           h.menuRowColor('Turn into note'),
-          OmColors.fg0,
-          reason: 'a bracket is not a link',
+          OmColors.fg3,
+          reason: 'a link to [2] would not reach a note titled so',
         );
         await tester.tap(h.menuRow('Link…'), kind: PointerDeviceKind.mouse);
         await h.settle();
@@ -335,5 +351,169 @@ void main() {
       expect(h.linkPicker, findsOneWidget);
       expect(h.pickerText, 'lisbon stays');
     });
+  });
+
+  group('AC3 the picker create row (R44, R46, D15)', () {
+    testWidgets(
+      'the picker create row adds one note with a heading body and links it in one undo step',
+      (tester) async {
+        final h = await wi362Pump(tester, body: _body);
+        final saved = h.updates.length;
+        await _typeInPicker(h, '0.1', 'Casa Nova');
+        expect(h.pickerRow('Casa Nova'), findsNothing);
+        expect(_createRow(h), findsOneWidget);
+        expect(h.textUnder(_createRow(h)), contains('CasaNova'));
+
+        await h.click(_createRow(h));
+
+        expect(h.linkPicker, findsNothing);
+        expect(h.adds, hasLength(1));
+        final add = h.adds.single;
+        expect(add.flag('title'), 'Casa Nova');
+        expect(add.stdinBody, '# Casa Nova\n\n');
+        expect(add.args, isNot(contains('--role')));
+        expect(
+          h.body,
+          _with('  - where we sleep\n', '  - [[Casa Nova|where we sleep]]\n'),
+        );
+        expect(h.ms.undoLabel, 'Link “where we sleep”');
+        await h.fireDebounce();
+        expect(h.updates.length - saved, 1);
+        expect(
+          h.notes.writes.indexWhere((w) => w.startsWith('addNote:')),
+          lessThan(
+            h.notes.writes.indexWhere((w) => w.startsWith('updateNote:')),
+          ),
+          reason: 'the note first, then the map',
+        );
+        expect(h.linkChip('0.1'), findsOneWidget);
+
+        // One undo step; the created note stays.
+        await h.press(_z, wi360Meta);
+        expect(h.body, _body);
+        expect(h.ms.canUndo, isFalse, reason: 'it was one step');
+        expect(h.deleteWrites, isEmpty);
+        expect(h.db.getNote(createdPlainId)?.title, 'Casa Nova');
+
+        // The busy flag is released: a second create works.
+        h.cli.onAddCreates(h.db, plainId: '01J9TEXT0000000000000004362');
+        await _typeInPicker(h, '1.0', 'Cafe Nova');
+        await h.click(_createRow(h));
+        expect(h.adds, hasLength(2));
+        expect(
+          h.body,
+          _with(
+            '  - Ginjinha in Rossio\n',
+            '  - [[Cafe Nova|Ginjinha in Rossio]]\n',
+          ),
+        );
+      },
+    );
+
+    testWidgets(
+      'a refused picker create shows the title conflict and writes nothing then Turn into note still works',
+      (tester) async {
+        final h = await wi362Pump(tester, body: _body);
+        h.cli.on(
+          'add',
+          (_) => FakeMemexCli.error(
+            'title_conflict',
+            'a note titled "Casa Nova" already exists',
+          ),
+        );
+        final saved = h.updates.length;
+        await _typeInPicker(h, '0.1', 'Casa Nova');
+
+        await h.click(_createRow(h));
+
+        expect(h.adds, hasLength(1), reason: 'the create was tried');
+        expect(
+          find.descendant(
+            of: find.byType(SnackBar),
+            matching: find.text(
+              'A note called “Casa Nova” already exists',
+              findRichText: true,
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(h.body, _body);
+        expect(h.ms.canUndo, isFalse);
+        await h.fireDebounce();
+        expect(h.updates.length - saved, 0);
+
+        // The refusal released the busy flag.
+        h.cli.onAddCreates(h.db);
+        await h.menuAction('1.0', 'Turn into note');
+        expect(h.adds, hasLength(2));
+        expect(h.textOf('1.0'), '[[Ginjinha in Rossio]]');
+      },
+    );
+
+    testWidgets(
+      'on an unreachable vault the picker create shows the reach snackbar and leaves the body',
+      (tester) async {
+        final h = await wi362Pump(tester, body: _body);
+        await _typeInPicker(h, '0.1', 'Casa Nova');
+        h.notes.writeError = unreachableNas;
+
+        await h.click(_createRow(h));
+
+        expect(h.addWrites, hasLength(1), reason: 'the create was tried');
+        expect(
+          find.descendant(
+            of: find.byType(SnackBar),
+            matching: find.text(unreachableNasSnack, findRichText: true),
+          ),
+          findsOneWidget,
+        );
+        expect(h.body, _body);
+        expect(h.ms.canUndo, isFalse);
+      },
+    );
+
+    testWidgets(
+      'a vault without mind map support creates no note from the picker',
+      (tester) async {
+        final h = await wi362Pump(
+          tester,
+          body: _body,
+          overrides: [mindMapSupportProvider.overrideWithValue(false)],
+        );
+        await _typeInPicker(h, '0.1', 'Casa Nova');
+        expect(_createRow(h), findsOneWidget);
+
+        await h.click(_createRow(h));
+
+        expect(h.adds, isEmpty);
+        expect(h.addWrites, isEmpty);
+        expect(h.body, _body);
+        expect(h.ms.canUndo, isFalse);
+      },
+    );
+
+    testWidgets(
+      'the picker offers no create row for a typed title a link would not reach',
+      (tester) async {
+        final h = await wi362Pump(tester, body: _body);
+        await _typeInPicker(h, '0.1', 'Casa Nova');
+        expect(_createRow(h), findsOneWidget, reason: 'a plain title');
+
+        for (final typed in [
+          'Casa | Nova',
+          'Casa ~ Nova',
+          'Casa [Nova',
+          'Casa Nova]',
+        ]) {
+          await h.tester.enterText(_pickerEditable(h), typed);
+          await h.settle();
+          expect(_createRow(h), findsNothing, reason: typed);
+        }
+        await h.tester.enterText(_pickerEditable(h), '   ');
+        await h.settle();
+        expect(_createRow(h), findsNothing, reason: 'blank');
+        expect(h.adds, isEmpty);
+      },
+    );
   });
 }

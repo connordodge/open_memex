@@ -150,4 +150,24 @@ void main() {
       );
     });
   });
+
+  group('AC12 which text can title a note its link reaches (R46)', () {
+    test('mindMapLinkableTitle refuses blank text and text holding a bracket a bar a tilde or a newline', () {
+      for (final ok in ['Ginjinha in Rossio', ' Tram 28 ', 'Cafe, bar & grill']) {
+        expect(mindMapLinkableTitle(ok), isTrue, reason: '"$ok"');
+      }
+      for (final bad in [
+        '',
+        '   ',
+        'Tea | coffee',
+        'Tea ~ coffee',
+        'Read [draft',
+        'draft] read',
+        'Room [2]',
+        'two\nlines',
+      ]) {
+        expect(mindMapLinkableTitle(bad), isFalse, reason: '"$bad"');
+      }
+    });
+  });
 }

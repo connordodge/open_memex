@@ -15,6 +15,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/state/mind_map_links.dart';
+import 'package:open_memex_app/src/widgets/mind_map/map_back_chip.dart';
 import 'package:open_memex_app/src/state/mind_map_view_providers.dart';
 import 'package:open_memex_app/src/state/tabs_state.dart';
 
@@ -317,6 +318,118 @@ void main() {
       expect(h.backChip, findsNothing);
       expect(h.read(mindMapBackLinkProvider), isNull);
     });
+  });
+
+  group('AC10 the back chip guards (R45)', () {
+    testWidgets(
+      'a switch to another tab already showing the note clears the back chip',
+      (tester) async {
+        final h = await wi362Pump(tester);
+        // Lisbon stays is open in tab 1 before the map's chip opens it.
+        await h.openTab(_stays);
+        expect(h.tabState.activeIndex, 1);
+        h.tabs.setActive(0);
+        await h.settle();
+        expect(h.tabState.activeTab, _mapTab);
+
+        await h.click(h.linkChip('1.0'));
+        expect(h.tabState.activeIndex, 0);
+        expect(h.tabState.activeTab, _stays, reason: 'the map tab shows it');
+        expect(h.read(mindMapBackLinkProvider)?.noteId, wi362LisbonStaysId);
+        expect(h.backChip, findsOneWidget);
+
+        // Tab 1 shows the same note, but not from the map: no chip there.
+        h.tabs.setActive(1);
+        await h.settle();
+        expect(h.tabState.activeNoteId, wi362LisbonStaysId);
+        expect(h.byKey('editor-toolbar'), findsOneWidget);
+        expect(h.backChip, findsNothing);
+        expect(h.read(mindMapBackLinkProvider), isNull);
+      },
+    );
+
+    testWidgets('a link to the map itself shows no back chip', (tester) async {
+      final tabs = TabsRecorder();
+      final h = await wi362Pump(
+        tester,
+        body: '- Where to stay\n  - [[$lisbonTitle]]\n',
+        tabs: tabs,
+      );
+      expect(h.linkChip('0.0'), findsOneWidget);
+
+      await h.click(h.linkChip('0.0'));
+
+      expect(tabs.followed, [_mapTab], reason: 'the title resolves to the map');
+      expect(h.tabState.activeTab, _mapTab);
+      expect(h.view, findsOneWidget);
+      expect(h.read(mindMapBackLinkProvider), isNull);
+    });
+
+    testWidgets(
+      'a Command click that evicts a tab at the tab cap shows no back chip',
+      (tester) async {
+        final h = await wi362Pump(
+          tester,
+          restore: [
+            for (var i = 1; i < kMaxOpenTabs; i++)
+              NoteTab(
+                '01J9FILLER00000000000000${i.toString().padLeft(3, '0')}',
+              ),
+          ],
+        );
+        expect(h.tabState.tabs.length, kMaxOpenTabs);
+        expect(h.tabState.activeIndex, kMaxOpenTabs - 1);
+        expect(h.tabState.activeTab, _mapTab);
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tap(h.linkChip('1.0'), kind: PointerDeviceKind.mouse);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await h.settle();
+
+        // The new tab took the last place and the oldest tab went: the
+        // active index and the tab count are as before, the tabs are not.
+        expect(h.tabState.tabs.length, kMaxOpenTabs);
+        expect(h.tabState.activeIndex, kMaxOpenTabs - 1);
+        expect(h.tabState.activeTab, _stays);
+        expect(h.tabState.tabs, contains(_mapTab));
+        expect(h.read(mindMapBackLinkProvider), isNull);
+        expect(h.backChip, findsNothing);
+      },
+    );
+
+    testWidgets(
+      'a long map title keeps the back chip at most 200 px wide and a button',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final title = 'A long trip title ${'about the whole of Portugal ' * 6}';
+        final h = await wi362Pump(tester, title: title);
+
+        await h.click(h.linkChip('1.0'));
+
+        expect(h.backChip, findsOneWidget);
+        final box = tester.getRect(h.backChip);
+        expect(box.width, lessThanOrEqualTo(kMapBackChipMaxWidth + 0.01));
+        expect(box.width, closeTo(kMapBackChipMaxWidth, 0.5), reason: 'capped');
+        expect(tester.takeException(), isNull, reason: 'no overflow');
+        expect(
+          find.descendant(
+            of: h.byKey('editor-toolbar'),
+            matching: find.text('← $title'),
+          ),
+          findsOneWidget,
+          reason: 'the whole title is the text, drawn ellipsized',
+        );
+        expect(
+          tester
+              .getSemantics(h.backChip)
+              .getSemanticsData()
+              .flagsCollection
+              .isButton,
+          isTrue,
+        );
+        semantics.dispose();
+      },
+    );
   });
 
   group('AC11 several links and a missing note', () {

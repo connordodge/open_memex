@@ -24,6 +24,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_view_state.dart';
+import 'package:open_memex_app/src/state/tabs_state.dart' show WorkspaceTab;
 
 import 'fake_memex_cli.dart';
 import 'fake_vault_db.dart';
@@ -74,19 +75,24 @@ FakeVaultDb wi362Vault({bool ginjinhaTaken = false}) {
 }
 
 /// Pumps the Map view over [wi362Vault] with [body] (board D1's map when
-/// null) and a fake `memex add`. [tabs] records the navigation seam.
+/// null) and a fake `memex add`. [tabs] records the navigation seam;
+/// [restore] seeds the open tabs the map's tab joins (last).
 Future<MindMapHarness> wi362Pump(
   WidgetTester tester, {
   String? body,
+  String title = lisbonTitle,
   MindMapViewState? viewState,
   bool ginjinhaTaken = false,
   TabsRecorder? tabs,
+  List<WorkspaceTab> restore = const [],
   List<Override> overrides = const [],
 }) async {
   final db = wi362Vault(ginjinhaTaken: ginjinhaTaken);
   final h = await pumpMindMap(
     tester,
+    title: title,
     body: body,
+    restore: restore,
     viewState:
         viewState ??
         (body == null ? null : lisbonViewState(MindMapLayoutStyle.balanced)),
