@@ -84,6 +84,10 @@ void main() {
       );
       expect(info.canvasId, 'c-367');
       expect(info.title, 'Weekly review 2');
+      // The renamed canvas is one version on, as `memex canvas rename` answers.
+      expect(info.version, 4);
+      expect(info.createdAt, 0);
+      expect(info.updatedAt, 1759500000001);
       await canvas.deleteCanvas(canvasId: 'c-367', expectedVersion: 3);
       await canvas.removeFromCanvas(canvasId: 'c-367', noteId: 'n-367');
       expect(
