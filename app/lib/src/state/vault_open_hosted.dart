@@ -142,7 +142,8 @@ class HostedSession {
   final HostedClient client;
 
   /// The `features` the open's server probe reported (D6); empty when none,
-  /// and for an offline open (no probe answered). Later connected probes of
+  /// and for an offline open unless the newest probe of its server's URL
+  /// connected (then that probe's). Later connected probes of
   /// [client] update [hostedSessionFeaturesProvider], not this.
   final List<String> features;
 
@@ -154,8 +155,9 @@ class HostedSession {
 final hostedSessionProvider = StateProvider<HostedSession?>((_) => null);
 
 /// The current [HostedSession]'s server `features` (D6): the open's probe's
-/// ([HostedSession.features]; empty for an offline open), replaced by each
-/// later [HostedClient.probeServer] of the session's client that connects.
+/// ([HostedSession.features]; usually empty for an offline open), replaced
+/// by each later [HostedClient.probeServer] of the session's client that
+/// connects.
 /// A probe that does not connect (unreachable, refused, incompatible) leaves
 /// them unchanged. A new session starts again from its own features; no
 /// session gives none. Kept beside the session, not in it, so a refresh
@@ -262,7 +264,11 @@ Future<VaultOpenOutcome> openHostedVault(
 /// same composite, and its server `features` become
 /// [hostedSessionFeaturesProvider] (empty until then, D6). The client probes
 /// by itself when the server first answers one of its requests (a read, a
-/// poll, a save) before any of its probes was answered. The desktop open
+/// poll, a save) before any of its probes was answered. When the newest
+/// probe of the server's URL in this container connected
+/// ([latestServerProbesProvider]: the edit-URL Save's probe, say), the
+/// session starts with that probe's features and the client never probes
+/// by itself. The desktop open
 /// path ([openHostedVault]) is unchanged.
 ///
 /// It reads the saved token and builds the client as the open path does,
@@ -299,6 +305,10 @@ Future<VaultOpenOutcome> openHostedVaultOffline(
   if (ref.read(_hostedOpenSequenceProvider).latest != ticket) {
     return const VaultOpenCancelled();
   }
+  // The newest probe of this URL connected (the edit-URL Save probed the
+  // new URL just before this open): its features are the server's.
+  final newest = ref.read(latestServerProbesProvider)[server.url];
+  final known = newest?.kind == ServerProbeKind.connected ? newest : null;
   final client = HostedClient(
     ref,
     serverId: server.id,
@@ -308,14 +318,19 @@ Future<VaultOpenOutcome> openHostedVaultOffline(
     httpClient: ref.read(hostedHttpClientProvider),
     onConnectedProbe: _storeProbeFeatures(ref),
     // A read or poll that the server answers before any probe does
-    // (no resume, no Retry) probes once, so the features arrive.
-    probeWhenAnswered: true,
+    // (no resume, no Retry) probes once, so the features arrive. Not when
+    // the newest probe of this URL connected: that probe gave them.
+    probeWhenAnswered: known == null,
   );
   final status = ref.read(hostedConnectionStatusProvider(server.id).notifier);
   // The launch probe that failed recorded the status; with none recorded
   // the server is not known to answer.
   status.state ??= HostedConnectionStatus.unreachable;
-  ref.read(hostedSessionProvider.notifier).state = HostedSession(vault, client);
+  ref.read(hostedSessionProvider.notifier).state = HostedSession(
+    vault,
+    client,
+    features: known?.features ?? const [],
+  );
   final current = ref.read(currentVaultProvider.notifier);
   if (current.state != vault) current.state = vault;
   return VaultOpened(vault);

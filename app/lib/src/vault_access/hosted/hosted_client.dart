@@ -29,6 +29,15 @@ enum ServerProbeKind {
   agentToken,
 }
 
+/// The newest answer to a [HostedClient.probeServer] for each server URL in
+/// this container, from any client, an unreachable one included. An offline
+/// open reads it: when the newest probe of its server's URL connected (the
+/// edit-URL Save's probe, say), it takes that probe's `features` (D6) and
+/// its client does not probe the server again.
+final latestServerProbesProvider = Provider<Map<String, ServerProbe>>(
+  (_) => <String, ServerProbe>{},
+);
+
 /// A [HostedClient.probeServer] result. [serverVersion] is the server's
 /// `server_version` for [ServerProbeKind.connected] and
 /// [ServerProbeKind.apiMismatch] (the L9 message names it), else null.
@@ -316,6 +325,7 @@ class HostedClient {
     try {
       final probe = await _probe();
       if (probe.kind != ServerProbeKind.unreachable) _probeAnswered = true;
+      _ref.read(latestServerProbesProvider)[_serverUrl] = probe;
       return probe;
     } finally {
       _probesInFlight--;
