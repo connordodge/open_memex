@@ -111,9 +111,6 @@ class _MindMapViewState extends ConsumerState<MindMapView>
   Set<String> _glow = const {};
   Timer? _glowTimer;
 
-  /// Whether the next reflow brings the first glowing node into view.
-  bool _revealGlow = false;
-
   /// The node whose note marker is hovered (D3-09).
   String? _noteHover;
   bool _badgeHover = false;
@@ -227,14 +224,9 @@ class _MindMapViewState extends ConsumerState<MindMapView>
     final selection = ms.selection;
     if (size != null) _viewport.attach(size: size, layout: layout);
     if (previous != null) {
-      // A live change brings its first new node (the one with the label)
-      // into view; the selected node, kept in view last, wins (R37, R53).
-      final glow = _glowKeys(layout);
-      final added = layout.nodes.values
-          .where((c) => glow.contains(c.key))
-          .firstOrNull;
-      if (added != null && _revealGlow) _viewport.keepInView(added.rect);
-      _revealGlow = false;
+      // Only the selected node is kept in view, by the least pan (R37). A
+      // live change never pans or zooms to show its new nodes: they glow
+      // where they are (R53, lead ruling Q1).
       final card = selection == null ? null : layout.nodes[_keyOf(selection)];
       if (card != null) _viewport.keepInView(card.rect);
     }
@@ -274,7 +266,6 @@ class _MindMapViewState extends ConsumerState<MindMapView>
     _glowTimer?.cancel();
     _fade.value = 0;
     _glow = added;
-    _revealGlow = true;
     final clock = ref.read(clockProvider);
     _glowTimer = clock.after(kMindMapGlowDuration, () {
       if (!mounted) return;
