@@ -61,7 +61,7 @@
     {
       "group": "notes",
       "name": "create_note",
-      "summary": "Creates a new note, tagged agent-authored and inbox for you to review.",
+      "summary": "Creates a new note or mind map, tagged agent-authored and inbox for you to review.",
       "writes": true
     },
     {

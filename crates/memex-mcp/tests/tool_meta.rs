@@ -559,3 +559,29 @@ fn attachment_rows_are_notes_tools_with_the_spec_summaries() {
         );
     }
 }
+
+/// WI #364 (Spec #349 R80): the `create_note` row names mind maps, in one
+/// plain line the app's Tools tab can show.
+#[test]
+fn create_note_summary_names_mind_maps_in_one_plain_line() {
+    let row = meta::tool("create_note").expect("create_note has a row");
+    assert_eq!(
+        summary_problems(row.name, row.summary),
+        Vec::<String>::new(),
+        "{:?}",
+        row.summary
+    );
+    let lower = row.summary.to_lowercase();
+    assert!(
+        lower.contains("mind map"),
+        "the create_note summary names mind maps: {:?}",
+        row.summary
+    );
+    for avoided in ["mindmap", "brainstorm"] {
+        assert!(
+            !lower.contains(avoided),
+            "the summary avoids `{avoided}`: {:?}",
+            row.summary
+        );
+    }
+}

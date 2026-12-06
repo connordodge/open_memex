@@ -258,6 +258,10 @@ struct UpdateNote {
     content_md: String,
     #[serde(default)]
     no_rename_links: bool,
+    /// A mind map's view state (`--mind-map-json`); absent or `null` keeps
+    /// the stored frontmatter.
+    #[serde(default)]
+    mind_map: Option<Value>,
 }
 
 /// `PATCH /notes/{note_id}`: the `memex update` output (`{note_id, version,
@@ -274,6 +278,7 @@ async fn update_note(
         title: body.title,
         content_md: body.content_md,
         no_rename_links: body.no_rename_links,
+        mind_map: body.mind_map,
     };
     let embedder = entry.state.embedder.clone();
     let out = with_vault(&entry, move |vault| {

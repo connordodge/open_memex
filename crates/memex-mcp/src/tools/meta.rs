@@ -114,7 +114,7 @@ static TOOLS: [ToolMeta; 40] = [
     write(
         "create_note",
         Group::Notes,
-        "Creates a new note, tagged agent-authored and inbox for you to review.",
+        "Creates a new note or mind map, tagged agent-authored and inbox for you to review.",
     ),
     write(
         "edit_note",
