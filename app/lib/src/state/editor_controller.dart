@@ -629,7 +629,8 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// [onContentChanged] returns early on an unchanged body, so a fold-only
   /// change saves through here. A queued save of the note takes the new
   /// `mindMap` as it takes new text. Never for the virtual Today note.
-  void onViewStateChanged(Map<String, Object?> mindMap) {
+  /// A null [mindMap] is stored as given: the note has no `mind_map`.
+  void onViewStateChanged(Map<String, Object?>? mindMap) {
     if (_activeNoteId == null || _virtualDate != null) return;
     if (viewStateEquals(mindMap, state.mindMap)) return;
     if (state.status == SaveStatus.clean) _viewOnly = true;
