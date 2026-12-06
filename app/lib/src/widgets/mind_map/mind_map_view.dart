@@ -19,6 +19,7 @@ import '../../mind_map/mind_map_document.dart';
 import '../../mind_map/mind_map_edits.dart';
 import '../../mind_map/mind_map_layout.dart';
 import '../../mind_map/mind_map_paint.dart';
+import '../../mind_map/mind_map_semantics.dart';
 import '../../mind_map/mind_map_view_state.dart';
 import '../../state/clock.dart';
 import '../../state/editor_controller.dart';
@@ -808,26 +809,6 @@ class _NodeBox extends StatelessWidget {
       glyph.bottom * zoom,
     );
   }
-}
-
-/// What a screen reader reads for [card] (R89): `<text>, level <N>`, the
-/// task state and `folded, <N> hidden`; the central node
-/// `<title>, central idea`.
-String mindMapNodeLabel(MindMapNodeLayout card) {
-  final node = card.node;
-  final text = mindMapDisplayText(node, card.role);
-  if (card.role == MindMapRole.central) return '$text, central idea';
-  final parts = [text, 'level ${node.indexPath.length}'];
-  switch (node.task) {
-    case MindMapTask.done:
-      parts.add('task, done');
-    case MindMapTask.open:
-      parts.add('task, not done');
-    case MindMapTask.none:
-      break;
-  }
-  if (card.hiddenCount > 0) parts.add('folded, ${card.hiddenCount} hidden');
-  return parts.join(', ');
 }
 
 /// A3's painter under the viewport transform (TD9: a pan or a zoom only
