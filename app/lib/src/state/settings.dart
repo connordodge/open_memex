@@ -221,6 +221,12 @@ class SettingsController extends StateNotifier<AppSettings> {
   // (Spec #327 R23, TD6). Absent = not yet.
   static const _kTableBarNudgeShown = 'memex.table_bar_nudge_shown';
 
+  // The mind map key-hint strip (Spec #349 R32): how many times Tab and
+  // Return added a node, and whether the strip is hidden. Absent = 0, shown.
+  static const _kMindMapHintTabs = 'memex.mind_map_hint_tabs';
+  static const _kMindMapHintReturns = 'memex.mind_map_hint_returns';
+  static const _kMindMapKeyHintsHidden = 'memex.mind_map_key_hints_hidden';
+
   static const _maxRecents = 8;
 
   /// Loads settings. [tokenStore] keeps the saved servers' access tokens
@@ -304,6 +310,9 @@ class SettingsController extends StateNotifier<AppSettings> {
         checkSpelling: _boolOrOn(prefs.get(_kCheckSpelling)),
         checkGrammar: _boolOrOn(prefs.get(_kCheckGrammar)),
         tableBarNudgeShown: prefs.get(_kTableBarNudgeShown) == true,
+        mindMapHintTabs: _count(prefs.get(_kMindMapHintTabs)),
+        mindMapHintReturns: _count(prefs.get(_kMindMapHintReturns)),
+        mindMapKeyHintsHidden: prefs.get(_kMindMapKeyHintsHidden) == true,
       ),
     );
   }
@@ -311,6 +320,9 @@ class SettingsController extends StateNotifier<AppSettings> {
   /// A stored flag: anything but a stored `false` (absent, or a value of
   /// the wrong type) reads as on.
   static bool _boolOrOn(Object? stored) => stored != false;
+
+  /// A stored count: a non-negative int, else 0 (absent or the wrong type).
+  static int _count(Object? stored) => stored is int && stored > 0 ? stored : 0;
 
   /// Saves [settings] for the local vault at [path] (the path as opened) and
   /// changes no other vault's entry or preference.
@@ -447,17 +459,26 @@ class SettingsController extends StateNotifier<AppSettings> {
     state = state.copyWith(checkGrammar: value);
   }
 
-  /// Records whether the mobile keyboard bar's nudge played (Spec #327 R23)
-  /// and persists it.
   /// Stores the mind map Tab count of the key-hint strip (R32).
-  Future<void> setMindMapHintTabs(int value) async {}
+  Future<void> setMindMapHintTabs(int value) async {
+    await _prefs.setInt(_kMindMapHintTabs, value);
+    state = state.copyWith(mindMapHintTabs: value);
+  }
 
   /// Stores the mind map Return count of the key-hint strip (R32).
-  Future<void> setMindMapHintReturns(int value) async {}
+  Future<void> setMindMapHintReturns(int value) async {
+    await _prefs.setInt(_kMindMapHintReturns, value);
+    state = state.copyWith(mindMapHintReturns: value);
+  }
 
   /// Stores whether the mind map key-hint strip is hidden (R32).
-  Future<void> setMindMapKeyHintsHidden(bool value) async {}
+  Future<void> setMindMapKeyHintsHidden(bool value) async {
+    await _prefs.setBool(_kMindMapKeyHintsHidden, value);
+    state = state.copyWith(mindMapKeyHintsHidden: value);
+  }
 
+  /// Records whether the mobile keyboard bar's nudge played (Spec #327 R23)
+  /// and persists it.
   Future<void> setTableBarNudgeShown(bool value) async {
     await _prefs.setBool(_kTableBarNudgeShown, value);
     state = state.copyWith(tableBarNudgeShown: value);
