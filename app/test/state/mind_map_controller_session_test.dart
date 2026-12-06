@@ -7,6 +7,7 @@
 // text only.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_edits.dart';
+import 'package:open_memex_app/src/mind_map/mind_map_view_state.dart';
 import 'package:open_memex_app/src/state/mind_map_controller.dart';
 import 'package:open_memex_app/src/state/tabs_state.dart';
 
@@ -474,6 +475,45 @@ void main() {
       },
     );
 
+    test('typing finds the edited node by its text when its ancestor was renamed and a sibling added', () async {
+      final e = await wi358Map();
+      e.map.select([0, 1]);
+      e.map.startEdit();
+      const renamed =
+          '- Sights\n'
+          '  - Castle\n'
+          '  - Gate\n'
+          '  - Tram 28\n'
+          '- Eat\n'
+          '  - Market\n'
+          '- Stay\n';
+      expect(await e.external(body: renamed), isTrue);
+
+      e.map.updateEditText('Bus');
+      e.map.endEdit();
+
+      final want = renamed.replaceFirst('Tram 28', 'Bus');
+      expect(e.ms.doc.toBody(), want);
+      expect(e.state.contentMd, want);
+      expect(e.ms.selection, [0, 2]);
+    });
+
+    test('typing into a node whose branch another device deleted leaves that change as it is', () async {
+      final e = await wi358Map();
+      e.map.select([1, 0]);
+      e.map.startEdit();
+      const gone = '- See\n  - Castle\n  - Tram 28\n- Stay\n';
+      expect(await e.external(body: gone), isTrue);
+
+      e.map.updateEditText('Mall');
+      e.map.endEdit();
+
+      expect(e.ms.doc.toBody(), gone);
+      expect(e.state.contentMd, gone);
+      expect(e.ms.canUndo, isFalse);
+      expect(e.ms.editing, isNull);
+    });
+
     test('a new empty node is removed when its parent was renamed from elsewhere and the child count is the same', () async {
       final e = await wi358Map();
       e.map.select([1]);
@@ -649,5 +689,117 @@ void main() {
       expect(wi358NodeAt(e.ms.doc, [0, 2]).text, 'Walk');
       expect(e.stored(wi358MapId).contentMd, contains('Walk'));
     });
+  });
+
+  // Every command that names a node is carried across the end of a new-node
+  // session exactly as if it had been run on the document without that node:
+  // `at` builds the command with the paths of the document before the
+  // session (the new node at [1], so Eat is [2]) and `plain` with the paths
+  // of the document after it (Eat is [1]).
+  const taskBody =
+      '- See\n'
+      '  - Castle\n'
+      '  - Tram 28\n'
+      '- [ ] Eat\n'
+      '  - Market\n'
+      '- Stay\n';
+  final carried =
+      <
+        (String, String, MindMapCommand Function(List<int> Function(List<int>)))
+      >[
+        ('SetText', wi358Body, (p) => SetText(p([1]), 'Dine')),
+        ('AddChild', wi358Body, (p) => AddChild(p([1]))),
+        ('AddSiblingBelow', wi358Body, (p) => AddSiblingBelow(p([1]))),
+        ('AddSiblingAbove', wi358Body, (p) => AddSiblingAbove(p([1]))),
+        ('AddParent', wi358Body, (p) => AddParent(p([1, 0]))),
+        ('Delete', wi358Body, (p) => Delete(p([1]))),
+        ('DeleteKeepChildren', wi358Body, (p) => DeleteKeepChildren(p([1]))),
+        ('MoveUp', wi358Body, (p) => MoveUp(p([2]))),
+        ('MoveDown', wi358Body, (p) => MoveDown(p([1]))),
+        ('Indent', wi358Body, (p) => Indent(p([2]))),
+        ('Outdent', wi358Body, (p) => Outdent(p([1, 0]))),
+        ('SetSide', wi358Body, (p) => SetSide(p([1]), MindMapSide.left)),
+        ('MoveInto', wi358Body, (p) => MoveInto(p([2]), p([1]))),
+        ('ToggleFold', wi358Body, (p) => ToggleFold(p([1]))),
+        ('FoldSiblings', wi358Body, (p) => FoldSiblings(p([1]))),
+        ('ToggleTask', wi358Body, (p) => ToggleTask(p([1]))),
+        ('ToggleDone', taskBody, (p) => ToggleDone(p([1]))),
+        ('Link', wi358Body, (p) => Link(p([1]), 'Museum')),
+        ('TurnIntoNote', wi358Body, (p) => TurnIntoNote(p([1]), 'Museum')),
+      ];
+
+  group('every command is carried across the end of a new-node session', () {
+    for (final (name, body, make) in carried) {
+      for (final elsewhere in [false, true]) {
+        final label = elsewhere
+            ? '$name after a new node and a change from elsewhere acts as on the map without the new node'
+            : '$name after a new node acts as on the map without the new node';
+        test(label, () async {
+          const walk = '- Walk\n';
+          final control = await wi358Map(db: wi358Vault(body: body));
+          if (elsewhere) {
+            expect(await control.external(body: '$body$walk'), isTrue);
+          }
+          control.map.run(make((p) => p));
+          expect(
+            control.ms.canUndo || control.ms.editing != null,
+            isTrue,
+            reason: '$name changes the control map',
+          );
+
+          final e = await wi358Map(db: wi358Vault(body: body));
+          e.map.run(const AddSiblingBelow([0]));
+          expect(e.ms.editing!.path, [1]);
+          if (elsewhere) {
+            await e.fireDebounce();
+            expect(await e.external(body: '${e.ms.doc.toBody()}$walk'), isTrue);
+          }
+          // Paths after the new node at [1] move one slot down.
+          e.map.run(
+            make((p) => p.first >= 1 ? [p.first + 1, ...p.skip(1)] : p),
+          );
+
+          expect(e.ms.doc.toBody(), control.ms.doc.toBody());
+          expect(e.ms.viewState.toJson(), control.ms.viewState.toJson());
+          expect(e.ms.undoLabel, control.ms.undoLabel);
+          expect(e.ms.canUndo, control.ms.canUndo);
+          expect(e.ms.selection, control.ms.selection);
+          expect(e.ms.editing?.path, control.ms.editing?.path);
+        });
+      }
+    }
+
+    for (final elsewhere in [false, true]) {
+      test(
+        elsewhere
+            ? 'MoveTo into a sibling slot after a new node and a change from elsewhere acts as on the map without the new node'
+            : 'MoveTo into a sibling slot after a new node acts as on the map without the new node',
+        () async {
+          const walk = '- Walk\n';
+          final control = await wi358Map();
+          if (elsewhere) {
+            expect(await control.external(body: '$wi358Body$walk'), isTrue);
+          }
+          control.map.run(const MoveTo([2], [], 1));
+          expect(wi358MainTexts(control.ms.doc).take(3), [
+            'See',
+            'Stay',
+            'Eat',
+          ]);
+
+          final e = await wi358Map();
+          e.map.run(const AddSiblingBelow([0]));
+          if (elsewhere) {
+            await e.fireDebounce();
+            expect(await e.external(body: '${e.ms.doc.toBody()}$walk'), isTrue);
+          }
+          // Before Eat: slot 2 while the new node is still there.
+          e.map.run(const MoveTo([3], [], 2));
+
+          expect(e.ms.doc.toBody(), control.ms.doc.toBody());
+          expect(e.ms.undoLabel, control.ms.undoLabel);
+        },
+      );
+    }
   });
 }

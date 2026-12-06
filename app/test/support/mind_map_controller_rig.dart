@@ -60,7 +60,11 @@ String wi358BodyWith(String from, String to) {
 /// A vault with the map [wi358MapId] and the text note [wi358OtherId]. The
 /// map's frontmatter holds `mind_map` [mindMap] when given, or the verbatim
 /// JSON text [mindMapJson]; neither: no `mind_map` key.
-FakeVaultDb wi358Vault({Map<String, Object?>? mindMap, String? mindMapJson}) {
+FakeVaultDb wi358Vault({
+  Map<String, Object?>? mindMap,
+  String? mindMapJson,
+  String body = wi358Body,
+}) {
   final role = jsonEncode({'role': 'mind-map'});
   final String frontmatter;
   if (mindMapJson != null) {
@@ -74,7 +78,7 @@ FakeVaultDb wi358Vault({Map<String, Object?>? mindMap, String? mindMapJson}) {
     ..seedNote(
       id: wi358MapId,
       title: wi358Title,
-      content: wi358Body,
+      content: body,
       frontmatter: frontmatter,
       version: 3,
     )
