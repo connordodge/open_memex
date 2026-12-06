@@ -190,7 +190,8 @@ Widget _wi370App(Alignment railAlignment) => MaterialApp(
 /// Pumps the WI #370 rail (see the file header) in an 800x600 window
 /// ([size] when given), the rail column at [railAlignment], with [tabs] open
 /// (the first active) on [vault]; a hosted [vault] reports [features] as its
-/// server features.
+/// server features. [noCli] opens a local vault with no `memex` CLI
+/// (`canWrite` false); [noAccess] gives no vault access at all.
 Future<Wi370Rig> pumpWi370(
   WidgetTester tester, {
   Wi370Canvas? canvas,
@@ -199,6 +200,8 @@ Future<Wi370Rig> pumpWi370(
   List<WorkspaceTab> tabs = const [CanvasTab(W370.weekly)],
   Size size = const Size(800, 600),
   Alignment railAlignment = Alignment.topLeft,
+  bool noCli = false,
+  bool noAccess = false,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
@@ -223,11 +226,13 @@ Future<Wi370Rig> pumpWi370(
         vault is HostedVaultRef ? features : const <String>{},
       ),
       vaultAccessProvider.overrideWith(
-        (ref) => LocalVaultAccess(
-          vaultPath: '/vaults/My Vault',
-          cli: cli,
-          canvas: live,
-        ),
+        (ref) => noAccess
+            ? null
+            : LocalVaultAccess(
+                vaultPath: '/vaults/My Vault',
+                cli: noCli ? null : cli,
+                canvas: live,
+              ),
       ),
       tabsProvider.overrideWith((ref) {
         final n = TabsNotifier(
