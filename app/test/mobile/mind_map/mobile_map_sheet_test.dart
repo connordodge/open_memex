@@ -369,8 +369,8 @@ void main() {
       (tester) async {
         final rig = await pumpMobileMap(tester);
         final foldButton = find.byKey(const Key('mobile-map-sheet-fold'));
-        // A central Fold runs on a main branch, which the controller selects:
-        // tap the central node again before each read.
+        // The central node stays selected through each Fold; selecting it
+        // again before a read only taps it (the edit slot is empty).
         await rig.selectNode('c');
         expect(rig.textsUnder(foldButton), contains('Fold'));
         await rig.tapFold();
@@ -406,6 +406,40 @@ void main() {
         await rig.selectNode('c');
         expect(rig.textsUnder(foldButton), contains('Fold'));
         expect(rig.textsUnder(foldButton), isNot(contains('Unfold')));
+      },
+      variant: _ios,
+    );
+  });
+
+  group('AC10 AC11 Fold on the central node keeps it selected', () {
+    testWidgets(
+      'on the central node Fold then Fold again keeps the sheet on central idea and sends no PATCH',
+      (tester) async {
+        final rig = await pumpMobileMap(tester);
+        final foldButton = find.byKey(const Key('mobile-map-sheet-fold'));
+        await rig.selectNode('c');
+        expect(rig.ms().selection, isEmpty);
+        expect(rig.textsUnder(rig.sheet), contains('central idea'));
+
+        await rig.tapFold();
+
+        expect(mapNode('2.0'), findsNothing, reason: 'every branch folded');
+        expect(rig.ms().selection, isEmpty, reason: 'still the central node');
+        expect(rig.textsUnder(rig.sheet), contains('central idea'));
+        expect(rig.textsUnder(foldButton), contains('Unfold'));
+
+        await rig.tapFold();
+
+        expect(mapNode('2.0'), findsOneWidget, reason: 'every branch open');
+        expect(mapNode('0.0'), findsOneWidget);
+        expect(rig.ms().selection, isEmpty, reason: 'still the central node');
+        expect(rig.textsUnder(rig.sheet), contains('central idea'));
+        expect(rig.textsUnder(foldButton), contains('Fold'));
+        expect(rig.textsUnder(foldButton), isNot(contains('Unfold')));
+
+        await rig.fireDebounce();
+        await rig.fireDebounce();
+        expect(rig.patches(), isEmpty, reason: '0 PATCH');
       },
       variant: _ios,
     );
@@ -447,6 +481,13 @@ void main() {
         await rig.selectNode('2.0');
         expect(rig.ms().selection, [2, 0], reason: 'selecting still works');
         expect(rig.sheet.hitTestable(), findsOneWidget);
+
+        // A tap on the selected node asks the edit slot, unless the note is
+        // read only (the controller does not know the editor's read state).
+        await tester.pump(const Duration(milliseconds: 400));
+        await tapMapNode(tester, '2.0');
+        expect(rig.ms().selection, [2, 0]);
+        expect(log.edits, isEmpty, reason: 'no edit on a read only note');
 
         for (final key in [
           'mobile-map-sheet-fold',

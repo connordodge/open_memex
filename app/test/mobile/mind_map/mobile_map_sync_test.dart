@@ -10,9 +10,12 @@
 // reduced, and keeps the selected node in view.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/mind_map/mind_map_edits.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_view_state.dart';
 import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/mind_map_animation_config.dart';
+import 'package:open_memex_app/src/state/mind_map_view_providers.dart'
+    show MindMapViewport;
 
 import '../../support/fake_vault_server.dart';
 import '../../support/font_fetch_hold.dart';
@@ -199,6 +202,184 @@ void main() {
       expect(rig.ms().canUndo, isTrue);
       expect(rig.ms().undoLabel, 'Fold “Pastéis de nata”');
       expect(rig.ms().selection, [2, 0]);
+    }, variant: _ios);
+  });
+
+  group('AC18 live glow and label (R53, pack 372)', () {
+    const label = Key('mind-map-live-label');
+    const alpha = '- Alpha\n  - a1\n';
+    const withA2 = '- Alpha\n  - a1\n  - a2\n';
+    const withA3 = '- Alpha\n  - a1\n  - a2\n  - a3\n';
+
+    Future<MobileMapRig> pump(
+      WidgetTester tester, {
+      bool reduceMotion = true,
+    }) => pumpMobileMap(
+      tester,
+      title: 'Plan',
+      body: alpha,
+      viewState: _right,
+      reduceMotion: reduceMotion,
+    );
+
+    double opacityOfLabel(WidgetTester tester) => tester
+        .widget<Opacity>(
+          find.ancestor(of: find.byKey(label), matching: find.byType(Opacity)),
+        )
+        .opacity;
+
+    testWidgets(
+      'a node another device adds shows the updated label beside it for three seconds and then the label goes',
+      (tester) async {
+        final rig = await pump(tester);
+        expect(find.byKey(label), findsNothing, reason: 'nothing live yet');
+        final before = rig.viewport()!;
+
+        rig.notes.foreignWrite(mobileMapId, body: withA2);
+        await rig.poll();
+
+        expect(mapNode('0.1'), findsOneWidget, reason: 'the map reflowed');
+        expect(find.byKey(label), findsOneWidget);
+        expect(find.text('updated · just now'), findsOneWidget);
+        final card = rig.rectOf('0.1');
+        final chip = tester.getRect(find.byKey(label));
+        // The test font's wide cards leave no room at the node's right.
+        expect(card.right + 14 + 150, greaterThan(rig.viewRect.width));
+        expect(chip.left, closeTo(card.left, 0.5), reason: 'under the node');
+        expect(chip.top, closeTo(card.bottom + 6, 0.5), reason: '6 under');
+        expect(opacityOfLabel(tester), 1.0);
+
+        await rig.advance(const Duration(milliseconds: 2999));
+        expect(find.byKey(label), findsOneWidget, reason: 'still glowing');
+        rig.clock.advance(const Duration(milliseconds: 1));
+        await tester.pump();
+        expect(find.byKey(label), findsNothing, reason: 'Reduce Motion: gone');
+        expect(rig.ms().selection, isNull);
+        expect(rig.viewport()!.zoom, before.zoom, reason: 'never zooms');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'without Reduce Motion the label fades over 300 ms after the three seconds and then goes',
+      (tester) async {
+        final rig = await pump(tester, reduceMotion: false);
+        rig.notes.foreignWrite(mobileMapId, body: withA2);
+        await rig.poll();
+        expect(find.byKey(label), findsOneWidget);
+
+        await rig.advance(const Duration(milliseconds: 2999));
+        expect(find.byKey(label), findsOneWidget);
+        expect(opacityOfLabel(tester), 1.0, reason: 'no fade before 3 s');
+
+        rig.clock.advance(const Duration(milliseconds: 1));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 150));
+        expect(find.byKey(label), findsOneWidget, reason: 'fading');
+        expect(opacityOfLabel(tester), closeTo(0.5, 0.15));
+
+        await tester.pump(const Duration(milliseconds: 160));
+        await tester.pump();
+        expect(find.byKey(label), findsNothing, reason: 'faded out');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'the label sits 6 pt under the node when there is no room at its right',
+      (tester) async {
+        final rig = await pump(tester);
+        rig.notes.foreignWrite(mobileMapId, body: withA2);
+        await rig.poll();
+        final width = rig.viewRect.width;
+        final vp = rig.viewport()!;
+
+        // The node's right edge 1 pt inside the room the label needs (14 +
+        // its 150 pt), then 1 pt past it.
+        for (final (shift, right) in [(-1.0, true), (1.0, false)]) {
+          final card = rig.rectOf('0.1');
+          final dx = width - 14 - 150 + shift - card.right;
+          rig.viewportApi().set(
+            MindMapViewport(
+              offset: rig.viewport()!.offset + Offset(dx, 0),
+              zoom: vp.zoom,
+            ),
+          );
+          await tester.pump();
+          final moved = rig.rectOf('0.1');
+          final chip = tester.getRect(find.byKey(label));
+          if (right) {
+            expect(chip.left, closeTo(moved.right + 14, 0.5));
+            expect(chip.center.dy, closeTo(moved.center.dy, 0.5));
+          } else {
+            expect(chip.left, closeTo(moved.left, 0.5));
+            expect(chip.top, closeTo(moved.bottom + 6, 0.5));
+          }
+        }
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'the label goes with the glow set a second live change replaces and its three seconds start again',
+      (tester) async {
+        final rig = await pump(tester);
+        rig.notes.foreignWrite(mobileMapId, body: withA2);
+        await rig.poll();
+        expect(find.byKey(label), findsOneWidget);
+        final first = tester.getRect(find.byKey(label));
+
+        rig.notes.foreignWrite(mobileMapId, body: withA3);
+        await rig.poll();
+        expect(mapNode('0.2'), findsOneWidget);
+        expect(find.byKey(label), findsOneWidget, reason: 'one label');
+        final second = tester.getRect(find.byKey(label));
+        expect(
+          second.center.dy,
+          greaterThan(first.center.dy),
+          reason: 'it follows the newest node, not the first',
+        );
+        expect(second.top, closeTo(rig.rectOf('0.2').bottom + 6, 0.5));
+
+        // The first change's three seconds end one second from now: the
+        // second change's timer replaced it.
+        await rig.advance(const Duration(milliseconds: 2900));
+        expect(find.byKey(label), findsOneWidget, reason: '2.9 s after');
+        await rig.advance(const Duration(milliseconds: 100));
+        expect(find.byKey(label), findsNothing, reason: '3 s after');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a node the device itself adds and its saved echo show no live label',
+      (tester) async {
+        final rig = await pump(tester);
+
+        rig.map().run(const AddChild([0]));
+        await rig.settle();
+        expect(find.byKey(label), findsNothing, reason: 'own edit');
+        await rig.fireDebounce();
+        expect(rig.patches(), hasLength(1), reason: 'saved');
+        await rig.poll();
+        await rig.poll();
+
+        expect(find.byKey(label), findsNothing, reason: 'its own echo');
+        expect(rig.notes.notes[mobileMapId]!.version, greaterThan(3));
+      },
+      variant: _ios,
+    );
+
+    testWidgets('a live change that only removes nodes shows no live label', (
+      tester,
+    ) async {
+      final rig = await pump(tester);
+
+      rig.notes.foreignWrite(mobileMapId, body: '- Alpha\n');
+      await rig.poll();
+
+      expect(mapNode('0.0'), findsNothing, reason: 'the map reflowed');
+      expect(find.byKey(label), findsNothing);
     }, variant: _ios);
   });
 
