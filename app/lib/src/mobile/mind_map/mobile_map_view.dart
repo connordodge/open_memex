@@ -45,6 +45,14 @@ import 'mobile_map_slots.dart';
 /// (TD9: pan and zoom never lay out).
 int debugMobileMapLayoutRuns = 0;
 
+/// Builds the phone map's text measurer for a text scale (A3 AC23
+/// precedent). Tests override it to lay out with board text widths; null
+/// (the default) measures with `mindMapTextMeasurer(MindMapMetrics.phone)`.
+/// Read once per text scale, like the default measurer.
+@visibleForTesting
+final mobileMapMeasurerOverrideProvider =
+    Provider<MindMapMeasurer Function(TextScaler textScaler)?>((ref) => null);
+
 /// A tap selects the nearest card at most this far away (R61, D14), in
 /// screen points; farther from every card it clears the selection.
 const kMobileMapTapSlop = 22.0;
@@ -179,7 +187,10 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
     final scaler = MediaQuery.textScalerOf(context);
     if (scaler == _scaler && _target != null) return;
     _scaler = scaler;
-    _measurer = mindMapTextMeasurer(MindMapMetrics.phone, textScaler: scaler);
+    final override = ref.read(mobileMapMeasurerOverrideProvider);
+    _measurer = override != null
+        ? override(scaler)
+        : mindMapTextMeasurer(MindMapMetrics.phone, textScaler: scaler);
     _relayout(ref.read(mindMapControllerProvider(_noteId)), animate: false);
   }
 
