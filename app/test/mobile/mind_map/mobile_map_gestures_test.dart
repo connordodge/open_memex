@@ -71,6 +71,45 @@ void main() {
       variant: _ios,
     );
 
+    for (final (name, gap, selects) in [
+      ('a tap 22 pt right of a card still selects that node', 22.0, true),
+      (
+        'a tap 22 and a half pt right of a card clears the selection',
+        22.5,
+        false,
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        final rig = await pumpMobileMap(tester);
+        String? target;
+        for (final key in _rightEdgeCandidates) {
+          await rig.actualSizeOn(key);
+          final r = rig.rectOf(key);
+          final p = Offset(r.right + gap, r.center.dy);
+          if (!rig.visibleMapRect.deflate(4).contains(p)) continue;
+          if (_nearestOther(rig, p, key).$2 <= 24) continue;
+          target = key;
+          break;
+        }
+        expect(target, isNotNull, reason: 'a card with room at its right');
+        await rig.selectNode('0.0');
+        expect(rig.ms().selection, [0, 0]);
+        await rig.actualSizeOn(target!);
+        // Rects moved with the pan: aim again at the same gap.
+        final r = rig.rectOf(target);
+        final p = Offset(r.right + gap, r.center.dy);
+
+        await tester.tapAt(p);
+        await tester.pump();
+
+        expect(
+          rig.ms().selection,
+          selects ? _path(target) : isNull,
+          reason: '$gap pt from the card, slop 22',
+        );
+      }, variant: _ios);
+    }
+
     testWidgets(
       'a tap 24 pt from every card clears the selection after a single pump',
       (tester) async {
@@ -96,7 +135,10 @@ void main() {
         final lower = rig.rectOf('0.1');
         final gap = lower.top - upper.bottom;
         expect(gap, closeTo(10, 0.5), reason: 'the phone sibling gap');
-        final x = (upper.left + upper.right) / 2;
+        // The test font makes the cards wide: aim 20 pt inside their left
+        // edge so the tap stays on the 390 pt screen.
+        final x = upper.left + 20;
+        expect(x, lessThan(390), reason: 'the tap point is on screen');
 
         await tester.tapAt(Offset(x, upper.bottom + 2));
         await tester.pump();
@@ -104,7 +146,11 @@ void main() {
 
         // Past the double-tap timeout, so the next tap is a new gesture.
         await tester.pump(const Duration(milliseconds: 400));
-        await tester.tapAt(Offset(x, lower.top - 2));
+        // Selecting may pan the map to keep the card in view: read again.
+        final lowerNow = rig.rectOf('0.1');
+        final x2 = lowerNow.left + 20;
+        expect(x2, lessThan(390), reason: 'the tap point is on screen');
+        await tester.tapAt(Offset(x2, lowerNow.top - 2));
         await tester.pump();
         expect(rig.ms().selection, [0, 1], reason: 'nearer the lower card');
       },

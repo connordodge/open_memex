@@ -363,6 +363,52 @@ void main() {
       await rig.fireDebounce();
       expect(rig.patches(), hasLength(1));
     }, variant: _ios);
+
+    testWidgets(
+      'on the central node Fold reads Unfold once every main branch is folded and Unfold shows them again',
+      (tester) async {
+        final rig = await pumpMobileMap(tester);
+        final foldButton = find.byKey(const Key('mobile-map-sheet-fold'));
+        // A central Fold runs on a main branch, which the controller selects:
+        // tap the central node again before each read.
+        await rig.selectNode('c');
+        expect(rig.textsUnder(foldButton), contains('Fold'));
+        await rig.tapFold();
+        await rig.selectNode('c');
+        expect(
+          rig.textsUnder(foldButton),
+          contains('Unfold'),
+          reason: 'every main branch is folded',
+        );
+
+        // One main branch opened again: the central node offers Fold.
+        await rig.selectNode('2');
+        expect(rig.textsUnder(foldButton), contains('Unfold'));
+        await rig.tapFold();
+        expect(mapNode('2.0'), findsOneWidget, reason: 'branch 2 reopened');
+        await rig.selectNode('c');
+        expect(
+          rig.textsUnder(foldButton),
+          contains('Fold'),
+          reason: 'not every main branch is folded any more',
+        );
+        expect(rig.textsUnder(foldButton), isNot(contains('Unfold')));
+
+        // Fold all again, then Unfold shows every branch's children.
+        await rig.tapFold();
+        expect(mapNode('2.0'), findsNothing);
+        await rig.selectNode('c');
+        expect(rig.textsUnder(foldButton), contains('Unfold'));
+        await rig.tapFold();
+        for (final key in ['0.0', '1.0', '2.0', '3.0', '4.0']) {
+          expect(mapNode(key), findsOneWidget, reason: '$key shown again');
+        }
+        await rig.selectNode('c');
+        expect(rig.textsUnder(foldButton), contains('Fold'));
+        expect(rig.textsUnder(foldButton), isNot(contains('Unfold')));
+      },
+      variant: _ios,
+    );
   });
 
   group('AC11 a fold undone inside the debounce', () {
