@@ -29,14 +29,27 @@ enum ServerProbeKind {
   agentToken,
 }
 
+/// The newest answer to a [HostedClient.probeServer] for each server URL in
+/// this container, from any client, an unreachable one included. An offline
+/// open reads it: when the newest probe of its server's URL connected (the
+/// edit-URL Save's probe, say), it takes that probe's `features` (D6) and
+/// its client does not probe the server again.
+final latestServerProbesProvider = Provider<Map<String, ServerProbe>>(
+  (_) => <String, ServerProbe>{},
+);
+
 /// A [HostedClient.probeServer] result. [serverVersion] is the server's
 /// `server_version` for [ServerProbeKind.connected] and
 /// [ServerProbeKind.apiMismatch] (the L9 message names it), else null.
 class ServerProbe {
-  const ServerProbe(this.kind, {this.serverVersion});
+  const ServerProbe(this.kind, {this.serverVersion, this.features = const []});
 
   final ServerProbeKind kind;
   final String? serverVersion;
+
+  /// The string entries of a connected server's info `features` list (D6);
+  /// empty when the list is missing or not a list.
+  final List<String> features;
 }
 
 /// What `GET /api/v1/agent-token` answered (Spec #197 R63, R65-R67;
@@ -147,9 +160,28 @@ class HostedClient {
     required this._serverUrl,
     required this._accessToken,
     required http.Client httpClient,
+    this._onConnectedProbe,
+    this._probeWhenAnswered = false,
   }) : _http = httpClient;
 
   final Ref _ref;
+
+  /// Called with this client and the probe after each [probeServer] that
+  /// connected (the hosted open keeps the server's `features` current, D6).
+  final void Function(HostedClient client, ServerProbe probe)?
+  _onConnectedProbe;
+
+  /// Whether a request the server answers starts a [probeServer] while no
+  /// probe of this client has been answered (an offline open's client: its
+  /// server's `features` are known only from a probe, D6).
+  final bool _probeWhenAnswered;
+
+  /// Whether the server answered a [probeServer] of this client (any kind
+  /// but [ServerProbeKind.unreachable]).
+  bool _probeAnswered = false;
+
+  /// The [probeServer] calls of this client still waiting for an answer.
+  int _probesInFlight = 0;
 
   /// The saved server's id: the `hostedConnectionStatusProvider` key.
   final String serverId;
@@ -289,6 +321,27 @@ class HostedClient {
 
   /// `GET /api/v1/info`: the app's only `api_version` check. Never throws.
   Future<ServerProbe> probeServer() async {
+    _probesInFlight++;
+    try {
+      final probe = await _probe();
+      if (probe.kind != ServerProbeKind.unreachable) _probeAnswered = true;
+      _ref.read(latestServerProbesProvider)[_serverUrl] = probe;
+      return probe;
+    } finally {
+      _probesInFlight--;
+    }
+  }
+
+  /// A request was answered: with [_probeWhenAnswered], while no probe of
+  /// this client has been answered and none is waiting, starts one (so an
+  /// offline open that comes back online through a read or a poll learns
+  /// the server's `features` without a resume or a Retry).
+  void _probeIfUnanswered() {
+    if (!_probeWhenAnswered || _probeAnswered || _probesInFlight > 0) return;
+    unawaited(probeServer());
+  }
+
+  Future<ServerProbe> _probe() async {
     final http.Response response;
     try {
       response = await _exchange('GET', _uri('/api/v1/info', null), null);
@@ -313,12 +366,17 @@ class HostedClient {
           ? HostedConnectionStatus.connected
           : HostedConnectionStatus.incompatible,
     );
+    if (probe.kind == ServerProbeKind.connected) {
+      _onConnectedProbe?.call(this, probe);
+    }
     return probe;
   }
 
   /// What an info [response] (not a 401) says: notMemex unless it is a 2xx
   /// JSON object with a string `server_version` and an integer
-  /// `api_version`; apiMismatch when that version isn't [kApiVersion].
+  /// `api_version`; apiMismatch when that version isn't [kApiVersion]. A
+  /// connected probe keeps the string entries of the info's `features` list
+  /// (D6); a missing or non-list `features` reads as none.
   static ServerProbe _readInfo(http.Response response) {
     const notMemex = ServerProbe(ServerProbeKind.notMemex);
     if (!_isSuccess(response.statusCode)) return notMemex;
@@ -327,11 +385,19 @@ class HostedClient {
     final serverVersion = info['server_version'];
     final apiVersion = info['api_version'];
     if (serverVersion is! String || apiVersion is! int) return notMemex;
+    if (apiVersion != kApiVersion) {
+      return ServerProbe(
+        ServerProbeKind.apiMismatch,
+        serverVersion: serverVersion,
+      );
+    }
+    final features = info['features'];
     return ServerProbe(
-      apiVersion == kApiVersion
-          ? ServerProbeKind.connected
-          : ServerProbeKind.apiMismatch,
+      ServerProbeKind.connected,
       serverVersion: serverVersion,
+      features: features is List
+          ? List.unmodifiable(features.whereType<String>())
+          : const [],
     );
   }
 
@@ -353,6 +419,7 @@ class HostedClient {
       });
     }
     _record(HostedConnectionStatus.connected);
+    _probeIfUnanswered();
     if (!_isSuccess(response.statusCode)) {
       if (error != null) throw MemexException.fromC1(operation, error);
       // Never the body: a proxy page may echo the request headers.
@@ -394,6 +461,7 @@ class HostedClient {
       });
     }
     _record(HostedConnectionStatus.connected);
+    _probeIfUnanswered();
     if (!_isSuccess(response.statusCode)) {
       if (error != null) throw MemexException.fromC1(operation, error);
       throw HostedStatusException(operation, response.statusCode);

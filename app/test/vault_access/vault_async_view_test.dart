@@ -26,7 +26,7 @@ class _Wi70GatedNotesAccess extends LocalNotesAccess {
   final gates = <Completer<List<NoteListItem>>>[];
 
   @override
-  Future<List<NoteListItem>> listNotes({int limit = 200}) {
+  Future<List<NoteListItem>> listNotes({int limit = 200, String? role}) {
     final gate = Completer<List<NoteListItem>>();
     gates.add(gate);
     return gate.future;

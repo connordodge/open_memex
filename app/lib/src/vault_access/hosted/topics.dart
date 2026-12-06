@@ -125,12 +125,21 @@ class HostedTopicsAccess implements TopicsAccess {
     });
   }
 
-  /// `GET /unsorted`.
+  /// `GET /unsorted`, without mind maps: an older server still lists them
+  /// (Spec #349 D8).
   @override
   Future<List<UnsortedNoteRow>> unsortedNotes() async {
     const op = 'unsorted notes';
     final json = await _call('GET', '/unsorted', operation: op);
-    return _parsed(op, json, (json) => _rowsOf(json['notes'], _unsortedRow));
+    final rows = _parsed(
+      op,
+      json,
+      (json) => _rowsOf(json['notes'], _unsortedRow),
+    );
+    return [
+      for (final row in rows)
+        if (row.role != 'mind-map') row,
+    ];
   }
 
   // ---------- writes (and CLI-served reads) ----------

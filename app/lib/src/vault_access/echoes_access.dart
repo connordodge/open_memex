@@ -27,7 +27,7 @@ class Echo {
   });
 
   /// Parses one V4 echo object: `note_id`, `note_title`, `note_role` (null,
-  /// `daily` or `topic`), `day` (null or `YYYY-MM-DD`), `passage`,
+  /// `daily`, `topic` or `mind-map`), `day` (null or `YYYY-MM-DD`), `passage`,
   /// `start_byte` (int or null) and `note_updated_at` (ms epoch). A nullable
   /// key may be absent. A missing required key, or a value of the wrong
   /// type, throws [FormatException].

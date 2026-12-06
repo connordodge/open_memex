@@ -71,6 +71,9 @@ class EditorNotesAccess extends LocalNotesAccess {
   /// The bodies sent with each `updateNote`, in order.
   final updateBodies = <String>[];
 
+  /// The `mindMap` sent with each `updateNote`, in order (null: none sent).
+  final updateMindMaps = <Map<String, Object?>?>[];
+
   @override
   Future<Note?> getNote(String id) async {
     reads.add('getNote:$id');
@@ -104,9 +107,11 @@ class EditorNotesAccess extends LocalNotesAccess {
     String? title,
     required String contentMd,
     bool noRenameLinks = false,
+    Map<String, Object?>? mindMap,
   }) async {
     writes.add('updateNote:$noteId@$expectedVersion');
     updateBodies.add(contentMd);
+    updateMindMaps.add(mindMap);
     _throwIfFailing();
     return super.updateNote(
       noteId: noteId,
@@ -114,6 +119,7 @@ class EditorNotesAccess extends LocalNotesAccess {
       title: title,
       contentMd: contentMd,
       noRenameLinks: noRenameLinks,
+      mindMap: mindMap,
     );
   }
 

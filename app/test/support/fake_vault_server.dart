@@ -133,6 +133,19 @@ Exception? fakeTransportException(FakeServerFailure failure, Uri uri) {
   };
 }
 
+/// The `features` list of the recorded `GET /api/v1/info` row
+/// (`server/info.json`, Spec #349 D6), or null when it has none: what a
+/// [FakeVaultServer] needs to replay that row unchanged.
+List<String>? fixtureServerFeatures() {
+  final info = jsonDecode(
+    File(p.join(apiV1FixturesDir, 'server', 'info.json')).readAsStringSync(),
+  ) as Map<String, Object?>;
+  return switch (info['features']) {
+    final List<Object?> list => [for (final f in list) f! as String],
+    _ => null,
+  };
+}
+
 class _Wi77Route {
   _Wi77Route(this.status, this.body, this.contentType);
 
@@ -146,8 +159,18 @@ class _Wi77Route {
 const _transportHeaders = {'content-type', 'content-length'};
 
 class FakeVaultServer {
-  FakeVaultServer({this.token = fakeServerToken, String url = fakeServerUrl})
-    : url = Uri.parse(url);
+  FakeVaultServer({
+    this.token = fakeServerToken,
+    String url = fakeServerUrl,
+    this.features,
+  }) : url = Uri.parse(url);
+
+  /// Spec #349 D6: the `features` list `GET /api/v1/info` answers with; null
+  /// (the default) answers the info body with no `features` key (an older
+  /// server), even though the recorded `server/info.json` row lists some.
+  /// A test that replays that row as recorded passes
+  /// [fixtureServerFeatures].
+  List<String>? features;
 
   /// The server's access token. Change it to make the client's token wrong.
   String token;
@@ -335,14 +358,17 @@ class FakeVaultServer {
       return _vaultNotFound(request, vault);
     }
 
-    final row = _pickRow(request, path);
+    final row = _pickRow(request, path, request.url.queryParameters);
     if (row != null) {
+      final body = File(p.join(row.domainDir, row.response)).readAsStringSync();
       return _response(
         request,
         row.status,
-        File(p.join(row.domainDir, row.response)).readAsStringSync(),
+        _isServerInfo(request, path) ? _withFeatures(body) : body,
       );
     }
+    final byRole = _notesByRole(request, path);
+    if (byRole != null) return byRole;
     if (vault != null && !_knownVaults().contains(vault.toLowerCase())) {
       return _vaultNotFound(request, vault);
     }
@@ -382,11 +408,77 @@ class FakeVaultServer {
           name.toLowerCase(),
   };
 
-  FixtureRow? _pickRow(http.Request request, String path) {
+  /// Spec #349 D6: `GET /api/v1/info`, which answers with [features].
+  static bool _isServerInfo(http.Request request, String path) =>
+      request.method == 'GET' && path == '/api/v1/info';
+
+  /// The info [body] with its `features` key set to [features], or dropped
+  /// when [features] is null (an older server). A body that is not a JSON
+  /// object, or needs no change, is kept as is.
+  String _withFeatures(String body) {
+    final Object? info;
+    try {
+      info = jsonDecode(body);
+    } on FormatException {
+      return body;
+    }
+    if (info is! Map<String, Object?>) return body;
+    final list = features;
+    if (list == null && !info.containsKey('features')) return body;
+    return jsonEncode({
+      for (final e in info.entries)
+        if (e.key != 'features') e.key: e.value,
+      'features': ?list,
+    });
+  }
+
+  /// Spec #349 D5 (lesson #304): `GET /vaults/<name>/api/v1/notes?…&role=R`
+  /// that no row answers is the 2xx row of the same query without `role`,
+  /// its `notes` kept to those whose `role` is R. Null when the request is
+  /// not a role list or no such row answers.
+  http.Response? _notesByRole(http.Request request, String path) {
+    final query = request.url.queryParameters;
+    final role = query['role'];
+    final segments = Uri(path: path).pathSegments;
+    if (request.method != 'GET' ||
+        role == null ||
+        segments.length != 5 ||
+        segments[0] != 'vaults' ||
+        segments[4] != 'notes') {
+      return null;
+    }
+    final row = _pickRow(request, path, {
+      for (final e in query.entries)
+        if (e.key != 'role') e.key: e.value,
+    }, record: false);
+    if (row == null || row.status ~/ 100 != 2) return null;
+    final json = row.readResponseJson();
+    if (json is! Map<String, Object?> || json['notes'] is! List) return null;
+    return _response(
+      request,
+      200,
+      jsonEncode({
+        ...json,
+        'notes': [
+          for (final note in json['notes']! as List)
+            if (note is Map && note['role'] == role) note,
+        ],
+      }),
+    );
+  }
+
+  /// The row that answers [request] at [path] with [query]; [record] counts
+  /// it as served.
+  FixtureRow? _pickRow(
+    http.Request request,
+    String path,
+    Map<String, String> query, {
+    bool record = true,
+  }) {
     final candidates = <FixtureRow>[];
     var best = -1;
     for (final row in _rows) {
-      final score = _matchScore(row, request, path);
+      final score = _matchScore(row, request, path, query);
       if (score == null) continue;
       if (score > best) {
         best = score;
@@ -399,16 +491,21 @@ class FakeVaultServer {
       (r) => (_served[r] ?? 0) == 0,
       orElse: () => candidates.last,
     );
-    _served[row] = (_served[row] ?? 0) + 1;
+    if (record) _served[row] = (_served[row] ?? 0) + 1;
     return row;
   }
 
   /// Null when [row] doesn't answer [request]; else how specific it is.
-  int? _matchScore(FixtureRow row, http.Request request, String path) {
+  int? _matchScore(
+    FixtureRow row,
+    http.Request request,
+    String path,
+    Map<String, String> query,
+  ) {
     if (row.method != request.method) return null;
     final rowUri = Uri.parse(row.path);
     if (rowUri.path != path) return null;
-    if (!_sameQuery(rowUri.queryParameters, request.url.queryParameters)) {
+    if (!_sameQuery(rowUri.queryParameters, query)) {
       return null;
     }
     var score = 0;
@@ -488,7 +585,7 @@ class FakeVaultServer {
         _response(request, 413, _errorsFile('payload_too_large.json')),
       );
     }
-    if (request.method == 'GET' && path == '/api/v1/info') {
+    if (_isServerInfo(request, path)) {
       return Future.value(
         _response(
           request,
@@ -496,6 +593,7 @@ class FakeVaultServer {
           jsonEncode({
             'api_version': kApiVersion,
             'server_version': attachmentRoutesMissing ? '0.6.0' : '0.11.0',
+            'features': ?features,
           }),
         ),
       );

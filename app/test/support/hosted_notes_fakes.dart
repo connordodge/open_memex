@@ -64,6 +64,9 @@ class HostedNotesAccess extends LocalNotesAccess {
   /// The `title` sent with each `updateNote`, in order (null: unchanged).
   final updateTitles = <String?>[];
 
+  /// The `mindMap` sent with each `updateNote`, in order (null: none sent).
+  final updateMindMaps = <Map<String, Object?>?>[];
+
   /// When set, every `getNote` records itself and the outcome, then throws
   /// this (a read that can't reach the server).
   Object? readError;
@@ -140,10 +143,12 @@ class HostedNotesAccess extends LocalNotesAccess {
     String? title,
     required String contentMd,
     bool noRenameLinks = false,
+    Map<String, Object?>? mindMap,
   }) {
     writes.add('updateNote:$noteId@$expectedVersion');
     updateBodies.add(contentMd);
     updateTitles.add(title);
+    updateMindMaps.add(mindMap);
     return _write(
       () => super.updateNote(
         noteId: noteId,
@@ -151,6 +156,7 @@ class HostedNotesAccess extends LocalNotesAccess {
         title: title,
         contentMd: storedForm?.call(contentMd) ?? contentMd,
         noRenameLinks: noRenameLinks,
+        mindMap: mindMap,
       ),
     );
   }

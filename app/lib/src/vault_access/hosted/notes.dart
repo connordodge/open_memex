@@ -44,25 +44,36 @@ class HostedNotesAccess implements NotesAccess {
 
   static int _int(Object? n) => (n as num).toInt();
 
+  /// A list or titles row's `role`: null when absent (an older server) or
+  /// not a string.
+  static String? _role(Map<String, Object?> row) {
+    final role = row['role'];
+    return role is String ? role : null;
+  }
+
   // ---------- reads ----------
 
   @override
-  Future<List<NoteListItem>> listNotes({int limit = 200}) async {
+  Future<List<NoteListItem>> listNotes({int limit = 200, String? role}) async {
     final json = await _call(
       'GET',
       '/notes',
       operation: 'get',
-      query: {'limit': '$limit'},
+      query: {'limit': '$limit', 'role': ?role},
     );
     return [
       for (final r in _rows(json['notes']))
-        NoteListItem(
-          id: r['id'] as String,
-          title: r['title'] as String,
-          snippet: r['snippet'] as String,
-          version: _int(r['version']),
-          updatedAt: _int(r['updated_at']),
-        ),
+        // An older server ignores `?role=`: never let it leak other notes
+        // into a role list (Spec #349 TD8).
+        if (role == null || _role(r) == role)
+          NoteListItem(
+            id: r['id'] as String,
+            title: r['title'] as String,
+            snippet: r['snippet'] as String,
+            version: _int(r['version']),
+            updatedAt: _int(r['updated_at']),
+            role: _role(r),
+          ),
     ];
   }
 
@@ -112,6 +123,7 @@ class HostedNotesAccess implements NotesAccess {
           id: r['id'] as String,
           title: r['title'] as String,
           updatedAt: _int(r['updated_at']),
+          role: _role(r),
         ),
     ];
   }
@@ -234,6 +246,7 @@ class HostedNotesAccess implements NotesAccess {
     String? title,
     required String contentMd,
     bool noRenameLinks = false,
+    Map<String, Object?>? mindMap,
   }) async {
     final json = await _call(
       'PATCH',
@@ -244,6 +257,7 @@ class HostedNotesAccess implements NotesAccess {
         if (title != null && title.isNotEmpty) 'title': title,
         'content_md': contentMd,
         if (noRenameLinks) 'no_rename_links': true,
+        'mind_map': ?mindMap,
       },
     );
     return NoteUpdateResult(
