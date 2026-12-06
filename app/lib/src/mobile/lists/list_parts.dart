@@ -12,6 +12,7 @@ import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../../vault_access/vault_scoped.dart';
+import 'notes_list.dart' show MobileNotesSort;
 
 /// A row title: Inter Tight 17/1.29 `fg0`.
 TextStyle mobileRowTitleStyle() =>
@@ -268,4 +269,22 @@ class MobileAsyncList<T> extends ConsumerWidget {
     if (value.hasError) return MobileListNotLoaded(onReload: onReload);
     return const SizedBox.shrink();
   }
+}
+
+/// The lists' shared sort control (WI #371: the Notes and Maps tabs), keyed
+/// by its list (`mobile-notes-sort`, `mobile-maps-sort`): "Recently edited" |
+/// "A–Z", each segment a VoiceOver button marked selected when chosen.
+// WI #371 skeleton: the implementer moves the Notes tab's control here.
+class MobileSortControl extends StatelessWidget {
+  const MobileSortControl({
+    super.key,
+    required this.sort,
+    required this.onChanged,
+  });
+
+  final MobileNotesSort sort;
+  final ValueChanged<MobileNotesSort> onChanged;
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }

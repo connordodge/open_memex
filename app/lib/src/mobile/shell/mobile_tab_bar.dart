@@ -16,6 +16,8 @@ String mobileTabLabel(MobileTab tab) => switch (tab) {
   MobileTab.topics => 'Topics',
   MobileTab.notes => 'Notes',
   MobileTab.tags => 'Tags',
+  // WI #371 skeleton: the implementer gives Maps its label.
+  MobileTab.maps => '',
 };
 
 /// A tab's icon (pack 258).
@@ -25,6 +27,8 @@ IconData mobileTabIcon(MobileTab tab) => switch (tab) {
   MobileTab.topics => LucideIcons.folderTree,
   MobileTab.notes => LucideIcons.fileText,
   MobileTab.tags => LucideIcons.hash,
+  // WI #371 skeleton: the implementer gives Maps the map icon.
+  MobileTab.maps => const IconData(0),
 };
 
 /// The robot Key of [tab]'s item, in the tab bar or the iPad's tab pill.

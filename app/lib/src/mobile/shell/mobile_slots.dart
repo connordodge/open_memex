@@ -57,6 +57,13 @@ final mobileTagsRootSlotProvider = Provider<WidgetBuilder>(
       (_) => const MobileTagsList(),
 );
 
+/// The Maps tab's root list (WI #371).
+// WI #371 skeleton: the implementer fills it with `MobileMapsList`.
+final mobileMapsRootSlotProvider = Provider<WidgetBuilder>(
+  (ref) =>
+      (_) => const SizedBox.shrink(),
+);
+
 /// The root slot of [tab].
 Provider<WidgetBuilder> mobileTabRootSlot(MobileTab tab) => switch (tab) {
   MobileTab.today => mobileTodayRootSlotProvider,
@@ -64,6 +71,7 @@ Provider<WidgetBuilder> mobileTabRootSlot(MobileTab tab) => switch (tab) {
   MobileTab.topics => mobileTopicsRootSlotProvider,
   MobileTab.notes => mobileNotesRootSlotProvider,
   MobileTab.tags => mobileTagsRootSlotProvider,
+  MobileTab.maps => mobileMapsRootSlotProvider,
 };
 
 /// Extra trailing actions of a tab root's nav bar, after its search button

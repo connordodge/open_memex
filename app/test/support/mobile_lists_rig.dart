@@ -202,6 +202,9 @@ void serveListsFixtures(
           },
     ],
   });
+  // WI #371 (lesson #304): the Maps tab's list (`GET /notes?limit=200&
+  // role=mind-map`); these fixtures hold no mind maps.
+  json('/notes?limit=200&role=mind-map', {'notes': <Object>[]});
   final titles = [
     if (!empty)
       for (final e in listsTitles.entries)
