@@ -22,6 +22,7 @@ class EditorToolbar extends StatelessWidget {
     required this.onToggleRight,
     this.sourceMode = false,
     this.onToggleSource,
+    this.trailing,
   });
   final Note? note;
   final String? vaultPath;
@@ -35,6 +36,10 @@ class EditorToolbar extends StatelessWidget {
   /// Switches the body between the segmented view and Source; the `Source`
   /// toggle (Key `editor-source-toggle`) shows only when non-null.
   final VoidCallback? onToggleSource;
+
+  /// A slot before share and the note menu (a mind map's Map/Text toggle in
+  /// Text view, D3-15).
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -53,6 +58,10 @@ class EditorToolbar extends StatelessWidget {
           if (status == SaveStatus.error)
             const OmChip(label: 'save failed', tone: ChipTone.danger),
           const SizedBox(width: 8),
+          if (trailing case final trailing?) ...[
+            trailing,
+            const SizedBox(width: 8),
+          ],
           if (onToggleSource != null) ...[
             _SourceToggle(active: sourceMode, onTap: onToggleSource!),
             const SizedBox(width: 4),

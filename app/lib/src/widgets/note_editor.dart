@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../db.dart';
+import '../mind_map/mind_map_document.dart' show mindMapRole;
 import '../state/echo_scroll_target.dart';
 import '../state/editor_controller.dart';
 import '../state/note_reveal.dart';
@@ -51,14 +52,28 @@ import 'outline/section_tracker.dart';
 /// on the active tab jumps once, after the note's layout, to the offset
 /// [TabsNotifier.takeScrollRestore] hands out or else to the top. An echo's
 /// target or a [noteRevealProvider] request lands instead (#66, D3).
+///
+/// A mind map note is hydrated by its `MindMapNoteHost`, never here (D10):
+/// with [hydrate] true this editor loads no map note, and the host's Text
+/// view passes [hydrate] false, so the editor takes its text from the
+/// editor state and never calls `loadNote` (switching views loses nothing
+/// typed).
 class NoteEditor extends ConsumerStatefulWidget {
   const NoteEditor({
     super.key,
     required this.rightPanelOpen,
     required this.onToggleRightPanel,
+    this.hydrate = true,
+    this.toolbarTrailing,
   });
   final bool rightPanelOpen;
   final VoidCallback onToggleRightPanel;
+
+  /// False: a host loaded the note (a mind map's Text view, D10).
+  final bool hydrate;
+
+  /// Shown at the toolbar's trailing end (the Map/Text toggle, D3-15).
+  final Widget? toolbarTrailing;
 
   @override
   ConsumerState<NoteEditor> createState() => _NoteEditorState();
@@ -149,14 +164,17 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
 
   void _hydrate(Note? note, EditorController controller) {
     if (note?.id == _hydratedFor) return;
+    // A mind map note is its host's to load (D10).
+    if (widget.hydrate && note?.role == mindMapRole) return;
     _hydratedFor = note?.id;
     _hydratedNote = note;
     // A virtual Today note that just became [note] keeps the editor's text
     // (typing may still be going on); any other note loads, in the
-    // segmented view.
-    final resolved = note != null && controller.takeResolved(note.id);
+    // segmented view. A host that hydrated the note already loaded it.
+    final resolved =
+        widget.hydrate && note != null && controller.takeResolved(note.id);
     if (!resolved) {
-      controller.loadNote(note);
+      if (widget.hydrate) controller.loadNote(note);
       _view = _BodyView.segmented;
     }
     // Rebuild with the hydrated note (this may run outside a build).
@@ -601,13 +619,15 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
     if (ref.exists(tabsProvider)) ref.listen<TabsState>(tabsProvider, _onTabs);
     ref.listen<PendingReveal?>(noteRevealProvider, _onReveal);
     ref.listen<EditorStateValue>(editorControllerProvider, _followSource);
-    ref.listen<AsyncValue<VaultScoped<Note?>>>(
-      editorNoteAsyncProvider,
-      (_, curr) => _hydrate(
-        currentVaultData(curr, ref.read(currentVaultProvider))?.value,
-        controller,
-      ),
-    );
+    if (widget.hydrate) {
+      ref.listen<AsyncValue<VaultScoped<Note?>>>(
+        editorNoteAsyncProvider,
+        (_, curr) => _hydrate(
+          currentVaultData(curr, ref.read(currentVaultProvider))?.value,
+          controller,
+        ),
+      );
+    }
     if (note != null && _hydratedFor != note.id) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -642,6 +662,7 @@ class _NoteEditorState extends ConsumerState<NoteEditor> {
               onToggleRight: widget.onToggleRightPanel,
               sourceMode: _sourceMode,
               onToggleSource: note == null ? null : _toggleSource,
+              trailing: widget.toolbarTrailing,
             ),
           ),
           const OmHairline(),

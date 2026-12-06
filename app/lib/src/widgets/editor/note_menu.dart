@@ -29,9 +29,13 @@ import 'segment_view.dart' show SegmentViewState;
 
 /// The editor toolbar's ellipsis button (Key `note-menu-button`). It opens
 /// [NoteMenu] for the open note, and is disabled when no note is open.
+///
+/// [mindMap]: the Map view's More button (pack 359: 28×28, r6, 1 line2) with
+/// the map variant of the menu (R24, L32).
 class NoteMenuButton extends ConsumerWidget {
-  const NoteMenuButton({super.key, required this.note});
+  const NoteMenuButton({super.key, required this.note, this.mindMap = false});
   final Note? note;
+  final bool mindMap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -48,18 +52,33 @@ class NoteMenuButton extends ConsumerWidget {
       ),
       menuChildren: [
         if (note != null)
-          NoteMenu(note: note, hostContext: context, hostRef: ref),
+          NoteMenu(
+            note: note,
+            hostContext: context,
+            hostRef: ref,
+            mindMap: mindMap,
+          ),
       ],
-      builder: (context, controller, _) => OmButton(
-        key: const Key('note-menu-button'),
-        kind: OmButtonKind.ghost,
-        size: 26,
-        icon: LucideIcons.ellipsis,
-        onPressed: note == null
-            ? null
-            : () => controller.isOpen ? controller.close() : controller.open(),
-        tooltip: 'more',
-      ),
+      builder: (context, controller, _) => mindMap
+          ? _MindMapMoreButton(
+              onPressed: note == null
+                  ? null
+                  : () => controller.isOpen
+                        ? controller.close()
+                        : controller.open(),
+            )
+          : OmButton(
+              key: const Key('note-menu-button'),
+              kind: OmButtonKind.ghost,
+              size: 26,
+              icon: LucideIcons.ellipsis,
+              onPressed: note == null
+                  ? null
+                  : () => controller.isOpen
+                        ? controller.close()
+                        : controller.open(),
+              tooltip: 'more',
+            ),
     );
   }
 }
@@ -73,8 +92,13 @@ class NoteMenu extends StatelessWidget {
     required this.note,
     required this.hostContext,
     this.hostRef,
+    this.mindMap = false,
   });
   final Note note;
+
+  /// The Map view's variant (R24, L32): only `Delete note` and the Agent
+  /// read-only item; attaching and tables are Text view's.
+  final bool mindMap;
 
   /// The context of the widget that hosts the menu ([NoteMenuButton]). Item
   /// actions that outlive the menu (dialogs) use it, since the menu's own
@@ -105,8 +129,10 @@ class NoteMenu extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _AttachFileItem(hostContext: hostContext),
-        _InsertTableItem(hostContext: hostContext),
+        if (!mindMap) ...[
+          _AttachFileItem(hostContext: hostContext),
+          _InsertTableItem(hostContext: hostContext),
+        ],
         // The Vault Guide cannot be deleted.
         if (note.role != 'guide')
           MenuItemButton(
@@ -122,7 +148,7 @@ class NoteMenu extends StatelessWidget {
                   ),
             child: const Text('Delete note'),
           ),
-        if (graphScopeFor(note) case final scope?)
+        if (graphScopeFor(note) case final scope? when !mindMap)
           MenuItemButton(
             key: const Key('note-menu-open-graph'),
             leadingIcon: const Icon(LucideIcons.network, size: 14),
@@ -139,6 +165,45 @@ class NoteMenu extends StatelessWidget {
       ],
     );
   }
+}
+
+/// The Map view's More button (Key `note-menu-button`, pack 359): 28×28,
+/// r6, 1 line2 border, a 14 px `ellipsis` glyph in fg1.
+class _MindMapMoreButton extends StatelessWidget {
+  const _MindMapMoreButton({required this.onPressed});
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    key: const Key('note-menu-button'),
+    container: true,
+    button: true,
+    enabled: onPressed != null,
+    label: 'more',
+    onTap: onPressed,
+    child: MouseRegion(
+      cursor: onPressed == null ? MouseCursor.defer : SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTap: onPressed,
+        child: Container(
+          width: 28,
+          height: 28,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: OmColors.line2),
+          ),
+          child: Icon(
+            LucideIcons.ellipsis,
+            size: 14,
+            color: onPressed == null ? OmColors.fg3 : OmColors.fg1,
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// The checkable `Read-only for agents` item (Key
