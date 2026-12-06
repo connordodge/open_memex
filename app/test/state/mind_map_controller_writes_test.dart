@@ -123,6 +123,30 @@ void main() {
         expect(e.storedMindMap, {'layout': 'right'});
       },
     );
+
+    test('on a map with no stored mind_map a fold then an unfold within the debounce gives no updateNote', () async {
+      // D9a: the unfold hands the editor null, the stored value itself.
+      final e = await wi358Map();
+      expect(e.state.mindMap, isNull);
+      expect(e.storedMindMap, isNull);
+
+      e.map.run(const ToggleFold([0]));
+      expect(e.state.mindMap, {
+        'collapsed': [
+          ['See'],
+        ],
+      });
+      e.clock.advance(const Duration(milliseconds: 200));
+      e.map.run(const ToggleFold([0]));
+      await e.fireDebounce();
+
+      expect(e.calls, ['view', 'view']);
+      expect(e.state.mindMap, isNull);
+      expect(e.updates, isEmpty);
+      expect(e.ms.viewState.collapsed, isEmpty);
+      expect(e.storedMindMap, isNull);
+      expect(e.stored(wi358MapId).contentMd, wi358Body);
+    });
   });
 
   group('text writes (AC4, AC5)', () {

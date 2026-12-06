@@ -105,7 +105,7 @@ class Wi358RecordingEditor extends EditorController {
   }
 
   @override
-  void onViewStateChanged(Map<String, Object?> mindMap) {
+  void onViewStateChanged(Map<String, Object?>? mindMap) {
     calls.add('view');
     super.onViewStateChanged(mindMap);
   }

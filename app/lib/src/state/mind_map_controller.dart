@@ -452,7 +452,8 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
   /// then a changed view state [mindMap] (by meaning) through
   /// `onViewStateChanged`, so B4's debounce saves both in one `updateNote`
   /// (R51). A view state that means the stored one is written as the
-  /// stored value itself, so the save compares equal to it.
+  /// stored value itself, so the save compares equal to it; with no stored
+  /// `mind_map`, that value is null (D9a).
   void _write(String body, Map<String, Object?> mindMap) {
     final s = _editorState;
     final editor = _editor;
@@ -462,7 +463,7 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
       final meaning = _meaning(mindMap);
       if (!viewStateEquals(meaning, _meaning(s.mindMap))) {
         final base = s.baseMindMap;
-        final stored = base != null && viewStateEquals(meaning, _meaning(base));
+        final stored = viewStateEquals(meaning, _meaning(base));
         editor.onViewStateChanged(stored ? base : mindMap);
       }
     } finally {
