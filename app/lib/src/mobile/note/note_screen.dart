@@ -1,3 +1,4 @@
+import 'dart:async' show scheduleMicrotask;
 import 'dart:math' show max, min;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -6,9 +7,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/mobile/editor_focus.dart';
+import '../../state/mobile/mobile_map_chrome.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../editor/mobile_editor.dart';
+import '../mind_map/mobile_map_screen.dart';
 import 'note_actions.dart';
 import '../shell/mobile_banner.dart';
 import '../shell/mobile_chrome.dart';
@@ -138,8 +141,46 @@ class MobileNoteController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// A map note's view (WI #372, R67): true while Text view shows, false
+  /// (the default) while Map view does. Kept here, per stack entry, so it
+  /// survives the note screen moving between the iPhone stack and the iPad's
+  /// right column.
+  bool get mapText => _mapText;
+  bool _mapText = false;
+
+  /// Shows a map note's Text view (the editor slot, in place).
+  void showMapText() {
+    if (_mapText) return;
+    _mapText = true;
+    notifyListeners();
+  }
+
+  /// Shows a map note's Map view.
+  void showMap() {
+    if (!_mapText) return;
+    _mapText = false;
+    notifyListeners();
+  }
+
+  /// The release of the map's controller retain this stack entry holds
+  /// (R50, D11): the map's undo history lives while the entry does.
+  void Function()? _mapRelease;
+  bool _disposed = false;
+
+  /// Holds [retain]'s retain once for this entry's life; released when the
+  /// shell disposes this controller (the entry left every stack).
+  void holdMap(void Function() Function() retain) {
+    if (_mapRelease != null || _disposed) return;
+    _mapRelease = retain();
+  }
+
   @override
   void dispose() {
+    _disposed = true;
+    final release = _mapRelease;
+    _mapRelease = null;
+    // Never inside the widget tree's build or finalize: after it.
+    if (release != null) scheduleMicrotask(release);
     _collapsedTitle.dispose();
     super.dispose();
   }
@@ -245,8 +286,59 @@ class _NoteScreenState extends ConsumerState<NoteScreen> {
 
   void _leaveEdit() => mobileLeaveEdit(ref, widget.controller);
 
+  /// Back on a map note: Text view returns to Map view (R67), Map view pops.
+  void _mapBack() {
+    if (widget.controller.mapText) {
+      widget.controller.showMap();
+    } else {
+      widget.onBack?.call();
+    }
+  }
+
+  /// A map note (WI #372, TD14): its nav bar (back, `Map | Text`, `⋯`) and
+  /// the map screen in place of the read view and the editor.
+  Widget _mapScreen() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (widget.showNavBar)
+        MobileNavBar(
+          children: [
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: widget.onBack == null
+                    ? const SizedBox.shrink()
+                    : MobileBackButton(
+                        label: widget.backLabel,
+                        onTap: _mapBack,
+                      ),
+              ),
+            ),
+            ...mobileMapNavActions(widget.noteId, widget.controller),
+          ],
+        ),
+      if (widget.showBanner) const MobileHostedBanner(),
+      Expanded(
+        child: KeyedSubtree(
+          key: _mapKey,
+          child: _MobileNoteScope(
+            controller: widget.controller,
+            child: MobileMapScreen(
+              noteId: widget.noteId,
+              controller: widget.controller,
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
+
+  /// Keeps the map screen's State when the nav bar or banner come and go.
+  final _mapKey = GlobalKey(debugLabel: 'mobile-map-body');
+
   @override
   Widget build(BuildContext context) {
+    if (ref.watch(mobileNoteIsMapProvider(widget.noteId))) return _mapScreen();
     final onBack = widget.onBack;
     final readView = ref.watch(mobileReadViewSlotProvider);
     final editor = ref.watch(mobileEditorSlotProvider);
