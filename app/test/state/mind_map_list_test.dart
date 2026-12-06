@@ -94,4 +94,46 @@ void main() {
       expect([for (final n in scoped.value) n.id], ['m-1']);
     },
   );
+
+  test(
+    'mindMapsAsyncProvider reads again for the vault it is switched to',
+    () async {
+      final notes = _Wi371Notes([
+        _wi371Item('m-1', 'Garden plan', 400, 'mind-map'),
+      ]);
+      final c = _wi371Container(notes);
+      final sub = c.listen(mindMapsAsyncProvider, (_, _) {});
+      addTearDown(sub.close);
+      final first = await c.read(mindMapsAsyncProvider.future);
+      expect(first.vault, _wi371Vault);
+      expect(notes.calls, hasLength(1));
+
+      const other = LocalVaultRef('/vaults/Other Vault');
+      c.read(currentVaultProvider.notifier).state = other;
+      final second = await c.read(mindMapsAsyncProvider.future);
+
+      expect(notes.calls, hasLength(2), reason: 'read again after the switch');
+      expect(second.vault, other, reason: 'stamped with the new vault');
+    },
+  );
+
+  test(
+    'mindMapsAsyncProvider answers no maps while no vault access is open',
+    () async {
+      final c = ProviderContainer(
+        overrides: [
+          currentVaultProvider.overrideWith((_) => _wi371Vault),
+          vaultDbProvider.overrideWithValue(null),
+          memexCliProvider.overrideWithValue(null),
+          vaultAccessProvider.overrideWith((_) => null),
+        ],
+      );
+      addTearDown(c.dispose);
+
+      final scoped = await c.read(mindMapsAsyncProvider.future);
+
+      expect(scoped.vault, _wi371Vault);
+      expect(scoped.value, isEmpty);
+    },
+  );
 }

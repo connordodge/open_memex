@@ -1492,4 +1492,116 @@ void main() {
       variant: _ios,
     );
   });
+
+  group('WI 371 verify pins', () {
+    test('edited when reads 1 year ago singular at 365 days', () {
+      final now = DateTime(2026, 11, 30, 9);
+      expect(mobileEditedWhen(now, DateTime(2025, 11, 30, 9)), '1 year ago');
+      expect(
+        mobileEditedWhen(
+          now,
+          DateTime(2025, 11, 30, 9).subtract(const Duration(days: 365)),
+        ),
+        '2 years ago',
+      );
+    });
+
+    testWidgets(
+      'the Maps sort segment chosen is filled surface5 in fg0 and the other is bare in fg1',
+      (tester) async {
+        await pumpMapsShell(tester);
+
+        final fills = find.descendant(
+          of: find.byKey(mapsSortKey),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is DecoratedBox &&
+                w.decoration is BoxDecoration &&
+                (w.decoration as BoxDecoration).color == OmColors.surface5,
+          ),
+        );
+
+        void expectChosen(String chosen, String other) {
+          expect(fills, findsOneWidget, reason: 'one filled segment');
+          final fill = tester.getRect(fills);
+          final chosenText = _wi371Segment(chosen);
+          final otherText = _wi371Segment(other);
+          expect(fill.contains(tester.getCenter(chosenText)), isTrue);
+          expect(fill.contains(tester.getCenter(otherText)), isFalse);
+          expect(textStyleOf(tester, chosenText).color, OmColors.fg0);
+          expect(textStyleOf(tester, otherText).color, OmColors.fg1);
+        }
+
+        expectChosen('Recently edited', 'A–Z');
+        await tapShown(tester, _wi371Segment('A–Z'));
+        expectChosen('A–Z', 'Recently edited');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'while writes are blocked the empty state button is filled surface3 not accent',
+      (tester) async {
+        await pumpMapsShell(
+          tester,
+          maps: const [],
+          onNewMindMap: (_) {},
+          overrides: _wi371Blocked,
+        );
+
+        expect(
+          backgroundBehind(
+            tester,
+            find.descendant(
+              of: shown(find.byKey(mapsEmptyNewKey)),
+              matching: find.text('New mind map'),
+            ),
+          ),
+          OmColors.surface3,
+        );
+      },
+      variant: _ios,
+    );
+
+    for (final (name, scale, side, glyph) in [
+      (
+        'while writes are blocked the Maps plus is 44 by 44 with a 22 glyph at normal text',
+        1.0,
+        44.0,
+        22.0,
+      ),
+      (
+        'while writes are blocked the Maps plus is 52 by 52 with a 28 glyph at text scale 2.0',
+        2.0,
+        52.0,
+        28.0,
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        await pumpMapsShell(
+          tester,
+          textScale: scale,
+          onNewMindMap: (_) {},
+          overrides: _wi371Blocked,
+        );
+
+        final plus = shown(find.byKey(mapsNewKey));
+        expect(plus, findsOneWidget);
+        final size = tester.getSize(plus);
+        expect(size.width, moreOrLessEquals(side, epsilon: 0.5));
+        expect(size.height, moreOrLessEquals(side, epsilon: 0.5));
+        expect(
+          tester
+              .widget<Icon>(
+                find.descendant(
+                  of: plus,
+                  matching: find.byIcon(LucideIcons.plus),
+                ),
+              )
+              .size,
+          glyph,
+        );
+      }, variant: _ios);
+    }
+  });
 }
