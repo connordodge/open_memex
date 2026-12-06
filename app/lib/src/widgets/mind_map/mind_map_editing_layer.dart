@@ -27,9 +27,13 @@ import '../../mind_map/mind_map_view_state.dart';
 import '../../state/mind_map_controller.dart';
 import '../../state/mind_map_support.dart';
 import '../../state/mind_map_view_providers.dart';
+import '../../state/new_mind_map.dart';
 import '../../state/note_rename.dart';
 import '../../state/settings.dart';
+import '../../state/tabs_state.dart' show VirtualMindMapTab;
 import '../../state/vault_access_state.dart';
+import '../../theme/colors.dart';
+import '../../theme/typography.dart';
 import 'mind_map_add_handle.dart';
 import 'mind_map_edit_field.dart';
 import 'mind_map_key_hints.dart';
@@ -63,6 +67,11 @@ class MindMapEditingLayer extends ConsumerStatefulWidget {
   ConsumerState<MindMapEditingLayer> createState() =>
       _MindMapEditingLayerState();
 }
+
+/// The hint under a new map's central node while its title is typed
+/// (D3-01).
+const kNewMindMapHint =
+    'type the idea · return saves · tab adds the first branch';
 
 /// Renaming the note through the central node (R14).
 class _CentralEdit {
@@ -118,7 +127,14 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
   /// Stops the key map above handing its keys to this layer.
   VoidCallback? _unregisterKeys;
 
+  /// The messenger of the new map's create (for a create sent as the view
+  /// goes).
+  ScaffoldMessengerState? _messenger;
+
   String get _noteId => widget.noteId;
+
+  /// A new map not yet created (#361): its central title creates the note.
+  bool get _isNew => VirtualMindMapTab.isVirtualId(_noteId);
   MindMapController get _map =>
       ref.read(mindMapControllerProvider(_noteId).notifier);
   MindMapControllerState get _ms =>
@@ -142,6 +158,10 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
         }
       },
     );
+    // A new map opens with its central node in edit mode (R20, D3-01).
+    if (_isNew) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openNew());
+    }
   }
 
   @override
@@ -154,6 +174,7 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
       textScaler: MediaQuery.textScalerOf(context),
     );
     _container = ProviderScope.containerOf(context, listen: false);
+    _messenger = ScaffoldMessenger.maybeOf(context);
   }
 
   @override
@@ -175,9 +196,18 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
         central.error == null) {
       final title = central.text.trim();
       if (title.isNotEmpty && title != central.title) {
+        // A new map's typed title creates it as the tab is left (R21).
+        final messenger = _messenger;
         scheduleMicrotask(
           () => unawaited(
-            renameOpenNote(container, noteId, title, readIfLeft: true),
+            _isNew
+                ? commitNewMindMap(
+                    container,
+                    noteId,
+                    title,
+                    messenger: messenger,
+                  )
+                : renameOpenNote(container, noteId, title, readIfLeft: true),
           ),
         );
       }
@@ -484,12 +514,103 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
     _map.clearSelection();
     setState(() {
       _central = _CentralEdit(
+        // A new map has no title yet: any typed one creates it.
         id: ++_session,
-        title: title,
+        title: _isNew ? '' : title,
         text: text ?? title,
       );
     });
     return true;
+  }
+
+  /// Opens a new map's central node in edit mode (R20, D3-01) with the
+  /// title last committed and its refusal, if any, unless a create is in
+  /// flight; [force] ends a node edit open meanwhile (a refused create that
+  /// a Tab sent).
+  void _openNew({bool force = false}) {
+    final container = _container;
+    if (!mounted || container == null || _central != null) return;
+    if (!_canWrite || !ref.read(mindMapSupportProvider)) return;
+    final draft = newMindMapDraft(container, _noteId);
+    if (draft.busy) return;
+    if (_ms.editing != null) {
+      if (!force) return;
+      _map.endEdit();
+    }
+    _map.clearSelection();
+    setState(() {
+      _central = _CentralEdit(id: ++_session, title: '', text: draft.title)
+        ..error = draft.error;
+    });
+  }
+
+  /// A new map's title ended (#361; R20-R22, R54, R55, TD7). A non-empty
+  /// title creates the note. Return waits for the create, the field showing
+  /// the title. Tab ends the title at once and starts the first branch,
+  /// whose edits the map holds for the note. A refusal shows under the
+  /// central node, back in edit mode; Esc then discards the map. An empty
+  /// title creates nothing: Return and Tab keep editing.
+  Future<void> _onNewEnd(
+    _CentralEdit edit,
+    MindMapEditEnd end,
+    String title,
+  ) async {
+    final container = _container;
+    if (container == null) return;
+    final blurred = end == MindMapEditEnd.blurred;
+    if (edit.error != null && (end == MindMapEditEnd.escaped || blurred)) {
+      // A click elsewhere leaves the refusal showing.
+      if (!blurred) discardNewMindMap(container, _noteId);
+      return;
+    }
+    if (title.isEmpty) {
+      if (end == MindMapEditEnd.escaped || blurred) {
+        _closeCentral(reselect: !blurred);
+      }
+      return;
+    }
+    if (end == MindMapEditEnd.tabbed) {
+      _map.setNewTitle(title);
+      _closeCentral(reselect: true);
+      _addChild(const [], tab: true);
+      final outcome = await commitNewMindMap(
+        container,
+        _noteId,
+        title,
+        messenger: _messenger,
+      );
+      if (outcome == NewMindMapOutcome.refused ||
+          outcome == NewMindMapOutcome.kept) {
+        _openNew(force: true);
+      }
+      return;
+    }
+    setState(() {
+      edit
+        ..renaming = true
+        ..blurred = blurred;
+    });
+    final outcome = await commitNewMindMap(
+      container,
+      _noteId,
+      title,
+      messenger: _messenger,
+      selectCentral: !blurred,
+    );
+    // Created: the note's own view takes the tab over.
+    if (!mounted ||
+        !identical(_central, edit) ||
+        outcome == NewMindMapOutcome.created) {
+      return;
+    }
+    final refocus = edit.blurred;
+    setState(() {
+      edit
+        ..renaming = false
+        ..error = newMindMapDraft(container, _noteId).error
+        ..blurred = false;
+    });
+    if (refocus) _refocusCentral(edit);
   }
 
   void _onCentralChanged(String text) {
@@ -500,6 +621,9 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
         ..text = text
         ..error = null;
     });
+    // A new map's card follows its title as it is typed, and the map
+    // re-centres (FA2); nothing is saved until the title commits.
+    if (_isNew) _map.setNewTitle(text.trim());
   }
 
   /// Commits the central title (R14): a changed title renames the note
@@ -519,6 +643,10 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
       return;
     }
     final title = edit.text.trim();
+    if (_isNew) {
+      await _onNewEnd(edit, end, title);
+      return;
+    }
     final restore =
         title.isEmpty ||
         title == edit.title ||
@@ -851,7 +979,10 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
       final metrics = layout.metrics.central;
       final measured =
           _measurer?.measure(central.text, MindMapRole.central).width ?? 0;
-      final width = math.max(card.rect.width, measured + 2 * metrics.padX + 2);
+      // A new map's card already follows its typed title (FA2).
+      final width = _isNew
+          ? card.rect.width
+          : math.max(card.rect.width, measured + 2 * metrics.padX + 2);
       final rect = Rect.fromCenter(
         center: card.rect.center,
         width: width,
@@ -872,6 +1003,9 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
               size: rect.size,
               central: true,
               error: central.error != null,
+              placeholder: _isNew
+                  ? mindMapPlaceholder(MindMapRole.central)
+                  : null,
               onChanged: _onCentralChanged,
               onEnd: (end) => unawaited(_onCentralEnd(central.id, end)),
             ),
@@ -892,7 +1026,33 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
                 children: [
                   MindMapRenameError(
                     message: error,
-                    previousTitle: central.title,
+                    // A new map has no title to put back: Esc discards it.
+                    previousTitle: _isNew ? null : central.title,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      } else if (_isNew) {
+        // The new map's hint, 22 below its card (D3-01).
+        const half = 300.0;
+        children.add(
+          Positioned(
+            left: shown.center.dx - half,
+            width: 2 * half,
+            top: shown.bottom + 22,
+            child: IgnorePointer(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    kNewMindMapHint,
+                    style: OmType.mono(
+                      size: 11,
+                      height: 1.2,
+                      color: OmColors.fg2,
+                    ),
                   ),
                 ],
               ),

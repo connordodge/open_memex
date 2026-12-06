@@ -345,6 +345,8 @@ void _runCommand(
   switch (command) {
     case PaletteCommand.newNote:
       unawaited(createNote(host));
+    case PaletteCommand.newMindMap:
+      unawaited(newMindMap(host));
     case PaletteCommand.newCanvas:
       unawaited(newCanvas(host));
     case PaletteCommand.attachFile:

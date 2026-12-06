@@ -9,7 +9,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../db.dart';
 import '../../state/editor_controller.dart';
+import '../../state/mind_map_controller.dart';
 import '../../state/mind_map_view_providers.dart';
+import '../../state/new_mind_map.dart';
 import '../../state/tabs_state.dart' show NoteTab;
 import '../../state/today_state.dart';
 import '../../state/vault_state.dart';
@@ -96,6 +98,12 @@ class _MindMapNoteHostState extends ConsumerState<MindMapNoteHost> {
     _hydratedFor = note.id;
     final editor = ref.read(editorControllerProvider.notifier);
     if (!editor.takeResolved(note.id)) editor.loadNote(note);
+    // A map just created from a new map (#361, TD7): what it held while
+    // the create was in flight goes on now, in one write.
+    final handoff = ref.read(mindMapHandoffsProvider).remove(note.id);
+    if (handoff != null) {
+      ref.read(mindMapControllerProvider(note.id).notifier).takeOver(handoff);
+    }
     setState(() {});
   }
 

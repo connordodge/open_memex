@@ -73,6 +73,24 @@ class VirtualTodayTab extends NoteTab {
   }
 }
 
+/// The virtual (not yet created) mind map of `New mind map` (Spec #349 R21,
+/// TD7; WI #361): shown until its first committed title creates the note.
+/// A [NoteTab], so the workspace's note branch routes it.
+class VirtualMindMapTab extends NoteTab {
+  const VirtualMindMapTab(super.id);
+
+  /// A new virtual map's tab, with an id no other one of this app run has.
+  factory VirtualMindMapTab.next() =>
+      VirtualMindMapTab('$_idPrefix${++_count}');
+
+  static const _idPrefix = 'virtual-mind-map:';
+  static int _count = 0;
+
+  /// Whether [noteId] is a virtual map's id, never a vault note's.
+  static bool isVirtualId(String? noteId) =>
+      noteId != null && noteId.startsWith(_idPrefix);
+}
+
 class CanvasTab extends WorkspaceTab {
   const CanvasTab(super.id, {this.zoomedNoteId});
 
@@ -282,6 +300,8 @@ class TabsNotifier extends StateNotifier<TabsState> {
   /// The note [tab] shows: a note tab's note or the note a canvas tab is
   /// zoomed into, else null.
   static String? _shownNoteId(WorkspaceTab? tab) => switch (tab) {
+    // A virtual mind map is no vault note yet: nothing reads it (#361).
+    VirtualMindMapTab() => null,
     NoteTab(:final id) => id,
     CanvasTab(:final zoomedNoteId) => zoomedNoteId,
     _ => null,
@@ -438,6 +458,65 @@ class TabsNotifier extends StateNotifier<TabsState> {
         ? remaining.indexWhere((r) => r.current == real)
         : remaining.indexOf(active);
     _write(remaining, activeIndex);
+    _persist();
+    _emitSelection();
+  }
+
+  /// The virtual mind map [virtualId] became the note [noteId] (its first
+  /// committed title created it, #361): every history entry of it becomes
+  /// `NoteTab(noteId)`, as [resolveVirtualToday] does.
+  /// A no-op when no history holds it. The active tab stays active.
+  void resolveVirtualMindMap({
+    required String virtualId,
+    required String noteId,
+  }) {
+    final virtual = VirtualMindMapTab(virtualId);
+    if (!_records.any((r) => r.history.entries.contains(virtual))) return;
+    final real = NoteTab(noteId);
+    for (final r in _records) {
+      r.history = r.history.rewrite(virtual, real);
+    }
+    _write(_records, state.activeIndex);
+    _persist();
+    _emitSelection();
+  }
+
+  /// Discards the virtual mind map [virtualId] (Esc after its first title
+  /// was refused, R22): every history entry of it goes. A tab showing it
+  /// goes Back when it has an earlier entry; a tab that held nothing else
+  /// closes. A no-op when no history holds it.
+  void discardVirtualMindMap(String virtualId) {
+    final virtual = VirtualMindMapTab(virtualId);
+    final holding = _records
+        .where((r) => r.history.entries.contains(virtual))
+        .toList();
+    if (holding.isEmpty) return;
+    final closing = {
+      for (final r in holding)
+        if (r.history.entries.every((e) => e == virtual)) r,
+    };
+    final active = _activeRecord;
+    if (active != null &&
+        !closing.contains(active) &&
+        active.current == virtual) {
+      onBeforeLeave?.call();
+      _arrive(restore: true);
+    }
+    for (final r in holding) {
+      if (closing.contains(r)) continue;
+      var history = r.history;
+      for (var i = history.entries.length - 1; i >= 0; i--) {
+        if (history.entries[i] != virtual) continue;
+        if (i == history.index && history.canGoBack) history = history.back();
+        history = history.remove(i);
+      }
+      r.move(history);
+    }
+    if (closing.isNotEmpty) {
+      _closeRecords(closing);
+      return;
+    }
+    _write(_records, state.activeIndex);
     _persist();
     _emitSelection();
   }
@@ -730,14 +809,14 @@ class TabsNotifier extends StateNotifier<TabsState> {
   void _persist() {
     if (!_hydrated) return;
     final existing = store.read();
-    // The virtual Today tab is never written (D26); the active index moves
-    // onto the remaining tabs (to the next one when the virtual tab is
-    // active). Tab histories are never written (R19).
-    final kept = state.tabs.where((t) => t is! VirtualTodayTab).toList();
-    final before = state.tabs
-        .take(state.activeIndex)
-        .where((t) => t is! VirtualTodayTab)
-        .length;
+    // The virtual Today tab and a virtual mind map are never written (D26,
+    // #361 TD7); the active index moves onto the remaining tabs (to the
+    // next one when a virtual tab is active). Tab histories are never
+    // written (R19).
+    bool persisted(WorkspaceTab t) =>
+        t is! VirtualTodayTab && t is! VirtualMindMapTab;
+    final kept = state.tabs.where(persisted).toList();
+    final before = state.tabs.take(state.activeIndex).where(persisted).length;
     final next = UiState(
       tabs: kept.map((t) => t.toPersisted()).toList(),
       activeTabIndex: min(before, max(0, kept.length - 1)),
@@ -807,7 +886,7 @@ final tabsProvider = StateNotifierProvider<TabsNotifier, TabsState>((ref) {
 /// failure (`VaultUnreachableException` included) count as existing, with
 /// no read where none is needed.
 Future<bool> _targetExists(Ref<Object?> ref, WorkspaceTab target) async {
-  if (target is VirtualTodayTab) return true;
+  if (target is VirtualTodayTab || target is VirtualMindMapTab) return true;
   try {
     // Read when asked, not while `tabsProvider` builds.
     final access = ref.read(vaultAccessProvider);

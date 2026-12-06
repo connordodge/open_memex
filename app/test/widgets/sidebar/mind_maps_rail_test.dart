@@ -1,0 +1,274 @@
+// WI #361 (A7, Spec #349 R23, R74, R76, L36; boards D1, D3-18; pack 361
+// "Sidebar section"): the sidebar's Mind maps section, after the Canvases
+// rail: a `mind maps` header with the map count and `+ new`, then the rail
+// (Key `mind-maps-rail`, rows `mind-map-row-<id>` 26 px high, at most six
+// rows tall before it scrolls): the map glyph, the title, `edited <relative
+// time>` (no node count, L36), the active map highlighted (surface4), a tap
+// following `NoteTab(id)`. With no maps: `A central idea with branches,
+// kept as a note.` and `+ New mind map`.
+//
+// Seams: `mind_map_entry_rig.dart` over A5's pump (FakeVaultDb with the
+// pump's two maps and its text note, FakeClock at 2026-12-05 09:00), a
+// TabsRecorder on the navigation seam. Pixel probes sit 4 px inside the row
+// at an edge midpoint (D14a). Invented note text only.
+import 'package:flutter/gestures.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/state/mind_map_view_providers.dart';
+import 'package:open_memex_app/src/state/tabs_state.dart';
+import 'package:open_memex_app/src/theme/colors.dart';
+import 'package:open_memex_app/src/widgets/atoms.dart';
+
+import '../../support/fake_vault_db.dart';
+import '../../support/font_fetch_hold.dart';
+import '../../support/mind_map_entry_rig.dart';
+import '../../support/recording_tabs.dart';
+
+/// 2026-12-05 06:00: three hours before the pump's clock.
+final _threeHoursAgo = DateTime(2026, 12, 5, 6).millisecondsSinceEpoch;
+
+const _launchId = '01J9MAP00000000000000002361';
+
+/// A vault holding the map "Q1 product launch" (edited three hours before
+/// the pump's clock) and [extra] more maps; the pump adds its own two maps
+/// and its text note.
+FakeVaultDb _vault({int extra = 0}) {
+  final db = FakeVaultDb.v5()
+    ..seedNote(
+      id: _launchId,
+      title: 'Q1 product launch',
+      content: '- Pricing\n- Launch notes\n',
+      role: 'mind-map',
+      createdAt: _threeHoursAgo,
+      updatedAt: _threeHoursAgo,
+    );
+  for (var i = 0; i < extra; i++) {
+    db.seedNote(
+      id: '01J9MAP0000000000000000${300 + i}',
+      title: 'Reading list $i',
+      content: '- Books\n',
+      role: 'mind-map',
+      createdAt: _threeHoursAgo - i,
+      updatedAt: _threeHoursAgo - i,
+    );
+  }
+  // A topic note is never a map.
+  db.seedNote(
+    id: '01J9TOPIC000000000000000361',
+    title: 'Travel',
+    content: 'Places to go.\n',
+    role: 'topic',
+  );
+  return db;
+}
+
+/// The colour 4 px inside [row]'s right edge, at its vertical middle.
+Future<Color> _fill(MindMapHarness h, Finder row) {
+  final r = h.tester.getRect(row);
+  return h.pixel(Offset(r.right - 4, r.center.dy));
+}
+
+void main() {
+  holdFontFetches();
+
+  group('AC1 the Mind maps section (R74, D1)', () {
+    testWidgets(
+      'the mind maps header shows the map count and new below the canvases rail',
+      (tester) async {
+        final (h, _) = await pumpWi361(tester, vault: _vault());
+
+        expect(h.mindMapsHeader, findsOneWidget);
+        final header = tester.widget<PanelHeader>(h.mindMapsHeader);
+        expect(header.count, 3, reason: 'three maps, the topic note left out');
+        expect(header.action, '+ new');
+        expect(header.onAction, isNotNull);
+        expect(h.newAction, findsOneWidget);
+
+        final canvases = tester.getRect(h.canvasesHeader);
+        final maps = tester.getRect(h.mindMapsHeader);
+        final noCanvases = tester.getRect(find.text('no canvases yet.'));
+        expect(maps.top, greaterThanOrEqualTo(canvases.bottom));
+        expect(
+          maps.top,
+          greaterThanOrEqualTo(noCanvases.bottom),
+          reason: 'after the canvases rail',
+        );
+        expect(
+          tester.getRect(h.rail).top,
+          greaterThanOrEqualTo(maps.bottom),
+          reason: 'the rail under its header',
+        );
+      },
+    );
+
+    testWidgets(
+      'mind map rows are 26 px tall with the map glyph the title and the edited time and no node count',
+      (tester) async {
+        final (h, _) = await pumpWi361(tester, vault: _vault());
+
+        for (final id in [_launchId, mindMapPumpId, mindMapPumpOtherMapId]) {
+          expect(h.row(id), findsOneWidget, reason: id);
+          expect(tester.getSize(h.row(id)).height, closeTo(26, 0.5));
+          final glyph = find.descendant(
+            of: h.row(id),
+            matching: find.byIcon(LucideIcons.network),
+          );
+          expect(glyph, findsOneWidget, reason: 'the map glyph on $id');
+          expect(tester.getSize(glyph), const Size(13, 13));
+          expect(
+            find.descendant(
+              of: h.row(id),
+              matching: find.byIcon(LucideIcons.fileText),
+            ),
+            findsNothing,
+          );
+        }
+        expect(h.shows('Q1 product launch', under: h.row(_launchId)), isTrue);
+        expect(
+          h.shows('Garden plan', under: h.row(mindMapPumpOtherMapId)),
+          isTrue,
+        );
+        expect(
+          h.shows('edited 3 hours ago', under: h.row(_launchId)),
+          isTrue,
+          reason: 'L36: the edited time from the injected clock',
+        );
+        // L36: no node count (Q1 product launch has 2 nodes).
+        expect(
+          h.textUnder(h.row(_launchId)).replaceAll('edited3hoursago', ''),
+          isNot(contains('2')),
+        );
+        expect(h.row('01J9TOPIC000000000000000361'), findsNothing);
+        expect(h.row(mindMapPumpTextId), findsNothing);
+      },
+    );
+
+    testWidgets('seven maps give a 156 px rail that scrolls', (tester) async {
+      final (h, _) = await pumpWi361(tester, vault: _vault(extra: 4));
+
+      expect(h.mindMapsHeader, findsOneWidget);
+      expect(h.rail, findsOneWidget);
+      expect(
+        tester.widget<PanelHeader>(h.mindMapsHeader).count,
+        7,
+        reason: 'the pump two, Q1 product launch and four more',
+      );
+      expect(tester.getSize(h.rail).height, closeTo(156, 0.5));
+      final scrollable = find.descendant(
+        of: h.rail,
+        matching: find.byType(Scrollable),
+      );
+      expect(scrollable, findsWidgets);
+      final position = tester.state<ScrollableState>(scrollable.first).position;
+      expect(position.maxScrollExtent, closeTo(26, 0.5), reason: 'one row');
+    });
+
+    testWidgets('three maps give a rail three rows tall that does not scroll', (
+      tester,
+    ) async {
+      final (h, _) = await pumpWi361(tester, vault: _vault());
+
+      expect(h.rail, findsOneWidget);
+      expect(tester.getSize(h.rail).height, closeTo(78, 0.5));
+      final scrollable = find.descendant(
+        of: h.rail,
+        matching: find.byType(Scrollable),
+      );
+      if (scrollable.evaluate().isNotEmpty) {
+        final position = tester
+            .state<ScrollableState>(scrollable.first)
+            .position;
+        expect(position.maxScrollExtent, 0);
+      }
+    });
+
+    testWidgets(
+      'the active map row is highlighted and tapping a row follows the map note tab',
+      (tester) async {
+        final recorder = TabsRecorder();
+        final (h, _) = await pumpWi361(
+          tester,
+          vault: _vault(),
+          overrides: [recorder.override],
+        );
+        await h.openTab(const NoteTab(mindMapPumpId));
+        expect(h.row(mindMapPumpId), findsOneWidget);
+        expect(h.row(mindMapPumpOtherMapId), findsOneWidget);
+
+        expect(await _fill(h, h.row(mindMapPumpId)), OmColors.surface4);
+        expect(await _fill(h, h.row(mindMapPumpOtherMapId)), OmColors.surface1);
+        expect(
+          h.shows('Weekend in Porto', under: h.row(mindMapPumpId)),
+          isTrue,
+        );
+
+        recorder.followed.clear();
+        await tester.tap(
+          h.row(mindMapPumpOtherMapId),
+          kind: PointerDeviceKind.mouse,
+        );
+        await h.settle();
+
+        expect(recorder.followed, [const NoteTab(mindMapPumpOtherMapId)]);
+        expect(h.tabState.activeTab, const NoteTab(mindMapPumpOtherMapId));
+        expect(h.tabState.tabs, hasLength(1), reason: 'the same tab');
+        expect(await _fill(h, h.row(mindMapPumpOtherMapId)), OmColors.surface4);
+        expect(await _fill(h, h.row(mindMapPumpId)), OmColors.surface1);
+      },
+    );
+  });
+
+  group('AC2 no maps yet (R74, D3-18)', () {
+    testWidgets(
+      'with no maps the section shows the empty line and New mind map opens the new map tab',
+      (tester) async {
+        final (h, _) = await pumpWi361(tester);
+        await h.dropMaps();
+
+        expect(h.mindMapsHeader, findsOneWidget, reason: 'the section stays');
+        expect(tester.widget<PanelHeader>(h.mindMapsHeader).count, 0);
+        expect(h.rail, findsNothing);
+        expect(
+          h.shows('A central idea with branches, kept as a note.'),
+          isTrue,
+        );
+        expect(h.emptyNew, findsOneWidget);
+        final line = tester.getRect(
+          find.textContaining('A central idea with branches'),
+        );
+        expect(
+          tester.getRect(h.emptyNew).top,
+          greaterThan(line.top),
+          reason: 'the link under the line',
+        );
+
+        await tester.tap(h.emptyNew);
+        await h.settle();
+
+        expect(h.view, findsOneWidget);
+        expect(h.onVirtualMap, isTrue);
+        expect(h.editField, findsOneWidget);
+        expect(h.adds, isEmpty);
+      },
+    );
+  });
+
+  group('AC18 a map opened from the sidebar (R23)', () {
+    testWidgets('opening a map from its sidebar row lands in Map view', (
+      tester,
+    ) async {
+      final (h, _) = await pumpWi361(tester, vault: _vault());
+      await h.openTab(const NoteTab(mindMapPumpTextId));
+      expect(h.row(_launchId), findsOneWidget);
+
+      await tester.tap(h.row(_launchId), kind: PointerDeviceKind.mouse);
+      await h.settle();
+
+      expect(h.tabState.activeTab, const NoteTab(_launchId));
+      expect(h.view, findsOneWidget, reason: 'the Map view, not the editor');
+      expect(h.modeOf(const NoteTab(_launchId)), MindMapViewMode.map);
+      expect(h.of(_launchId).node('0'), findsOneWidget);
+    });
+  });
+}

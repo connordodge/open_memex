@@ -6,9 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:path/path.dart' as p;
 
-import '../db.dart' show CanvasRow;
+import '../db.dart' show CanvasRow, NoteListItem;
 import '../state/app_version.dart';
 import '../state/canvas_state.dart';
+import '../state/mind_map_list.dart';
 import '../state/hosted_connection_state.dart';
 import '../state/settings.dart';
 import '../state/sidebar_mode_state.dart';
@@ -33,6 +34,7 @@ import 'dialog_button.dart' show keyboardButtonShortcuts;
 import 'hosted/connect_device_sheet.dart';
 import 'picker/vault_picker_modal.dart';
 import 'sidebar/canvases_rail.dart';
+import 'sidebar/mind_maps_rail.dart';
 import 'sidebar/days_pane.dart';
 import 'sidebar/tags_pane.dart';
 import 'sidebar/topics_pane.dart';
@@ -64,6 +66,12 @@ class Sidebar extends ConsumerWidget {
     );
 
     final activeCanvasId = activeTab is CanvasTab ? activeTab.id : null;
+    final mapsRead = ref.watch(mindMapsAsyncProvider);
+    final maps = watchVaultValue(
+      ref,
+      mindMapsAsyncProvider,
+      const <NoteListItem>[],
+    );
 
     return Container(
       width: 268,
@@ -102,6 +110,26 @@ class Sidebar extends ConsumerWidget {
               activeCanvasId: activeCanvasId,
             ),
           ),
+          // The Mind maps section (#361, R74, pack 361): a 1 px rule 15
+          // above its header.
+          const OmHairline(),
+          const SizedBox(height: 15),
+          PanelHeader(
+            eyebrow: 'mind maps',
+            count: maps.length,
+            action: '+ new',
+            onAction: () => newMindMap(context),
+            padding: _mindMapsHeaderPadding,
+          ),
+          VaultAsyncView<List<NoteListItem>>(
+            value: mapsRead,
+            empty: const <NoteListItem>[],
+            builder: (_, maps) => MindMapsRail(
+              maps: maps,
+              activeNoteId: activeTab is NoteTab ? activeTab.id : null,
+              onNew: () => newMindMap(context),
+            ),
+          ),
           const OmHairline(),
           const _SidebarModeSwitch(),
           Expanded(
@@ -124,6 +152,10 @@ class Sidebar extends ConsumerWidget {
 /// the 22-high button adds over the 16.5-high eyebrow, so the header stays
 /// 41 high with the eyebrow where it was.
 const _vaultsHeaderPadding = EdgeInsets.fromLTRB(16, 11.25, 8.5, 7.25);
+
+/// The MIND MAPS header's padding (pack 361): the header starts 15 under
+/// its rule, `+ NEW` ends at x252, and the body starts 7 under it (D3-18).
+const _mindMapsHeaderPadding = EdgeInsets.fromLTRB(16, 0, 15, 7);
 
 /// The VAULTS header's MANAGE button (key `sidebar-vaults-manage`, pack
 /// 363, S1): 57x22 at text scale 1, growing with a larger text scale so the
