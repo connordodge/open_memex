@@ -161,13 +161,19 @@ void main() {
       expect(h.textUnder(find.byKey(_statusBar)), startsWith('saved·'));
     });
 
-    testWidgets('a map with only its title reads 1 nodes', (tester) async {
+    testWidgets('a map with only its title reads 1 node', (tester) async {
       final h = await pumpMindMap(tester, title: 'Garden', body: '');
       expect(h.view, findsOneWidget);
-      expect(
-        h.textUnder(find.byKey(_statusBar)),
-        startsWith('saved·mindmap·1nodes'),
-      );
+      expect(find.text(' · mind map · 1 node'), findsOneWidget);
+      expect(find.textContaining('1 nodes'), findsNothing);
+    });
+
+    testWidgets('a map with its title and one item reads 2 nodes', (
+      tester,
+    ) async {
+      final h = await pumpMindMap(tester, title: 'Garden', body: '- Seeds\n');
+      expect(h.view, findsOneWidget);
+      expect(find.text(' · mind map · 2 nodes'), findsOneWidget);
     });
   });
 

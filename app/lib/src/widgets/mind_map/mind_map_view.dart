@@ -37,6 +37,9 @@ import '../inline_error.dart';
 import 'mind_map_cards.dart';
 import 'mind_map_cluster.dart';
 import 'mind_map_conflict_banner.dart';
+import 'mind_map_editing_layer.dart';
+import 'mind_map_key_hints.dart' show MindMapEditingHint;
+import 'mind_map_key_map.dart';
 import 'mind_map_reveal.dart';
 import 'mind_map_status_bar.dart';
 import 'mind_map_text_badge.dart';
@@ -429,8 +432,12 @@ class _MindMapViewState extends ConsumerState<MindMapView>
 
   // ----------------------------------------------------------------- build
 
+  // A6 (#360): the key map wraps the map's focus node (D13). Later layers
+  // add keys through its `shortcuts` / `actions`.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => MindMapKeyMap(child: _view(context));
+
+  Widget _view(BuildContext context) {
     final ms = ref.watch(mindMapControllerProvider(_noteId));
     final stored = ref.watch(mindMapViewportProvider(_noteId));
     final editor = ref.watch(
@@ -512,6 +519,9 @@ class _MindMapViewState extends ConsumerState<MindMapView>
                   status: editor.status,
                   editing: ms.editing != null,
                   nodeCount: 1 + ms.doc.nodes.length,
+                  trailing: ms.editing != null
+                      ? const MindMapEditingHint()
+                      : null,
                 ),
               ],
             ),
@@ -655,6 +665,12 @@ class _MindMapViewState extends ConsumerState<MindMapView>
             ),
           ),
         // MOUNT A6 (#360): edit field, key map, node menu, "+" handle and key hints.
+        MindMapEditingLayer(
+          noteId: _noteId,
+          layout: layout,
+          viewport: vp,
+          focusNode: _focus,
+        ),
         // MOUNT A8 (#362): task box and link chip presses, link picker.
         // MOUNT #375 (drag): the drag layer over the node boxes.
         if (firstGlow != null)
