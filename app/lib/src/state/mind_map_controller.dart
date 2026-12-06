@@ -543,7 +543,7 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
           if (removes && session.newParent && _isUnder(p, at)) {
             final texts = _nodeAt(shown, p)?.textPath;
             if (texts == null) return null;
-            final lifted = [...texts]..removeAt(at.length);
+            final lifted = [...texts]..removeAt(at.length - 1);
             return _doc.nodeAtTextPath(lifted)?.indexPath;
           }
           return _carry(shown, p, _doc);
