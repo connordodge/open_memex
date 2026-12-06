@@ -45,14 +45,16 @@ void main() {
     const window = Size(800, 600);
     final row = const Rect.fromLTWH(10, 100, 268, 26);
 
-    test('opens at the pointer x and 6 px under the row when it fits', () {
+    testWidgets('opens at the pointer x and 6 px under the row when it fits', (
+      tester,
+    ) async {
       final rect = canvasRowMenuRect(row, const Offset(70, 113), window);
       expect(rect, const Rect.fromLTWH(70, 132, 160, 66));
     });
 
-    test(
+    testWidgets(
       'a menu that ends exactly on the window edge does not flip either way',
-      () {
+      (tester) async {
         // left + 160 == 800: fits horizontally.
         final h = canvasRowMenuRect(row, const Offset(640, 113), window);
         expect(h.left, 640, reason: 'right edge on the window edge');
@@ -69,13 +71,17 @@ void main() {
       },
     );
 
-    test('one pixel past the right edge flips left of the pointer', () {
+    testWidgets('one pixel past the right edge flips left of the pointer', (
+      tester,
+    ) async {
       final rect = canvasRowMenuRect(row, const Offset(641, 113), window);
       expect(rect.right, 641, reason: 'right edge at the pointer');
       expect(rect.left, 481);
     });
 
-    test('one pixel past the bottom edge opens above the row', () {
+    testWidgets('one pixel past the bottom edge opens above the row', (
+      tester,
+    ) async {
       final rect = canvasRowMenuRect(
         const Rect.fromLTWH(10, 503, 268, 26),
         const Offset(70, 515),
@@ -85,7 +91,9 @@ void main() {
       expect(rect.top, 503 - 6 - 66);
     });
 
-    test('a flipped menu never starts left of or above the window', () {
+    testWidgets('a flipped menu never starts left of or above the window', (
+      tester,
+    ) async {
       // Pointer 50 px in a 100 px wide window: flipped left would start at -110.
       final left = canvasRowMenuRect(
         const Rect.fromLTWH(0, 0, 100, 26),
