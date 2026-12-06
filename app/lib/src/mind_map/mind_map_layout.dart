@@ -5,6 +5,7 @@
 // Design pack: design/348-mind-maps/packs/357.md and _common.md (desktop and
 // phone numbers, spacing, connectors).
 
+import 'dart:math' show max;
 import 'dart:ui' show FontWeight, Offset, Rect, Size;
 
 import 'mind_map_document.dart';
@@ -76,10 +77,113 @@ class MindMapMetrics {
   });
 
   /// Boards D1-D4 at 100%.
-  static const desktop = MindMapMetrics();
+  static const desktop = MindMapMetrics(
+    central: MindMapRoleMetrics(
+      height: 54,
+      padX: 26.8,
+      padY: 13.5,
+      radius: 12,
+      font: MindMapFont.serif,
+      fontSize: 22,
+      fontWeight: FontWeight.w500,
+      letterSpacing: -0.3,
+    ),
+    mainBranch: MindMapRoleMetrics(
+      height: 38,
+      padX: 13,
+      padY: 9.5,
+      radius: 9,
+      fontSize: 15,
+      fontWeight: FontWeight.w600,
+    ),
+    node: MindMapRoleMetrics(
+      height: 32,
+      padX: 13,
+      padY: 7.5,
+      radius: 8,
+      fontSize: 14,
+    ),
+    siblingGap: 12,
+    mainBranchGap: 24,
+    centralGap: 48,
+    levelGap: 44,
+    elbowRadius: 10,
+    mainStroke: 2,
+    stroke: 1.5,
+    borderWidth: 1,
+    taskIconSize: 15,
+    taskGap: 7,
+    markerIconSize: 13,
+    markerGap: 6,
+    chipHeight: 21,
+    badgeHeight: 15,
+    badgeRadius: 7.5,
+    badgeFontSize: 10.5,
+    badgeCharWidth: 6.3,
+  );
 
-  /// Boards P2/P4 at 100% (cards 34 tall, sibling gap 10: R39).
-  static const phone = MindMapMetrics();
+  /// Boards P2/P4 at 100% (cards 34 tall, sibling gap 10: R39). Fonts,
+  /// strokes, radii and icons as [desktop].
+  static const phone = MindMapMetrics(
+    central: MindMapRoleMetrics(
+      height: 54,
+      padX: 24.8,
+      padY: 13.5,
+      radius: 12,
+      font: MindMapFont.serif,
+      fontSize: 22,
+      fontWeight: FontWeight.w500,
+      letterSpacing: -0.3,
+    ),
+    mainBranch: MindMapRoleMetrics(
+      height: 40,
+      padX: 13,
+      padY: 10.5,
+      radius: 9,
+      fontSize: 15,
+      fontWeight: FontWeight.w600,
+    ),
+    node: MindMapRoleMetrics(
+      height: 34,
+      padX: 13,
+      padY: 8.5,
+      radius: 8,
+      fontSize: 14,
+    ),
+    siblingGap: 10,
+    mainBranchGap: 20,
+    centralGap: 40,
+    levelGap: 36,
+    elbowRadius: 10,
+    mainStroke: 2,
+    stroke: 1.5,
+    borderWidth: 1,
+    taskIconSize: 15,
+    taskGap: 7,
+    markerIconSize: 13,
+    markerGap: 6,
+    chipHeight: 21,
+    badgeHeight: 15,
+    badgeRadius: 7.5,
+    badgeFontSize: 10.5,
+    badgeCharWidth: 6.3,
+  );
+
+  /// The metrics of [role].
+  MindMapRoleMetrics of(MindMapRole role) => switch (role) {
+    MindMapRole.central => central,
+    MindMapRole.mainBranch => mainBranch,
+    MindMapRole.node => node,
+  };
+
+  /// The fold badge `+[count]`'s width: its text plus a 6 inset each side.
+  double badgeWidth(int count) =>
+      badgeCharWidth * '+$count'.length + 2 * badgeInset;
+
+  /// The link chip's width around a link run [textWidth] wide: inset, glyph,
+  /// gap, text, inset (pack _common.md).
+  double chipWidth(double textWidth) =>
+      chipInset + markerIconSize + chipInset + textWidth + chipInset;
 
   final MindMapRoleMetrics central;
   final MindMapRoleMetrics mainBranch;
@@ -124,6 +228,21 @@ class MindMapMetrics {
 
   /// The badge font's advance per character (a monospace font).
   final double badgeCharWidth;
+
+  /// The fold badge's text inset on each side.
+  static const badgeInset = 6.0;
+
+  /// The gap between a node's text and its fold badge.
+  static const badgeGap = 7.0;
+
+  /// The card's trailing pad after a fold badge.
+  static const badgeTrailing = 14.0;
+
+  /// The link chip's inset and glyph gap.
+  static const chipInset = 5.0;
+
+  /// The card's trailing pad after a link chip (pack: card = 13 + chip + 27).
+  static const chipTrailing = 27.0;
 }
 
 /// Measures a node's display text in a role's style at the current text scale.
@@ -140,8 +259,11 @@ class MindMapMeasurer {
 
   final MindMapTextMeasure measureText;
 
+  final _cache = <(String, MindMapRole), Size>{};
+
   /// The size of [text] in [role]'s style; cached.
-  Size measure(String text, MindMapRole role) => Size.zero;
+  Size measure(String text, MindMapRole role) =>
+      _cache[(text, role)] ??= measureText(text, role);
 }
 
 /// One visible node's place in a [MindMapLayout].
@@ -218,16 +340,353 @@ class MindMapLayout {
   MindMapNodeLayout? operator [](String key) => nodes[key];
 }
 
-/// Lays out [doc] under [viewState] (R34-R39).
+/// The placeholder an empty node shows, faint (R28): the central node's is
+/// the new-map placeholder.
+String mindMapPlaceholder(MindMapRole role) =>
+    role == MindMapRole.central ? 'Central idea' : 'Empty idea';
+
+/// Whether [node] has no text to show (it shows [mindMapPlaceholder]).
+bool mindMapIsEmpty(MindMapNode node) => mindMapText(node).trim().isEmpty;
+
+/// [node]'s text as drawn: link runs by their display text.
+String mindMapText(MindMapNode node) => node.displayRuns.isEmpty
+    ? node.text
+    : node.displayRuns.map((r) => r.text).join();
+
+/// The text the layout measures and the painter draws for [node] in [role]:
+/// its text, or the placeholder when it is empty.
+String mindMapDisplayText(MindMapNode node, MindMapRole role) =>
+    mindMapIsEmpty(node) ? mindMapPlaceholder(role) : mindMapText(node);
+
+/// The index key of [node]'s parent; null for the central node.
+String? mindMapParentKey(MindMapNode node) {
+  final path = node.indexPath;
+  if (path.isEmpty) return null;
+  if (path.length == 1) return 'c';
+  return path.sublist(0, path.length - 1).join('.');
+}
+
+/// The number of link runs in [node]'s text (each drawn as a chip).
+int mindMapLinkRuns(MindMapNode node) =>
+    node.displayRuns.where((r) => r.kind == MindMapRunKind.link).length;
+
+/// One node while it is laid out.
+class _Item {
+  _Item(this.node, this.role, this.depth, this.colorIndex, this.side);
+
+  final MindMapNode node;
+  final MindMapRole role;
+  final int depth;
+  final int colorIndex;
+  final MindMapSide side;
+  Size size = Size.zero;
+  int hidden = 0;
+  List<_Item> children = const [];
+
+  /// The height of this card's band: max(card, children block).
+  double band = 0;
+}
+
+class _Builder {
+  _Builder(this.viewState, this.metrics, this.measurer);
+
+  final MindMapViewState viewState;
+  final MindMapMetrics metrics;
+  final MindMapMeasurer measurer;
+  final placed = <String, MindMapNodeLayout>{};
+
+  _Item build(
+    MindMapNode node,
+    int depth,
+    int colorIndex,
+    MindMapSide side, {
+    List<MindMapSide>? mainSides,
+  }) {
+    final role = switch (depth) {
+      0 => MindMapRole.central,
+      1 => MindMapRole.mainBranch,
+      _ => MindMapRole.node,
+    };
+    final item = _Item(node, role, depth, colorIndex, side);
+    final folded = node.children.isNotEmpty && viewState.isFolded(node);
+    if (folded) item.hidden = _descendants(node);
+    final text = measurer.measure(mindMapDisplayText(node, role), role);
+    final roleMetrics = metrics.of(role);
+    item.size = Size(
+      _cardWidth(node, role, text.width, item.hidden),
+      max(roleMetrics.height, text.height + 2 * roleMetrics.padY),
+    );
+    if (!folded) {
+      item.children = [
+        for (var i = 0; i < node.children.length; i++)
+          build(
+            node.children[i],
+            depth + 1,
+            depth == 0 ? i % 5 : colorIndex,
+            mainSides == null ? side : mainSides[i],
+          ),
+      ];
+    }
+    item.band = max(item.size.height, _block(item.children));
+    return item;
+  }
+
+  double _cardWidth(
+    MindMapNode node,
+    MindMapRole role,
+    double text,
+    int hidden,
+  ) {
+    final pad = metrics.of(role).padX;
+    var width = pad + text;
+    var trailing = pad;
+    if (node.task != MindMapTask.none) {
+      width += metrics.taskIconSize + metrics.taskGap;
+    }
+    final links = mindMapLinkRuns(node);
+    if (links > 0) {
+      width += links * metrics.chipWidth(0);
+      trailing = MindMapMetrics.chipTrailing;
+    }
+    if (node.hasNote) {
+      width += metrics.markerGap + metrics.markerIconSize;
+      trailing = pad;
+    }
+    if (hidden > 0) {
+      width += MindMapMetrics.badgeGap + metrics.badgeWidth(hidden);
+      trailing = MindMapMetrics.badgeTrailing;
+    }
+    return width + trailing;
+  }
+
+  /// The stacked height of [items]' bands with the gaps between them.
+  double _block(List<_Item> items) {
+    if (items.isEmpty) return 0;
+    var total = 0.0;
+    for (final item in items) {
+      total += item.band;
+    }
+    return total + _gap(items.first) * (items.length - 1);
+  }
+
+  double _gap(_Item child) =>
+      child.depth == 1 ? metrics.mainBranchGap : metrics.siblingGap;
+
+  void placeCentral(_Item central) {
+    final rect = Offset.zero & central.size;
+    _add(central, rect, const []);
+    for (final side in MindMapSide.values) {
+      _placeStack(
+        [
+          for (final c in central.children)
+            if (c.side == side) c,
+        ],
+        rect,
+        side,
+        metrics.centralGap,
+      );
+    }
+  }
+
+  void _place(_Item item, double inner, double top, Rect parent) {
+    final right = item.side == MindMapSide.right;
+    final rect = Rect.fromLTWH(
+      right ? inner : inner - item.size.width,
+      top + (item.band - item.size.height) / 2,
+      item.size.width,
+      item.size.height,
+    );
+    final start = right ? parent.centerRight : parent.centerLeft;
+    final end = right ? rect.centerLeft : rect.centerRight;
+    final midX = (start.dx + end.dx) / 2;
+    _add(item, rect, [
+      start,
+      Offset(midX, start.dy),
+      Offset(midX, end.dy),
+      end,
+    ]);
+    _placeStack(item.children, rect, item.side, metrics.levelGap);
+  }
+
+  /// Places [stack] (children on one side) top to bottom, the block
+  /// centred on [parent].
+  void _placeStack(
+    List<_Item> stack,
+    Rect parent,
+    MindMapSide side,
+    double gap,
+  ) {
+    if (stack.isEmpty) return;
+    final inner = side == MindMapSide.right
+        ? parent.right + gap
+        : parent.left - gap;
+    var y = parent.center.dy - _block(stack) / 2;
+    final between = _gap(stack.first);
+    for (final child in stack) {
+      _place(child, inner, y, parent);
+      y += child.band + between;
+    }
+  }
+
+  void _add(_Item item, Rect rect, List<Offset> connector) {
+    placed[item.node.indexKey] = MindMapNodeLayout(
+      node: item.node,
+      rect: rect,
+      role: item.role,
+      side: item.side,
+      depth: item.depth,
+      colorIndex: item.colorIndex,
+      hiddenCount: item.hidden,
+      connector: connector,
+    );
+  }
+}
+
+/// The number of descendants under [node], nested ones once.
+int _descendants(MindMapNode node) {
+  var n = 0;
+  for (final child in node.children) {
+    n += 1 + _descendants(child);
+  }
+  return n;
+}
+
+/// The side of each main branch (R35, R36). Balanced: each main branch
+/// weighs 1 plus its descendants (folded ones included); overrides stay on
+/// their side and count there; the rest fill the right side in body order,
+/// then the left, split where |right - left| is least, a tie giving the
+/// right side more. Right: every branch on the right, overrides ignored.
+List<MindMapSide> _mainSides(MindMapDocument doc, MindMapViewState viewState) {
+  final mains = doc.mainBranches;
+  final sides = List.filled(mains.length, MindMapSide.right);
+  if (viewState.layout == MindMapLayoutStyle.right) return sides;
+  var pinnedRight = 0;
+  var pinnedLeft = 0;
+  final free = <int>[];
+  final weights = [for (final m in mains) 1 + _descendants(m)];
+  for (var i = 0; i < mains.length; i++) {
+    switch (viewState.sideOverride(mains[i])) {
+      case MindMapSide.right:
+        pinnedRight += weights[i];
+      case MindMapSide.left:
+        pinnedLeft += weights[i];
+        sides[i] = MindMapSide.left;
+      case null:
+        free.add(i);
+    }
+  }
+  var freeTotal = 0;
+  for (final i in free) {
+    freeTotal += weights[i];
+  }
+  var bestSplit = 0;
+  int? bestDiff;
+  var bestRight = 0;
+  var prefix = 0;
+  for (var k = 0; k <= free.length; k++) {
+    if (k > 0) prefix += weights[free[k - 1]];
+    final right = pinnedRight + prefix;
+    final diff = (right - (pinnedLeft + freeTotal - prefix)).abs();
+    if (bestDiff == null ||
+        diff < bestDiff ||
+        (diff == bestDiff && right > bestRight)) {
+      bestSplit = k;
+      bestDiff = diff;
+      bestRight = right;
+    }
+  }
+  for (var k = bestSplit; k < free.length; k++) {
+    sides[free[k]] = MindMapSide.left;
+  }
+  return sides;
+}
+
+/// Lays out [doc] under [viewState] (R34-R39). The central card's top-left
+/// is the origin; each side's main-branch block is centred on it, every
+/// parent on its children block, left-side branches mirrored.
 MindMapLayout layoutMindMap(
   MindMapDocument doc,
   MindMapViewState viewState,
   MindMapMetrics metrics,
   MindMapMeasurer measurer,
-) => const MindMapLayout();
+) {
+  final builder = _Builder(viewState, metrics, measurer);
+  final central = builder.build(
+    doc.central,
+    0,
+    -1,
+    MindMapSide.right,
+    mainSides: _mainSides(doc, viewState),
+  );
+  builder.placeCentral(central);
+  final nodes = <String, MindMapNodeLayout>{};
+  var bounds = builder.placed['c']!.rect;
+  for (final node in [doc.central, ...doc.nodes]) {
+    final card = builder.placed[node.indexKey];
+    if (card == null) continue;
+    nodes[node.indexKey] = card;
+    bounds = bounds.expandToInclude(card.rect);
+  }
+  return MindMapLayout(
+    nodes: nodes,
+    bounds: bounds,
+    style: viewState.layout,
+    metrics: metrics,
+  );
+}
 
 /// The layout between [a] and [b] at [t] in 0..1, nodes matched by index
 /// path (R37). A node only in [b] grows from its parent's outer-edge
 /// midpoint and fades in; a node only in [a] is dropped for t > 0.
-MindMapLayout lerpLayout(MindMapLayout a, MindMapLayout b, double t) =>
-    const MindMapLayout();
+MindMapLayout lerpLayout(MindMapLayout a, MindMapLayout b, double t) {
+  if (t <= 0) return a;
+  if (t >= 1) return b;
+  final nodes = <String, MindMapNodeLayout>{};
+  for (final MapEntry(:key, value: to) in b.nodes.entries) {
+    final from = a.nodes[key] ?? _seed(to, nodes);
+    nodes[key] = MindMapNodeLayout(
+      node: to.node,
+      rect: Rect.lerp(from.rect, to.rect, t)!,
+      role: to.role,
+      side: to.side,
+      depth: to.depth,
+      colorIndex: to.colorIndex,
+      hiddenCount: to.hiddenCount,
+      connector: _lerpPoints(from.connector, to.connector, t),
+      opacity: from.opacity + (to.opacity - from.opacity) * t,
+    );
+  }
+  return MindMapLayout(
+    nodes: nodes,
+    bounds: Rect.lerp(a.bounds, b.bounds, t)!,
+    style: b.style,
+    metrics: b.metrics,
+  );
+}
+
+/// Where a node only in the target layout starts: a zero-size card at its
+/// (already interpolated) parent's outer-edge midpoint, transparent.
+MindMapNodeLayout _seed(
+  MindMapNodeLayout to,
+  Map<String, MindMapNodeLayout> lerped,
+) {
+  final parentKey = mindMapParentKey(to.node);
+  final parent = parentKey == null ? null : lerped[parentKey];
+  if (parent == null) {
+    return MindMapNodeLayout(node: to.node, rect: to.rect, opacity: 0);
+  }
+  final at = to.side == MindMapSide.right
+      ? parent.rect.centerRight
+      : parent.rect.centerLeft;
+  return MindMapNodeLayout(
+    node: to.node,
+    rect: Rect.fromLTWH(at.dx, at.dy, 0, 0),
+    connector: [at, at, at, at],
+    opacity: 0,
+  );
+}
+
+List<Offset> _lerpPoints(List<Offset> a, List<Offset> b, double t) {
+  if (a.length != b.length) return b;
+  return [for (var i = 0; i < b.length; i++) Offset.lerp(a[i], b[i], t)!];
+}

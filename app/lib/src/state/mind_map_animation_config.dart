@@ -6,12 +6,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class MindMapAnimationConfig {
   const MindMapAnimationConfig({
-    this.reflowDuration = Duration.zero,
-    this.snackbarDuration = Duration.zero,
+    this.reflowDuration = const Duration(milliseconds: 200),
+    this.snackbarDuration = const Duration(seconds: 5),
   });
 
   /// Zero durations, for widget tests.
-  static const instant = MindMapAnimationConfig();
+  static const instant = MindMapAnimationConfig(
+    reflowDuration: Duration.zero,
+    snackbarDuration: Duration.zero,
+  );
 
   /// The layout reflow after a structural, fold, side or text change (R37).
   final Duration reflowDuration;
