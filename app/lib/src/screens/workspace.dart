@@ -3,11 +3,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../mind_map/mind_map_document.dart' show mindMapRole;
 import '../state/canvas_state.dart';
 import '../state/pending_saves.dart';
 import '../state/revision_poller.dart';
 import '../state/tab_not_loaded.dart';
 import '../state/tabs_state.dart';
+import '../state/today_state.dart' show editorNoteAsyncProvider;
 import '../state/vault_state.dart';
 import '../state/workspace_actions.dart';
 import '../theme/colors.dart';
@@ -19,6 +21,7 @@ import '../widgets/command_palette/command_palette.dart';
 import '../widgets/command_palette/command_palette_keys.dart';
 import '../widgets/graph/graph_view.dart';
 import '../widgets/hosted/not_loaded_state.dart';
+import '../widgets/mind_map/mind_map_note_host.dart';
 import '../widgets/note_editor.dart';
 import '../widgets/outline/outline_keys.dart';
 import '../widgets/right_panel.dart';
@@ -320,6 +323,13 @@ class _TabChip extends ConsumerWidget {
       workspaceTabTitle(ref, tab);
 }
 
+/// Whether the editor's note is [noteId] and a mind map (R1, D10): its tab
+/// shows `MindMapNoteHost`, decided from the value `NoteEditor` reads.
+bool _mindMapShown(WidgetRef ref, String noteId) {
+  final note = watchVaultValue(ref, editorNoteAsyncProvider, null);
+  return note != null && note.id == noteId && note.role == mindMapRole;
+}
+
 class _TabBody extends ConsumerWidget {
   const _TabBody({
     required this.rightPanelOpen,
@@ -350,6 +360,15 @@ class _TabBody extends ConsumerWidget {
       );
     }
     if (active is NoteTab) {
+      if (_mindMapShown(ref, active.id)) {
+        return MindMapNoteHost(
+          key: ValueKey('mind-map-host-${active.tabId}-${active.id}'),
+          noteId: active.id,
+          tabId: active.tabId,
+          rightPanelOpen: rightPanelOpen,
+          onToggleRightPanel: onToggleRightPanel,
+        );
+      }
       return NoteEditor(
         rightPanelOpen: rightPanelOpen,
         onToggleRightPanel: onToggleRightPanel,
@@ -399,13 +418,21 @@ class _CanvasTabContent extends ConsumerWidget {
       switchOutCurve: Curves.easeInOut,
       transitionBuilder: (child, anim) =>
           FadeTransition(opacity: anim, child: child),
-      child: noteId != null
-          ? NoteEditor(
-              key: Key('zoomed-$noteId'),
+      child: noteId == null
+          ? CanvasView(key: Key('canvas-tab-$canvasId'), canvasId: canvasId)
+          : _mindMapShown(ref, noteId)
+          ? MindMapNoteHost(
+              key: Key('zoomed-map-$noteId'),
+              noteId: noteId,
+              tabId: CanvasTab(canvasId).tabId,
               rightPanelOpen: rightPanelOpen,
               onToggleRightPanel: onToggleRightPanel,
             )
-          : CanvasView(key: Key('canvas-tab-$canvasId'), canvasId: canvasId),
+          : NoteEditor(
+              key: Key('zoomed-$noteId'),
+              rightPanelOpen: rightPanelOpen,
+              onToggleRightPanel: onToggleRightPanel,
+            ),
     );
   }
 }
