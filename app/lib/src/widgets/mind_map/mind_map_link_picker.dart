@@ -18,6 +18,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../db.dart';
 import '../../editor/wikilink_suggestions.dart';
+import '../../state/mind_map_links.dart';
 import '../../state/note_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
@@ -141,7 +142,9 @@ class _MindMapLinkPickerState extends ConsumerState<MindMapLinkPicker> {
       const <NoteTitle>[],
     );
     _matches = wikilinkMatches(all, _text);
-    _showCreate = wikilinkShowCreate(_text, _matches);
+    // No create row for a title a link would not reach (`[ ] | ~`).
+    _showCreate =
+        wikilinkShowCreate(_text, _matches) && mindMapLinkableTitle(_text);
     final count = _count;
     final selected = count == 0 ? -1 : _selected.clamp(0, count - 1);
     final style = OmType.sans(size: 13, color: OmColors.fg0, height: 1.5);

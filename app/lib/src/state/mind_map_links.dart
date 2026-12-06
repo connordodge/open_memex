@@ -82,6 +82,13 @@ class MindMapBackLinkNotifier extends Notifier<MindMapBackLink?> {
   }
 }
 
+/// Whether [text] can title a note that `[[text]]` then reaches: not blank,
+/// and none of `[ ] | ~`, which `WIKILINK_RE`'s title part does not hold
+/// (link_extractor.rs). Turn into note and the picker's create row make no
+/// note for other text: its link would not reach it.
+bool mindMapLinkableTitle(String text) =>
+    text.trim().isNotEmpty && !text.contains(RegExp(r'[\[\]|~\n]'));
+
 /// The error snackbar's text when Turn into note's create of note [title]
 /// was refused with [e] (R46): `A note called “<title>” already exists` for
 /// a `title_conflict`, else the server's message (`mobileServerText`).

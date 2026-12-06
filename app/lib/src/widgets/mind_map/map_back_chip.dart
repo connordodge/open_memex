@@ -14,6 +14,9 @@ import '../../state/tabs_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 
+/// The back chip's widest: a longer `← <map title>` ellipsizes.
+const double kMapBackChipMaxWidth = 200;
+
 /// The back chip in the toolbar of note [noteId]; nothing unless that note
 /// was just opened from a map in the same tab.
 class MapBackChip extends ConsumerWidget {
@@ -39,23 +42,29 @@ class MapBackChip extends ConsumerWidget {
       padding: const EdgeInsets.only(right: 8),
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          key: const Key('mind-map-back-chip'),
-          behavior: HitTestBehavior.opaque,
-          onTap: () => ref.read(tabsProvider.notifier).back(),
-          child: Container(
-            height: 26,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              border: Border.all(color: OmColors.line2),
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Text(
-              '← $title',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: OmType.mono(size: 11, color: OmColors.fg1),
+        child: Semantics(
+          button: true,
+          child: GestureDetector(
+            key: const Key('mind-map-back-chip'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => ref.read(tabsProvider.notifier).back(),
+            child: Container(
+              height: 26,
+              // The toolbar row gives its chips unbounded width: a long map
+              // title ellipsizes here instead of pushing the buttons out.
+              constraints: const BoxConstraints(maxWidth: kMapBackChipMaxWidth),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                border: Border.all(color: OmColors.line2),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                '← $title',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: OmType.mono(size: 11, color: OmColors.fg1),
+              ),
             ),
           ),
         ),

@@ -25,6 +25,7 @@ import '../../mind_map/mind_map_navigation.dart';
 import '../../mind_map/mind_map_paint.dart';
 import '../../mind_map/mind_map_view_state.dart';
 import '../../state/mind_map_controller.dart';
+import '../../state/mind_map_links.dart';
 import '../../state/mind_map_support.dart';
 import '../../state/mind_map_view_providers.dart';
 import '../../state/note_rename.dart';
@@ -732,8 +733,14 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
       onLink: central || !write || onLink == null || bracketed
           ? null
           : _row(onLink),
+      // Not on a linked node (A2's no-op), nor on text a link to the new
+      // note would not reach: blank, or holding `[ ] | ~`.
       onTurnIntoNote:
-          central || !write || onTurn == null || node.links.isNotEmpty
+          central ||
+              !write ||
+              onTurn == null ||
+              node.links.isNotEmpty ||
+              !mindMapLinkableTitle(node.text)
           ? null
           : _row(onTurn),
       onDelete: central || !write ? null : _row((p) => _map.run(Delete(p))),

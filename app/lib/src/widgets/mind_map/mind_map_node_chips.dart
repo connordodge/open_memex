@@ -240,14 +240,29 @@ class _MindMapLinksLayerState extends ConsumerState<MindMapLinksLayer> {
     final before = ref.read(tabsProvider);
     ref.read(tabsProvider.notifier).follow(NoteTab(id));
     final after = ref.read(tabsProvider);
+    // Same tab: the note now shows where the map was and every other tab
+    // is as it was (a new tab at the tab cap moves them), and the map did
+    // not link to itself.
     final sameTab =
+        id != _noteId &&
         after.activeIndex == before.activeIndex &&
         after.tabs.length == before.tabs.length &&
-        after.activeNoteId == id;
+        after.activeNoteId == id &&
+        _othersKept(before, after);
     if (!sameTab) return;
     ref
         .read(mindMapBackLinkProvider.notifier)
         .openedFromMap(mapId: _noteId, noteId: id, mapTitle: _ms.doc.title);
+  }
+
+  /// Whether every tab but the active one is the same in [before] and
+  /// [after].
+  static bool _othersKept(TabsState before, TabsState after) {
+    for (var i = 0; i < after.tabs.length; i++) {
+      if (i == after.activeIndex) continue;
+      if (after.tabs[i] != before.tabs[i]) return false;
+    }
+    return true;
   }
 
   void _hover(String key, bool on) {
@@ -319,8 +334,13 @@ class _MindMapLinksLayerState extends ConsumerState<MindMapLinksLayer> {
     final node = _pickerNode;
     _closePicker();
     final access = ref.read(vaultAccessProvider);
-    if (_creating || node == null || title.isEmpty) return;
-    if (access == null || !access.canWrite) return;
+    if (_creating || node == null || !mindMapLinkableTitle(title)) return;
+    // As every map write: no note on a read-only or mind-map-less vault.
+    if (access == null ||
+        !access.canWrite ||
+        !ref.read(mindMapSupportProvider)) {
+      return;
+    }
     _creating = true;
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.maybeOf(context);
@@ -382,6 +402,8 @@ class _MindMapLinksLayerState extends ConsumerState<MindMapLinksLayer> {
     final doc = _ms.doc;
     final node = _nodeAt(doc, path);
     if (node == null || node.links.isNotEmpty) return;
+    // No note for text its link would not reach (blank, `[ ] | ~`).
+    if (!mindMapLinkableTitle(node.text)) return;
     final access = ref.read(vaultAccessProvider);
     if (access == null ||
         !access.canWrite ||
