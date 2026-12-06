@@ -31,6 +31,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -233,7 +234,13 @@ void main() {
       expect(h.canvasRect.right, closeTo(_window.width, 0.5));
       // Cell 10: the map at 86%, the central card at (30.17, 98.85).
       await _place(h, 0.86, const Offset(30.17, 98.85));
-      await h.select('0.0');
+      // The card centre is the link chip, which takes the press (AC 8), so
+      // select the node by the card body beside the chip.
+      await tester.tapAt(
+        h.rectOf('0.0').centerLeft + const Offset(5, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await h.settle();
 
       final mouse = await h.hoverMouse(h.emptyPoint());
       await mouse.moveTo(tester.getCenter(h.linkChip('0.0')));

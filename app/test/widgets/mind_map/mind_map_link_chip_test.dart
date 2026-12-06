@@ -351,5 +351,36 @@ void main() {
       expect(h.selectedKey, '0.2', reason: 'the chip still took the press');
       expect(h.read(mindMapBackLinkProvider), isNull);
     });
+
+    testWidgets(
+      'a click on the chip counts toward no double-click on its card',
+      (tester) async {
+        final tabs = TabsRecorder();
+        final h = await wi362Pump(tester, body: _twoLinks, tabs: tabs);
+        await _centre(h, '0.1');
+        final card = h.rectOf('0.1');
+        final chip = tester.getRect(h.linkChip('0.1'));
+        final beside = Offset(card.left + 3, card.center.dy);
+        expect(chip.left, greaterThan(beside.dx + 3));
+
+        // Body, then chip: the second press is the chip's.
+        await tester.tapAt(beside, kind: PointerDeviceKind.mouse);
+        await tester.pump(const Duration(milliseconds: 40));
+        await tester.tap(h.linkChip('0.1'), kind: PointerDeviceKind.mouse);
+        await h.settle();
+        expect(h.ms.editing, isNull, reason: 'body then chip');
+        expect(h.editField, findsNothing);
+
+        // Chip, then body: the chip armed nothing.
+        await h.wait(const Duration(seconds: 1));
+        await tester.tap(h.linkChip('0.1'), kind: PointerDeviceKind.mouse);
+        await tester.pump(const Duration(milliseconds: 40));
+        await tester.tapAt(beside, kind: PointerDeviceKind.mouse);
+        await h.settle();
+        expect(h.ms.editing, isNull, reason: 'chip then body');
+        expect(h.editField, findsNothing);
+        expect(tabs.followed, isEmpty);
+      },
+    );
   });
 }

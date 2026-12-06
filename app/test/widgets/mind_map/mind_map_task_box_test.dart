@@ -143,6 +143,38 @@ void main() {
       },
     );
 
+    testWidgets(
+      'a click on the card body then one on its task box edits nothing and the reverse order edits nothing',
+      (tester) async {
+        final h = await wi362Pump(tester);
+        await _centre(h, '1.1');
+        final card = h.rectOf('1.1');
+        final box = tester.getRect(h.taskBox('1.1'));
+        final beside = Offset(box.right + 6, card.center.dy);
+
+        // Body first: a second press on the same card is the box's, so it is
+        // no double-click.
+        await tester.tapAt(beside, kind: PointerDeviceKind.mouse);
+        await tester.pump(const Duration(milliseconds: 40));
+        await tester.tap(h.taskBox('1.1'), kind: PointerDeviceKind.mouse);
+        await h.settle();
+        expect(h.ms.editing, isNull, reason: 'body then box');
+        expect(h.nodeAt('1.1')?.task, MindMapTask.done);
+        expect(h.editField, findsNothing);
+
+        // Box first: it arms no double-click for the body click after it.
+        await h.wait(const Duration(seconds: 1));
+        await tester.tap(h.taskBox('1.1'), kind: PointerDeviceKind.mouse);
+        await tester.pump(const Duration(milliseconds: 40));
+        await tester.tapAt(beside, kind: PointerDeviceKind.mouse);
+        await h.settle();
+        expect(h.ms.editing, isNull, reason: 'box then body');
+        expect(h.nodeAt('1.1')?.task, MindMapTask.open);
+        expect(h.editField, findsNothing);
+        expect(h.selectedKey, '1.1');
+      },
+    );
+
     testWidgets('a card without a task has no task box', (tester) async {
       final h = await wi362Pump(tester);
       expect(h.taskBox('1.1'), findsOneWidget);
