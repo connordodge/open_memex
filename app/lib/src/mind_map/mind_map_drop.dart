@@ -129,6 +129,12 @@ DropOutcome dropOutcomeAt(
     if (drop.inBranch(card.key)) return DropRefused(card.node);
     return drop.overCard(card, point);
   }
+  // A gap can sit inside both a parent's stack and a deeper stack (a narrow
+  // branch's children beside a wide later sibling): the deepest parent wins,
+  // so the slot is the one nearest the pointer.
+  List<MindMapNodeLayout>? best;
+  var bestAt = 0;
+  var bestDepth = -1;
   for (final stack in drop.stacks.values) {
     if (stack.length < 2) continue;
     var left = stack.first.rect.left;
@@ -138,16 +144,24 @@ DropOutcome dropOutcomeAt(
       right = max(right, card.rect.right);
     }
     if (point.dx < left || point.dx > right) continue;
+    final depth = stack.first.node.indexPath.length;
+    if (depth <= bestDepth) continue;
     for (var i = 1; i < stack.length; i++) {
       if (point.dy < stack[i - 1].rect.bottom || point.dy > stack[i].rect.top) {
         continue;
       }
-      final parentKey = mindMapParentKey(stack[i].node)!;
-      if (drop.inBranch(parentKey)) {
-        return DropRefused(layout.nodes[parentKey]!.node);
-      }
-      return drop.slot(stack, i);
+      best = stack;
+      bestAt = i;
+      bestDepth = depth;
+      break;
     }
+  }
+  if (best != null) {
+    final parentKey = mindMapParentKey(best[bestAt].node)!;
+    if (drop.inBranch(parentKey)) {
+      return DropRefused(layout.nodes[parentKey]!.node);
+    }
+    return drop.slot(best, bestAt);
   }
   final central = layout.nodes['c'];
   final card = layout.nodes[drop.key];
