@@ -535,6 +535,20 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
     final shown = _doc;
     final at = session.path;
     final removes = session.removesNode && _shown;
+    final parent = at.sublist(0, at.length - 1);
+    final r = at.last;
+    final lifted = session.newParent
+        ? (_nodeAt(shown, at)?.children.length ?? 0)
+        : 0;
+    // A sibling slot under the new node's parent, counted while the node
+    // was still there, shifts round its removal.
+    int slot(List<int> of, int index) {
+      if (removes && _samePath(of, parent) && index > r) {
+        return index + lifted - 1;
+      }
+      return index;
+    }
+
     if (_pendingExternal) {
       final livePath = session.livePath;
       return (
@@ -548,15 +562,10 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
           }
           return _carry(shown, p, _doc);
         },
-        slot: (_, index) => index,
+        slot: slot,
       );
     }
-    if (!removes) return (path: (p) => p, slot: (_, index) => index);
-    final parent = at.sublist(0, at.length - 1);
-    final r = at.last;
-    final lifted = session.newParent
-        ? (_nodeAt(shown, at)?.children.length ?? 0)
-        : 0;
+    if (!removes) return (path: (p) => p, slot: slot);
     return (
       path: (p) {
         if (_samePath(p, at)) return null;
@@ -575,10 +584,7 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
         }
         return p;
       },
-      slot: (of, index) {
-        if (_samePath(of, parent) && index > r) return index + lifted - 1;
-        return index;
-      },
+      slot: slot,
     );
   }
 
