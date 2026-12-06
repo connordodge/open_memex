@@ -11,9 +11,13 @@
 // API under test:
 //   HostedCanvasAccess({required HostedClient client, required String vaultName})
 //     .listCanvases / getCanvasDetail
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/db.dart';
+import 'package:open_memex_app/src/memex_cli.dart';
+import 'package:open_memex_app/src/vault_access/canvas_access.dart';
 import 'package:open_memex_app/src/state/clock.dart';
 import 'package:open_memex_app/src/state/hosted_connection_state.dart';
 import 'package:open_memex_app/src/vault_access/hosted/canvas.dart';
@@ -21,6 +25,7 @@ import 'package:open_memex_app/src/vault_access/local/canvas.dart';
 
 import '../../support/api_fixtures.dart';
 import '../../support/fake_clock.dart';
+import '../../support/fake_memex_cli.dart';
 import '../../support/fake_vault_server.dart';
 import '../../support/vault_access_shapes.dart';
 
@@ -246,5 +251,202 @@ void main() {
         );
       },
     );
+  });
+
+  _wi367Main();
+}
+
+// ---------------------------------------------------------------------------
+// WI #367 (AC 16): rename, delete and remove-node against both access kinds.
+// The local side runs FakeMemexCli, whose stdout (or C1 stderr) is the same
+// inline object (D5) the fake vault server answers on the hosted route.
+// ---------------------------------------------------------------------------
+
+const _wi367Economy = '01M5DQAYZ47QW55S90ZF0A56AH';
+
+class _Wi367Pair {
+  _Wi367Pair(this.hosted, this.local, this.server, this.cli);
+
+  final HostedCanvasAccess hosted;
+  final LocalCanvasAccess local;
+  final FakeVaultServer server;
+  final FakeMemexCli cli;
+}
+
+_Wi367Pair _wi367Pair() {
+  final server = FakeVaultServer();
+  final container = ProviderContainer(
+    overrides: [
+      clockProvider.overrideWithValue(FakeClock()),
+      utcOffsetProvider.overrideWithValue(() => Duration.zero),
+    ],
+  );
+  addTearDown(container.dispose);
+  final cli = FakeMemexCli();
+  return _Wi367Pair(
+    HostedCanvasAccess(
+      client: server.connect(container),
+      vaultName: seedVaultName,
+    ),
+    LocalCanvasAccess(vaultPath: '/vaults/My Vault', cli: cli),
+    server,
+    cli,
+  );
+}
+
+/// `(operation, hosted method, hosted path and query, call)` of each edit.
+List<(String, String, String, Future<Object?> Function(CanvasAccess c))>
+_wi367Edits() => [
+  (
+    'canvas rename',
+    'PATCH',
+    '$_wi84Base/canvases/$_wi84Canvas',
+    (c) => c.renameCanvas(
+      canvasId: _wi84Canvas,
+      title: 'Weekly review 2',
+      expectedVersion: 3,
+    ),
+  ),
+  (
+    'canvas rm',
+    'DELETE',
+    '$_wi84Base/canvases/$_wi84Canvas?expected_version=3',
+    (c) => c.deleteCanvas(canvasId: _wi84Canvas, expectedVersion: 3),
+  ),
+  (
+    'canvas remove',
+    'DELETE',
+    '$_wi84Base/canvases/$_wi84Canvas/nodes/$_wi367Economy',
+    (c) => c.removeFromCanvas(canvasId: _wi84Canvas, noteId: _wi367Economy),
+  ),
+];
+
+/// The object `memex canvas <operation>` prints, built inline.
+Map<String, Object?> _wi367Answer(String operation) => switch (operation) {
+  'canvas rename' => {
+    'canvas_id': _wi84Canvas,
+    'title': 'Weekly review 2',
+    'updated_at': 1760001000009,
+    'vault_id': seedVaultId(),
+    'version': 4,
+  },
+  'canvas rm' => {'canvas_id': _wi84Canvas, 'vault_id': seedVaultId()},
+  _ => {
+    'canvas_id': _wi84Canvas,
+    'note_id': _wi367Economy,
+    'vault_id': seedVaultId(),
+  },
+};
+
+Future<Object?> _wi367Outcome(Future<Object?> f) async {
+  try {
+    return await f;
+  } catch (e) {
+    return e;
+  }
+}
+
+void _wi367Main() {
+  group('WI 367 canvas edits: hosted against local', () {
+    test('hosted renameCanvas deleteCanvas and removeFromCanvas equal the local ones on the same CLI objects', () async {
+      final p = _wi367Pair();
+      for (final (operation, method, path, _) in _wi367Edits()) {
+        final answer = _wi367Answer(operation);
+        p.cli.on(operation, (_) => FakeMemexCli.ok('${jsonEncode(answer)}\n'));
+        p.server.route(method, path, json: answer);
+      }
+      for (final (operation, method, path, edit) in _wi367Edits()) {
+        final local = await _wi367Outcome(edit(p.local));
+        final hosted = await _wi367Outcome(edit(p.hosted));
+        expect(
+          vaultAccessShape(hosted),
+          vaultAccessShape(local),
+          reason: operation,
+        );
+        // Each side really ran its write.
+        expect(
+          [for (final c in p.cli.calls) c.subcommand],
+          contains(operation),
+          reason: 'the local side ran memex $operation',
+        );
+        expect(
+          p.server.requests,
+          isNotEmpty,
+          reason: 'the hosted side sent $operation',
+        );
+        expect(p.cli.calls.last.subcommand, operation);
+        expect(p.server.requests.last.method, method, reason: operation);
+        final uri = p.server.requests.last.url;
+        expect(
+          uri.hasQuery ? '${uri.path}?${uri.query}' : uri.path,
+          path,
+          reason: operation,
+        );
+        if (operation == 'canvas rename') {
+          expect(local, isA<CanvasInfo>());
+          expect(vaultAccessShape(hosted), {
+            'CanvasInfo': [_wi84Canvas, 'Weekly review 2', 4, 0, 1760001000009],
+          });
+        } else {
+          expect([local, hosted], [null, null], reason: operation);
+        }
+      }
+      expect(p.cli.calls, hasLength(3));
+      expect(p.server.requests, hasLength(3));
+    });
+
+    test('hosted canvas edit failures equal the local CLI failures on the same C1 body', () async {
+      final p = _wi367Pair();
+      final bodies = <String, (int, Map<String, Object?>)>{
+        'canvas rename': (
+          409,
+          {
+            'error': {
+              'code': 'version_conflict',
+              'message': 'version conflict: expected 3, current 4',
+              'expected': 3,
+              'current': 4,
+            },
+          },
+        ),
+        'canvas rm': (
+          404,
+          {
+            'error': {
+              'code': 'not_found',
+              'message': 'not found: canvas $_wi84Canvas',
+            },
+          },
+        ),
+        'canvas remove': (
+          400,
+          {
+            'error': {'code': 'invalid_id', 'message': 'invalid id: x'},
+          },
+        ),
+      };
+      for (final (operation, method, path, _) in _wi367Edits()) {
+        final (status, body) = bodies[operation]!;
+        p.cli.on(
+          operation,
+          (_) => FakeMemexCli.failure('${jsonEncode(body)}\n'),
+        );
+        p.server.route(method, path, status: status, json: body);
+      }
+      for (final (operation, _, _, edit) in _wi367Edits()) {
+        final local = await _wi367Outcome(edit(p.local));
+        final hosted = await _wi367Outcome(edit(p.hosted));
+        expect(local, isA<MemexException>(), reason: operation);
+        expect(hosted, isA<MemexException>(), reason: operation);
+        local as MemexException;
+        hosted as MemexException;
+        expect(hosted.message, local.message, reason: operation);
+        expect(hosted.code, local.code, reason: operation);
+        expect(hosted.fields, local.fields, reason: operation);
+        expect(hosted.kind, local.kind, reason: operation);
+      }
+      expect(p.server.requests, hasLength(3));
+      expect(p.cli.calls, hasLength(3));
+    });
   });
 }

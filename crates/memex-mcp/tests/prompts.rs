@@ -1547,3 +1547,46 @@ fn review_feedback_section_forbids_re_adding_a_topic_note_to_a_smart_folder_the_
         r"(?is)\bno server block\b[^.]{0,40}\bjudgment\b",
     );
 }
+
+// ---- WI #364 (Spec #349 R79, R80): a mind map is never a filing target ----
+
+/// The sentences of `text` that mention a mind map. A numbered step is one long
+/// line, so the rule is pinned per sentence, not per line.
+fn wi364_mind_map_sentences(text: &str) -> Vec<String> {
+    text.split(". ")
+        .flat_map(|chunk| chunk.split('\n'))
+        .filter(|s| s.to_lowercase().contains("mind map"))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn review_and_capture_say_a_mind_map_is_never_a_filing_target() {
+    for (prompt, text) in [("review", REVIEW_DAILY_NOTES), ("capture", CAPTURE)] {
+        let sentences = wi364_mind_map_sentences(text);
+        let rule = format!(
+            "A mind map (a note with `role: mind-map`) is never a filing target: never {} into one and never place one in a Smart Folder",
+            code("add_excerpt")
+        );
+        assert!(
+            sentences.iter().any(|s| s.trim_end_matches('.') == rule),
+            "the {prompt} prompt carries the rule as one sentence ({rule}):\n{sentences:#?}"
+        );
+        // Every sentence that names a mind map by its role is a refusal, so a
+        // sentence that calls one a good filing target cannot sit beside the rule.
+        for s in sentences.iter().filter(|s| s.contains("role: mind-map")) {
+            assert!(
+                s.contains("never") && !s.contains("good filing target"),
+                "the {prompt} prompt names a mind map only to refuse it: {s}"
+            );
+        }
+        let lower = text.to_lowercase();
+        for avoided in ["mindmap", "brainstorm"] {
+            assert!(
+                !lower.contains(avoided),
+                "the {prompt} prompt avoids `{avoided}`"
+            );
+        }
+        assert_only_spec_identifiers(prompt, text);
+    }
+}

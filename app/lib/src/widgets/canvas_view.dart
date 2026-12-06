@@ -33,7 +33,10 @@ class CanvasView extends ConsumerStatefulWidget {
 
 class _CanvasViewState extends ConsumerState<CanvasView> {
   final _transformController = TransformationController();
-  Timer? _moveDebounce;
+
+  /// One pending move-persist timer per note id, so releasing one node never
+  /// cancels another node's pending save.
+  final Map<String, Timer> _moveTimers = <String, Timer>{};
   final Map<String, Offset> _localOverrides = <String, Offset>{};
 
   // Drag-to-link state.
@@ -71,7 +74,10 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
 
   @override
   void dispose() {
-    _moveDebounce?.cancel();
+    for (final timer in _moveTimers.values) {
+      timer.cancel();
+    }
+    _moveTimers.clear();
     _transformController.dispose();
     super.dispose();
   }
@@ -82,8 +88,13 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
 
   void _scheduleMovePersist(String noteId, Offset position) {
     final config = ref.read(canvasAnimationConfigProvider);
-    _moveDebounce?.cancel();
-    _moveDebounce = Timer(config.persistDebounce, () async {
+    _moveTimers[noteId]?.cancel();
+    _moveTimers[noteId] = Timer(config.persistDebounce, () async {
+      // A fired timer is always this note's current entry (a newer release
+      // cancels it first, and dispose cancels every entry, so it never fires
+      // after unmount). Remove it before awaiting so a release while the write
+      // is in flight schedules a fresh timer that dispose can still cancel.
+      _moveTimers.remove(noteId);
       final access = ref.read(vaultAccessProvider);
       if (access == null || !access.canWrite) return;
       final messenger = ScaffoldMessenger.maybeOf(context);
@@ -104,6 +115,27 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
         messenger?.showSnackBar(SnackBar(content: Text('Move failed: $e')));
       }
     });
+  }
+
+  /// The selected edge, looked up without fallback. When the selected link is
+  /// gone from [detail] (deleted elsewhere or dropped by a refresh), returns
+  /// null and clears the selection after the frame, but only if the selection
+  /// still holds that edge id.
+  CanvasEdgeRow? _selectedEdge(CanvasDetailRow detail, String? selectedId) {
+    if (selectedId == null) return null;
+    for (final e in detail.edges) {
+      if (e.linkId == selectedId) return e;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final notifier = ref.read(
+        canvasSelectionProvider(widget.canvasId).notifier,
+      );
+      if (notifier.state.selectedEdgeId == selectedId) {
+        notifier.state = CanvasSelection.empty;
+      }
+    });
+    return null;
   }
 
   @override
@@ -129,6 +161,7 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
       );
     }
     final nodes = detail.nodes;
+    final selectedEdge = _selectedEdge(detail, selection.selectedEdgeId);
     final positions = <String, Offset>{
       for (final n in nodes) n.noteId: _nodePosition(n),
     };
@@ -320,14 +353,8 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
                   ),
                 ),
               // Edge inspector floats over the canvas when an edge is selected.
-              if (selection.selectedEdgeId != null)
-                _EdgeInspector(
-                  canvasId: widget.canvasId,
-                  edge: detail.edges.firstWhere(
-                    (e) => e.linkId == selection.selectedEdgeId,
-                    orElse: () => detail.edges.first,
-                  ),
-                ),
+              if (selectedEdge != null)
+                _EdgeInspector(canvasId: widget.canvasId, edge: selectedEdge),
             ],
           );
         },
@@ -710,11 +737,12 @@ class _EdgeInspectorState extends ConsumerState<_EdgeInspector> {
                     icon: const Icon(LucideIcons.x),
                     onPressed: () {
                       ref
-                          .read(
-                            canvasSelectionProvider(widget.canvasId).notifier,
-                          )
-                          .state = CanvasSelection
-                          .empty;
+                              .read(
+                                canvasSelectionProvider(widget.canvasId)
+                                    .notifier,
+                              )
+                              .state =
+                          CanvasSelection.empty;
                     },
                   ),
                 ],

@@ -140,6 +140,36 @@ void main() {
       });
     }
 
+    test('serverChanged for a version-only change keeps a title typed with trailing space and bumps nothing', () async {
+      final e = await wi366Editor();
+      e.open(wi366MapId);
+      e.ctrl.onTitleChanged('Trip plan 2027 ');
+      await e.fireDebounce();
+      expect(e.state.status, SaveStatus.clean);
+      expect(e.stored(wi366MapId).title, 'Trip plan 2027');
+      final saved = e.state.lastSavedVersion!;
+
+      // Another writer stores nothing visible: only the version moves.
+      wi366ForeignWrite(e.db, wi366MapId, version: saved + 1);
+      expect(await e.ctrl.serverChanged(wi366MapId), isTrue);
+
+      expect(e.state.lastSavedVersion, saved + 1);
+      expect(e.state.title, 'Trip plan 2027 ');
+      expect(e.state.externalRevision, 0);
+      expect(e.state.status, SaveStatus.clean);
+
+      // A title that differs by more than the trim is applied.
+      wi366ForeignWrite(
+        e.db,
+        wi366MapId,
+        version: saved + 2,
+        title: 'Trip plan 2028',
+      );
+      expect(await e.ctrl.serverChanged(wi366MapId), isTrue);
+      expect(e.state.title, 'Trip plan 2028');
+      expect(e.state.externalRevision, 1);
+    });
+
     test('serverChanged for a version-only change moves lastSavedVersion and bumps nothing', () async {
       final db = wi366Vault(
         mindMap: {

@@ -2,6 +2,7 @@
   "notes": [
     {
       "id": "01M5DQAYZ5T5B865CDF2RWAC37",
+      "role": "daily",
       "snippet": "Tuned the shop prices.",
       "title": "2026-10-17",
       "updated_at": 1792535788530,
@@ -9,6 +10,7 @@
     },
     {
       "id": "01M5DQAYZ4TAPTHDWE5PNWE4W5",
+      "role": "daily",
       "snippet": "Played the prototype for an hour.",
       "title": "2026-10-18",
       "updated_at": 1792535788528,
@@ -16,6 +18,7 @@
     },
     {
       "id": "01M5DQAYZ51PF87XFZWSV5PWXK",
+      "role": "daily",
       "snippet": "Sketched a crafting tree.",
       "title": "2026-10-19",
       "updated_at": 1792535788528,
@@ -23,6 +26,7 @@
     },
     {
       "id": "01M5DQAYZ47QW55S90ZF0A56AH",
+      "role": "topic",
       "snippet": "Sources and sinks keep prices honest.",
       "title": "Economy Design",
       "updated_at": 1792535788527,
@@ -30,6 +34,7 @@
     },
     {
       "id": "01M5DQAYZ5RH88SRZGPY15XXVM",
+      "role": null,
       "snippet": "Its frontmatter is not JSON, so every reader treats it as role-less.",
       "title": "Broken Frontmatter",
       "updated_at": 1760000540000,
@@ -37,6 +42,7 @@
     },
     {
       "id": "01M5DQAYZ592W2515HPSDF5Q16",
+      "role": "daily",
       "snippet": "Read about loot tables.",
       "title": "2026-10-15",
       "updated_at": 1760000480000,
@@ -44,6 +50,7 @@
     },
     {
       "id": "01M5DQAYZ50YGKE126FXV02TEY",
+      "role": "daily",
       "snippet": "Morning playtest with the new crafting tree",
       "title": "2026-10-16",
       "updated_at": 1760000420000,
@@ -51,6 +58,7 @@
     },
     {
       "id": "01M5DQAYZ4RYSGA8T0YEEF8QRS",
+      "role": null,
       "snippet": "Maybe the map folds like paper?",
       "title": "Loose Thought",
       "updated_at": 1760000180000,
@@ -58,6 +66,7 @@
     },
     {
       "id": "01M5DQAYZ4YAPYMEDWXP8WCNGJ",
+      "role": "topic",
       "snippet": "Pacing is the quiet half of design: each session needs a slow stretch, a sharp climb, and a short pause before a die…",
       "title": "Pacing Notes",
       "updated_at": 1760000120000,
@@ -65,6 +74,7 @@
     },
     {
       "id": "01M5DQAYZ3WP7H0NXZZV9M2315",
+      "role": "topic",
       "snippet": "Player Loop",
       "title": "Player Loop",
       "updated_at": 1760000000000,

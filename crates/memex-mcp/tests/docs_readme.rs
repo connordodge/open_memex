@@ -8556,3 +8556,197 @@ fn release_notes_v0_8_0_tell_a_v0_7_app_how_to_clear_an_unreadable_backup_settin
         &[r"backup-settings\.json", r"remov", r"default"],
     );
 }
+
+// ======================================================================
+// WI #364 (Spec #349 R79, TD15): docs/mind-maps.md, the agent-facing
+// description of the mind map format. Helpers carry a `wi364_` prefix.
+// ======================================================================
+
+const WI364_DOC: &str = "docs/mind-maps.md";
+
+/// The `memex <sub> …` command lines shown in code, whole.
+fn wi364_memex_lines(md: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for snippet in code_snippets(md) {
+        for line in snippet.lines() {
+            let line = line
+                .trim()
+                .trim_matches('`')
+                .trim_start_matches("$ ")
+                .trim();
+            for segment in line.split(['|', ';']).flat_map(|s| s.split("&&")) {
+                let segment = segment.trim();
+                if segment.starts_with("memex ") {
+                    out.push(segment.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The `--flags` `memex <command…> --help` lists.
+fn wi364_flags_of(command: &[&str]) -> BTreeSet<String> {
+    let out = Command::new(env!("CARGO_BIN_EXE_memex"))
+        .args(command)
+        .arg("--help")
+        .output()
+        .expect("run memex <command> --help");
+    assert!(out.status.success(), "memex {command:?} --help failed");
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    Regex::new(r"--[a-z][a-z0-9-]*")
+        .unwrap()
+        .find_iter(&text)
+        .map(|m| m.as_str().to_string())
+        .collect()
+}
+
+#[test]
+fn mind_maps_doc_documents_the_format_and_its_real_commands_in_glossary_terms() {
+    let doc = read_repo_file(WI364_DOC);
+
+    // GLOSSARY.md terms, and none of the Mind map entry's `_Avoid_` terms.
+    has_all_terms(WI364_DOC, &doc, &["Mind map", "Map view", "Text view"]);
+    let prose = prose_only(&doc).to_lowercase();
+    for avoided in ["mindmap", "brainstorm"] {
+        assert!(
+            !prose.contains(avoided),
+            "{WI364_DOC} uses the GLOSSARY.md `_Avoid_` term `{avoided}`"
+        );
+    }
+    assert_no_avoided_terms(WI364_DOC, &doc);
+
+    // Every `memex` invocation is real, flags included.
+    assert_commands_are_real(WI364_DOC, &doc);
+    let lines = wi364_memex_lines(&doc);
+    let flag = Regex::new(r"--[a-z][a-z0-9-]*").unwrap();
+    for line in &lines {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let mut command = vec![words[1]];
+        if let Some(next) = words.get(2) {
+            if subcommands_of(&[words[1]]).contains(*next) {
+                command.push(next);
+            }
+        }
+        let known = wi364_flags_of(&command);
+        for f in flag.find_iter(line) {
+            assert!(
+                known.contains(f.as_str()),
+                "{WI364_DOC} shows `{line}`, but `memex {}` has no {}: {known:?}",
+                command.join(" "),
+                f.as_str()
+            );
+        }
+    }
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("memex add ") && l.contains("--role mind-map")),
+        "{WI364_DOC} shows `memex add --role mind-map`: {lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("memex update ") && l.contains("--mind-map-json")),
+        "{WI364_DOC} shows `memex update … --mind-map-json`: {lines:?}"
+    );
+
+    // The format: the items that count, what is kept, and the view state.
+    for needle in [
+        "- [ ]",
+        "- [x]",
+        "1)",
+        "Note footer",
+        "Auto-added links",
+        "role: mind-map",
+        "mind_map",
+        "layout",
+        "collapsed",
+        "sides",
+        "balanced",
+        "PATCH",
+        "create_note",
+    ] {
+        assert!(doc.contains(needle), "{WI364_DOC} mentions {needle:?}");
+    }
+    assert!(
+        doc.to_lowercase().contains("filing target"),
+        "{WI364_DOC} says a mind map is never a filing target"
+    );
+}
+
+// ---------- WI #367: docs/canvas.md names the hosted canvas edit routes ----------
+
+const WI367_DOC: &str = "docs/canvas.md";
+
+/// WI #367 (Spec #349 TD12): `docs/canvas.md` shows each hosted route beside
+/// the CLI command it runs: `DELETE /canvases/{canvas_id}/nodes/{note_id}`
+/// in "Remove a node", `DELETE /canvases/{canvas_id}?expected_version=N` in
+/// "Delete a canvas", and `PATCH /canvases/{canvas_id}` with
+/// `memex canvas rename` in one section. It still links the hosted vault doc
+/// and never says "single device".
+#[test]
+fn canvas_doc_names_the_hosted_rename_delete_and_remove_routes_beside_the_cli() {
+    let doc = read_repo_file(WI367_DOC);
+    let rename_route = Regex::new(r"\bPATCH\s+[^\s`]*/canvases/\{canvas_id\}(?:[\s`]|$)").unwrap();
+    let delete_route =
+        Regex::new(r"\bDELETE\s+[^\s`]*/canvases/\{canvas_id\}\?expected_version=").unwrap();
+    let remove_route =
+        Regex::new(r"\bDELETE\s+[^\s`]*/canvases/\{canvas_id\}/nodes/\{note_id\}").unwrap();
+
+    let remove = hosted_section(&doc, "removing a node", r"^remove a node$");
+    assert!(
+        remove_route.is_match(&remove.body),
+        "{WI367_DOC} `Remove a node` names DELETE /canvases/{{canvas_id}}/nodes/{{note_id}}:\n{}",
+        remove.body
+    );
+    assert!(
+        remove.body.contains("memex canvas remove"),
+        "{WI367_DOC} `Remove a node` keeps `memex canvas remove`"
+    );
+
+    let delete = hosted_section(&doc, "deleting a canvas", r"^delete a canvas$");
+    assert!(
+        delete_route.is_match(&delete.body),
+        "{WI367_DOC} `Delete a canvas` names DELETE /canvases/{{canvas_id}}?expected_version=N:\n{}",
+        delete.body
+    );
+    assert!(
+        delete.body.contains("memex canvas rm"),
+        "{WI367_DOC} `Delete a canvas` keeps `memex canvas rm`"
+    );
+
+    let sections = hosted_sections(&doc);
+    let rename = sections
+        .iter()
+        .find(|s| {
+            s.level >= 2
+                && s.body.contains("memex canvas rename")
+                && rename_route.is_match(&s.body)
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "{WI367_DOC} has a section showing `memex canvas rename` and PATCH /canvases/{{canvas_id}}"
+            )
+        });
+    assert!(
+        rename.body.contains("--expected-version") && rename.body.contains("expected_version"),
+        "{WI367_DOC} `{}` shows the expected version for the CLI and the route",
+        rename.title
+    );
+
+    // Every command shown is real, `memex canvas rename` included.
+    assert_commands_are_real(WI367_DOC, &doc);
+
+    // Still links the hosted vault doc, and no single-device wording.
+    let lower = hosted_flat_lower(&doc);
+    for stale in ["single device", "single-device"] {
+        assert!(!lower.contains(stale), "{WI367_DOC} says `{stale}`");
+    }
+    assert!(
+        Regex::new(r"\]\([^)\s#]*hosted-vault\.md")
+            .unwrap()
+            .is_match(&doc),
+        "{WI367_DOC} links hosted-vault.md"
+    );
+}

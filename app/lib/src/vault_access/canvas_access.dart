@@ -38,4 +38,26 @@ abstract interface class CanvasAccess {
     required double y,
     int? zOrder,
   });
+
+  /// `memex canvas rename` (`MemexCli.renameCanvas`); hosted:
+  /// `PATCH /canvases/{canvas_id}` (WI #367).
+  Future<CanvasInfo> renameCanvas({
+    required String canvasId,
+    required String title,
+    required int expectedVersion,
+  });
+
+  /// `memex canvas rm` (`MemexCli.deleteCanvas`); hosted:
+  /// `DELETE /canvases/{canvas_id}?expected_version=N` (WI #367).
+  Future<void> deleteCanvas({
+    required String canvasId,
+    required int expectedVersion,
+  });
+
+  /// `memex canvas remove` (`MemexCli.removeFromCanvas`); hosted:
+  /// `DELETE /canvases/{canvas_id}/nodes/{note_id}` (WI #367).
+  Future<void> removeFromCanvas({
+    required String canvasId,
+    required String noteId,
+  });
 }

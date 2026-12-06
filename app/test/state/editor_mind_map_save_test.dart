@@ -564,4 +564,127 @@ void main() {
       expect(e.state.externalRevision, 1);
     });
   });
+
+  group('loading the shown note again', () {
+    test('loadNote of the shown note keeps a view state not yet saved on the stored map and saves it', () async {
+      final e = await wi366Editor();
+      e.open(wi366MapId);
+      final fold = wi366Fold('Getting there');
+      e.ctrl.onViewStateChanged(fold);
+
+      e.open(wi366MapId);
+
+      expect(e.state.mindMap, fold);
+      expect(e.state.baseMindMap, {'layout': 'right'});
+      expect(e.state.status, SaveStatus.dirty);
+      expect(e.state.lastSavedVersion, 3);
+      expect(e.state.externalRevision, 0);
+
+      await e.fireDebounce();
+
+      expect(e.notes.writes, ['updateNote:$wi366MapId@3']);
+      expect(e.notes.updateMindMaps, [fold]);
+      expect(e.notes.updateBodies, [wi366MapBody]);
+      expect(wi366StoredMindMap(e.db, wi366MapId), fold);
+      expect(e.state.status, SaveStatus.clean);
+      expect(e.state.baseMindMap, fold);
+    });
+
+    test('a rebase that puts the stored text back on a reloaded note still saves the pending view state', () async {
+      final e = await wi366Editor();
+      e.open(wi366MapId);
+      final fold = wi366Fold('Where to stay');
+      e.ctrl.onViewStateChanged(fold);
+
+      // What a rebase after a side write does: load the stored note, then
+      // put the editor's own text on top.
+      e.open(wi366MapId);
+      e.ctrl.onContentChanged(wi366MapBody);
+      expect(e.state.status, SaveStatus.dirty);
+      expect(e.state.mindMap, fold);
+      await e.fireDebounce();
+
+      expect(e.notes.writes, ['updateNote:$wi366MapId@3']);
+      expect(e.notes.updateMindMaps, [fold]);
+      expect(wi366StoredMindMap(e.db, wi366MapId), fold);
+      expect(e.state.status, SaveStatus.clean);
+    });
+
+    test('a kept view state taken back to its base before the debounce sends nothing', () async {
+      final e = await wi366Editor();
+      e.open(wi366MapId);
+      e.ctrl.onViewStateChanged(wi366Fold('Getting there'));
+      e.open(wi366MapId);
+      expect(e.state.status, SaveStatus.dirty);
+
+      e.ctrl.onViewStateChanged(wi366LoadedMap());
+      await e.fireDebounce();
+
+      expect(e.notes.writes, isEmpty);
+      expect(e.state.status, SaveStatus.clean);
+      expect(e.state.mindMap, {'layout': 'right'});
+      expect(e.state.baseMindMap, {'layout': 'right'});
+    });
+
+    test('loadNote of the shown note with nothing pending writes nothing and ends clean', () async {
+      final e = await wi366Editor();
+      e.open(wi366MapId);
+
+      e.open(wi366MapId);
+
+      expect(e.state.status, SaveStatus.clean);
+      expect(e.state.mindMap, {'layout': 'right'});
+      expect(e.state.baseMindMap, {'layout': 'right'});
+      await e.fireDebounce();
+      expect(e.notes.writes, isEmpty);
+      expect(e.state.status, SaveStatus.clean);
+    });
+
+    test('loadNote of the shown note whose stored mind_map equals the pending one keeps nothing and ends clean', () async {
+      final e = await wi366Editor();
+      e.open(wi366MapId);
+      final fold = wi366Fold('What to pack');
+      e.ctrl.onViewStateChanged(fold);
+      // Another writer stored the very same view state.
+      wi366ForeignWrite(
+        e.db,
+        wi366MapId,
+        version: 4,
+        mindMapJson: '{"collapsed":[["What to pack"]],"layout":"right"}',
+      );
+
+      e.open(wi366MapId);
+
+      expect(e.state.status, SaveStatus.clean);
+      expect(e.state.lastSavedVersion, 4);
+      expect(e.state.mindMap, fold);
+      expect(e.state.baseMindMap, fold);
+      await e.fireDebounce();
+      expect(e.notes.writes, isEmpty);
+      expect(e.state.status, SaveStatus.clean);
+    });
+
+    test(
+      'loadNote of another note does not carry a pending view state over',
+      () async {
+        final e = await wi366Editor();
+        e.open(wi366MapId);
+        e.ctrl.onViewStateChanged(wi366Fold('Getting there'));
+
+        e.open(wi366TextId);
+
+        expect(e.state.mindMap, isNull);
+        expect(e.state.baseMindMap, isNull);
+        expect(e.state.status, SaveStatus.clean);
+        expect(e.state.contentMd, 'socks\nmap\n');
+        await e.fireDebounce();
+        expect(
+          e.notes.writes.where((w) => w.contains(wi366TextId)),
+          isEmpty,
+          reason: 'the fold is never written to the other note',
+        );
+        expect(wi366StoredMindMap(e.db, wi366TextId), isNull);
+      },
+    );
+  });
 }

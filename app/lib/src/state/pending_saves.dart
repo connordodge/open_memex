@@ -450,6 +450,22 @@ class PendingSaveQueue extends StateNotifier<List<QueuedSave>> {
     );
   }
 
+  /// Queued save [noteId] of [vault] with no `mind_map` and no base one
+  /// (one an older build queued) takes [stored], the note's stored
+  /// `mind_map`, as both: its retry then sends none until the view state
+  /// changes. Nothing when it is not queued, when either map is set or when
+  /// [stored] is null.
+  void adoptStoredMindMap(
+    VaultRef vault,
+    String noteId,
+    Map<String, Object?>? stored,
+  ) {
+    final q = entryFor(vault, noteId);
+    if (q == null || stored == null) return;
+    if (q.mindMap != null || q.baseMindMap != null) return;
+    _replace(q, q._copyWith(mindMap: (stored,), baseMindMap: (stored,)));
+  }
+
   /// A retry of [noteId] saved its text at [version] (the body [baseText]
   /// and title [baseTitle] it stored there, null when the title is not
   /// known), but the text changed while it was in flight: the newer text

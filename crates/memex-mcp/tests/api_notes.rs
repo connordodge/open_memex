@@ -5,9 +5,9 @@
 //!
 //! | Route | Response |
 //! |---|---|
-//! | `GET /notes?limit=` | `{"notes":[{id,title,snippet,version,updated_at}]}` |
+//! | `GET /notes?limit=[&role=]` | `{"notes":[{id,title,snippet,version,updated_at,role}]}` |
 //! | `GET /notes/{note_id}` | the `memex get` object; unknown id: C1 `not_found` |
-//! | `GET /titles?limit=` | `{"titles":[{id,title,updated_at}]}` |
+//! | `GET /titles?limit=` | `{"titles":[{id,title,updated_at,role}]}` |
 //! | `GET /notes/{note_id}/links/out` | `{"links":[{id,from_note_id,to_note_id,link_text,kind,label,position,source}]}` |
 //! | `GET /notes/{note_id}/links/in[?kind=]` | the same |
 //! | `POST /titles/lookup {"ids"}` | `{"titles":{"<id>":"<title>"}}` |
@@ -22,7 +22,8 @@
 //! rows in `app/test/fixtures/api_v1/notes/index.json` were made from the
 //! local app reads (`VaultDb`, with the D10b snippet guard) and from the
 //! `memex` CLI on a copy of the seed, then frozen: never rebless them to fit
-//! the server.
+//! the server. WI #363 (ruling D5) added `role` to every list and titles row
+//! once, as a deliberate contract change.
 //!
 //! Every CLI parity test runs the real `memex` binary on a second copy of
 //! the seed (temp dirs only).
@@ -1303,14 +1304,17 @@ async fn list_and_titles_reads_without_a_limit_are_invalid_argument() {
 async fn an_unknown_role_is_invalid_argument_naming_the_role() {
     let env = Env::start().await;
     let before = note_count(&env.server_vault());
-    // Exact and case-sensitive: only `daily` and `topic` are roles.
-    for role in ["weekly", "Daily", "TOPIC", ""] {
+    // Exact and case-sensitive: only `daily`, `topic` and `mind-map` are
+    // roles (WI #363).
+    for role in [
+        "weekly", "Daily", "TOPIC", "mind_map", "Mind-Map", "mindmap", "",
+    ] {
         let body = json!({"title": "Role Probe", "role": role, "content_md": "x\n"});
         let reply = env.call("POST", "/notes", Some(&body)).await;
         assert_c1(&reply, 400, "invalid_argument");
         assert_eq!(
             reply.json()["error"]["message"],
-            format!("invalid role: {role} (daily or topic)"),
+            format!("invalid role: {role} (daily, topic or mind-map)"),
             "role {role:?}"
         );
     }
@@ -1334,4 +1338,277 @@ async fn post_notes_never_splits_a_tag_on_commas() {
     assert_eq!(reply.status, 400, "{}", reply.body);
     assert_eq!(reply.c1_code(), "invalid_argument");
     assert_eq!(note_count(&env.server_vault()), before, "nothing written");
+}
+
+// ---------------------------------------------------------------------------
+// WI #363: the `mind-map` role (Spec #349 R78, R79, TD8; ruling D5)
+// ---------------------------------------------------------------------------
+
+/// The seed's 2026-10-16 and 2026-10-17 daily notes.
+const DAY_16: &str = "01M5DQAYZ50YGKE126FXV02TEY";
+const DAY_17: &str = "01M5DQAYZ5T5B865CDF2RWAC37";
+
+/// Every seed note's `role` on the wire: the frontmatter string, else null.
+fn seed_roles() -> Vec<(&'static str, Value)> {
+    vec![
+        (PLAYER_LOOP, json!("topic")),
+        (ECONOMY, json!("topic")),
+        (PACING, json!("topic")),
+        (LOOSE, Value::Null),
+        (DAY_15, json!("daily")),
+        (DAY_16, json!("daily")),
+        (DAY_17, json!("daily")),
+        (DAY_18, json!("daily")),
+        (DAY_19, json!("daily")),
+        (BROKEN, Value::Null),
+    ]
+}
+
+/// `(id, role)` of every row of a list or titles reply under `key`.
+fn row_roles(reply: &Reply, key: &str) -> Vec<(String, Value)> {
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    reply.json()[key]
+        .as_array()
+        .unwrap_or_else(|| panic!("a {key} array: {}", reply.body))
+        .iter()
+        .map(|r| {
+            let id = r["id"].as_str().unwrap().to_string();
+            let role = r
+                .get("role")
+                .unwrap_or_else(|| panic!("row {id} has a role key: {r}"))
+                .clone();
+            (id, role)
+        })
+        .collect()
+}
+
+fn sorted_roles(mut rows: Vec<(String, Value)>) -> Vec<(String, Value)> {
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    rows
+}
+
+/// The ids of a `GET /notes` reply, in order.
+fn list_ids(reply: &Reply) -> Vec<String> {
+    row_roles(reply, "notes").into_iter().map(|r| r.0).collect()
+}
+
+/// `POST /notes` a note and answer its id.
+async fn post_note(env: &Env, body: Value) -> String {
+    let reply = env.call("POST", "/notes", Some(&body)).await;
+    assert_eq!(reply.status, 201, "POST /notes {body}: {}", reply.body);
+    reply.json()["note_id"].as_str().unwrap().to_string()
+}
+
+fn set_updated_at(vault: &Path, id: &str, at: i64) {
+    let n = db(vault)
+        .execute(
+            "UPDATE notes SET updated_at = ? WHERE id = ?",
+            params![at, id],
+        )
+        .unwrap();
+    assert_eq!(n, 1, "precondition: note {id}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn post_notes_mind_map_with_empty_content_stores_what_memex_add_stores() {
+    let env = Env::start().await;
+    let reply = env
+        .call(
+            "POST",
+            "/notes",
+            Some(&json!({"title": "Trip Ideas", "role": "mind-map", "content_md": ""})),
+        )
+        .await;
+    assert_eq!(reply.status, 201, "{}", reply.body);
+    let out = reply.json();
+    let keys: BTreeSet<&str> = out
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        BTreeSet::from(["adopted", "note_id", "tags", "title"]),
+        "{out}"
+    );
+    assert_eq!(out["title"], "Trip Ideas");
+    assert_eq!(out["tags"], json!([]));
+    assert_eq!(out["adopted"], false);
+
+    let cli = env.cli(&["add", "--title", "Trip Ideas", "--role", "mind-map"], "");
+    assert_eq!(norm(&out), norm(&cli.add_output()), "POST /notes output");
+    let (sid, cid) = (
+        id_of(&env.server_vault(), "Trip Ideas"),
+        id_of(&env.cli_vault(), "Trip Ideas"),
+    );
+    assert_eq!(out["note_id"], sid.as_str());
+    let server_row = note_row(&env.server_vault(), &sid).unwrap();
+    assert_eq!(
+        server_row,
+        note_row(&env.cli_vault(), &cid).unwrap(),
+        "the stored note equals memex add's"
+    );
+    assert_eq!(server_row.1, "", "content_md");
+    assert_eq!(
+        serde_json::from_str::<Value>(&server_row.2).unwrap(),
+        json!({"role": "mind-map"}),
+        "frontmatter"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn get_notes_and_titles_rows_carry_each_seed_notes_role() {
+    let env = Env::start().await;
+    let want = sorted_roles(
+        seed_roles()
+            .into_iter()
+            .map(|(id, role)| (id.to_string(), role))
+            .collect(),
+    );
+    let list = env.call("GET", "/notes?limit=200", None).await;
+    assert_eq!(sorted_roles(row_roles(&list, "notes")), want, "GET /notes");
+    let titles = env.call("GET", "/titles?limit=1000", None).await;
+    assert_eq!(
+        sorted_roles(row_roles(&titles, "titles")),
+        want,
+        "GET /titles"
+    );
+    for (reply, key, keys) in [
+        (
+            &list,
+            "notes",
+            vec!["id", "role", "snippet", "title", "updated_at", "version"],
+        ),
+        (&titles, "titles", vec!["id", "role", "title", "updated_at"]),
+    ] {
+        for row in reply.json()[key].as_array().unwrap() {
+            let mut got: Vec<&str> = row
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            got.sort_unstable();
+            assert_eq!(got, keys, "{key} row: {row}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_numeric_role_lists_and_titles_as_null_without_failing() {
+    let env = Env::start().await;
+    let n = db(&env.server_vault())
+        .execute(
+            "UPDATE notes SET frontmatter = ?1 WHERE id = ?2",
+            params![r#"{"role": 7}"#, LOOSE],
+        )
+        .unwrap();
+    assert_eq!(n, 1);
+    for (path, key) in [
+        ("/notes?limit=200", "notes"),
+        ("/titles?limit=1000", "titles"),
+    ] {
+        let reply = env.call("GET", path, None).await;
+        let roles = row_roles(&reply, key);
+        let role_of = |id: &str| roles.iter().find(|r| r.0 == id).unwrap().1.clone();
+        assert_eq!(role_of(LOOSE), Value::Null, "{path}: a number is no role");
+        assert_eq!(role_of(PLAYER_LOOP), json!("topic"), "{path}: a text role");
+        assert_eq!(role_of(DAY_18), json!("daily"), "{path}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn get_notes_role_filter_lists_only_that_role_newest_first() {
+    let env = Env::start().await;
+    let older = post_note(
+        &env,
+        json!({"title": "Garden Plan", "role": "mind-map", "content_md": "- Beds\n"}),
+    )
+    .await;
+    let newer = post_note(
+        &env,
+        json!({"title": "Trip Ideas", "role": "mind-map", "content_md": ""}),
+    )
+    .await;
+    let topic = post_note(
+        &env,
+        json!({"title": "Packing List", "role": "topic", "content_md": "Tent.\n"}),
+    )
+    .await;
+    let vault = env.server_vault();
+    // Pinned instants: the newer map after the older, the topic newest.
+    set_updated_at(&vault, &older, 1_900_000_000_001);
+    set_updated_at(&vault, &newer, 1_900_000_000_002);
+    set_updated_at(&vault, &topic, 1_900_000_000_003);
+
+    let maps = env
+        .call("GET", "/notes?limit=200&role=mind-map", None)
+        .await;
+    assert_eq!(
+        row_roles(&maps, "notes"),
+        vec![
+            (newer.clone(), json!("mind-map")),
+            (older.clone(), json!("mind-map")),
+        ],
+        "exactly the two maps, newest first"
+    );
+    let one = env.call("GET", "/notes?limit=1&role=mind-map", None).await;
+    assert_eq!(list_ids(&one), vec![newer.clone()], "limit keeps the newer");
+    let nope = env.call("GET", "/notes?limit=200&role=nope", None).await;
+    assert_eq!(
+        nope.json(),
+        json!({"notes": []}),
+        "an unknown role lists nothing"
+    );
+    let capital = env
+        .call("GET", "/notes?limit=200&role=Mind-Map", None)
+        .await;
+    assert_eq!(list_ids(&capital), Vec::<String>::new(), "exact match only");
+
+    let topics = env.call("GET", "/notes?limit=200&role=topic", None).await;
+    let ids = list_ids(&topics);
+    assert_eq!(ids[0], topic, "newest first: {ids:?}");
+    assert_eq!(
+        ids.iter().cloned().collect::<BTreeSet<_>>(),
+        BTreeSet::from([
+            topic.clone(),
+            PLAYER_LOOP.to_string(),
+            ECONOMY.to_string(),
+            PACING.to_string()
+        ]),
+        "the broken-frontmatter note is no topic"
+    );
+    let days = env.call("GET", "/notes?limit=200&role=daily", None).await;
+    assert_eq!(list_ids(&days).len(), 5, "the five seed days");
+
+    // Without a role the list keeps every note; /titles takes no role filter.
+    let all = env.call("GET", "/notes?limit=200", None).await;
+    assert_eq!(list_ids(&all).len(), 13);
+    let titles = env
+        .call("GET", "/titles?limit=1000&role=mind-map", None)
+        .await;
+    assert_eq!(
+        row_roles(&titles, "titles").len(),
+        13,
+        "titles are not filtered"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn get_notes_with_a_role_but_no_limit_is_invalid_argument() {
+    let env = Env::start().await;
+    for path in [
+        "/notes?role=mind-map",
+        "/notes?limit=&role=mind-map",
+        "/notes?role=",
+    ] {
+        let reply = env.call("GET", path, None).await;
+        assert_c1(&reply, 400, "invalid_argument");
+    }
+    // The control: the same read with a limit answers, filtered (the seed
+    // holds no mind map).
+    let reply = env.call("GET", "/notes?limit=3&role=mind-map", None).await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(reply.json(), json!({"notes": []}));
 }

@@ -327,7 +327,10 @@ void main() {
       'every fixture row is returned decoded through the request helpers',
       () async {
         final env = _env(
-          server: FakeVaultServer(token: _wi77Token)..serveDomain('server'),
+          server: FakeVaultServer(
+            token: _wi77Token,
+            features: fixtureServerFeatures(),
+          )..serveDomain('server'),
         );
         final client = env.client();
         for (final row in loadFixtureRows('$apiV1FixturesDir/server')) {
