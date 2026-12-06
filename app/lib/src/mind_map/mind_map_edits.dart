@@ -319,21 +319,113 @@ MindMapEdit applyMindMapCommand(
         return none(MindMapRefusal.rightLayout);
       }
       return viewOnly(sides: {...view.sides, node.text: side});
-    case AddMainBranch():
-      final edit = _Edit(doc, view);
-      edit.addNew(doc.central, doc.mainBranches.length);
-      return edit.finish(viewState);
-    case AddChild():
-      final edit = _Edit(doc, view);
-      edit.addNew(node, node.children.length);
-      return edit.finish(viewState);
     default:
       break;
   }
 
-  // Every other command is refused on the central node (R14, R29).
-  if (central) return none(MindMapRefusal.centralNode);
+  // Builds the edit on [edit] of [d], a document with [doc]'s tree; a
+  // result here means the command stops.
+  MindMapEdit? build(MindMapDocument d, _Edit edit) {
+    final node = _nodeAt(d, path)!;
+    switch (command) {
+      case AddMainBranch():
+        edit.addNew(d.central, d.mainBranches.length);
+        return null;
+      case AddChild():
+        edit.addNew(node, node.children.length);
+        return null;
+      default:
+        break;
+    }
+    // Every other command is refused on the central node (R14, R29).
+    if (central) return none(MindMapRefusal.centralNode);
+    return _build(
+      command,
+      edit,
+      d,
+      view,
+      node,
+      _nodeAt(d, path.sublist(0, path.length - 1))!,
+      index,
+      none,
+      viewOnly,
+    );
+  }
+
+  // Lines are copied byte for byte. When siblings are indented differently,
+  // that can re-parent a node (A1 parses by content column); the edit is
+  // then made again after the siblings it touches are written at one indent.
   final edit = _Edit(doc, view);
+  final stop = build(doc, edit);
+  if (stop != null) return stop;
+  final result = edit.finish(viewState);
+  if (result != null) return result;
+  final even = _evenIndents(doc, view, [
+    for (final p in edit.touched) p.indexPath,
+  ]);
+  if (even == null) return none();
+  final again = _Edit(even, view);
+  build(even, again);
+  return again.finish(viewState) ?? none();
+}
+
+/// [doc] with the children of each node at [parents] written at their first
+/// sibling's indent, their subtrees shifted with them; null when that
+/// changes the tree.
+MindMapDocument? _evenIndents(
+  MindMapDocument doc,
+  MindMapViewState view,
+  List<List<int>> parents,
+) {
+  var current = doc;
+  for (final path in parents) {
+    final parent = _nodeAt(current, path);
+    if (parent == null || parent.children.isEmpty) continue;
+    final edit = _Edit(current, view);
+    final ws = edit._ws(parent.children.first);
+    for (final child in parent.children) {
+      if (edit._ws(child) == ws) continue;
+      edit._remove(child.firstLine, child.subtreeEnd);
+      edit._insert(child.firstLine, edit._moved(child, ws, child.marker));
+    }
+    current = MindMapDocument.parse(doc.title, edit._plainBody());
+  }
+  if (!_sameTree(doc.central, current.central)) return null;
+  return current;
+}
+
+bool _sameTree(MindMapNode a, MindMapNode b) {
+  if (a.text != b.text || a.children.length != b.children.length) {
+    return false;
+  }
+  for (var i = 0; i < a.children.length; i++) {
+    if (!_sameTree(a.children[i], b.children[i])) return false;
+  }
+  return true;
+}
+
+typedef _None = MindMapEdit Function([MindMapRefusal? refusal]);
+typedef _ViewOnly = MindMapEdit Function({
+  MindMapLayoutStyle? layout,
+  List<List<String>>? collapsed,
+  Map<String, MindMapSide>? sides,
+});
+
+/// Builds a node command other than AddChild and AddMainBranch on [edit];
+/// returns a result when the command stops there.
+MindMapEdit? _build(
+  MindMapCommand command,
+  _Edit edit,
+  MindMapDocument doc,
+  MindMapViewState view,
+  MindMapNode node,
+  MindMapNode parent,
+  int index,
+  _None none,
+  _ViewOnly viewOnly,
+) {
+  final path = node.indexPath;
+  final siblings = parent.children;
   switch (command) {
     case SetText(:final text):
       edit.setText(node, _oneLine(text));
@@ -358,9 +450,14 @@ MindMapEdit applyMindMapCommand(
         '${prefix.substring(0, at)}$box${prefix.substring(at + 3)}${node.text}',
       );
     case Link(:final title):
+      // The alias of `WIKILINK_RE` holds no `[` or `]`: such text would
+      // give broken markup, so Link does nothing on it.
+      if (node.text.contains('[') || node.text.contains(']')) return none();
+      // An empty alias makes no link: an empty node becomes `[[T]]`.
       edit.setText(
         node,
-        node.text.toLowerCase() == title.toLowerCase()
+        node.text.trim().isEmpty ||
+                node.text.toLowerCase() == title.toLowerCase()
             ? '[[$title]]'
             : '[[$title|${node.text}]]',
       );
@@ -368,20 +465,20 @@ MindMapEdit applyMindMapCommand(
       if (node.links.isNotEmpty) return none();
       edit.setText(node, '[[$title]]');
     case AddSiblingBelow():
-      edit.addNew(parent!, index + 1);
+      edit.addNew(parent, index + 1);
     case AddSiblingAbove():
-      edit.addNew(parent!, index);
+      edit.addNew(parent, index);
     case AddParent():
-      edit.addParent(node, parent!, index);
+      edit.addParent(node, parent, index);
     case Delete():
       edit.removeSubtree(node);
       edit.select = index > 0
           ? siblings[index - 1].firstLine
           : index + 1 < siblings.length
           ? siblings[index + 1].firstLine
-          : _lineOf(parent!);
+          : _lineOf(parent);
     case DeleteKeepChildren():
-      edit.deleteKeepChildren(node, parent!, index);
+      edit.deleteKeepChildren(node, parent, index);
     case MoveUp():
       if (index == 0) return none(MindMapRefusal.alreadyFirst);
       edit.swap(siblings[index - 1], node);
@@ -428,7 +525,7 @@ MindMapEdit applyMindMapCommand(
     default:
       return none();
   }
-  return edit.finish(viewState);
+  return null;
 }
 
 /// The body of the note Turn into note creates from the node at [path]
@@ -460,9 +557,27 @@ class _Edit {
     noFinal = lines.isNotEmpty && !lines.last.endsWith('\n');
     // Written as if terminated; the terminator comes off again at the end.
     if (noFinal) lines[lines.length - 1] += eol;
+    void walk(MindMapNode parent) {
+      for (final child in parent.children) {
+        _parentOf[child.firstLine] = parent;
+        walk(child);
+      }
+    }
+
+    walk(doc.central);
   }
 
   final MindMapDocument doc;
+
+  /// The parent of each node, by first line.
+  final _parentOf = <int, MindMapNode>{};
+
+  /// The parents whose children the edit removes from or adds to.
+  final touched = <MindMapNode>{};
+
+  /// The parent line ([_lineOf], or [_newLine] for a new item) a node, by
+  /// old first line, ends up under, when not its old parent.
+  final _expectParent = <int, int>{};
 
   /// The view state, resolved against [doc].
   final MindMapViewState view;
@@ -511,8 +626,10 @@ class _Edit {
     }
   }
 
-  void removeSubtree(MindMapNode node) =>
-      _remove(node.firstLine, node.subtreeEnd);
+  void removeSubtree(MindMapNode node) {
+    if (_parentOf[node.firstLine] case final parent?) touched.add(parent);
+    _remove(node.firstLine, node.subtreeEnd);
+  }
 
   /// The leading whitespace of [node]'s first line.
   String _ws(MindMapNode node) =>
@@ -544,6 +661,7 @@ class _Edit {
       for (final s in parent.children)
         if (!identical(s, exclude)) s,
     ];
+    touched.add(parent);
     if (siblings.isEmpty) {
       if (parent.indexPath.isEmpty) return null;
       return (
@@ -657,6 +775,7 @@ class _Edit {
 
   /// Moves [node]'s subtree to child [index] of [parent] and selects it.
   void move(MindMapNode node, MindMapNode parent, int index) {
+    _expectParent[node.firstLine] = _lineOf(parent);
     final slot = _slot(parent, index, exclude: node)!;
     removeSubtree(node);
     _insert(slot.at, _moved(node, slot.ws, _marker(slot.prev, slot.next)));
@@ -682,6 +801,7 @@ class _Edit {
     final ws = _ws(node);
     final marker = _marker(prev, next);
     final item = _Out('$ws$marker $eol');
+    _expectParent[node.firstLine] = _newLine;
     removeSubtree(node);
     _insert(node.firstLine, [
       item,
@@ -697,6 +817,7 @@ class _Edit {
     final ws = _ws(node);
     removeSubtree(node);
     for (final child in node.children) {
+      _expectParent[child.firstLine] = _lineOf(parent);
       final marker = _marker(prev, next);
       _insert(node.firstLine, _moved(child, ws, marker));
       prev = marker;
@@ -774,6 +895,7 @@ class _Edit {
     for (final n in mid.nodes) {
       if (n.numberedRun case final run?) (runs[run.first] ??= []).add(n);
     }
+    final widened = <(MindMapNode, int)>[];
     for (final members in runs.values) {
       MindMapNode? old(MindMapNode n) => oldAt[out[n.firstLine].origin];
       bool moved(MindMapNode n) {
@@ -804,11 +926,71 @@ class _Edit {
         line.text =
             '${line.text.substring(0, ws)}$marker'
             '${line.text.substring(ws + m.marker.length)}';
+        if (marker.length != m.marker.length) {
+          widened.add((m, marker.length - m.marker.length));
+        }
       }
+    }
+    // A marker that changes width (`9.` to `10.`) moves the item's content
+    // column: its lines at or past that column shift with it, so its
+    // children and note stay its own (R12).
+    final shift = List.filled(out.length, 0);
+    for (final (m, delta) in widened) {
+      for (var i = m.firstLine + 1; i < m.subtreeEnd; i++) {
+        final content = _content(out[i].text);
+        if (content.trim().isEmpty) continue;
+        final lead = content.substring(0, _indentLength(content));
+        if (_columns(lead) >= m.contentColumn) shift[i] += delta;
+      }
+    }
+    for (final (i, line) in out.indexed) {
+      if (shift[i] == 0) continue;
+      final content = _content(line.text);
+      line.text =
+          '${_shiftBy(content, shift[i])}'
+          '${line.text.substring(content.length)}';
     }
   }
 
-  MindMapEdit finish(MindMapViewState original) {
+  /// The body with the edit applied and nothing renumbered.
+  String _plainBody() {
+    final out = _render();
+    if (noFinal && out.isNotEmpty) out.last.text = _content(out.last.text);
+    return _join(out);
+  }
+
+  /// Whether every node of [doc] that [out] keeps is a node of [next]
+  /// under the parent the edit means for it.
+  bool _sameStructure(List<_Out> out, MindMapDocument next) {
+    final nodeLines = {for (final n in next.nodes) n.firstLine};
+    for (final (i, line) in out.indexed) {
+      final origin = line.origin;
+      if (origin != null &&
+          _parentOf.containsKey(origin) &&
+          !nodeLines.contains(i)) {
+        return false;
+      }
+    }
+    var same = true;
+    void walk(MindMapNode parent, int parentOrigin) {
+      for (final child in parent.children) {
+        final origin = out[child.firstLine].origin;
+        final was = origin == null ? null : _parentOf[origin];
+        if (was != null &&
+            (_expectParent[origin] ?? _lineOf(was)) != parentOrigin) {
+          same = false;
+        }
+        walk(child, origin ?? _newLine);
+      }
+    }
+
+    walk(next.central, _central);
+    return same;
+  }
+
+  /// The result, or null when the lines written put a node under another
+  /// parent than the command means.
+  MindMapEdit? finish(MindMapViewState original) {
     _closeGaps();
     final out = _render();
     _renumber(out);
@@ -820,6 +1002,10 @@ class _Edit {
     }
     final body = _join(out);
     final next = MindMapDocument.parse(doc.title, body);
+    if ((_removed.isNotEmpty || _inserts.isNotEmpty) &&
+        !_sameStructure(out, next)) {
+      return null;
+    }
 
     final lineOfOrigin = <int, int>{
       for (final (i, line) in out.indexed) ?line.origin: i,
@@ -1035,6 +1221,19 @@ String _shift(
     if (rest.endsWith(' ' * -markerDelta)) {
       return '$ws${rest.substring(0, rest.length + markerDelta)}$text';
     }
+  }
+  return '${' ' * max(0, _columns(lead) + delta)}$text';
+}
+
+/// [content] with its indent moved [delta] columns: spaces added after
+/// its leading whitespace, or taken from the end of it.
+String _shiftBy(String content, int delta) {
+  final length = _indentLength(content);
+  final lead = content.substring(0, length);
+  final text = content.substring(length);
+  if (delta >= 0) return '$lead${' ' * delta}$text';
+  if (lead.endsWith(' ' * -delta)) {
+    return '${lead.substring(0, length + delta)}$text';
   }
   return '${' ' * max(0, _columns(lead) + delta)}$text';
 }
