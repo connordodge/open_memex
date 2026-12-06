@@ -37,6 +37,14 @@ class CanvasesRail extends ConsumerWidget {
       child: ListView.builder(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
         itemCount: canvases.length,
+        // Rows are keyed by canvas id; this lets the list move a row's
+        // element (and its open menu) to the row's new index on a reorder
+        // instead of rebuilding it by position.
+        findChildIndexCallback: (key) {
+          if (key is! ValueKey<String>) return null;
+          final i = canvases.indexWhere((c) => c.canvasId == key.value);
+          return i < 0 ? null : i;
+        },
         itemBuilder: (_, i) {
           final c = canvases[i];
           final active = c.canvasId == activeCanvasId;

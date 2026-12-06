@@ -227,25 +227,29 @@ class _KeyboardButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final onTap = this.onTap;
-    return FocusableActionDetector(
-      enabled: onTap != null,
-      autofocus: autofocus,
-      onFocusChange: onFocusChange,
-      shortcuts: _kPressKeys,
-      actions: {
-        ActivateIntent: CallbackAction<ActivateIntent>(
-          onInvoke: (_) {
-            onTap?.call();
-            return null;
-          },
-        ),
-      },
-      child: Semantics(
-        container: true,
-        button: true,
+    // One merged node per button: the role, state, tap action and focus
+    // flags sit on the node that carries the label, so a screen reader
+    // announces the label as a button.
+    return MergeSemantics(
+      child: FocusableActionDetector(
         enabled: onTap != null,
-        onTap: onTap,
-        child: child,
+        autofocus: autofocus,
+        onFocusChange: onFocusChange,
+        shortcuts: _kPressKeys,
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              onTap?.call();
+              return null;
+            },
+          ),
+        },
+        child: Semantics(
+          button: true,
+          enabled: onTap != null,
+          onTap: onTap,
+          child: child,
+        ),
       ),
     );
   }
