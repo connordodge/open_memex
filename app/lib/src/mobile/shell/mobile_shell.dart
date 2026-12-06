@@ -248,7 +248,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                     icon: LucideIcons.chevronLeft,
                     label: 'Back',
                     color: OmColors.accent,
-                    onTap: () => unawaited(_selection.pop()),
+                    onTap: () => _topBarBack(top),
                   ),
                 const SizedBox(width: 8),
                 const Expanded(child: Center(child: MobileTabPill())),
@@ -310,6 +310,19 @@ class _MobileShellState extends ConsumerState<MobileShell> {
         ),
       ],
     );
+  }
+
+  /// The top bar's Back: on a map note in Text view it returns to Map view
+  /// and leaves the stack as it is (#372, R67); otherwise it pops.
+  void _topBarBack(MobileStackEntry? top) {
+    if (top != null && ref.read(mobileNoteIsMapProvider(top.noteId))) {
+      final controller = _controller(top);
+      if (controller.mapText) {
+        controller.showMap();
+        return;
+      }
+    }
+    unawaited(_selection.pop());
   }
 
   /// The top bar's right side: the note's search, "Edit" and "…" when the
