@@ -25,7 +25,7 @@ const mobileListColumnWidth = 360.0;
 /// The iPad top bar's height (A5.1).
 const mobileTopBarHeight = 54.0;
 
-/// The Mobile app shell (option A, Req 22, 24, 25): five tabs, one push
+/// The Mobile app shell (option A, Req 22, 24, 25): six tabs, one push
 /// stack each ([mobileSelectionProvider]).
 ///
 /// - Below a window width of 700 (iPhone, iPad Split View): one column.

@@ -56,7 +56,7 @@ void _wi258ExpectTwoColumns(WidgetTester tester, double width) {
 }
 
 /// Expects the one-column layout in a [width]×820 window: no list or note
-/// column, the five tabs in the bottom tab bar.
+/// column, the six tabs in the bottom tab bar (Maps since WI #371).
 void _wi258ExpectOneColumn(WidgetTester tester, double width) {
   expect(
     find.byKey(mobileListColumnKey),
