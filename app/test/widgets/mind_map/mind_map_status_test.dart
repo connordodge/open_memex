@@ -553,6 +553,57 @@ void main() {
       },
     );
 
+    testWidgets(
+      'without mind map support a second fold attempt shows the update snackbar again',
+      (tester) async {
+        final h = await pumpMindMap(
+          tester,
+          animation: const MindMapAnimationConfig(
+            reflowDuration: Duration.zero,
+          ),
+          overrides: [mindMapSupportProvider.overrideWithValue(false)],
+        );
+        expect(h.view, findsOneWidget);
+        h.map.run(const ToggleFold([3]));
+        await h.settle();
+        expect(
+          find.widgetWithText(SnackBar, kUpdateMemexForMindMaps),
+          findsOneWidget,
+        );
+        ScaffoldMessenger.of(tester.element(h.view)).removeCurrentSnackBar();
+        await h.settle();
+        expect(find.byType(SnackBar), findsNothing);
+
+        h.map.run(const ToggleFold([3]));
+        await h.settle();
+        expect(
+          find.widgetWithText(SnackBar, kUpdateMemexForMindMaps),
+          findsOneWidget,
+        );
+        expect(h.ms.refusalSeq, 2);
+        await h.fireDebounce();
+        expect(h.updates, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'a fold refused on a vault that cannot be written shows no snackbar',
+      (tester) async {
+        final h = await pumpMindMap(
+          tester,
+          canWrite: false,
+          animation: const MindMapAnimationConfig(
+            reflowDuration: Duration.zero,
+          ),
+        );
+        expect(h.view, findsOneWidget);
+        h.map.run(const ToggleFold([3]));
+        await h.settle();
+        expect(h.ms.refusalSeq, 1);
+        expect(find.byType(SnackBar), findsNothing);
+      },
+    );
+
     testWidgets('an edit the map itself refuses shows no snackbar', (
       tester,
     ) async {

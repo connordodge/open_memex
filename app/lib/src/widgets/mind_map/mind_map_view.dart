@@ -109,6 +109,9 @@ class _MindMapViewState extends ConsumerState<MindMapView>
   /// The editor's `externalRevision` the view has accounted for.
   int _seenRevision = 0;
 
+  /// The controller's `refusalSeq` the view has shown a snackbar for.
+  int _seenRefusals = 0;
+
   /// Node-text paths of the nodes a live change added (R53), glowing.
   Set<String> _glow = const {};
   Timer? _glowTimer;
@@ -141,10 +144,13 @@ class _MindMapViewState extends ConsumerState<MindMapView>
     _fade.addStatusListener((status) {
       if (status == AnimationStatus.completed) _endGlow();
     });
-    ref.listenManual<MindMapControllerState>(
-      mindMapControllerProvider(_noteId),
-      _onMap,
-    );
+    _seenRefusals = ref
+        .listenManual<MindMapControllerState>(
+          mindMapControllerProvider(_noteId),
+          _onMap,
+        )
+        .read()
+        .refusalSeq;
     // A change from elsewhere that moved nothing on the map: account for
     // it after this notification, so the map listener above still sees it
     // whichever of the two runs first.
@@ -246,9 +252,16 @@ class _MindMapViewState extends ConsumerState<MindMapView>
       }
       _relayout(next, animate: true);
     }
-    if (next.refusal != null && previous?.refusal == null) {
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(SnackBar(content: Text(next.refusal!)));
+    // Every refused attempt raises refusalSeq (R54, R55, lead ruling Q2);
+    // only the R55 refusal carries a message, so a read-only refusal shows
+    // no snackbar.
+    if (next.refusalSeq > _seenRefusals) {
+      _seenRefusals = next.refusalSeq;
+      final message = next.refusal;
+      if (message != null) {
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(SnackBar(content: Text(message)));
+      }
     }
   }
 
