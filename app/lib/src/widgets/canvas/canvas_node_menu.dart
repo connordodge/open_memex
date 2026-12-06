@@ -105,10 +105,34 @@ class _CanvasMenuRow extends StatefulWidget {
 
 class _CanvasMenuRowState extends State<_CanvasMenuRow> {
   bool _hovered = false;
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
     final shortcut = widget.shortcut;
+    // A button to assistive tech, reachable and pressable from the keyboard
+    // (Tab, then Enter or Space).
+    return Semantics(
+      button: true,
+      label: widget.label,
+      onTap: widget.onTap,
+      excludeSemantics: true,
+      child: FocusableActionDetector(
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap();
+              return null;
+            },
+          ),
+        },
+        onShowFocusHighlight: (v) => setState(() => _focused = v),
+        child: _buildRow(shortcut),
+      ),
+    );
+  }
+
+  Widget _buildRow(String? shortcut) {
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
@@ -120,7 +144,7 @@ class _CanvasMenuRowState extends State<_CanvasMenuRow> {
           height: 28,
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
-            color: _hovered ? OmColors.surface4 : null,
+            color: _hovered || _focused ? OmColors.surface4 : null,
             borderRadius: BorderRadius.circular(5),
           ),
           child: Row(
