@@ -292,6 +292,38 @@ fn list_unreviewed_days_lists_unreviewed_and_changed_days_oldest_first() {
     );
 }
 
+/// WI #363 (R77, R81): a mind map is never a Review day, even titled with a
+/// date and holding the day's tokens in its nested bullets.
+#[test]
+fn list_unreviewed_days_never_lists_a_mind_map() {
+    let (_dir, mut vault) = fresh_vault();
+    let day = create_daily(&mut vault, "2026-09-05", THREE_BLOCKS);
+    let first = current_blocks(&vault, &day.id)[0].0.clone();
+    let tokens = format!("- Trip Ideas\n  - ![[2026-09-05#^{first}]]\n");
+    create(
+        &mut vault,
+        "2026-09-04",
+        &tokens,
+        json!({ "role": "mind-map" }),
+    );
+    create(
+        &mut vault,
+        "Trip Ideas",
+        &tokens,
+        json!({ "role": "mind-map" }),
+    );
+
+    let days = review::list_unreviewed_days(&vault).unwrap();
+    assert_eq!(listed(&days), ["2026-09-05"], "only the daily note");
+    assert!(
+        matches!(
+            review::get_daily_note_changes(&vault, "2026-09-04"),
+            Err(MemexError::NotFound(_))
+        ),
+        "a mind map titled with a date is no day to review"
+    );
+}
+
 #[test]
 fn list_unreviewed_days_is_empty_for_a_vault_without_daily_notes() {
     let (_dir, mut vault) = fresh_vault();

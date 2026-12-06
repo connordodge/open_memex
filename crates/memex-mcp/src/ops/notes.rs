@@ -35,10 +35,11 @@ pub struct AddInput {
 impl AddInput {
     /// The checks `memex add` makes before it opens the vault: a body is
     /// required unless the note is a daily note (C2.1: a day may start
-    /// empty), and every tag name is in the grammar (D43). [`add`] makes the
-    /// same checks.
+    /// empty) or a mind map (R78: a new map is its title alone), and every
+    /// tag name is in the grammar (D43). [`add`] makes the same checks.
     pub fn validate(&self) -> anyhow::Result<()> {
-        if self.content_md.trim().is_empty() && self.role != Some(Role::Daily) {
+        let may_be_empty = matches!(self.role, Some(Role::Daily | Role::MindMap));
+        if self.content_md.trim().is_empty() && !may_be_empty {
             let msg = "stdin was empty — nothing to add".to_string();
             return Err(InvalidArgument(msg).into());
         }

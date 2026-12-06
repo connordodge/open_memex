@@ -23,6 +23,7 @@ use crate::Result;
 
 /// The frontmatter `role` value of a topic note. The match is exact.
 const TOPIC_ROLE: &str = "topic";
+const MIND_MAP_ROLE: &str = "mind-map";
 
 /// How many times a footer write re-reads the note after a
 /// `VersionConflict` before giving up. Footer writes commute with person
@@ -118,10 +119,14 @@ fn set_chip_as(
 ) -> Result<FooterWrite> {
     let daily = footer_host(vault, daily_note_id)?;
     let topic = notes::get_note(vault, topic_note_id)?;
-    if topic.frontmatter.get("role").and_then(|r| r.as_str()) != Some(TOPIC_ROLE) {
-        return Err(MemexError::RoleRule(format!(
-            "note {topic_note_id} is not a topic note (role: topic)"
-        )));
+    let role = topic.frontmatter.get("role").and_then(|r| r.as_str());
+    if role != Some(TOPIC_ROLE) {
+        // R81: a mind map is named as one.
+        return Err(MemexError::RoleRule(if role == Some(MIND_MAP_ROLE) {
+            format!("note {topic_note_id} is a mind map, not a topic note (role: topic)")
+        } else {
+            format!("note {topic_note_id} is not a topic note (role: topic)")
+        }));
     }
     if topic.id == daily.id {
         return Err(MemexError::Io(std::io::Error::new(
