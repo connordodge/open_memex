@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/state/mind_map_support.dart';
+import 'package:open_memex_app/src/state/tabs_state.dart';
 import 'package:open_memex_app/src/widgets/wikilink_autocomplete.dart';
 
 import '../../support/editor_mind_map_rig.dart';
@@ -287,6 +288,56 @@ void main() {
         ];
         expect(renames, hasLength(1), reason: 'the typed title is not lost');
         expect(h.db.getNote(h.noteId)!.title, 'Lisbon trip');
+      },
+    );
+
+    testWidgets(
+      'a central title typed and left by switching to another note tab is sent as a rename of the map note',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        await _editCentral(h);
+        await h.type('Lisbon trip');
+        expect(h.cliUpdates, isEmpty);
+
+        await h.openTab(const NoteTab(mindMapPumpTextId));
+        await h.fireDebounce();
+
+        expect(h.view, findsNothing, reason: 'the map view was left');
+        expect(h.editorState.title, 'Packing list', reason: 'another note');
+        expect(
+          h.cliUpdates.where((c) => c.title == 'Lisbon trip'),
+          hasLength(1),
+        );
+        expect(h.db.getNote(h.noteId)!.title, 'Lisbon trip');
+      },
+    );
+
+    testWidgets(
+      'a central title typed is sent as a rename when the editor already holds the note switched to as the view goes',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        await _editCentral(h);
+        await h.type('Lisbon trip');
+        expect(h.cliUpdates, isEmpty);
+
+        // The tab switch has loaded the other note before the view goes.
+        h.editor.loadNote(h.db.getNote(mindMapPumpTextId));
+        await h.openTab(const NoteTab(mindMapPumpTextId));
+        await h.fireDebounce();
+
+        expect(h.view, findsNothing, reason: 'the map view was left');
+        expect(h.editorState.title, 'Packing list', reason: 'another note');
+        final renames = [
+          for (final c in h.cliUpdates)
+            if (c.title == 'Lisbon trip') c,
+        ];
+        expect(renames, hasLength(1), reason: 'the typed title is not lost');
+        expect(h.db.getNote(h.noteId)!.title, 'Lisbon trip');
+        expect(
+          h.db.getNote(mindMapPumpTextId)!.title,
+          'Packing list',
+          reason: 'the note switched to is not renamed',
+        );
       },
     );
 
