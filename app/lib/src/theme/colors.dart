@@ -114,6 +114,9 @@ class OmColors {
   /// The vault menu's shadow (black at 55%).
   static const menuShadow = Color(0x8C000000);
 
+  /// The canvas undo toast's shadow (pack 369: black at 45%).
+  static const toastShadow = Color(0x73000000);
+
   // Agents sheet (pack #406).
   /// OmCopyButton's Copied fill: opaque #1C2D29.
   static const copiedBg = Color(0xFF1C2D29);

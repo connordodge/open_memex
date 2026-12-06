@@ -208,6 +208,49 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
   });
 
+  // WI #369 (fix round 1): guardVaultWriteTo takes a messenger found earlier,
+  // for a write that ends after its widget left the tree.
+  testWidgets(
+    'guardVaultWriteTo with a messenger found earlier shows the snackbar and returns null',
+    (tester) async {
+      final context = await _pumpHost(tester);
+      final messenger = ScaffoldMessenger.of(context);
+
+      final result = await guardVaultWriteTo<int>(messenger, () async {
+        throw const VaultUnreachableException(
+          serverName: 'nas',
+          mayHaveCommitted: true,
+        );
+      });
+      await tester.pump();
+
+      expect(result, isNull);
+      expect(find.text(_confirmNas), findsOneWidget);
+    },
+  );
+
+  test('guardVaultWriteTo with no messenger returns null on an unreachable server and the result otherwise', () async {
+    final unreachable = await guardVaultWriteTo<int>(null, () async {
+      throw const VaultUnreachableException(
+        serverName: 'nas',
+        mayHaveCommitted: false,
+      );
+    });
+    final fine = await guardVaultWriteTo<int>(null, () async => 7);
+
+    expect(unreachable, isNull);
+    expect(fine, 7);
+    await expectLater(
+      guardVaultWriteTo<int>(null, () async {
+        throw MemexException.fromC1('x', <String, Object?>{
+          'code': 'internal',
+          'message': 'boom',
+        });
+      }),
+      throwsA(isA<MemexException>()),
+    );
+  });
+
   test(
     'VaultUnreachableException carries the server name and mayHaveCommitted',
     () {
