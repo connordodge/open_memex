@@ -8750,3 +8750,108 @@ fn canvas_doc_names_the_hosted_rename_delete_and_remove_routes_beside_the_cli() 
         "{WI367_DOC} links hosted-vault.md"
     );
 }
+
+// ---------- WI #370: docs/canvas.md describes the canvas basics UI ----------
+
+const WI370_DOC: &str = "docs/canvas.md";
+
+/// True when the flat lower-cased [text] contains any of [needles].
+fn wi370_mentions_any(text: &str, needles: &[&str]) -> bool {
+    let flat = hosted_flat_lower(text);
+    needles.iter().any(|n| flat.contains(&n.to_lowercase()))
+}
+
+/// WI #370 (Spec #349 TD12, AC 19): `docs/canvas.md` describes the UI this
+/// Spec adds to canvases: click and ⇧-click selection, Remove from canvas
+/// (⌫ or right-click, with the undo toast), ⌘Z / ⇧⌘Z, and the sidebar
+/// Rename… and Delete… with the changed-elsewhere and older-server messages.
+/// It drops the line saying the canvas UI has no delete affordance, keeps the
+/// marquee limitation, B5's routes, the hosted vault link and no
+/// single-device wording.
+#[test]
+fn canvas_doc_describes_selection_remove_undo_and_the_sidebar_rename_and_delete() {
+    let doc = read_repo_file(WI370_DOC);
+    let flat = hosted_flat_lower(&doc);
+
+    // The CLI-only wording is gone.
+    for stale in [
+        "removing a node uses the cli",
+        "no delete affordance",
+        "no ui affordance",
+    ] {
+        assert!(!flat.contains(stale), "{WI370_DOC} still says `{stale}`");
+    }
+    // The marquee limitation stays.
+    assert!(
+        doc.contains("No marquee multi-select on the canvas; one node moves at a time."),
+        "{WI370_DOC} keeps the marquee limitation line"
+    );
+
+    // Selection: click and shift-click, with the count chip.
+    assert!(
+        wi370_mentions_any(&doc, &["⇧-click", "shift-click", "⇧+click", "shift+click"]),
+        "{WI370_DOC} describes ⇧-click selection"
+    );
+    assert!(
+        flat.contains("selected"),
+        "{WI370_DOC} describes the selected count chip"
+    );
+
+    // Remove a node: the UI path first, the CLI and route kept.
+    let remove = hosted_section(&doc, "removing a node", r"^remove a node$");
+    hosted_assert_mentions(
+        &format!("{WI370_DOC} `Remove a node`"),
+        &remove.body,
+        &[
+            "Remove from canvas",
+            "⌫",
+            "right-click",
+            "undo",
+            "memex canvas remove",
+        ],
+    );
+
+    // Canvas undo and redo.
+    hosted_assert_mentions(WI370_DOC, &doc, &["⌘Z", "⇧⌘Z"]);
+
+    // Sidebar Rename… and Delete…, with both messages.
+    let rename = hosted_sections(&doc)
+        .into_iter()
+        .find(|s| s.level >= 2 && s.body.contains("memex canvas rename"))
+        .unwrap_or_else(|| panic!("{WI370_DOC} has a section showing `memex canvas rename`"));
+    assert!(
+        wi370_mentions_any(&rename.body, &["Rename…", "Rename..."]),
+        "{WI370_DOC} `{}` describes the sidebar Rename…",
+        rename.title
+    );
+    let delete = hosted_section(&doc, "deleting a canvas", r"^delete a canvas$");
+    assert!(
+        wi370_mentions_any(&delete.body, &["Delete…", "Delete..."]),
+        "{WI370_DOC} `Delete a canvas` describes the sidebar Delete…"
+    );
+    hosted_assert_mentions(
+        &format!("{WI370_DOC} `Delete a canvas`"),
+        &delete.body,
+        &["right-click", "memex canvas rm"],
+    );
+    hosted_assert_mentions(
+        WI370_DOC,
+        &doc,
+        &[
+            "changed elsewhere",
+            "Update memex to rename or delete canvases",
+        ],
+    );
+
+    // Every command shown is real; the hosted vault link stays.
+    assert_commands_are_real(WI370_DOC, &doc);
+    for stale in ["single device", "single-device"] {
+        assert!(!flat.contains(stale), "{WI370_DOC} says `{stale}`");
+    }
+    assert!(
+        Regex::new(r"\]\([^)\s#]*hosted-vault\.md")
+            .unwrap()
+            .is_match(&doc),
+        "{WI370_DOC} links hosted-vault.md"
+    );
+}
