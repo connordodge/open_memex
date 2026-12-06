@@ -39,6 +39,7 @@ import 'mind_map_cluster.dart';
 import 'mind_map_conflict_banner.dart';
 import 'mind_map_editing_layer.dart';
 import 'mind_map_key_hints.dart' show MindMapEditingHint;
+import 'mind_map_key_map.dart';
 import 'mind_map_reveal.dart';
 import 'mind_map_status_bar.dart';
 import 'mind_map_text_badge.dart';
@@ -431,8 +432,12 @@ class _MindMapViewState extends ConsumerState<MindMapView>
 
   // ----------------------------------------------------------------- build
 
+  // A6 (#360): the key map wraps the map's focus node (D13). Later layers
+  // add keys through its `shortcuts` / `actions`.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => MindMapKeyMap(child: _view(context));
+
+  Widget _view(BuildContext context) {
     final ms = ref.watch(mindMapControllerProvider(_noteId));
     final stored = ref.watch(mindMapViewportProvider(_noteId));
     final editor = ref.watch(

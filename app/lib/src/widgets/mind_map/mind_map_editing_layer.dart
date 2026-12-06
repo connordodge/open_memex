@@ -1,9 +1,10 @@
 // Keyboard-first editing on the desktop Map view (Spec #349 R7, R14,
 // R26-R32, R36, R43, R47, R48, TD13; rulings D11, D13, D14, D15; WI #360):
-// the layer A5's `mind_map_view.dart` mounts over its node boxes. It runs
-// the key map (`mind_map_key_map.dart`) on the view's focus node while a
-// node is selected and none is edited, and shows the edit field, the
-// right-click node menu, the "+" handle and the key-hint strip.
+// the layer A5's `mind_map_view.dart` mounts over its node boxes. It is the
+// target of the key map (`mind_map_key_map.dart`), which wraps the view's
+// focus node: its keys act while a node is selected and none is edited. It
+// shows the edit field, the right-click node menu, the "+" handle and the
+// key-hint strip.
 //
 // The central node's text is the note title: editing it renames the note
 // through `renameOpenNote` (D15), with a refusal shown under it (D3-02).
@@ -14,7 +15,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -37,7 +37,8 @@ import 'mind_map_key_map.dart';
 import 'mind_map_node_menu.dart';
 
 /// The editing layer of the Map view of note [noteId]: [layout] as drawn
-/// under [viewport]. It handles keys on [focusNode], the view's focus node.
+/// under [viewport]. The [MindMapKeyMap] around [focusNode], the view's
+/// focus node, hands it the map's keys while that node has the focus.
 /// [onLink] and [onTurnIntoNote] are #362's hooks (Link…, ⌘L and Turn into
 /// note stay off until they are given).
 class MindMapEditingLayer extends ConsumerStatefulWidget {
@@ -87,7 +88,8 @@ class _CentralEdit {
   bool refocusOnUp = false;
 }
 
-class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
+class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
+    implements MindMapKeyTarget {
   /// Counts edit sessions: each gets its own field (and key).
   int _session = 0;
   _CentralEdit? _central;
@@ -113,9 +115,8 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
   /// The provider container (for [dispose], where the context is gone).
   ProviderContainer? _container;
 
-  /// The focus node's key handler before this layer's: keys this layer
-  /// leaves go on to it.
-  FocusOnKeyEventCallback? _chained;
+  /// Stops the key map above handing its keys to this layer.
+  VoidCallback? _unregisterKeys;
 
   String get _noteId => widget.noteId;
   MindMapController get _map =>
@@ -128,7 +129,6 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
   @override
   void initState() {
     super.initState();
-    _hook(widget.focusNode);
     ref.listenManual<MindMapControllerState>(
       mindMapControllerProvider(_noteId),
       (previous, next) {
@@ -145,29 +145,10 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
   }
 
   @override
-  void didUpdateWidget(MindMapEditingLayer old) {
-    super.didUpdateWidget(old);
-    if (!identical(old.focusNode, widget.focusNode)) {
-      _unhook(old.focusNode);
-      _hook(widget.focusNode);
-    }
-  }
-
-  /// Handles keys on [node] before the handler it had, which gets the keys
-  /// this layer leaves.
-  void _hook(FocusNode node) {
-    _chained = node.onKeyEvent;
-    node.onKeyEvent = _onKey;
-  }
-
-  void _unhook(FocusNode node) {
-    if (node.onKeyEvent == _onKey) node.onKeyEvent = _chained;
-    _chained = null;
-  }
-
-  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _unregisterKeys?.call();
+    _unregisterKeys = MindMapKeyMap.register(context, this);
     _measurer = mindMapTextMeasurer(
       MindMapMetrics.desktop,
       textScaler: MediaQuery.textScalerOf(context),
@@ -177,7 +158,8 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
 
   @override
   void dispose() {
-    _unhook(widget.focusNode);
+    _unregisterKeys?.call();
+    _unregisterKeys = null;
     _armTimer?.cancel();
     // A rename typed but not committed when the view goes (Text view, a tab
     // switch) is sent, as a click elsewhere would (the field goes without
@@ -286,36 +268,45 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
 
   // ---------------------------------------------------------------- keys
 
-  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (_menu.isShowing &&
-        event is KeyDownEvent &&
-        event.logicalKey == LogicalKeyboardKey.escape) {
-      _closeMenu();
-      return KeyEventResult.handled;
-    }
-    // Keys typed into the edit field pass through here on their way up.
-    if (!node.hasPrimaryFocus) return _pass(node, event);
+  /// The node the map's keys act on: the selected one, while the map's
+  /// focus node itself has the focus and no node (nor the central title) is
+  /// edited; else null, and every key goes on (D13): keys typed into the
+  /// edit field reach the field's own keys and the host's ⌘1/⌘2.
+  List<int>? get _keyNode {
+    if (!widget.focusNode.hasPrimaryFocus || _central != null) return null;
     final ms = _ms;
-    final selection = ms.selection;
-    if (ms.editing != null || _central != null || selection == null) {
-      return _pass(node, event);
-    }
-    final result = MindMapKeyMap(link: widget.onLink != null).handle(
-      event,
-      run: (action) => _perform(action, selection),
-      type: (character) => _type(selection, character),
-    );
-    if (result == MindMapKeyResult.ignored) return _pass(node, event);
-    _closeMenu();
-    return mindMapKeyEventResult(result);
+    return ms.editing == null ? ms.selection : null;
   }
 
-  /// A key this layer leaves: the focus node's earlier handler gets it.
-  KeyEventResult _pass(FocusNode node, KeyEvent event) =>
-      _chained?.call(node, event) ?? KeyEventResult.ignored;
+  @override
+  bool canAct(MindMapKeyAction action) {
+    if (action == MindMapKeyAction.closeMenu) return _menu.isShowing;
+    if (action == MindMapKeyAction.link && widget.onLink == null) return false;
+    return _keyNode != null;
+  }
+
+  @override
+  void act(MindMapKeyAction action) {
+    if (action == MindMapKeyAction.closeMenu) {
+      _closeMenu();
+      return;
+    }
+    final path = _keyNode;
+    if (path == null) return;
+    _perform(action, path);
+    _closeMenu();
+  }
+
+  @override
+  bool type(String character) {
+    final path = _keyNode;
+    if (path == null || !_type(path, character)) return false;
+    _closeMenu();
+    return true;
+  }
 
   /// Runs key [action] on the selected node at [path].
-  bool _perform(MindMapKeyAction action, List<int> path) {
+  void _perform(MindMapKeyAction action, List<int> path) {
     final central = path.isEmpty;
     switch (action) {
       case MindMapKeyAction.addSiblingBelow:
@@ -376,8 +367,9 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
         _toggleHints();
       case MindMapKeyAction.link:
         if (!central) widget.onLink?.call(path);
+      case MindMapKeyAction.closeMenu:
+        _closeMenu();
     }
-    return true;
   }
 
   /// Tab, the "+" handle and the menu's Add child: a last child in edit

@@ -1,12 +1,15 @@
 // The mind map key map (Spec #349 R29, R36, R43, R47, R48, TD13; rulings
-// D11, D13; WI #360): platform-neutral shortcuts for a map with a node
-// selected and none being edited. The desktop Map view runs it in its focus
-// scope; C3 (#373) runs the same table for the iPad's hardware keyboard.
+// D11, D13; WI #360): platform-neutral `Shortcuts`/`Actions` for a map with
+// a node selected and none being edited. [MindMapKeyMap] wraps the map's
+// focus node (the desktop Map view; C3, #373, mounts the same widget for the
+// iPad's hardware keyboard), and the [MindMapKeyTarget] under it (the
+// desktop editing layer) does what the keys say.
 //
-// Not here: ⌘L (A8, #362, through [MindMapKeyMap.link]), ⌘F/⌘G/⇧⌘G (the
-// native Find route, #376, D12), ⌘1/⌘2 (A5's host) and ⌘K, which the
-// Command palette keeps (`workspace.dart`, L25). Create, delete and fold
-// keys ignore a held key's repeats (D13); the arrows repeat.
+// Not here: ⌘L (A8, #362, adds [mindMapLinkActivator] through
+// [MindMapKeyMap.shortcuts]), ⌘F/⌘G/⇧⌘G (the native Find route, #376, D12),
+// ⌘1/⌘2 (A5's host) and ⌘K, which the Command palette keeps
+// (`workspace.dart`, L25). Create, delete and fold keys ignore a held key's
+// repeats (D13); the arrows repeat.
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -83,8 +86,12 @@ enum MindMapKeyAction {
   /// ⌘/: show or hide the key-hint strip (R32).
   toggleHints,
 
-  /// ⌘L: Link… (#362 wires it; unbound until then).
+  /// ⌘L: Link… (#362 binds [mindMapLinkActivator] to it; unbound until
+  /// then).
   link,
+
+  /// Esc: closes the node menu (acts only while it shows).
+  closeMenu,
 }
 
 /// One binding: [activator] runs [action]. [repeats]: a held key's repeats
@@ -109,6 +116,7 @@ class MindMapKeyBinding {
   final bool control;
   final bool repeats;
 
+  /// The keys of this binding: a held key's repeats only when [repeats].
   SingleActivator get activator => SingleActivator(
     key,
     meta: meta,
@@ -119,7 +127,7 @@ class MindMapKeyBinding {
   );
 
   /// The same keys, a held key's repeats included.
-  SingleActivator get _anyPress => SingleActivator(
+  SingleActivator get anyPress => SingleActivator(
     key,
     meta: meta,
     alt: alt,
@@ -167,92 +175,180 @@ const mindMapKeyBindings = <MindMapKeyBinding>[
   _B(LogicalKeyboardKey.keyZ, _A.undo, meta: true, repeats: true),
   _B(LogicalKeyboardKey.keyZ, _A.redo, meta: true, shift: true),
   _B(LogicalKeyboardKey.slash, _A.toggleHints, meta: true),
+  _B(LogicalKeyboardKey.escape, _A.closeMenu),
 ];
 
-/// ⌘L, bound only once A8 (#362) gives [MindMapKeyMap.link].
-const _linkBinding = _B(LogicalKeyboardKey.keyL, _A.link, meta: true);
+/// ⌘L: the key #362 (A8) binds to [MindMapKeyAction.link] through
+/// [MindMapKeyMap.shortcuts].
+const mindMapLinkActivator = SingleActivator(
+  LogicalKeyboardKey.keyL,
+  meta: true,
+);
 
-/// What a key press did.
-enum MindMapKeyResult {
-  /// No key of the map: let it go on to the app (⌘K, Tab traversal…).
-  ignored,
-
-  /// A key of the map, acted on.
-  handled,
-
-  /// A held key's repeat of a key that acts once: swallowed.
-  swallowed,
+/// The character [event] types on the selected node (R26: it replaces the
+/// node's text), or null: a printable character pressed (not repeated) with
+/// no ⌘ or ⌃ held.
+String? mindMapTypedCharacter(KeyEvent event, HardwareKeyboard keyboard) {
+  if (event is! KeyDownEvent) return null;
+  if (keyboard.isMetaPressed || keyboard.isControlPressed) return null;
+  final character = event.character;
+  if (character == null || character.isEmpty) return null;
+  for (final unit in character.runes) {
+    if (unit < 0x20 || unit == 0x7f) return null;
+    // The private-use range carries function and arrow keys on macOS.
+    if (unit >= 0xf700 && unit <= 0xf8ff) return null;
+  }
+  return character;
 }
 
-/// Matches key events against [mindMapKeyBindings] and typing on the
-/// selected node. [link]: whether ⌘L is bound (#362).
-class MindMapKeyMap {
-  const MindMapKeyMap({this.link = false});
+/// What the map's keys act on (the desktop editing layer; the iPad's map in
+/// C3, #373). It registers itself with [MindMapKeyMap.register] while it is
+/// mounted under the key map.
+abstract interface class MindMapKeyTarget {
+  /// Whether [action] acts now. False while a node is being edited or none
+  /// is selected (and, for [MindMapKeyAction.closeMenu], while no menu
+  /// shows): the key then goes on, to the edit field or the host's keys.
+  bool canAct(MindMapKeyAction action);
 
-  final bool link;
+  /// Runs [action]; called only while [canAct] says it acts.
+  void act(MindMapKeyAction action);
 
-  Iterable<MindMapKeyBinding> get _bindings sync* {
-    yield* mindMapKeyBindings;
-    if (link) yield _linkBinding;
-  }
+  /// Types [character] on the selected node (R26). Whether an edit started;
+  /// false (the key goes on) whenever [canAct] would be false.
+  bool type(String character);
+}
 
-  /// The action [event] runs, or null. A held key's repeat of a key that
-  /// acts once gives null and [isSwallowedRepeat] true.
-  MindMapKeyAction? actionFor(KeyEvent event, HardwareKeyboard keyboard) {
-    for (final b in _bindings) {
-      if (b.activator.accepts(event, keyboard)) return b.action;
-    }
+/// The intent of a key of the map.
+class MindMapKeyIntent extends Intent {
+  const MindMapKeyIntent(this.action);
+
+  final MindMapKeyAction action;
+}
+
+/// Hands each [MindMapKeyIntent] to the target registered with the key map.
+class _MindMapKeyAction extends Action<MindMapKeyIntent> {
+  _MindMapKeyAction(this._keys);
+
+  final _MindMapKeyMapState _keys;
+
+  @override
+  bool isEnabled(MindMapKeyIntent intent) =>
+      _keys._target?.canAct(intent.action) ?? false;
+
+  @override
+  Object? invoke(MindMapKeyIntent intent) {
+    _keys._target?.act(intent.action);
     return null;
   }
+}
 
-  /// Whether [event] is a held key's repeat of a key that acts once.
-  bool isSwallowedRepeat(KeyEvent event, HardwareKeyboard keyboard) {
-    if (event is! KeyRepeatEvent) return false;
-    for (final b in _bindings) {
-      if (!b.repeats && b._anyPress.accepts(event, keyboard)) return true;
-    }
-    return false;
+/// The map's keys: `Shortcuts` mapping [mindMapKeyBindings] to
+/// [MindMapKeyIntent]s, `Actions` handing them to the registered
+/// [MindMapKeyTarget] and, outside both, typing on the selected node and
+/// the swallowing of a held key's repeats.
+///
+/// Wrap the map's focus node with it: the keys act only while that node or
+/// one under it has the focus, and an action the target disables lets its
+/// key go on (to the edit field, the host's ⌘1/⌘2, the Command palette's
+/// ⌘K).
+///
+/// Extension point: later layers add keys through [shortcuts] and
+/// [actions], merged over the table, never by replacing a handler. A
+/// shortcut to a [MindMapKeyIntent] reaches the target; ⌘L (#362) is
+/// `{mindMapLinkActivator: MindMapKeyIntent(MindMapKeyAction.link)}`.
+class MindMapKeyMap extends StatefulWidget {
+  const MindMapKeyMap({
+    super.key,
+    this.shortcuts = const {},
+    this.actions = const {},
+    required this.child,
+  });
+
+  /// More keys, merged over [mindMapKeyBindings].
+  final Map<ShortcutActivator, Intent> shortcuts;
+
+  /// More actions, merged over the one for [MindMapKeyIntent].
+  final Map<Type, Action<Intent>> actions;
+
+  final Widget child;
+
+  /// Makes [target] the one the key map above [context] hands its keys to.
+  /// Gives the call that stops that (call it in `dispose`), or null when no
+  /// key map is above [context].
+  static VoidCallback? register(BuildContext context, MindMapKeyTarget target) {
+    final keys = context
+        .dependOnInheritedWidgetOfExactType<_MindMapKeyScope>()
+        ?.keys;
+    if (keys == null) return null;
+    keys._target = target;
+    return () {
+      if (identical(keys._target, target)) keys._target = null;
+    };
   }
 
-  /// The character [event] types on the selected node (R26: it replaces
-  /// the node's text), or null: a printable character pressed (not
-  /// repeated) with no ⌘ or ⌃ held.
-  static String? typed(KeyEvent event, HardwareKeyboard keyboard) {
-    if (event is! KeyDownEvent) return null;
-    if (keyboard.isMetaPressed || keyboard.isControlPressed) return null;
-    final character = event.character;
-    if (character == null || character.isEmpty) return null;
-    for (final unit in character.runes) {
-      if (unit < 0x20 || unit == 0x7f) return null;
-      // The private-use range carries function and arrow keys on macOS.
-      if (unit >= 0xf700 && unit <= 0xf8ff) return null;
+  @override
+  State<MindMapKeyMap> createState() => _MindMapKeyMapState();
+}
+
+class _MindMapKeyMapState extends State<MindMapKeyMap> {
+  MindMapKeyTarget? _target;
+  late final _action = _MindMapKeyAction(this);
+
+  static final Map<ShortcutActivator, Intent> _table = {
+    for (final b in mindMapKeyBindings) b.activator: MindMapKeyIntent(b.action),
+  };
+
+  /// The keys no shortcut took: typing on the selected node, and a held
+  /// key's repeat of a key that acts once (swallowed, so it never reaches
+  /// the app's own keys, such as Tab's focus traversal).
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    final target = _target;
+    if (target == null) return KeyEventResult.ignored;
+    final keyboard = HardwareKeyboard.instance;
+    if (event is KeyRepeatEvent) {
+      for (final b in mindMapKeyBindings) {
+        if (!b.repeats &&
+            b.anyPress.accepts(event, keyboard) &&
+            target.canAct(b.action)) {
+          return KeyEventResult.handled;
+        }
+      }
+      return KeyEventResult.ignored;
     }
-    return character;
+    final character = mindMapTypedCharacter(event, keyboard);
+    if (character != null && target.type(character)) {
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
-  /// Runs [event] through the map: a binding's action through [run], else
-  /// a typed character through [type].
-  MindMapKeyResult handle(
-    KeyEvent event, {
-    required bool Function(MindMapKeyAction action) run,
-    required bool Function(String character) type,
-    HardwareKeyboard? keyboard,
-  }) {
-    final keys = keyboard ?? HardwareKeyboard.instance;
-    final action = actionFor(event, keys);
-    if (action != null) {
-      return run(action) ? MindMapKeyResult.handled : MindMapKeyResult.ignored;
-    }
-    if (isSwallowedRepeat(event, keys)) return MindMapKeyResult.swallowed;
-    final character = typed(event, keys);
-    if (character != null && type(character)) return MindMapKeyResult.handled;
-    return MindMapKeyResult.ignored;
+  @override
+  Widget build(BuildContext context) {
+    return _MindMapKeyScope(
+      keys: this,
+      child: Focus(
+        debugLabel: 'mind-map-keys',
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: _onKey,
+        child: Shortcuts(
+          debugLabel: 'mind-map-key-map',
+          shortcuts: {..._table, ...widget.shortcuts},
+          child: Actions(
+            actions: {MindMapKeyIntent: _action, ...widget.actions},
+            child: widget.child,
+          ),
+        ),
+      ),
+    );
   }
 }
 
-/// The key map as a Focus key handler: [MindMapKeyResult.ignored] lets the
-/// event go on.
-KeyEventResult mindMapKeyEventResult(MindMapKeyResult result) =>
-    result == MindMapKeyResult.ignored
-    ? KeyEventResult.ignored
-    : KeyEventResult.handled;
+class _MindMapKeyScope extends InheritedWidget {
+  const _MindMapKeyScope({required this.keys, required super.child});
+
+  final _MindMapKeyMapState keys;
+
+  @override
+  bool updateShouldNotify(_MindMapKeyScope old) => !identical(old.keys, keys);
+}
