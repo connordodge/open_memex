@@ -92,13 +92,13 @@ final List<_LabelCase> _labelCases = [
     label: 'Edit “Hostel”',
   ),
   (
-    name: 'the undo label of an add names the text the new node was given',
+    name: 'the undo label of an add is Add node whatever text the new node was given',
     act: (e) => e.map
       ..select([0])
       ..run(const AddChild([0]))
       ..updateEditText('Museum')
       ..endEdit(),
-    label: 'Add “Museum”',
+    label: 'Add node',
   ),
   (
     name: 'the undo label of a delete names the deleted node',
@@ -133,12 +133,12 @@ final List<_LabelCase> _labelCases = [
   (
     name: 'the undo label of a side switch names the main branch',
     act: (e) => e.map.run(const SetSide([1], MindMapSide.left)),
-    label: 'Switch side “Eat”',
+    label: 'Switch “Eat” to the left side',
   ),
   (
     name: 'the undo label of a task toggle names the node',
     act: (e) => e.map.run(const ToggleTask([2])),
-    label: 'Task “Stay”',
+    label: 'Make “Stay” a task',
   ),
   (
     name: 'the undo label of a completion names the node',
@@ -155,7 +155,7 @@ final List<_LabelCase> _labelCases = [
   (
     name: 'the undo label of turn into note names the node text before it',
     act: (e) => e.map.run(const TurnIntoNote([2], 'Stay')),
-    label: 'Turn into note “Stay”',
+    label: 'Turn “Stay” into a note',
   ),
   (
     name: 'the undo label of a layout change names the new style',
@@ -306,7 +306,7 @@ void main() {
       expect(e.ms.redoLabel, isNull);
       e.map.redo();
       expect(e.ms.viewState.collapsed, isEmpty);
-      expect(e.ms.undoLabel, 'Task “Stay”');
+      expect(e.ms.undoLabel, 'Make “Stay” a task');
     });
 
     test(
@@ -426,11 +426,11 @@ void main() {
       final e = await wi358Map();
       e.map.run(const ToggleFold([0]));
       e.map.run(const ToggleTask([2]));
-      expect(e.ms.undoLabel, 'Task “Stay”');
+      expect(e.ms.undoLabel, 'Make “Stay” a task');
 
       e.map.undo();
       expect(e.ms.undoLabel, 'Fold “See”');
-      expect(e.ms.redoLabel, 'Task “Stay”');
+      expect(e.ms.redoLabel, 'Make “Stay” a task');
 
       e.map.undo();
       expect(e.ms.undoLabel, isNull);
@@ -438,7 +438,7 @@ void main() {
 
       e.map.redo();
       expect(e.ms.undoLabel, 'Fold “See”');
-      expect(e.ms.redoLabel, 'Task “Stay”');
+      expect(e.ms.redoLabel, 'Make “Stay” a task');
     });
   });
 }

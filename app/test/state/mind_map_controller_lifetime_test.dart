@@ -95,7 +95,7 @@ void main() {
       await e.showTab(const NoteTab(wi358MapId));
 
       expect(e.ms.canUndo, isTrue);
-      expect(e.ms.undoLabel, 'Task “Stay”');
+      expect(e.ms.undoLabel, 'Make “Stay” a task');
       expect(e.ms.selection, [1]);
     });
 
