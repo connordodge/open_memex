@@ -822,6 +822,29 @@ void main() {
       test(name, () => expect(mobileEditedWhen(at, updated), expected));
     }
 
+    testWidgets(
+      'edited when on a Maps row moves on at local midnight while the tab stays open',
+      (tester) async {
+        final at = DateTime(2026, 11, 30, 23, 30);
+        final rig = await pumpMapsShell(
+          tester,
+          now: at,
+          maps: [
+            mapsRow(mapsLisbon, 'Trip to Lisbon', DateTime(2026, 11, 30, 20)),
+          ],
+        );
+        final row = mapsShownRow(mapsLisbon);
+        expect(_wi371TextIn(row, 'edited today'), findsOneWidget);
+
+        rig.clock.advance(const Duration(hours: 1));
+        await settleMobile(tester);
+
+        expect(_wi371TextIn(row, 'edited yesterday'), findsOneWidget);
+        expect(_wi371TextIn(row, 'edited today'), findsNothing);
+      },
+      variant: _ios,
+    );
+
     test('edited when reads one year ago at 365 days', () {
       expect(
         mobileEditedWhen(now, daysBefore(365)),
@@ -1116,9 +1139,17 @@ void main() {
             isButton: true,
             hasEnabledState: true,
             isEnabled: false,
+            hasTapAction: false,
           ),
         );
         expect(node.childrenCount, 0, reason: 'a leaf');
+
+        // VoiceOver's double tap reaches the semantics action, not the
+        // pointer path; a blocked button must not have one.
+        RendererBinding.instance.rootPipelineOwner.semanticsOwner!
+            .performAction(node.id, SemanticsAction.tap);
+        await settleMobile(tester);
+        expect(calls, 0, reason: 'a VoiceOver tap calls nothing');
 
         await tester.tap(plus);
         await settleMobile(tester);
@@ -1170,9 +1201,17 @@ void main() {
             isButton: true,
             hasEnabledState: true,
             isEnabled: false,
+            hasTapAction: false,
           ),
         );
         expect(node.childrenCount, 0, reason: 'a leaf');
+
+        // VoiceOver's double tap reaches the semantics action, not the
+        // pointer path; a blocked button must not have one.
+        RendererBinding.instance.rootPipelineOwner.semanticsOwner!
+            .performAction(node.id, SemanticsAction.tap);
+        await settleMobile(tester);
+        expect(calls, 0, reason: 'a VoiceOver tap calls nothing');
 
         await tester.tap(button);
         await settleMobile(tester);
