@@ -14,6 +14,7 @@ use memex_core::{Caller, Clock, NoteId, Vault};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
+use super::mind_map;
 use super::tags::{is_valid_name, stored_name};
 use crate::cli::{InvalidArgument, Role};
 
@@ -132,6 +133,9 @@ pub struct UpdateInput {
     pub content_md: String,
     /// Skip the pass that rewrites `[[OldTitle]]` in linkers.
     pub no_rename_links: bool,
+    /// The mind map's view state to store under the `mind_map` frontmatter
+    /// key (TD3, TD4); `None` leaves the stored frontmatter unchanged.
+    pub mind_map: Option<Value>,
 }
 
 /// The `memex update` output line.
@@ -142,7 +146,12 @@ pub struct UpdateOutput {
     pub updated_at: i64,
 }
 
-/// Saves a note on the person path and reindexes it.
+/// Saves a note on the person path and reindexes it when its body changed.
+///
+/// With `mind_map`, the value is checked (TD3, `invalid_argument`), the note
+/// must be a mind map (`role_rule`), and its stored frontmatter with only the
+/// `mind_map` key replaced is saved with the body in one update under
+/// `expected_version` (D7): one version bump, nothing written on any error.
 pub fn update(
     vault: &mut Vault,
     input: UpdateInput,
@@ -151,6 +160,14 @@ pub fn update(
 ) -> anyhow::Result<UpdateOutput> {
     let _ = clock;
     let id = NoteId::parse(&input.note_id)?;
+    if let Some(view) = &input.mind_map {
+        mind_map::validate(view)?;
+    }
+    let before = get_note(vault, &id)?;
+    let frontmatter = match input.mind_map {
+        Some(view) => Some(mind_map::merge(id.as_str(), &before.frontmatter, view)?),
+        None => None,
+    };
     let updated = update_note_with_options(
         vault,
         &id,
@@ -158,18 +175,21 @@ pub fn update(
         UpdateNote {
             title: input.title,
             content_md: Some(input.content_md),
-            frontmatter: None,
+            frontmatter,
         },
         RenameOptions {
             rename_links: !input.no_rename_links,
         },
     )?;
-    indexer::reindex_note(
-        vault.connection_mut(),
-        updated.id.as_str(),
-        &updated.content_md,
-        embedder,
-    )?;
+    // A fold, side or layout save keeps the body: its chunks stand.
+    if updated.content_md != before.content_md {
+        indexer::reindex_note(
+            vault.connection_mut(),
+            updated.id.as_str(),
+            &updated.content_md,
+            embedder,
+        )?;
+    }
     Ok(UpdateOutput {
         note_id: updated.id.to_string(),
         version: updated.version,

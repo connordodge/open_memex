@@ -220,4 +220,46 @@ void main() {
       expect(wi366StoredMindMap(e.db, wi366MapId), {'layout': 'right'});
     });
   });
+
+  group('typing while a conflicting save is in flight', () {
+    test('a text typed while a save that finds its text already stored is in flight takes the server mind_map and the next save sends none', () async {
+      final e = await wi366Editor();
+      e.open(wi366MapId);
+      const local = 'Getting there\nWhere to stay\nWhat to pack light\n';
+      const typed = '${local}Budget\n';
+      e.ctrl.onContentChanged(local);
+      // Another writer stored this very text with another view state, and
+      // the person types more while the save is in flight.
+      e.beforeUpdates.add(() {
+        wi366ForeignWrite(
+          e.db,
+          wi366MapId,
+          version: 4,
+          body: local,
+          mindMapJson: '{"layout":"left"}',
+        );
+        e.ctrl.onContentChanged(typed);
+      });
+
+      await e.fireDebounce();
+
+      expect(e.notes.writes, ['updateNote:$wi366MapId@3']);
+      expect(e.state.status, SaveStatus.dirty);
+      expect(e.state.contentMd, typed);
+      expect(e.state.lastSavedVersion, 4);
+      expect(e.state.mindMap, {'layout': 'left'});
+      expect(e.state.baseMindMap, {'layout': 'left'});
+
+      await e.fireDebounce();
+
+      expect(e.notes.writes, [
+        'updateNote:$wi366MapId@3',
+        'updateNote:$wi366MapId@4',
+      ]);
+      expect(e.notes.updateMindMaps, [null, null]);
+      expect(e.stored(wi366MapId).contentMd, typed);
+      expect(wi366StoredMindMap(e.db, wi366MapId), {'layout': 'left'});
+      expect(e.state.status, SaveStatus.clean);
+    });
+  });
 }

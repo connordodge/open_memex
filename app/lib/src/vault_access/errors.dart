@@ -37,8 +37,14 @@ class VaultUnreachableException implements Exception {
 Future<T?> guardVaultWrite<T>(
   BuildContext context,
   Future<T> Function() write,
+) => guardVaultWriteTo(ScaffoldMessenger.maybeOf(context), write);
+
+/// [guardVaultWrite] with a [messenger] looked up earlier, for a write that
+/// must finish after its widget has left the tree.
+Future<T?> guardVaultWriteTo<T>(
+  ScaffoldMessengerState? messenger,
+  Future<T> Function() write,
 ) async {
-  final messenger = ScaffoldMessenger.maybeOf(context);
   try {
     return await write();
   } on VaultUnreachableException catch (e) {

@@ -70,11 +70,13 @@ class VaultDb {
     return m['vault_id'] as String;
   }
 
-  /// The frontmatter's `$.role`, NULL for invalid-JSON frontmatter (as
-  /// `unsortedNotes` reads it). Any JSON type; [_role] keeps strings only.
+  /// The frontmatter's `$.role` when it is a JSON string; NULL for
+  /// invalid-JSON frontmatter (as `unsortedNotes` reads it) and for any other
+  /// JSON type (an array or object would read as its JSON text).
   static const _roleSql =
       '(CASE WHEN json_valid(frontmatter) '
-      "THEN json_extract(frontmatter, '\$.role') END)";
+      "THEN (CASE WHEN json_type(frontmatter, '\$.role') = 'text' "
+      "THEN json_extract(frontmatter, '\$.role') END) END)";
 
   /// A role column value as a role: strings only (a numeric `role` is none).
   static String? _role(Object? value) => value is String ? value : null;

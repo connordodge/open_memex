@@ -117,7 +117,26 @@ memex canvas remove --vault ~/Documents/MyMemex \
 ```
 
 This removes the placement only. The note and all its wikilinks are
-untouched.
+untouched. Removing a note that isn't placed succeeds and changes
+nothing.
+
+On a [hosted vault](hosted-vault.md), the same remove is
+`DELETE /vaults/<name>/api/v1/canvases/{canvas_id}/nodes/{note_id}`
+(no body). It answers the `memex canvas remove` object.
+
+### Rename a canvas
+
+```bash
+memex canvas rename --vault ~/Documents/MyMemex \
+    --canvas-id <ULID> --title "Research Q3" --expected-version <N>
+```
+
+On a hosted vault, the same rename is
+`PATCH /vaults/<name>/api/v1/canvases/{canvas_id}` with the body
+`{"title": "Research Q3", "expected_version": N}`. Both answer the
+canvas's new `title` and `version`. A stale `expected_version` is a
+`version_conflict`, and a title another canvas holds is a
+`title_conflict`.
 
 ### Delete a canvas
 
@@ -130,6 +149,10 @@ The `expected-version` matches the canvas's current `version` field
 (visible in `memex canvas ls`) — this is optimistic-concurrency
 protection so a concurrent rename doesn't get clobbered. Deleting
 cascades placements only; notes and wikilinks survive.
+
+On a hosted vault, the same delete is
+`DELETE /vaults/<name>/api/v1/canvases/{canvas_id}?expected_version=N`
+(no body). The `expected_version` query parameter is required.
 
 ## What the MCP server exposes
 

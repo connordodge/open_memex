@@ -259,11 +259,16 @@ fn routes(config: &ServerConfig, registry: Arc<Registry>, service: Arc<BackupSer
         .layer(from_fn(log::access_log))
 }
 
+/// The features `GET /api/v1/info` lists; the app gates on them, as a
+/// server built before a release still reports the old version (TD16, D6).
+const FEATURES: [&str; 2] = ["mind_maps", "canvas_edits"];
+
 /// `GET /api/v1/info`.
 async fn info() -> Json<Value> {
     Json(json!({
         "server_version": env!("CARGO_PKG_VERSION"),
         "api_version": API_VERSION,
+        "features": FEATURES,
     }))
 }
 

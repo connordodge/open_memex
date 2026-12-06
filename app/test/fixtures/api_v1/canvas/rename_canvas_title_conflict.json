@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "title_conflict",
+    "existing_id": "<id:1>",
+    "message": "title conflicts with existing note <id:1>: Level Flow"
+  }
+}
