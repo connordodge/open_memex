@@ -662,8 +662,6 @@ void main() {
         );
       },
       variant: _mac,
-      // Lead ruling L-C6-Q2: pending #393 (#360's key map), not merged yet.
-      skip: true,
     );
 
     testWidgets(

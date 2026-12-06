@@ -47,10 +47,13 @@ import 'package:open_memex_app/src/mind_map/mind_map_paint.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_view_state.dart';
 import 'package:open_memex_app/src/state/find_in_note_state.dart';
 import 'package:open_memex_app/src/state/mind_map_view_providers.dart';
+import 'package:open_memex_app/src/state/settings.dart';
 import 'package:open_memex_app/src/widgets/mind_map/mind_map_cluster.dart';
 import 'package:open_memex_app/src/widgets/mind_map/mind_map_view.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/mind_map_pump.dart';
+import '../../support/token_store_fakes.dart';
 
 const _packDir = '../design/348-mind-maps/packs/376';
 
@@ -310,6 +313,14 @@ Future<MindMapHarness> _pumpCell(
   Map<String, double>? widths,
 }) async {
   const probe = Size(600, 480);
+  // The D3 cells predate #360's key-hint strip and draw none, so the cells
+  // pump with its stored flag set: the folded-match hint then sits 16 above
+  // the status bar, as on the board (pack 376: 12 above the strip only
+  // while it shows).
+  SharedPreferences.setMockInitialValues({
+    'memex.mind_map_key_hints_hidden': true,
+  });
+  final settings = await loadSettingsKeepingPickedBinary();
   final h = await pumpMindMap(
     tester,
     body: body,
@@ -320,7 +331,10 @@ Future<MindMapHarness> _pumpCell(
     workspace: false,
     realFonts: true,
     surfaceSize: probe,
-    overrides: [if (widths != null) _boardMeasurer(widths)],
+    overrides: [
+      settingsProvider.overrideWith((_) => settings),
+      if (widths != null) _boardMeasurer(widths),
+    ],
   );
   expect(h.view, findsOneWidget);
   final chrome = probe.height - h.canvasRect.height;
