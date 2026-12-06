@@ -8,14 +8,16 @@ import 'vault_state.dart';
 const kUpdateMemexForMindMaps = 'Update memex to use mind maps';
 
 /// The features of the open hosted vault's server (`/api/v1/info`
-/// `features`, D6); empty for a local vault or with no vault open, and for a
+/// `features`, D6): the session's latest connected probe's
+/// ([hostedSessionFeaturesProvider]), so an offline open has none until a
+/// probe connects. Empty for a local vault or with no vault open, and for a
 /// hosted vault whose open made no session (yet).
 final serverFeaturesProvider = Provider<Set<String>>((ref) {
   final vault = ref.watch(currentVaultProvider);
   if (vault is! HostedVaultRef) return const {};
   final session = ref.watch(hostedSessionProvider);
   if (session == null || session.vault != vault) return const {};
-  return Set.unmodifiable(session.features);
+  return Set.unmodifiable(ref.watch(hostedSessionFeaturesProvider));
 });
 
 /// Whether the open vault supports mind maps (D6, TD16): true for a local
