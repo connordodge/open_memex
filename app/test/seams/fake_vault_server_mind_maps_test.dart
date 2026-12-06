@@ -166,17 +166,21 @@ void main() {
                   )
                   .readResponseJson()!
               as Map<String, Object?>;
-      final fixtureMaps = [
-        for (final r in fixture['notes']! as List)
-          if ((r as Map)['role'] == 'mind-map') r,
-      ];
-
-      final maps = await _wi365Get(
-        server,
-        '/vaults/seed/api/v1/notes?limit=200&role=mind-map',
-      );
-      expect(maps.statusCode, 200);
-      expect(_wi365Json(maps)['notes'], fixtureMaps);
+      // Whatever roles the fixture rows carry (none today: its list rows have
+      // no role key), a role query answers 200 with exactly the rows of that
+      // role; the role-bearing rows are pinned by the test above.
+      for (final role in ['mind-map', 'topic', 'daily']) {
+        final expected = [
+          for (final r in fixture['notes']! as List)
+            if ((r as Map)['role'] == role) r,
+        ];
+        final answer = await _wi365Get(
+          server,
+          '/vaults/seed/api/v1/notes?limit=200&role=$role',
+        );
+        expect(answer.statusCode, 200, reason: role);
+        expect(_wi365Json(answer)['notes'], expected, reason: role);
+      }
 
       final all = await _wi365Get(
         server,
