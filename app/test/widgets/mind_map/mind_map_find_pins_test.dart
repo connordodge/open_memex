@@ -15,10 +15,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_view_state.dart';
 import 'package:open_memex_app/src/state/find_in_note_state.dart';
 import 'package:open_memex_app/src/state/mind_map_find_state.dart';
+import 'package:open_memex_app/src/state/settings.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/font_fetch_hold.dart';
+import '../../support/mind_map_keyboard_rig.dart';
 import '../../support/mind_map_pump.dart';
+import '../../support/token_store_fakes.dart';
 
 final _mac = TargetPlatformVariant.only(TargetPlatform.macOS);
 
@@ -335,6 +339,74 @@ void main() {
           h.textUnder(_key('mind-map-find-hint')),
           'See open for find · folds again on close'.replaceAll(' ', ''),
         );
+      },
+      variant: _mac,
+    );
+
+    // The hint's bottom: 12 above #360's key-hint strip while it shows,
+    // else 16 above the status bar (pack 376). The vault's write access and
+    // the strip's stored flag decide whether the strip shows.
+    Future<MindMapHarness> pumpFolded(
+      WidgetTester tester, {
+      bool canWrite = true,
+      bool stripHidden = false,
+    }) async {
+      SharedPreferences.setMockInitialValues({
+        if (stripHidden) 'memex.mind_map_key_hints_hidden': true,
+      });
+      final settings = await loadSettingsKeepingPickedBinary();
+      final h = await pumpMindMap(
+        tester,
+        body: _nestedBody,
+        canWrite: canWrite,
+        viewState: MindMapViewState(
+          collapsed: const [
+            ['See'],
+          ],
+        ),
+        overrides: [settingsProvider.overrideWith((_) => settings)],
+      );
+      await _show(tester, h, 'graça');
+      expect(_counter(tester), '1 of 2');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await h.settle();
+      expect(_key('mind-map-find-hint'), findsOneWidget);
+      return h;
+    }
+
+    testWidgets('the hint sits 12 above the key hint strip while it shows', (
+      tester,
+    ) async {
+      final h = await pumpFolded(tester);
+
+      expect(h.keyHints, findsOneWidget);
+      final hint = tester.getRect(_key('mind-map-find-hint'));
+      final strip = tester.getRect(h.keyHints);
+      expect(hint.bottom, closeTo(strip.top - 12, 1));
+      expect(hint.left, closeTo(h.canvasRect.left + 16, 1));
+    }, variant: _mac);
+
+    testWidgets(
+      'the hint sits 16 above the status bar once the strip is hidden',
+      (tester) async {
+        final h = await pumpFolded(tester, stripHidden: true);
+
+        expect(h.keyHints, findsNothing);
+        final hint = tester.getRect(_key('mind-map-find-hint'));
+        expect(hint.bottom, closeTo(tester.getRect(h.statusBar).top - 16, 1));
+        expect(hint.left, closeTo(h.canvasRect.left + 16, 1));
+      },
+      variant: _mac,
+    );
+
+    testWidgets(
+      'the hint sits 16 above the status bar in a vault that cannot be written',
+      (tester) async {
+        final h = await pumpFolded(tester, canWrite: false);
+
+        expect(h.keyHints, findsNothing);
+        final hint = tester.getRect(_key('mind-map-find-hint'));
+        expect(hint.bottom, closeTo(tester.getRect(h.statusBar).top - 16, 1));
       },
       variant: _mac,
     );
