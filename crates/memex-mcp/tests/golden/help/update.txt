@@ -13,6 +13,8 @@ Options:
           New title (optional; if omitted, keeps existing title)
       --no-rename-links
           Skip the title-rename pass that rewrites `[[OldTitle]]` in linkers
+      --mind-map-json <MIND_MAP_JSON>
+          A mind map's view state as JSON, stored under the `mind_map` frontmatter key (mind maps only)
       --with-embeddings
           Use real embeddings
   -h, --help

@@ -62,7 +62,10 @@ void main() {
         final domains = _wi77Domains();
         expect(domains, containsAll(['compat', 'errors', 'server']));
         for (final domain in domains) {
-          final server = FakeVaultServer()..serveDomain(domain);
+          // Only the server domain's info row lists features (Spec #349 D6).
+          final server = FakeVaultServer(
+            features: domain == 'server' ? fixtureServerFeatures() : null,
+          )..serveDomain(domain);
           for (final row in loadFixtureRows(p.join(apiV1FixturesDir, domain))) {
             final headers = {
               for (final e in row.headers.entries)

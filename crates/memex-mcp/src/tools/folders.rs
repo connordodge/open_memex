@@ -89,7 +89,8 @@ struct WithOutcome<T: Serialize> {
 impl Memex {
     #[tool(description = "List every Smart Folder as a flat list (each with \
         parent_id, depth, pinned and its member topic notes), plus `unsorted`: \
-        the non-daily notes in no folder, and the vault's max_depth.")]
+        the notes in no folder that are not daily notes or mind maps, and \
+        the vault's max_depth.")]
     pub async fn list_smart_folders(&self, _params: Parameters<ListSmartFoldersParams>) -> String {
         let vault = self.state.vault.lock().await;
         match sf::list_folders(&vault) {

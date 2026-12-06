@@ -256,15 +256,20 @@ async fn bearer_scheme_is_case_insensitive_with_the_right_token() {
 
 // ---------- AC 7: GET /api/v1/info ----------
 
+/// WI #364 (Spec #349 TD16, ruling D6) adds `features`.
 #[tokio::test]
-async fn info_returns_exactly_server_version_and_api_version() {
+async fn info_returns_exactly_server_version_api_version_and_features() {
     assert_eq!(API_VERSION, 1, "the app's kApiVersion");
     let srv = TestServer::start().await;
     let r = get(&srv.url("/api/v1/info"), Some(&srv.bearer())).await;
     assert_eq!(r.status, 200, "{:?}", r.body);
     assert_eq!(
         r.json(),
-        json!({ "server_version": env!("CARGO_PKG_VERSION"), "api_version": 1 })
+        json!({
+            "server_version": env!("CARGO_PKG_VERSION"),
+            "api_version": 1,
+            "features": ["mind_maps"],
+        })
     );
     assert!(
         r.header("content-type")

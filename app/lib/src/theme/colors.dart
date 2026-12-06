@@ -61,6 +61,33 @@ class OmColors {
   /// [warn] at 0x80 (50%).
   static const findMatchLine = Color(0x80FFD27A);
 
+  // Mind map branch hues (#357, Spec #349 R38): main branches take them in
+  // body order, then repeat; descendants inherit their main branch's hue.
+  // Distinct names: never repurpose [info] or [warn].
+  /// Sky `#7AA2FF`.
+  static const branchSky = Color(0xFF7AA2FF);
+
+  /// Amber `#FFD27A`.
+  static const branchAmber = Color(0xFFFFD27A);
+
+  /// Coral `#FF9F80`.
+  static const branchCoral = Color(0xFFFF9F80);
+
+  /// Orchid `#F0A0D8`.
+  static const branchOrchid = Color(0xFFF0A0D8);
+
+  /// Cyan `#62BFF0`.
+  static const branchCyan = Color(0xFF62BFF0);
+
+  /// The five branch hues in order (a branch's colour index points here).
+  static const branchHues = <Color>[
+    branchSky,
+    branchAmber,
+    branchCoral,
+    branchOrchid,
+    branchCyan,
+  ];
+
   // Agent (AI activity).
   static const agent = Color(0xFFB9A6FF);
   static final agentBg = const Color(0xFFB9A6FF).withAlpha(26);

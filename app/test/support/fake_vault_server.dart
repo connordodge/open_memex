@@ -133,6 +133,19 @@ Exception? fakeTransportException(FakeServerFailure failure, Uri uri) {
   };
 }
 
+/// The `features` list of the recorded `GET /api/v1/info` row
+/// (`server/info.json`, Spec #349 D6), or null when it has none: what a
+/// [FakeVaultServer] needs to replay that row unchanged.
+List<String>? fixtureServerFeatures() {
+  final info = jsonDecode(
+    File(p.join(apiV1FixturesDir, 'server', 'info.json')).readAsStringSync(),
+  ) as Map<String, Object?>;
+  return switch (info['features']) {
+    final List<Object?> list => [for (final f in list) f! as String],
+    _ => null,
+  };
+}
+
 class _Wi77Route {
   _Wi77Route(this.status, this.body, this.contentType);
 
@@ -153,8 +166,10 @@ class FakeVaultServer {
   }) : url = Uri.parse(url);
 
   /// Spec #349 D6: the `features` list `GET /api/v1/info` answers with; null
-  /// (the default) answers today's body, with no `features` key (an older
-  /// server).
+  /// (the default) answers the info body with no `features` key (an older
+  /// server), even though the recorded `server/info.json` row lists some.
+  /// A test that replays that row as recorded passes
+  /// [fixtureServerFeatures].
   List<String>? features;
 
   /// The server's access token. Change it to make the client's token wrong.

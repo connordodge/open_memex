@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../db.dart';
-import '../editor/segments.dart' show FooterSegment, split;
+import '../editor/auto_added_links.dart';
 import '../memex_cli.dart';
 import '../vault_access/vault_access.dart';
 import 'topic_actions.dart';
@@ -160,10 +160,6 @@ class _VaultEchoLinkActions implements EchoLinkActions {
   }
 }
 
-/// The heading of the section `add-link` (kind `references`) writes links
-/// under (crates/memex-mcp/src/md_links.rs).
-const _autoAddedHeading = '## Auto-added links';
-
 /// The [flushThenWrite] carry-over of an echo link from the open note
 /// (ruling D54): [typed] (the editor text, changed while the link was
 /// written) with each line the write added to the `## Auto-added links`
@@ -184,24 +180,25 @@ String carryAutoAddedLinks({
   required String stored,
 }) {
   final before = {
-    for (final line in _autoAddedLines(_splitFooter(flushed).body)) line.trim(),
+    for (final line in autoAddedLinksLines(splitNoteFooter(flushed).body))
+      line.trim(),
   };
   final added = [
-    for (final line in _autoAddedLines(_splitFooter(stored).body))
+    for (final line in autoAddedLinksLines(splitNoteFooter(stored).body))
       if (!before.contains(line.trim())) line.trimRight(),
   ];
   if (added.isEmpty) return typed;
-  final (:body, :footer) = _splitFooter(typed);
+  final (:body, :footer) = splitNoteFooter(typed);
   final lines = body.split('\n');
-  final start = _autoAddedStart(lines);
+  final start = autoAddedLinksStart(lines);
   if (start < 0) {
     var person = body;
     while (person.endsWith('\n')) {
       person = person.substring(0, person.length - 1);
     }
-    return '$person\n\n$_autoAddedHeading\n\n${added.join('\n')}\n$footer';
+    return '$person\n\n$autoAddedLinksHeading\n\n${added.join('\n')}\n$footer';
   }
-  final end = _autoAddedEnd(lines, start);
+  final end = autoAddedLinksEnd(lines, start);
   final have = {for (final line in lines.sublist(start + 1, end)) line.trim()};
   final missing = [
     for (final line in added)
@@ -224,44 +221,6 @@ String carryAutoAddedLinks({
   if (at == lines.length) missing.add('');
   lines.insertAll(at, missing);
   return '${lines.join('\n')}$footer';
-}
-
-/// [text] split into its body and its Note footer (from the footer's marker
-/// line to the end, or empty without one).
-({String body, String footer}) _splitFooter(String text) {
-  final last = split(text, isDaily: false).last;
-  final raw = last is FooterSegment ? last.raw : null;
-  if (raw == null) return (body: text, footer: '');
-  return (body: text.substring(0, text.length - raw.length), footer: raw);
-}
-
-/// The index of the `## Auto-added links` heading in [lines], or -1.
-int _autoAddedStart(List<String> lines) =>
-    lines.indexWhere((line) => line.trim() == _autoAddedHeading);
-
-/// Where the section headed at [start] ends: the next heading of depth 1 or
-/// 2 (or any `###` line), as md_links.rs walks it, or the end of [lines].
-int _autoAddedEnd(List<String> lines, int start) {
-  for (var i = start + 1; i < lines.length; i++) {
-    final line = lines[i];
-    if (line.startsWith('# ') ||
-        line.startsWith('## ') ||
-        line.startsWith('###')) {
-      return i;
-    }
-  }
-  return lines.length;
-}
-
-/// The non-blank lines of [body]'s `## Auto-added links` section, if any.
-List<String> _autoAddedLines(String body) {
-  final lines = body.split('\n');
-  final start = _autoAddedStart(lines);
-  if (start < 0) return const [];
-  return [
-    for (final line in lines.sublist(start + 1, _autoAddedEnd(lines, start)))
-      if (line.trim().isNotEmpty) line,
-  ];
 }
 
 /// The app's [EchoLinkActions].

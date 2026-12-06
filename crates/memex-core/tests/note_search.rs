@@ -1504,6 +1504,71 @@ fn a_non_text_role_in_the_frontmatter_is_no_role_and_not_an_error() {
     assert_eq!(h.day, None);
 }
 
+// ---------------------------------------------------------------- WI #363: mind-map role
+
+#[test]
+fn a_mind_map_hit_carries_note_role_mind_map_and_no_day() {
+    let mut fx = new_vault();
+    let map = fx.create(
+        "Trip Ideas",
+        "- Nebula tours\n  - Night ferry\n",
+        Some(json!({ "role": "mind-map" })),
+        None,
+    );
+    // Titled like a date: `day` stays daily-only.
+    let dated = fx.create(
+        "2026-09-06",
+        "- Nebula sketches\n",
+        Some(json!({ "role": "mind-map" })),
+        None,
+    );
+    let others: Vec<(Note, &str)> = ["Mind-Map", "mind_map", "mindmap", "project"]
+        .into_iter()
+        .map(|role| {
+            let title = format!("Role {role}");
+            let note = fx.create(
+                &title,
+                "Nebula notes.\n",
+                Some(json!({ "role": role })),
+                None,
+            );
+            (note, role)
+        })
+        .collect();
+    // A `role: guide` row, written directly (the guide rule keeps a second
+    // guide from being created).
+    let guide_like = fx.plain("Guide Like", "Nebula guide.\n");
+    fx.conn()
+        .execute(
+            "UPDATE notes SET frontmatter = '{\"role\": \"guide\"}' WHERE id = ?",
+            [guide_like.id.as_str()],
+        )
+        .unwrap();
+
+    let got = fx.run("nebula", 16, SearchEmbedder::Off, 0);
+
+    assert_eq!(the_hit(&got, &guide_like).note_role, None, "guide");
+    for note in [&map, &dated] {
+        let h = the_hit(&got, note);
+        assert_eq!(h.note_role.as_deref(), Some("mind-map"), "{}", note.title);
+        assert_eq!(h.day, None, "{}: a mind map has no day", note.title);
+    }
+    for (note, role) in &others {
+        let h = the_hit(&got, note);
+        assert_eq!(h.note_role, None, "role {role:?} is not reported");
+        assert_eq!(h.day, None);
+    }
+    let json = serde_json::to_value(&got).unwrap();
+    let row = json["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["note_id"] == map.id.as_str())
+        .unwrap();
+    assert_eq!(row["note_role"], json!("mind-map"), "on the wire: {row}");
+    assert_eq!(row["day"], Value::Null);
+}
+
 // ---------------------------------------------------------------- one read snapshot
 
 /// What the authorizer hook does the first time the lease body prepares a
