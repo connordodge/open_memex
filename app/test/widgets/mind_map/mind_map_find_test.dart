@@ -640,26 +640,30 @@ void main() {
       variant: _mac,
     );
 
-    testWidgets('after Esc the next Tab adds a child through the map key map', (
-      tester,
-    ) async {
-      final h = await pumpMindMap(tester);
-      await h.tapNode('2');
-      final children = h.ms.doc
-          .nodeAtTextPath(['Eat & drink'])!
-          .children
-          .length;
-      await _find(tester, h, 'belém');
-      await _press(tester, h, LogicalKeyboardKey.escape);
-      expect(_bar, findsNothing);
+    testWidgets(
+      'after Esc the next Tab adds a child through the map key map',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        await h.tapNode('2');
+        final children = h.ms.doc
+            .nodeAtTextPath(['Eat & drink'])!
+            .children
+            .length;
+        await _find(tester, h, 'belém');
+        await _press(tester, h, LogicalKeyboardKey.escape);
+        expect(_bar, findsNothing);
 
-      await _press(tester, h, LogicalKeyboardKey.tab);
-      expect(
-        h.ms.doc.nodeAtTextPath(['Eat & drink'])!.children.length,
-        children + 1,
-        reason: '#360 key map: Tab adds a child of the selected node',
-      );
-    }, variant: _mac);
+        await _press(tester, h, LogicalKeyboardKey.tab);
+        expect(
+          h.ms.doc.nodeAtTextPath(['Eat & drink'])!.children.length,
+          children + 1,
+          reason: '#360 key map: Tab adds a child of the selected node',
+        );
+      },
+      variant: _mac,
+      // Lead ruling L-C6-Q2: pending #393 (#360's key map), not merged yet.
+      skip: true,
+    );
 
     testWidgets(
       'while the field has focus typing a and Tab change only the field',
