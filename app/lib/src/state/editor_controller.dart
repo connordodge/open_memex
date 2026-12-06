@@ -560,15 +560,27 @@ class EditorController extends StateNotifier<EditorStateValue> {
       }
     }
     final mindMap = note.mindMap;
+    // Loading the shown note again (a rebase onto a new version; the caller
+    // puts the editor's title and text back on top) keeps a view state not
+    // yet saved on top of the stored one, dirty, and its save comes due.
+    final shown = state.mindMap;
+    final keepMap =
+        previous == note.id &&
+        !viewStateEquals(shown, state.baseMindMap) &&
+        !viewStateEquals(shown, mindMap);
     state = EditorStateValue(
       title: note.title,
       contentMd: note.contentMd,
-      status: SaveStatus.clean,
+      status: keepMap ? SaveStatus.dirty : SaveStatus.clean,
       lastSavedVersion: note.version,
-      mindMap: mindMap,
+      mindMap: keepMap ? shown : mindMap,
       baseMindMap: mindMap,
     );
     _setBase(note.id, note.version, note.contentMd, note.title);
+    if (keepMap) {
+      _viewOnly = true;
+      _scheduleSave();
+    }
   }
 
   void onTitleChanged(String value) {
@@ -826,7 +838,9 @@ class EditorController extends StateNotifier<EditorStateValue> {
       state = _showing(
         state.copyWith(
           contentMd: note.contentMd,
-          title: note.title,
+          // The server stores the title trimmed: the editor's own title,
+          // saved, stays as typed.
+          title: note.title == state.title.trim() ? null : note.title,
           lastSavedVersion: note.version,
           mindMap: (mindMap,),
           baseMindMap: (mindMap,),
@@ -1428,6 +1442,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
         state = state.copyWith(
           status: SaveStatus.dirty,
           lastSavedVersion: rebased ? saved.result.version : null,
+          mindMap: rebased && mapSame ? landedMap : null,
           baseMindMap: rebased ? landedMap : null,
         );
         if (rebased) {
@@ -1837,10 +1852,23 @@ class EditorController extends StateNotifier<EditorStateValue> {
       }
       final latest = _queue.entryFor(vault, id);
       // A newer view state than the one sent: the open editor's, else the
-      // queue's.
+      // queue's. An entry with no view state (one an older build queued)
+      // sent none, so only a change from the base the editor or the queue
+      // holds ([_showQueued] fills it with the stored map) is newer.
+      final mapUnknown = sentMap == null && queued.baseMindMap == null;
       final mapTyped = isOpen()
-          ? !viewStateEquals(state.mindMap, sentMap)
-          : latest != null && !viewStateEquals(latest.mindMap, sentMap);
+          ? !viewStateEquals(
+              state.mindMap,
+              mapUnknown ? state.baseMindMap : sentMap,
+            )
+          : latest != null &&
+                !viewStateEquals(
+                  latest.mindMap,
+                  mapUnknown ? latest.baseMindMap : sentMap,
+                );
+      // With no newer view state, the queue and the editor take the stored
+      // map (the server's after a conflict refetch), as [_send] does.
+      final adoptedMap = mapTyped ? null : storedMap;
       var typed = latest != null && (latest.save.text != sent || mapTyped);
       // After a non-daily merge the newest text (the open editor's, which
       // may be newer than the queue's) moves onto the merged body; null
@@ -1867,17 +1895,19 @@ class EditorController extends StateNotifier<EditorStateValue> {
       } else if (!merged) {
         // Typed during the retry: the newer text stays queued on the
         // version just saved.
-        _queue.rebase(
-          vault,
-          id,
-          version,
-          baseText: sent,
-          baseTitle: storedTitle,
-          baseMindMap: storedMap,
-        );
+        _queue
+          ..updateText(vault, id, latest!.save.text, mindMap: adoptedMap)
+          ..rebase(
+            vault,
+            id,
+            version,
+            baseText: sent,
+            baseTitle: storedTitle,
+            baseMindMap: storedMap,
+          );
       } else if (moved != null) {
         _queue
-          ..updateText(vault, id, moved)
+          ..updateText(vault, id, moved, mindMap: adoptedMap)
           ..rebase(
             vault,
             id,
@@ -1904,7 +1934,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
               contentMd: moved,
               status: SaveStatus.dirty,
               lastSavedVersion: version,
-              mindMap: mapTyped ? null : storedMap,
+              mindMap: adoptedMap,
               baseMindMap: storedMap,
             ),
           );
@@ -1935,6 +1965,7 @@ class EditorController extends StateNotifier<EditorStateValue> {
           state = state.copyWith(
             status: SaveStatus.dirty,
             lastSavedVersion: merged ? null : version,
+            mindMap: merged ? null : adoptedMap,
             baseMindMap: merged ? null : storedMap,
           );
           if (!merged) _setBase(id, version, sent, storedTitle);
@@ -2194,9 +2225,14 @@ class EditorController extends StateNotifier<EditorStateValue> {
   /// title, `mind_map` and base version, never the server copy (D16), and
   /// its held status and message when held. An entry with no `mind_map` and
   /// no base one (also one an older build queued) shows [stored], the note's
-  /// stored `mind_map`, as both: its retry then sends none.
+  /// stored `mind_map`, as both, and takes it as both
+  /// ([PendingSaveQueue.adoptStoredMindMap]): its retry then sends none
+  /// until the view state changes.
   void _showQueued(QueuedSave queued, {Map<String, Object?>? stored}) {
     final unknown = queued.mindMap == null && queued.baseMindMap == null;
+    if (unknown) {
+      _queue.adoptStoredMindMap(queued.vault, queued.save.noteId, stored);
+    }
     state = EditorStateValue(
       title: queued.save.title,
       contentMd: queued.save.text,
