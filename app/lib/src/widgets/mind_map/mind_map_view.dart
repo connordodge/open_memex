@@ -46,6 +46,14 @@ import 'mind_map_top_bar.dart';
 /// none). A test-only work counter, never read by production code.
 int debugMindMapLayoutRuns = 0;
 
+/// Builds the Map view's text measurer for a text scale (A3 AC23 / L-C2-Q2
+/// precedent; WI #376's board goldens). Tests override it to lay out with
+/// board text widths; null (the default) measures with
+/// `mindMapTextMeasurer(MindMapMetrics.desktop)`.
+@visibleForTesting
+final mindMapMeasurerOverrideProvider =
+    Provider<MindMapMeasurer Function(TextScaler textScaler)?>((ref) => null);
+
 /// How long a node a live change added glows (pack 359, lead default),
 /// timed on `clockProvider`.
 const kMindMapGlowDuration = Duration(seconds: 3);
