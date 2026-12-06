@@ -446,7 +446,7 @@ void main() {
       expect(e.ms.selection, isNull);
     });
 
-    test('a new empty node whose parent was renamed from elsewhere is left alone when editing ends', () async {
+    test('a new empty node whose parent was renamed from elsewhere is removed when editing ends', () async {
       final e = await wi358Map();
       e.map.run(const AddChild([0]));
       await e.fireDebounce();
@@ -456,11 +456,16 @@ void main() {
       e.calls.clear();
 
       e.map.endEdit();
+      await e.fireDebounce();
 
-      expect(e.calls, isEmpty);
+      final want = wi358Body.replaceFirst('- See\n', '- Sights\n');
+      expect(e.calls, ['content']);
       expect(e.ms.editing, isNull);
-      expect(e.ms.doc.toBody(), sights);
+      expect(e.ms.doc.toBody(), want);
+      expect(e.state.contentMd, want);
+      expect(e.stored(wi358MapId).contentMd, want);
       expect(wi358NodeAt(e.ms.doc, []).children.first.text, 'Sights');
+      expect(wi358NodeAt(e.ms.doc, [0]).children, hasLength(2));
       expect(e.ms.canUndo, isFalse);
     });
   });

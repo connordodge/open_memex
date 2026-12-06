@@ -258,12 +258,30 @@ void main() {
         expect(e.ms.doc.title, 'Long weekend');
         expect(e.ms.doc.toBody(), wi358Body);
         expect(e.ms.canUndo, isFalse);
+
+        // The mind_map half: a change to the view state from elsewhere
+        // shows live and clears the history the same way.
+        e.map.run(const SetText([2], 'Hostel'));
+        await e.fireDebounce();
+        expect(e.ms.canUndo, isTrue);
+        expect(
+          await e.external(mindMapJson: '{"collapsed":[["Eat"]]}'),
+          isTrue,
+        );
+        expect(e.ms.viewState.collapsed, [
+          ['Eat'],
+        ]);
+        expect(e.ms.canUndo, isFalse);
+        expect(e.ms.canRedo, isFalse);
       },
     );
 
     test('an external mind_map change updates viewState live', () async {
       final e = await wi358Map();
+      e.map.run(const SetText([2], 'Hostel'));
       e.map.select([0]);
+      await e.fireDebounce();
+      expect(e.ms.canUndo, isTrue);
 
       expect(
         await e.external(
@@ -276,8 +294,10 @@ void main() {
       expect(e.ms.viewState.collapsed, [
         ['Eat'],
       ]);
-      expect(e.ms.doc.toBody(), wi358Body);
+      expect(e.ms.doc.toBody(), wi358BodyWith('- Stay\n', '- Hostel\n'));
       expect(e.ms.selection, [0]);
+      expect(e.ms.canUndo, isFalse);
+      expect(e.ms.canRedo, isFalse);
     });
   });
 }
