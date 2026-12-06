@@ -279,6 +279,46 @@ class Wi89Canvas extends LocalCanvasAccess {
       placedAt: 1759500000000,
     );
   }
+
+  /// Answers the renamed canvas at `expectedVersion + 1`.
+  @override
+  Future<CanvasInfo> renameCanvas({
+    required String canvasId,
+    required String title,
+    required int expectedVersion,
+  }) async {
+    renames.add((
+      canvasId: canvasId,
+      title: title,
+      expectedVersion: expectedVersion,
+    ));
+    if (writeError != null) throw writeError!;
+    return CanvasInfo(
+      canvasId: canvasId,
+      title: title,
+      version: expectedVersion + 1,
+      createdAt: 0,
+      updatedAt: 1759500000001,
+    );
+  }
+
+  @override
+  Future<void> deleteCanvas({
+    required String canvasId,
+    required int expectedVersion,
+  }) async {
+    deletes.add((canvasId: canvasId, expectedVersion: expectedVersion));
+    if (writeError != null) throw writeError!;
+  }
+
+  @override
+  Future<void> removeFromCanvas({
+    required String canvasId,
+    required String noteId,
+  }) async {
+    removes.add((canvasId: canvasId, noteId: noteId));
+    if (writeError != null) throw writeError!;
+  }
 }
 
 typedef Wi89AddedLink = ({String from, String to, String kind, String? label});
