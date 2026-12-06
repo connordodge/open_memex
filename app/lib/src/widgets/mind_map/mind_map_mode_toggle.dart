@@ -72,6 +72,7 @@ class _Segment extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     button: true,
     selected: active,
+    onTap: onTap,
     child: MindMapPressable(
       radius: 4,
       onTap: onTap,

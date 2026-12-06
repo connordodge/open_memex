@@ -9,7 +9,8 @@ import '../../theme/colors.dart';
 
 /// Makes [child] a focusable button: [onTap] on a click, or on Enter or
 /// Space while it has keyboard focus. Null [onTap] disables it (no focus,
-/// no click cursor). Callers give the semantics.
+/// no click cursor). Callers give the semantics, including the tap action:
+/// a screen reader cannot activate it otherwise.
 class MindMapPressable extends StatefulWidget {
   const MindMapPressable({
     super.key,

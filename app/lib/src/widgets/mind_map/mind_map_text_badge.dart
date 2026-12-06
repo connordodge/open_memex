@@ -30,6 +30,7 @@ class MindMapTextBadge extends StatelessWidget {
     button: true,
     label: 'Text outside the list',
     excludeSemantics: true,
+    onTap: onTap,
     child: MouseRegion(
       onEnter: (_) => onHover(true),
       onExit: (_) => onHover(false),

@@ -109,6 +109,7 @@ class _BannerButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     button: true,
+    onTap: onTap,
     child: MindMapPressable(
       radius: 5,
       onTap: onTap,
