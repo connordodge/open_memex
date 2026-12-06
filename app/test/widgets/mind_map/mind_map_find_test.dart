@@ -15,6 +15,7 @@
 import 'dart:convert';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show SemanticsNode;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -803,6 +804,18 @@ void main() {
   });
 
   group('AC16 the buttons semantics', () {
+    // A node's transform is relative to its parent node, so the logical
+    // (global) rect applies every ancestor's transform except the root's,
+    // which only carries the device pixel ratio.
+    Rect semanticsGlobalRect(SemanticsNode node) {
+      var rect = node.rect;
+      for (SemanticsNode? n = node; n?.parent != null; n = n!.parent) {
+        final t = n!.transform;
+        if (t != null) rect = MatrixUtils.transformRect(t, rect);
+      }
+      return rect;
+    }
+
     testWidgets(
       'the previous next and close buttons are each one leaf button with its label',
       (tester) async {
@@ -821,9 +834,7 @@ void main() {
           expect(node, isSemantics(isButton: true), reason: label);
           expect(node.childrenCount, 0, reason: '$label has no children');
           final box = tester.getRect(_key(key));
-          final at = node.transform == null
-              ? node.rect
-              : MatrixUtils.transformRect(node.transform!, node.rect);
+          final at = semanticsGlobalRect(node);
           expect(
             box.contains(at.center) || at.contains(box.center),
             isTrue,
