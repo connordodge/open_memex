@@ -116,6 +116,8 @@ class QueuedSave {
     String? heldMessage,
     (String?,)? baseText,
     (String?,)? baseTitle,
+    (Map<String, Object?>?,)? mindMap,
+    (Map<String, Object?>?,)? baseMindMap,
   }) => QueuedSave(
     vault: vault,
     save: save ?? this.save,
@@ -124,9 +126,35 @@ class QueuedSave {
     heldMessage: clearHeld ? null : (heldMessage ?? this.heldMessage),
     baseText: baseText == null ? this.baseText : baseText.$1,
     baseTitle: baseTitle == null ? this.baseTitle : baseTitle.$1,
-    mindMap: mindMap,
-    baseMindMap: baseMindMap,
+    mindMap: mindMap == null ? this.mindMap : mindMap.$1,
+    baseMindMap: baseMindMap == null ? this.baseMindMap : baseMindMap.$1,
   );
+}
+
+/// True when the `mind_map` JSON values [a] and [b] are deep-equal (Spec
+/// #349 TD6): maps compare by their entries whatever the key order, lists
+/// element by element in order, everything else with `==`. Two nulls are
+/// equal.
+bool viewStateEquals(Object? a, Object? b) {
+  if (identical(a, b)) return true;
+  if (a is Map && b is Map) {
+    if (a.length != b.length) return false;
+    for (final key in a.keys) {
+      if (!b.containsKey(key) || !viewStateEquals(a[key], b[key])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!viewStateEquals(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (a is Map || b is Map || a is List || b is List) return false;
+  return a == b;
 }
 
 /// Every hosted vault's queued saves, oldest first. Kept across vault
@@ -334,7 +362,8 @@ class PendingSaveQueue extends StateNotifier<List<QueuedSave>> {
   /// Queues [text] for [noteId] in [vault], or, when it is already queued,
   /// replaces its text, title, base version, [baseText] and [baseTitle]
   /// (the body and title at [baseVersion], see [QueuedSave.baseText] and
-  /// [QueuedSave.baseTitle]) and keeps its place and
+  /// [QueuedSave.baseTitle]), [mindMap] and [baseMindMap] (see
+  /// [QueuedSave.mindMap]) and keeps its place and
   /// since-time (the first failure's). A held entry waits for the server
   /// again.
   void put({
@@ -348,6 +377,8 @@ class PendingSaveQueue extends StateNotifier<List<QueuedSave>> {
     String? sendTitle,
     String? baseText,
     String? baseTitle,
+    Map<String, Object?>? mindMap,
+    Map<String, Object?>? baseMindMap,
   }) {
     final existing = entryFor(vault, noteId);
     if (existing != null) {
@@ -363,6 +394,8 @@ class PendingSaveQueue extends StateNotifier<List<QueuedSave>> {
           clearHeld: true,
           baseText: (baseText,),
           baseTitle: (baseTitle,),
+          mindMap: (mindMap,),
+          baseMindMap: (baseMindMap,),
         ),
       );
       return;
@@ -374,6 +407,8 @@ class PendingSaveQueue extends StateNotifier<List<QueuedSave>> {
         sendTitle: sendTitle,
         baseText: baseText,
         baseTitle: baseTitle,
+        mindMap: mindMap,
+        baseMindMap: baseMindMap,
         save: PendingSave(
           noteId: noteId,
           title: title,
@@ -386,20 +421,23 @@ class PendingSaveQueue extends StateNotifier<List<QueuedSave>> {
     ]);
   }
 
-  /// Replaces the queued text (and title) of [noteId] in [vault]; nothing
-  /// when it is not queued.
+  /// Replaces the queued text (and title, and the `mind_map` when
+  /// [mindMap] is given: its `.$1`, null for none) of [noteId] in [vault];
+  /// nothing when it is not queued.
   void updateText(
     VaultRef vault,
     String noteId,
     String text, {
     String? title,
     String? sendTitle,
+    (Map<String, Object?>?,)? mindMap,
   }) {
     final q = entryFor(vault, noteId);
     if (q == null) return;
     if (q.save.text == text &&
         (title == null || q.save.title == title) &&
-        (sendTitle == null || q.sendTitle == sendTitle)) {
+        (sendTitle == null || q.sendTitle == sendTitle) &&
+        (mindMap == null || viewStateEquals(q.mindMap, mindMap.$1))) {
       return;
     }
     _replace(
@@ -407,6 +445,7 @@ class PendingSaveQueue extends StateNotifier<List<QueuedSave>> {
       q._copyWith(
         save: q.save._copyWith(text: text, title: title),
         sendTitle: sendTitle,
+        mindMap: mindMap,
       ),
     );
   }
@@ -415,13 +454,15 @@ class PendingSaveQueue extends StateNotifier<List<QueuedSave>> {
   /// and title [baseTitle] it stored there, null when the title is not
   /// known), but the text changed while it was in flight: the newer text
   /// stays queued on [version], with [baseText] and [baseTitle] as its
-  /// base.
+  /// base, and [baseMindMap]'s `.$1` as its base `mind_map` when given (the
+  /// entry's stays otherwise).
   void rebase(
     VaultRef vault,
     String noteId,
     int version, {
     required String baseText,
     String? baseTitle,
+    (Map<String, Object?>?,)? baseMindMap,
   }) {
     final q = entryFor(vault, noteId);
     if (q == null) return;
@@ -431,6 +472,7 @@ class PendingSaveQueue extends StateNotifier<List<QueuedSave>> {
         save: q.save._copyWith(baseVersion: version),
         baseText: (baseText,),
         baseTitle: (baseTitle,),
+        baseMindMap: baseMindMap,
       ),
     );
   }

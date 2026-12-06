@@ -12,14 +12,28 @@ import '../vault_state.dart';
 import 'unsent_store.dart';
 
 /// What a draft was written with: a later write of the same note with the
-/// same values writes nothing.
+/// same values writes nothing ([_sameValues]).
 typedef _DraftValues = (
   String title,
   String text,
   int? baseVersion,
   String? baseText,
   String? baseTitle,
+  Map<String, Object?>? mindMap,
+  Map<String, Object?>? baseMindMap,
 );
+
+/// True when [a] and [b] hold the same values: the `mind_map`s compare
+/// deep-equal ([viewStateEquals]), the rest with `==`.
+bool _sameValues(_DraftValues? a, _DraftValues b) =>
+    a != null &&
+    a.$1 == b.$1 &&
+    a.$2 == b.$2 &&
+    a.$3 == b.$3 &&
+    a.$4 == b.$4 &&
+    a.$5 == b.$5 &&
+    viewStateEquals(a.$6, b.$6) &&
+    viewStateEquals(a.$7, b.$7);
 
 /// The write-ahead journal (D10, Req 47): saves the open editor's
 /// `EditorController.unconfirmedSave` as a draft in the queue's store on
@@ -28,7 +42,8 @@ typedef _DraftValues = (
 /// the draft. Drafts stay outside `pendingSaveQueueProvider`'s state; they
 /// become queue entries only on `PendingSaveQueue.restore()`.
 ///
-/// - A debounced edit is an edit of the open note's text or title followed
+/// - A debounced edit is an edit of the open note's text, title or `mind_map`
+///   (Spec #349 TD6: a view-state-only edit writes a draft too) followed
 ///   by [saveDebounce] with no further edit, also while an earlier save of
 ///   the note is in flight (its save waits for that one). The draft is also
 ///   asked for whenever the editor's status turns `saving`, before the
@@ -101,7 +116,8 @@ class UnsentJournal {
     if (next.status == SaveStatus.dirty &&
         (previous == null ||
             previous.contentMd != next.contentMd ||
-            previous.title != next.title)) {
+            previous.title != next.title ||
+            !identical(previous.mindMap, next.mindMap))) {
       _debounce?.cancel();
       _debounce = _ref.read(clockProvider).after(saveDebounce, () {
         _debounce = null;
@@ -122,8 +138,16 @@ class UnsentJournal {
     if (u == null) return;
     if (_queue.entryFor(u.vault, u.noteId) != null) return;
     final key = (u.vault, u.noteId);
-    final values = (u.title, u.text, u.baseVersion, u.baseText, u.baseTitle);
-    if (_drafted[key] == values) return;
+    final values = (
+      u.title,
+      u.text,
+      u.baseVersion,
+      u.baseText,
+      u.baseTitle,
+      u.mindMap,
+      u.baseMindMap,
+    );
+    if (_sameValues(_drafted[key], values)) return;
     _drafted[key] = values;
     final title = u.title.trim();
     final draft = QueuedSave(
@@ -141,6 +165,8 @@ class UnsentJournal {
           : null,
       baseText: u.baseText,
       baseTitle: u.baseTitle,
+      mindMap: u.mindMap,
+      baseMindMap: u.baseMindMap,
     );
     _track(_store.writeDraft(draft));
   }
