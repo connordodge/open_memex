@@ -53,8 +53,10 @@ import 'package:open_memex_app/src/state/mind_map_view_providers.dart';
 import 'package:open_memex_app/src/state/note_reveal.dart';
 import 'package:open_memex_app/src/state/tabs_state.dart';
 import 'package:open_memex_app/src/state/ui_state_store.dart';
+import 'package:open_memex_app/src/state/vault_access_state.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
 import 'package:open_memex_app/src/theme/app_theme.dart';
+import 'package:open_memex_app/src/vault_access/local/local_vault_access.dart';
 import 'package:open_memex_app/src/widgets/mind_map/mind_map_note_host.dart';
 
 import '../mind_map/mind_map_layout_fixtures.dart';
@@ -86,6 +88,12 @@ const mindMapPumpTextBody = 'socks\ncharger\n';
 String mindMapPumpRmStdout(String noteId) =>
     '{"vault_id":"01HV0000000000000000000000","note_id":"$noteId",'
     '"deleted":true}';
+
+/// Whether the pumped vault can be written (`VaultAccess.canWrite`): set it
+/// false mid-test (a vault that loses write access after the map has
+/// history). [pumpMindMap]'s `canWrite` false starts a test with no CLI at
+/// all.
+final mindMapPumpWritableProvider = StateProvider<bool>((_) => true);
 
 /// The real EditorController, recording [loadNote] (note id and the stack
 /// it was called from) and [reloadFromServer] before running them.
@@ -197,9 +205,9 @@ class MindMapHarness {
   MindMapViewportController get viewportApi =>
       read(mindMapViewportProvider(noteId).notifier);
 
-  /// The active tab's view mode.
+  /// The view mode of [tab] (a note tab, or a canvas tab zoomed into a note).
   MindMapViewMode modeOf(WorkspaceTab tab) =>
-      read(mindMapViewModeProvider(tab.tabId));
+      read(mindMapViewModeProvider(mindMapModeKey(tab)!));
 
   // ---------------------------------------------------------- the view
 
@@ -445,7 +453,19 @@ Future<MindMapHarness> pumpMindMap(
     ),
   );
   final pumpOverrides = <Override>[
-    editorSingleVaultOverride(doubles),
+    vaultAccessProvider.overrideWith((ref) {
+      final path = ref.watch(currentVaultProvider).localPath;
+      if (path == null) return null;
+      final access = doubles.build(path);
+      if (ref.watch(mindMapPumpWritableProvider)) return access;
+      // The same reads and recorded domains, with no CLI to write through.
+      return LocalVaultAccess(
+        vaultPath: path,
+        db: access.db,
+        notes: access.notes,
+        daily: access.daily,
+      );
+    }),
     editorControllerProvider.overrideWith(MindMapPumpEditor.new),
     noteRevealProvider.overrideWith(MindMapPumpReveal.new),
     mindMapAnimationConfigProvider.overrideWithValue(animation),

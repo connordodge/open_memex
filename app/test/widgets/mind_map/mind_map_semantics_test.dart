@@ -79,4 +79,64 @@ void main() {
     expect(h.ms.selection, [2]);
     semantics.dispose();
   });
+
+  testWidgets(
+    'each node box is a button and only the selected one reads selected',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final h = await pumpMindMap(tester);
+      expect(h.view, findsOneWidget);
+      Matcher box(String label, {required bool selected}) => isSemantics(
+        label: label,
+        isButton: true,
+        hasTapAction: true,
+        hasSelectedState: true,
+        isSelected: selected,
+      );
+      expect(
+        tester.getSemantics(h.node('2')),
+        box('Eat & drink, level 1', selected: false),
+      );
+      expect(
+        tester.getSemantics(h.node('c')),
+        box('Trip to Lisbon, central idea', selected: false),
+      );
+
+      await h.tapNode('2');
+      expect(h.ms.selection, [2]);
+      expect(
+        tester.getSemantics(h.node('2')),
+        box('Eat & drink, level 1', selected: true),
+      );
+      expect(
+        tester.getSemantics(h.node('c')),
+        box('Trip to Lisbon, central idea', selected: false),
+        reason: 'only the selection reads selected',
+      );
+      expect(
+        tester.getSemantics(h.node('3.2')),
+        box('Miradouros, level 2, folded, 4 hidden', selected: false),
+      );
+
+      // The selection moves: the first one no longer reads selected.
+      await h.tapNode('3.2');
+      expect(
+        tester.getSemantics(h.node('3.2')),
+        box('Miradouros, level 2, folded, 4 hidden', selected: true),
+      );
+      expect(
+        tester.getSemantics(h.node('2')),
+        box('Eat & drink, level 1', selected: false),
+      );
+
+      // Clearing the selection clears it for readers too.
+      await h.tapEmpty();
+      expect(h.ms.selection, isNull);
+      expect(
+        tester.getSemantics(h.node('3.2')),
+        box('Miradouros, level 2, folded, 4 hidden', selected: false),
+      );
+      semantics.dispose();
+    },
+  );
 }

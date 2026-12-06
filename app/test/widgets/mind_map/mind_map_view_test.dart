@@ -415,14 +415,75 @@ void main() {
       await h.settle();
       final panned = h.viewport!;
       expect(panned.zoom, start.zoom, reason: 'a two-finger scroll only pans');
-      expect((panned.offset - start.offset).distance, greaterThan(30));
+      expect(panned.offset.dx, closeTo(start.offset.dx + 60, 1e-6));
+      expect(panned.offset.dy, closeTo(start.offset.dy + 40, 1e-6));
 
+      // A pinch zooms by its scale about the fingers.
+      final local = at - h.canvasRect.topLeft;
+      final under = panned.toMap(local);
       await tester.sendEventToBinding(pad.panZoomStart(at));
       await tester.sendEventToBinding(pad.panZoomUpdate(at, scale: 1.5));
       await tester.sendEventToBinding(pad.panZoomEnd());
       await h.settle();
-      expect(h.viewport!.zoom, greaterThan(panned.zoom));
+      final pinched = h.viewport!;
+      expect(pinched.zoom, closeTo(panned.zoom * 1.5, 1e-9));
+      expect(pinched.toMap(local).dx, closeTo(under.dx, 1e-6));
+      expect(pinched.toMap(local).dy, closeTo(under.dy, 1e-6));
     });
+
+    testWidgets('a trackpad pinch stops at the zoom limits', (tester) async {
+      final h = await pumpMindMap(tester);
+      expect(h.view, findsOneWidget);
+      final pad = TestPointer(11, PointerDeviceKind.trackpad);
+      final at = h.emptyPoint();
+
+      await tester.sendEventToBinding(pad.panZoomStart(at));
+      await tester.sendEventToBinding(pad.panZoomUpdate(at, scale: 100));
+      await tester.sendEventToBinding(pad.panZoomEnd());
+      await h.settle();
+      expect(h.viewport!.zoom, kMindMapMaxZoom);
+
+      await tester.sendEventToBinding(pad.panZoomStart(at));
+      await tester.sendEventToBinding(pad.panZoomUpdate(at, scale: 0.0001));
+      await tester.sendEventToBinding(pad.panZoomEnd());
+      await h.settle();
+      expect(h.viewport!.zoom, kMindMapMinZoom);
+    });
+
+    testWidgets(
+      'a trackpad scroll and pinch that start over a node pan and zoom the map',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        expect(h.view, findsOneWidget);
+        final pad = TestPointer(10, PointerDeviceKind.trackpad);
+        final at = h.rectOf('0').center;
+        final start = h.viewport!;
+
+        await tester.sendEventToBinding(pad.panZoomStart(at));
+        await tester.sendEventToBinding(
+          pad.panZoomUpdate(at, pan: const Offset(-50, 30)),
+        );
+        await tester.sendEventToBinding(pad.panZoomEnd());
+        await h.settle();
+        final panned = h.viewport!;
+        expect(panned.zoom, start.zoom);
+        expect(panned.offset.dx, closeTo(start.offset.dx - 50, 1e-6));
+        expect(panned.offset.dy, closeTo(start.offset.dy + 30, 1e-6));
+        expect(h.ms.selection, isNull, reason: 'a scroll does not select');
+
+        // Over a node the pinch zooms too (the node is at the fingers).
+        final over = h.rectOf('0').center;
+        final local = over - h.canvasRect.topLeft;
+        final under = panned.toMap(local);
+        await tester.sendEventToBinding(pad.panZoomStart(over));
+        await tester.sendEventToBinding(pad.panZoomUpdate(over, scale: 0.5));
+        await tester.sendEventToBinding(pad.panZoomEnd());
+        await h.settle();
+        expect(h.viewport!.zoom, closeTo(panned.zoom * 0.5, 1e-9));
+        expect(h.viewport!.toMap(local).dx, closeTo(under.dx, 1e-6));
+        expect(h.viewport!.toMap(local).dy, closeTo(under.dy, 1e-6));
+      },
+    );
   });
 
   group('mouse wheel and keeping in view (R37, R43)', () {

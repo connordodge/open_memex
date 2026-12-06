@@ -18,11 +18,16 @@
 // export, text-only crops differ by 11-12% (tooltip 12.1, toggle 11.5,
 // banner 11.8) and the 58x22 chip by 17.7% (its 1 px border and r4 corners
 // are antialiased differently), so those bounds are 15% and 20%. The
-// goldens pin the app's own rendering at 0.5%.
+// goldens pin the app's own rendering at 0.5%. Because a pixel count that
+// loose says little about layout, each D3 cell also compares the ink box
+// inside the component (padding, text lines, button rects, which text
+// antialiasing does not move): within 3 px of the board's (measured 1-2 px;
+// the banner on a one node map, so no map node shows through it).
 //
 // This file does not call holdFontFetches(): flutter_test_config.dart
 // preloads the bundled fonts.
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
@@ -117,6 +122,94 @@ Future<double> _mismatch(
   print('WI359 mismatch $board: ${percent.toStringAsFixed(2)}%');
   return percent;
 }
+
+/// The box of the pixels in [rgba] (a [size] region, RGBA) that are not the
+/// region's background, ignoring [inset] px at every edge (the component's
+/// own border and shadow): the extent of what the component draws inside,
+/// which does not depend on how text is antialiased. The background is the
+/// most common colour.
+Rect _inkBounds(Uint8List rgba, Size size, {int inset = 4}) {
+  final w = size.width.round();
+  final h = size.height.round();
+  final counts = <int, int>{};
+  int at(int x, int y) {
+    final i = 4 * (y * w + x);
+    return (rgba[i] << 16) | (rgba[i + 1] << 8) | rgba[i + 2];
+  }
+
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      counts.update(at(x, y), (n) => n + 1, ifAbsent: () => 1);
+    }
+  }
+  final bg = counts.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
+  bool differs(int c) {
+    for (final shift in [16, 8, 0]) {
+      if ((((c >> shift) & 0xff) - ((bg >> shift) & 0xff)).abs() > 24) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  var left = w, top = h, right = -1, bottom = -1;
+  for (var y = inset; y < h - inset; y++) {
+    for (var x = inset; x < w - inset; x++) {
+      if (!differs(at(x, y))) continue;
+      left = math.min(left, x);
+      top = math.min(top, y);
+      right = math.max(right, x + 1);
+      bottom = math.max(bottom, y + 1);
+    }
+  }
+  return Rect.fromLTRB(
+    left.toDouble(),
+    top.toDouble(),
+    right.toDouble(),
+    bottom.toDouble(),
+  );
+}
+
+/// How far the ink of the app's [app] region lies from the ink of board
+/// [board]'s [boardRect] (same size): the largest difference of the four
+/// edges of the two ink boxes, in px. Printed as `WI359 ink`.
+Future<double> _inkOffset(
+  WidgetTester tester,
+  MindMapHarness h,
+  String board,
+  Rect app,
+  Rect boardRect, {
+  int inset = 4,
+}) async {
+  final size = Size(
+    boardRect.width.roundToDouble(),
+    boardRect.height.roundToDouble(),
+  );
+  final mine = _inkBounds(
+    await h.pixels(app.topLeft & size),
+    size,
+    inset: inset,
+  );
+  final theirs = _inkBounds(
+    await _boardPixels(tester, board, boardRect.topLeft & size),
+    size,
+    inset: inset,
+  );
+  final offset = [
+    (mine.left - theirs.left).abs(),
+    (mine.top - theirs.top).abs(),
+    (mine.right - theirs.right).abs(),
+    (mine.bottom - theirs.bottom).abs(),
+  ].reduce(math.max);
+  // ignore: avoid_print
+  print('WI359 ink $board: app $mine board $theirs offset $offset px');
+  return offset;
+}
+
+/// How far (px) the ink inside a D3 component may lie from the board's: its
+/// layout (padding, line positions, button rects) is the design's within a
+/// pixel or two, whatever the text antialiasing does to the pixel counts.
+const _inkBound = 3.0;
 
 /// A list, one paragraph and one heading (D3-14's "1 paragraph and 1
 /// heading").
@@ -228,8 +321,28 @@ void main() {
         Rect.fromLTWH(chip.left, chip.bottom + 8, 292, 97),
         const Rect.fromLTWH(151, 99, 292, 97),
       );
+      expect(chip.width, closeTo(58, 1), reason: 'the board chip is 58 wide');
+      expect(chip.height, closeTo(22, 0.5), reason: 'and 22 high');
+      final chipInk = await _inkOffset(
+        tester,
+        h,
+        'D3-14-text-badge',
+        chip,
+        const Rect.fromLTWH(224, 57, 58, 22),
+        inset: 2,
+      );
+      final tipInk = await _inkOffset(
+        tester,
+        h,
+        'D3-14-text-badge',
+        Rect.fromLTWH(chip.left, chip.bottom + 8, 292, 97),
+        const Rect.fromLTWH(151, 99, 292, 97),
+        inset: 12,
+      );
       expect(chipMiss, lessThanOrEqualTo(20.0), reason: 'D3-14 chip');
       expect(tipMiss, lessThanOrEqualTo(15.0), reason: 'D3-14 tooltip');
+      expect(chipInk, lessThanOrEqualTo(_inkBound), reason: 'D3-14 chip ink');
+      expect(tipInk, lessThanOrEqualTo(_inkBound), reason: 'D3-14 tooltip ink');
     },
   );
 
@@ -272,7 +385,16 @@ void main() {
         group,
         const Rect.fromLTWH(457, 9, 128, 26),
       );
+      final ink = await _inkOffset(
+        tester,
+        h,
+        'D3-15-map-text-toggle',
+        group,
+        const Rect.fromLTWH(457, 9, 128, 26),
+        inset: 4,
+      );
       expect(percent, lessThanOrEqualTo(15.0), reason: 'D3-15 toggle');
+      expect(ink, lessThanOrEqualTo(_inkBound), reason: 'D3-15 toggle ink');
     },
   );
 
@@ -316,6 +438,46 @@ void main() {
         const Rect.fromLTWH(17, 49, 568, 96),
       );
       expect(percent, lessThanOrEqualTo(15.0), reason: 'D3-17 banner');
+    },
+  );
+
+  testWidgets(
+    'the D3-17 conflict banner lays out its text and buttons as board D3-17 does',
+    (tester) async {
+      // The banner sits over the map, whose nodes show through it in the
+      // golden above; a one node map keeps them away from the banner, so
+      // the ink is the banner's own.
+      const body = '- Eat & drink\n';
+      final h = await pumpMindMap(
+        tester,
+        body: body,
+        workspace: false,
+        realFonts: true,
+        surfaceSize: const Size(600, 340),
+      );
+      wi366ForeignWrite(
+        h.db,
+        mindMapPumpId,
+        version: 4,
+        body: '- Eat & drink\n  Try the bifanas too.\n',
+      );
+      h.editor.onContentChanged('- Eat & drink\n  Book a table for Friday.\n');
+      await h.fireDebounce();
+      await h.settle();
+      expect(h.editorState.status, SaveStatus.conflict);
+      final banner = find.byKey(const Key('mind-map-conflict-banner'));
+      expect(banner, findsOneWidget);
+      expect(tester.getSize(banner).width, closeTo(568, 0.5));
+      expect(tester.getSize(banner).height, closeTo(96.13, 0.5));
+      final ink = await _inkOffset(
+        tester,
+        h,
+        'D3-17-conflict',
+        tester.getRect(banner),
+        const Rect.fromLTWH(17, 49, 568, 96),
+        inset: 6,
+      );
+      expect(ink, lessThanOrEqualTo(_inkBound), reason: 'D3-17 banner ink');
     },
   );
 }

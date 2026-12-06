@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/memex_cli.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_view_state.dart';
 import 'package:open_memex_app/src/state/note_edits_state.dart';
 import 'package:open_memex_app/src/state/tabs_state.dart';
@@ -21,6 +22,7 @@ const _delete = Key('note-menu-delete');
 const _agentReadOnly = Key('note-menu-agent-read-only');
 const _attach = Key('note-menu-attach-file');
 const _insertTable = Key('note-menu-insert-table');
+const _inlineError = Key('inline-error');
 
 final _agentEdits = agentEditsAvailableProvider.overrideWith((_) => true);
 
@@ -186,5 +188,57 @@ void main() {
       expect(h.tabState.activeTab, const NoteTab(mindMapPumpId));
       expect(h.view, findsOneWidget);
     });
+  });
+
+  group('More menu errors show over the map (R24, R54)', () {
+    Finder inlineError(MindMapHarness h) =>
+        find.descendant(of: h.view, matching: find.byKey(_inlineError));
+
+    testWidgets(
+      'a failed Delete note shows its error over the map and dismissing it clears it',
+      (tester) async {
+        final h = await pumpMindMap(tester, overrides: [_agentEdits]);
+        expect(h.view, findsOneWidget);
+        h.notes.writeError = MemexException('The vault refused the delete.');
+        await tapKey(h, _menuButton);
+        await tapKey(h, _delete);
+        await tapKey(h, const Key('delete-note-confirm'));
+        await h.settle();
+        expect(h.notes.writes, contains('deleteNote:$mindMapPumpId@3'));
+        expect(h.tabState.tabs.contains(const NoteTab(mindMapPumpId)), isTrue);
+        expect(h.view, findsOneWidget);
+        expect(inlineError(h), findsOneWidget);
+        expect(
+          h.shows('The vault refused the delete.', under: inlineError(h)),
+          isTrue,
+        );
+
+        await tapKey(h, const Key('inline-error-dismiss'));
+        expect(inlineError(h), findsNothing);
+        expect(h.view, findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Read-only for agents on a vault with no memex CLI shows its error over the map',
+      (tester) async {
+        final h = await pumpMindMap(
+          tester,
+          canWrite: false,
+          overrides: [_agentEdits],
+        );
+        expect(h.view, findsOneWidget);
+        expect(inlineError(h), findsNothing);
+        await tapKey(h, _menuButton);
+        await tapKey(h, _agentReadOnly);
+        expect(find.byKey(_agentReadOnly), findsNothing, reason: 'menu closed');
+        expect(inlineError(h), findsOneWidget);
+        expect(
+          h.shows('The memex CLI is not available.', under: inlineError(h)),
+          isTrue,
+        );
+        expect(h.notes.writes, isEmpty, reason: 'no call was made');
+      },
+    );
   });
 }

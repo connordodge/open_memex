@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/editor/segments.dart';
 import 'package:open_memex_app/src/memex_cli.dart';
+import 'package:open_memex_app/src/mind_map/mind_map_document.dart'
+    show MindMapOffMap;
 import 'package:open_memex_app/src/mind_map/mind_map_edits.dart';
 import 'package:open_memex_app/src/state/mind_map_animation_config.dart';
 import 'package:open_memex_app/src/state/mind_map_support.dart';
@@ -17,6 +19,8 @@ import 'package:open_memex_app/src/state/note_reveal.dart';
 import 'package:open_memex_app/src/state/tabs_state.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
 import 'package:open_memex_app/src/widgets/inline_error.dart';
+import 'package:open_memex_app/src/widgets/mind_map/mind_map_reveal.dart';
+import 'package:open_memex_app/src/widgets/mind_map/mind_map_status_bar.dart';
 import 'package:open_memex_app/src/widgets/note_editor.dart';
 
 import '../../support/editor_mind_map_rig.dart';
@@ -163,6 +167,61 @@ void main() {
       expect(
         h.textUnder(find.byKey(_statusBar)),
         startsWith('saved·mindmap·1nodes'),
+      );
+    });
+  });
+
+  group('status words (R26, R52)', () {
+    test('a conflict and a failed save outrank editing and the rest read as the editor does', () {
+      // (status, editing) -> the word.
+      final rows = <(SaveStatus, bool, String)>[
+        (SaveStatus.conflict, false, 'conflict'),
+        (SaveStatus.conflict, true, 'conflict'),
+        (SaveStatus.error, false, 'save failed'),
+        (SaveStatus.error, true, 'save failed'),
+        (SaveStatus.idle, false, 'idle'),
+        (SaveStatus.idle, true, 'editing'),
+        (SaveStatus.dirty, false, 'unsaved'),
+        (SaveStatus.dirty, true, 'editing'),
+        (SaveStatus.saving, false, 'saving…'),
+        (SaveStatus.saving, true, 'editing'),
+        (SaveStatus.clean, false, 'saved'),
+        (SaveStatus.clean, true, 'editing'),
+      ];
+      for (final (status, editing, word) in rows) {
+        expect(
+          mindMapStatusLabel(status, editing: editing).$1,
+          word,
+          reason: '$status, editing $editing',
+        );
+      }
+    });
+  });
+
+  group('Text badge wording (R10)', () {
+    test('the off map sentence counts each kind and says one is not and several are not', () {
+      String of(int p, int h, int t, int c, int y) => _plain(
+        mindMapOffMapSentence(
+          MindMapOffMap(
+            paragraphs: p,
+            headings: h,
+            tables: t,
+            codeBlocks: c,
+            yamlBlocks: y,
+          ),
+        ),
+      );
+      const tail = ' on the map. Map edits never change them.';
+      expect(of(1, 0, 0, 0, 0), "1 paragraph isn't$tail");
+      expect(of(2, 0, 0, 0, 0), "2 paragraphs aren't$tail");
+      expect(of(0, 1, 0, 0, 0), "1 heading isn't$tail");
+      expect(of(0, 0, 1, 0, 0), "1 table isn't$tail");
+      expect(of(0, 0, 0, 1, 0), "1 code block isn't$tail");
+      expect(of(0, 0, 0, 0, 1), "1 YAML block isn't$tail");
+      expect(of(1, 1, 0, 0, 0), "1 paragraph and 1 heading aren't$tail");
+      expect(
+        of(1, 2, 3, 4, 5),
+        "1 paragraph, 2 headings, 3 tables, 4 code blocks and 5 YAML blocks aren't$tail",
       );
     });
   });
@@ -426,6 +485,49 @@ void main() {
     );
   });
 
+  group('local edits never glow (R53, L37)', () {
+    testWidgets(
+      'an indent and a typed new node made here show no glow and no updated label',
+      (tester) async {
+        final h = await pumpMindMap(tester, body: _small);
+        expect(h.view, findsOneWidget);
+        Future<void> expectNoGlow(String key) async {
+          expect(h.node(key), findsOneWidget);
+          final r = h.rectOf(key);
+          expect(
+            await h.pixel(Offset(r.center.dx, r.top + 1)),
+            isNot(_isAgent),
+            reason: 'node $key has no agent ring',
+          );
+          expect(h.shows('updated · just now', under: h.view), isFalse);
+        }
+
+        // Where to stay (1) becomes the second child of Getting there: its
+        // node text path is new, as a live change's new node is.
+        h.map.run(const Indent([1]));
+        await h.settle();
+        await expectNoGlow('0.1');
+
+        // A new child typed here: the same.
+        // Eat & drink is now the second main branch (1).
+        h.map.run(const AddChild([1]));
+        h.map.updateEditText('Airport bus');
+        h.map.endEdit();
+        await h.settle();
+        expect(h.ms.doc.nodes.any((n) => n.text == 'Airport bus'), isTrue);
+        await expectNoGlow('1.0');
+        expect(h.ms.editing, isNull);
+
+        // A change from elsewhere after these are saved still glows its
+        // new node.
+        await h.fireDebounce();
+        expect(h.editorState.status, SaveStatus.clean);
+        await h.externalChange(body: '${h.editorState.contentMd}- Elsewhere\n');
+        expect(h.shows('updated · just now', under: h.view), isTrue);
+      },
+    );
+  });
+
   group('live updates never move the viewport (R37, R53, ruling Q1)', () {
     testWidgets('a live change adding nodes out of view never pans or zooms', (
       tester,
@@ -527,6 +629,45 @@ void main() {
     );
 
     testWidgets(
+      'a vault that loses write access after an edit disables Layout and Undo although Undo has history',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final h = await pumpMindMap(tester);
+        expect(h.view, findsOneWidget);
+        final layout = find.byKey(const Key('mind-map-layout-button'));
+        final undo = find.byKey(const Key('mind-map-undo'));
+        final enabled = isSemantics(hasEnabledState: true, isEnabled: true);
+        final disabled = isSemantics(hasEnabledState: true, isEnabled: false);
+        expect(tester.getSemantics(layout), enabled);
+
+        h.map.run(const ToggleFold([3]));
+        await h.fireDebounce();
+        expect(h.ms.canUndo, isTrue);
+        expect(tester.getSemantics(undo), enabled);
+
+        h.container.read(mindMapPumpWritableProvider.notifier).state = false;
+        await h.settle();
+        expect(h.ms.canUndo, isTrue, reason: 'the history is still there');
+        expect(tester.getSemantics(undo), disabled);
+        expect(tester.getSemantics(layout), disabled);
+        await tester.tap(
+          undo,
+          kind: PointerDeviceKind.mouse,
+          warnIfMissed: false,
+        );
+        await h.settle();
+        expect(h.node('3.0'), findsNothing, reason: 'nothing was undone');
+        expect(h.ms.canUndo, isTrue);
+
+        h.container.read(mindMapPumpWritableProvider.notifier).state = true;
+        await h.settle();
+        expect(tester.getSemantics(undo), enabled);
+        expect(tester.getSemantics(layout), enabled);
+        semantics.dispose();
+      },
+    );
+
+    testWidgets(
       'without mind map support a fold attempt shows the update snackbar and saves nothing',
       (tester) async {
         final h = await pumpMindMap(
@@ -601,6 +742,51 @@ void main() {
         await h.settle();
         expect(h.ms.refusalSeq, 1);
         expect(find.byType(SnackBar), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'a map shown again after a refused attempt shows no snackbar for it',
+      (tester) async {
+        final h = await pumpMindMap(
+          tester,
+          animation: const MindMapAnimationConfig(
+            reflowDuration: Duration.zero,
+          ),
+          overrides: [mindMapSupportProvider.overrideWithValue(false)],
+        );
+        expect(h.view, findsOneWidget);
+        h.map.run(const ToggleFold([3]));
+        await h.settle();
+        expect(
+          find.widgetWithText(SnackBar, kUpdateMemexForMindMaps),
+          findsOneWidget,
+        );
+        ScaffoldMessenger.of(tester.element(h.view)).removeCurrentSnackBar();
+        await h.settle();
+        expect(h.ms.refusalSeq, 1);
+
+        // Text view and back: the view is built again over the same
+        // controller, which still counts the refused attempt.
+        await h.tapEmpty();
+        await h.shortcut(2);
+        expect(find.byType(NoteEditor), findsOneWidget);
+        await h.shortcut(1);
+        expect(h.view, findsOneWidget);
+        expect(h.ms.refusalSeq, 1);
+        expect(find.byType(SnackBar), findsNothing);
+        // The next change of the map (a selection) shows none either.
+        await h.tapNode('0');
+        expect(h.ms.selection, [0]);
+        expect(find.byType(SnackBar), findsNothing);
+
+        // A new attempt still shows it.
+        h.map.run(const ToggleFold([3]));
+        await h.settle();
+        expect(
+          find.widgetWithText(SnackBar, kUpdateMemexForMindMaps),
+          findsOneWidget,
+        );
       },
     );
 

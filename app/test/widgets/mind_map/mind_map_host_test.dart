@@ -99,6 +99,85 @@ void main() {
     });
   });
 
+  group('every opening lands in Map view (R23, TD7)', () {
+    testWidgets(
+      'a map closed in Text view and opened again lands in Map view',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        const tab = NoteTab(mindMapPumpId);
+        await h.openTab(const NoteTab(mindMapPumpTextId));
+        await h.openTab(tab);
+        await h.tapEmpty();
+        await h.shortcut(2);
+        expect(h.modeOf(tab), MindMapViewMode.text);
+        expect(find.byType(NoteEditor), findsOneWidget);
+
+        h.tabs.close(tab);
+        await h.settle();
+        expect(h.tabState.tabs.contains(tab), isFalse);
+        expect(h.view, findsNothing);
+
+        await h.openTab(tab);
+        expect(h.modeOf(tab), MindMapViewMode.map);
+        expect(h.view, findsOneWidget);
+        expect(find.byType(NoteEditor), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'a tab that leaves a map shown in Text view and comes back lands in Map view',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        const tab = NoteTab(mindMapPumpId);
+        await h.tapEmpty();
+        await h.shortcut(2);
+        expect(find.byType(NoteEditor), findsOneWidget);
+
+        h.tabs.navigate(const NoteTab(mindMapPumpTextId));
+        await h.settle();
+        expect(h.view, findsNothing);
+        h.tabs.navigate(tab);
+        await h.settle();
+        expect(h.view, findsOneWidget, reason: 'navigate back to the map');
+
+        // The same through history: Text, leave, Back.
+        await h.tapEmpty();
+        await h.shortcut(2);
+        expect(find.byType(NoteEditor), findsOneWidget);
+        h.tabs.navigate(const NoteTab(mindMapPumpTextId));
+        await h.settle();
+        h.tabs.back();
+        await h.settle();
+        expect(h.tabState.activeTab, tab);
+        expect(h.view, findsOneWidget, reason: 'Back to the map');
+      },
+    );
+
+    testWidgets('two maps zoomed from one canvas tab each open in Map view', (
+      tester,
+    ) async {
+      final h = await pumpMindMap(tester, open: false);
+      const first = CanvasTab(_canvasId, zoomedNoteId: mindMapPumpId);
+      const second = CanvasTab(_canvasId, zoomedNoteId: mindMapPumpOtherMapId);
+      await h.openTab(first);
+      expect(h.view, findsOneWidget);
+      await h.tapEmpty();
+      await h.shortcut(2);
+      expect(find.byType(NoteEditor), findsOneWidget);
+      expect(h.modeOf(first), MindMapViewMode.text);
+
+      h.tabs.navigate(second);
+      await h.settle();
+      expect(h.view, findsOneWidget, reason: 'the other map is its own');
+      expect(find.byType(NoteEditor), findsNothing);
+
+      h.tabs.navigate(first);
+      await h.settle();
+      expect(h.view, findsOneWidget, reason: 'zoomed in again: Map view');
+      expect(find.byType(NoteEditor), findsNothing);
+    });
+  });
+
   group('hydration (D10)', () {
     testWidgets(
       'opening a map note calls loadNote exactly once from the host and never from NoteEditor',
