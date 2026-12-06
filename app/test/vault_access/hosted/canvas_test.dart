@@ -784,9 +784,12 @@ void _wi367Main() {
       env.server.route(
         'PATCH',
         '$_wi84Base/canvases/$_wi84Canvas',
+        // Edits can land between the read and the rename: the server version
+        // is not expectedVersion + 1, and its id is the one we must report.
         json: _wi367RenameJson(
+          canvasId: _wi84Economy,
           title: 'Weekly Review',
-          version: 9,
+          version: 12,
           withUpdatedAt: false,
         ),
       );
@@ -800,9 +803,9 @@ void _wi367Main() {
         'title': '  Weekly Review  ',
         'expected_version': 8,
       });
-      expect(c.canvasId, _wi84Canvas);
+      expect(c.canvasId, _wi84Economy, reason: 'the server id, not ours');
       expect(c.title, 'Weekly Review', reason: 'the server title, not ours');
-      expect(c.version, 9, reason: 'the server version, not ours');
+      expect(c.version, 12, reason: 'the server version, not ours');
       expect([c.createdAt, c.updatedAt], [0, 0]);
     });
 
