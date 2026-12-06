@@ -2053,6 +2053,59 @@ async fn canvas_rename_delete_and_remove_answer_401_without_a_bearer_token() {
     assert_eq!(wi367_rows_of(&env.server_vault(), CANVAS), (0, 0));
 }
 
+// AC 8 (review r1): the read-only agent token reaches none of the new
+// destructive routes; the access token alone may write canvases.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn canvas_rename_delete_and_remove_with_the_agent_token_are_403_and_write_nothing() {
+    const AGENT: &str = "wi367-agent-token-3b9d7f1e5a2c4860b8d0e2f4a6c8e0b2";
+    let server_root = tempfile::tempdir().unwrap();
+    let vault = materialize_seed(server_root.path());
+    let srv = TestServer::start_with(server_root, |c| c.with_agent_token(AGENT)).await;
+    let cli_root = tempfile::tempdir().unwrap();
+    let cli_vault = materialize_seed(cli_root.path());
+    let routes: Vec<(&str, String, Option<Value>)> = vec![
+        (
+            "PATCH",
+            format!("{BASE}/canvases/{CANVAS}"),
+            Some(json!({"title": "Weekly review 2", "expected_version": 3})),
+        ),
+        (
+            "DELETE",
+            format!("{BASE}/canvases/{CANVAS}/nodes/{ECONOMY}"),
+            None,
+        ),
+        (
+            "DELETE",
+            format!("{BASE}/canvases/{CANVAS}?expected_version=3"),
+            None,
+        ),
+    ];
+    for (method, path, body) in &routes {
+        let mut req = client()
+            .request(
+                reqwest::Method::from_bytes(method.as_bytes()).unwrap(),
+                srv.url(path),
+            )
+            .header("authorization", format!("Bearer {AGENT}"));
+        if let Some(b) = body {
+            req = req.json(b);
+        }
+        let reply = Reply::read(req.send().await.unwrap()).await;
+        assert_eq!(
+            (reply.status, reply.c1_code()),
+            (403, "agent_token_not_allowed".to_string()),
+            "{method} {path}: {}",
+            reply.body
+        );
+        assert!(!reply.body.contains(AGENT));
+    }
+    assert_eq!(
+        canvas_state(&vault),
+        canvas_state(&cli_vault),
+        "nothing was written with the agent token"
+    );
+}
+
 // AC 1, 7: rename and remove are stamped by the request clock.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rename_and_remove_node_are_stamped_by_the_server_request_clock() {
