@@ -3,8 +3,9 @@
 // 232 x 270 popover): Add child ⇥, Add sibling ⏎, Edit ⌘⏎ | Fold ⌥., Task
 // ⇧⌘T, Link… ⌘L, Turn into note | Delete ⌫, rows 30 high at y6, 36, 66,
 // 105, 135, 165, 195 and 234. Its top-left is the pointer + (0, 5); near the
-// window's right edge it flips left (its right edge at the pointer). Link…
-// and Turn into note stay disabled until #362 wires their hooks.
+// window's right edge it flips left (its right edge at the pointer). #362
+// wires Link… and Turn into note (its tests: mind_map_links_test.dart,
+// mind_map_turn_into_note_test.dart).
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -152,23 +153,17 @@ void main() {
       expect(h.nodeCount, count - 3);
     });
 
-    testWidgets(
-      'Link and Turn into note are disabled until their hooks are wired',
-      (tester) async {
-        final h = await pumpMindMap(tester);
-        await h.rightClick('0.1');
-        expect(h.nodeMenu, findsOneWidget);
+    testWidgets('Link and Turn into note are enabled on a plain node', (
+      tester,
+    ) async {
+      // #362 wired both hooks (was: disabled until wired).
+      final h = await pumpMindMap(tester);
+      await h.rightClick('0.1');
+      expect(h.nodeMenu, findsOneWidget);
 
-        expect(_colorOf(h, 'Link…'), OmColors.fg3);
-        expect(_colorOf(h, 'Turn into note'), OmColors.fg3);
-        for (final label in ['Link…', 'Turn into note']) {
-          if (h.nodeMenu.evaluate().isEmpty) await h.rightClick('0.1');
-          await _tapRow(h, label);
-        }
-        expect(h.body, _d1Body);
-        expect(h.ms.editing, isNull);
-      },
-    );
+      expect(_colorOf(h, 'Link…'), OmColors.fg0);
+      expect(_colorOf(h, 'Turn into note'), OmColors.fg0);
+    });
   });
 
   group('AC19 placement and the central node (R30, D4)', () {

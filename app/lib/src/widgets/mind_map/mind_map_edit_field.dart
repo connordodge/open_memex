@@ -10,6 +10,11 @@
 // Return, Esc and Tab are taken at the key-event level, before the text
 // input, and a held key's repeats are swallowed: a held Return that added a
 // node must not end that node's edit (D13).
+//
+// On a node (not the central one, R14) typing `[[` opens the editor's own
+// `[[` list (`WikilinkAutocomplete`, #362, R44) under the field: while it
+// shows, the keys go to it first, and a click in it keeps the field
+// focused.
 
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -20,6 +25,7 @@ import '../../mind_map/mind_map_layout.dart';
 import '../../mind_map/mind_map_paint.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
+import '../wikilink_autocomplete.dart';
 import 'mind_map_glyph.dart';
 
 /// How an edit ended.
@@ -109,11 +115,20 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
     onKeyEvent: _onKey,
   );
   bool _hadFocus = false;
+  final _editable = GlobalKey<EditableTextState>();
+  final _autocomplete = GlobalKey<WikilinkAutocompleteState>();
+
+  /// The text last reported through `onChanged`.
+  late String _reported = widget.text;
+
+  bool get _listOpen => _autocomplete.currentState?.isOpen ?? false;
 
   @override
   void initState() {
     super.initState();
     _focus.addListener(_onFocus);
+    // The `[[` list writes the controller itself: report that too.
+    _controller.addListener(() => _changed(_controller.text));
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focus.requestFocus();
     });
@@ -141,7 +156,31 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
     widget.onEnd(MindMapEditEnd.blurred);
   }
 
+  void _changed(String text) {
+    if (text == _reported) return;
+    _reported = text;
+    widget.onChanged(text);
+  }
+
+  /// Where the `[[` list goes: under the field, at the caret.
+  Offset _caretGlobal() {
+    final box = context.findRenderObject()! as RenderBox;
+    final bottom = box.localToGlobal(Offset(0, box.size.height));
+    final editable = _editable.currentState?.renderEditable;
+    final offset = _controller.selection.baseOffset;
+    if (editable == null || offset < 0) return bottom;
+    final caret = editable.localToGlobal(
+      editable.getLocalRectForCaret(TextPosition(offset: offset)).bottomLeft,
+    );
+    return Offset(caret.dx, bottom.dy);
+  }
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    final list = _autocomplete.currentState;
+    if (list != null && list.isOpen) {
+      final result = list.handleKeyEvent(event);
+      if (result != KeyEventResult.ignored) return result;
+    }
     final end = switch (event.logicalKey) {
       LogicalKeyboardKey.enter ||
       LogicalKeyboardKey.numpadEnter => MindMapEditEnd.returned,
@@ -170,6 +209,7 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
     final style = mindMapTextStyle(metrics, widget.role, OmColors.fg0);
     final lineHeight = (style.fontSize ?? 14) * (style.height ?? 1.2);
     final field = EditableText(
+      key: _editable,
       controller: _controller,
       focusNode: _focus,
       style: style,
@@ -187,7 +227,7 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
       keyboardType: TextInputType.text,
       textInputAction: TextInputAction.done,
       inputFormatters: [mindMapSingleLine],
-      onChanged: widget.onChanged,
+      onChanged: _changed,
       onSubmitted: (_) => widget.onEnd(MindMapEditEnd.returned),
     );
     final Widget body;
@@ -223,11 +263,51 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
         ),
       );
     }
-    return FittedBox(
+    final fitted = FittedBox(
       fit: BoxFit.fill,
       alignment: Alignment.topLeft,
-      child: SizedBox.fromSize(size: widget.size, child: body),
+      child: SizedBox.fromSize(
+        size: widget.size,
+        child: Actions(
+          actions: {
+            EditableTextTapOutsideIntent: _KeepFocusWhileListOpen(
+              () => _listOpen,
+            ),
+          },
+          child: body,
+        ),
+      ),
     );
+    if (widget.central) return fitted;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        fitted,
+        // Zero-size; the list lives in the root Overlay.
+        WikilinkAutocomplete(
+          key: _autocomplete,
+          controller: _controller,
+          caretLocator: _caretGlobal,
+          onNoteCreatedSelect: (_) {},
+        ),
+      ],
+    );
+  }
+}
+
+/// A press outside the field while the `[[` list shows is the list's (it
+/// closes it, or chooses a row): the field keeps the focus. Otherwise the
+/// field's default (it loses the focus).
+class _KeepFocusWhileListOpen
+    extends ContextAction<EditableTextTapOutsideIntent> {
+  _KeepFocusWhileListOpen(this._listOpen);
+
+  final bool Function() _listOpen;
+
+  @override
+  Object? invoke(EditableTextTapOutsideIntent intent, [BuildContext? context]) {
+    if (_listOpen()) return null;
+    return callingAction?.invoke(intent);
   }
 }
 
