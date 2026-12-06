@@ -268,7 +268,8 @@ async fn info_returns_exactly_server_version_api_version_and_features() {
         json!({
             "server_version": env!("CARGO_PKG_VERSION"),
             "api_version": 1,
-            "features": ["mind_maps"],
+            // WI #367 (ruling D6) appends `canvas_edits`.
+            "features": ["mind_maps", "canvas_edits"],
         })
     );
     assert!(

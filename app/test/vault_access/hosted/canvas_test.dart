@@ -28,6 +28,7 @@ import 'package:open_memex_app/src/state/hosted_connection_state.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
 import 'package:open_memex_app/src/vault_access/canvas_access.dart';
 import 'package:open_memex_app/src/vault_access/hosted/canvas.dart';
+import 'package:open_memex_app/src/vault_access/hosted/hosted_vault_access.dart';
 
 import '../../support/api_fixtures.dart';
 import '../../support/fake_clock.dart';
@@ -673,6 +674,392 @@ void main() {
         y: 80.5,
       );
       await _outcome(env.canvas.createCanvas(title: 'Prototype Map'));
+      expect(env.container.read(vaultRevisionProvider), before);
+    },
+  );
+
+  _wi367Main();
+}
+
+// ---------------------------------------------------------------------------
+// WI #367 (Spec #349 R84, R86, TD12; rulings D5, D23): rename, delete and
+// remove-node over the hosted routes. Responses are built inline (D5), never
+// read from the Rust-blessed fixture rows.
+//
+//   PATCH  /canvases/{canvas_id} {title, expected_version}
+//          -> {canvas_id, title, updated_at, vault_id, version}
+//   DELETE /canvases/{canvas_id}?expected_version=N -> {canvas_id, vault_id}
+//   DELETE /canvases/{canvas_id}/nodes/{note_id} -> {canvas_id, note_id,
+//          vault_id}
+// Operations `canvas rename`, `canvas rm`, `canvas remove`. An older server
+// answers the new methods with the C1 405 `method_not_allowed`, surfaced
+// unchanged.
+// ---------------------------------------------------------------------------
+
+const _wi367Updated = 1760001000009;
+
+Map<String, Object?> _wi367RenameJson({
+  String canvasId = _wi84Canvas,
+  String title = 'Weekly review 2',
+  int version = 4,
+  bool withUpdatedAt = true,
+}) => {
+  'canvas_id': canvasId,
+  'title': title,
+  'updated_at': ?(withUpdatedAt ? _wi367Updated : null),
+  'vault_id': seedVaultId(),
+  'version': version,
+};
+
+Map<String, Object?> _wi367C1(
+  String code,
+  String message, [
+  Map<String, Object?> fields = const {},
+]) => {
+  'error': {'code': code, 'message': message, ...fields},
+};
+
+/// The three edits on [canvas], each with arguments that need no encoding.
+List<(String, Future<Object?> Function(CanvasAccess c))> _wi367Edits() => [
+  (
+    'canvas rename',
+    (c) => c.renameCanvas(
+      canvasId: _wi84Canvas,
+      title: 'Weekly review 2',
+      expectedVersion: 3,
+    ),
+  ),
+  (
+    'canvas rm',
+    (c) => c.deleteCanvas(canvasId: _wi84Canvas, expectedVersion: 3),
+  ),
+  (
+    'canvas remove',
+    (c) => c.removeFromCanvas(canvasId: _wi84Canvas, noteId: _wi84Economy),
+  ),
+];
+
+/// `(method, path and query)` each of [_wi367Edits] sends.
+const _wi367Routes = {
+  'canvas rename': ('PATCH', '$_wi84Base/canvases/$_wi84Canvas'),
+  'canvas rm': (
+    'DELETE',
+    '$_wi84Base/canvases/$_wi84Canvas?expected_version=3',
+  ),
+  'canvas remove': (
+    'DELETE',
+    '$_wi84Base/canvases/$_wi84Canvas/nodes/$_wi84Economy',
+  ),
+};
+
+void _wi367Main() {
+  group('renameCanvas', () {
+    test('hosted renameCanvas patches title and expected_version and returns the response CanvasInfo', () async {
+      final env = _env(rows: false);
+      env.server.route(
+        'PATCH',
+        '$_wi84Base/canvases/$_wi84Canvas',
+        json: _wi367RenameJson(),
+      );
+      final c = await env.canvas.renameCanvas(
+        canvasId: _wi84Canvas,
+        title: 'Weekly review 2',
+        expectedVersion: 3,
+      );
+      expect(env.server.requests, hasLength(1));
+      expect(env.last.method, 'PATCH');
+      expect(env.last.url.path, '$_wi84Base/canvases/$_wi84Canvas');
+      expect(env.last.url.query, isEmpty);
+      final body = env.lastBody! as Map<String, Object?>;
+      expect(body, {'title': 'Weekly review 2', 'expected_version': 3});
+      expect(body['expected_version'], isA<int>());
+      // createdAt is absent from the rename object: 0, as MemexCli reads it.
+      expect(vaultAccessShape(c), {
+        'CanvasInfo': [_wi84Canvas, 'Weekly review 2', 4, 0, _wi367Updated],
+      });
+    });
+
+    test('hosted renameCanvas reads id title and version from the response and absent timestamps as 0', () async {
+      final env = _env(rows: false);
+      env.server.route(
+        'PATCH',
+        '$_wi84Base/canvases/$_wi84Canvas',
+        json: _wi367RenameJson(
+          title: 'Weekly Review',
+          version: 9,
+          withUpdatedAt: false,
+        ),
+      );
+      final c = await env.canvas.renameCanvas(
+        canvasId: _wi84Canvas,
+        title: '  Weekly Review  ',
+        expectedVersion: 8,
+      );
+      expect(env.server.requests, hasLength(1));
+      expect(env.lastBody, {
+        'title': '  Weekly Review  ',
+        'expected_version': 8,
+      });
+      expect(c.canvasId, _wi84Canvas);
+      expect(c.title, 'Weekly Review', reason: 'the server title, not ours');
+      expect(c.version, 9, reason: 'the server version, not ours');
+      expect([c.createdAt, c.updatedAt], [0, 0]);
+    });
+
+    test('hosted renameCanvas with a title in use throws title_conflict with existing_id like the CLI', () async {
+      final env = _env(rows: false);
+      final body = _wi367C1(
+        'title_conflict',
+        'title conflicts with existing note 01M5ZZZZZZZZZZZZZZZZZZZZZZ: Level Flow',
+        {'existing_id': '01M5ZZZZZZZZZZZZZZZZZZZZZZ'},
+      );
+      env.server.route(
+        'PATCH',
+        '$_wi84Base/canvases/$_wi84Canvas',
+        status: 409,
+        json: body,
+      );
+      final e = await _outcome(
+        env.canvas.renameCanvas(
+          canvasId: _wi84Canvas,
+          title: 'Level Flow',
+          expectedVersion: 3,
+        ),
+      );
+      _expectSameException(e, _cliFailure('canvas rename', body));
+      e as MemexException;
+      expect(e.code, 'title_conflict');
+      expect(e.fields, {'existing_id': '01M5ZZZZZZZZZZZZZZZZZZZZZZ'});
+      expect(e.message, startsWith('canvas rename failed: '));
+    });
+  });
+
+  group('deleteCanvas and removeFromCanvas', () {
+    test('hosted deleteCanvas sends DELETE with expected_version as the only query and no body', () async {
+      final env = _env(rows: false);
+      env.server.route(
+        'DELETE',
+        '$_wi84Base/canvases/$_wi84Canvas?expected_version=3',
+        json: {'canvas_id': _wi84Canvas, 'vault_id': seedVaultId()},
+      );
+      await env.canvas.deleteCanvas(canvasId: _wi84Canvas, expectedVersion: 3);
+      expect(env.server.requests, hasLength(1));
+      expect(env.last.method, 'DELETE');
+      expect(env.last.url.path, '$_wi84Base/canvases/$_wi84Canvas');
+      expect(env.last.url.queryParameters, {'expected_version': '3'});
+      expect(env.last.body, isEmpty);
+      expect(env.last.bodyBytes, isEmpty);
+    });
+
+    test('hosted removeFromCanvas sends DELETE to the node path with no query and no body', () async {
+      final env = _env(rows: false);
+      env.server.route(
+        'DELETE',
+        '$_wi84Base/canvases/$_wi84Canvas/nodes/$_wi84Economy',
+        json: {
+          'canvas_id': _wi84Canvas,
+          'note_id': _wi84Economy,
+          'vault_id': seedVaultId(),
+        },
+      );
+      await env.canvas.removeFromCanvas(
+        canvasId: _wi84Canvas,
+        noteId: _wi84Economy,
+      );
+      expect(env.server.requests, hasLength(1));
+      expect(env.last.method, 'DELETE');
+      expect(
+        env.last.url.path,
+        '$_wi84Base/canvases/$_wi84Canvas/nodes/$_wi84Economy',
+      );
+      expect(env.last.url.query, isEmpty);
+      expect(env.last.bodyBytes, isEmpty);
+    });
+
+    test('hosted removeFromCanvas of a note that is not placed completes like the CLI', () async {
+      // The server answers 200 and writes nothing (memex canvas remove).
+      final env = _env(rows: false);
+      env.server.route(
+        'DELETE',
+        '$_wi84Base/canvases/$_wi84Canvas/nodes/$_wi84Loose',
+        json: {
+          'canvas_id': _wi84Canvas,
+          'note_id': _wi84Loose,
+          'vault_id': seedVaultId(),
+        },
+      );
+      await env.canvas.removeFromCanvas(
+        canvasId: _wi84Canvas,
+        noteId: _wi84Loose,
+      );
+      expect(env.server.requests, hasLength(1));
+      expect(env.last.method, 'DELETE');
+      expect(
+        env.last.url.path,
+        '$_wi84Base/canvases/$_wi84Canvas/nodes/$_wi84Loose',
+      );
+    });
+  });
+
+  test('hosted canvas edits percent-encode the canvas and note ids', () async {
+    const canvasId = 'map/one two?#';
+    const noteId = 'note/1 2?';
+    const canvasPath = '$_wi84Base/canvases/map%2Fone%20two%3F%23';
+    final env = _env(rows: false);
+
+    await _outcome(
+      env.canvas.renameCanvas(
+        canvasId: canvasId,
+        title: 'T',
+        expectedVersion: 1,
+      ),
+    );
+    expect(env.server.requests, hasLength(1));
+    expect(env.last.method, 'PATCH');
+    expect(env.last.url.path, canvasPath);
+    expect(env.last.url.query, isEmpty);
+    expect(env.last.url.fragment, isEmpty);
+
+    await _outcome(
+      env.canvas.deleteCanvas(canvasId: canvasId, expectedVersion: 2),
+    );
+    expect(env.server.requests, hasLength(2));
+    expect(env.last.method, 'DELETE');
+    expect(env.last.url.path, canvasPath);
+    expect(env.last.url.queryParameters, {'expected_version': '2'});
+    expect(env.last.url.fragment, isEmpty);
+
+    await _outcome(
+      env.canvas.removeFromCanvas(canvasId: canvasId, noteId: noteId),
+    );
+    expect(env.last.method, 'DELETE');
+    expect(env.last.url.path, '$canvasPath/nodes/note%2F1%202%3F');
+    expect(env.last.url.query, isEmpty);
+    expect(env.server.requests, hasLength(3));
+  });
+
+  test('hosted canvas edit errors carry the canvas rename canvas rm and canvas remove labels', () async {
+    final body = _wi367C1('internal', 'disk on fire');
+    for (final (operation, edit) in _wi367Edits()) {
+      final env = _env(rows: false);
+      final (method, path) = _wi367Routes[operation]!;
+      env.server.route(method, path, status: 500, json: body);
+      final e = await _outcome(edit(env.canvas));
+      expect(env.server.requests, hasLength(1), reason: operation);
+      _expectSameException(e, _cliFailure(operation, body));
+      expect(
+        (e! as MemexException).message,
+        startsWith('$operation failed: '),
+        reason: operation,
+      );
+    }
+  });
+
+  test('a hosted 409 version_conflict reaches the caller as a versionConflict MemexException', () async {
+    final body = _wi367C1(
+      'version_conflict',
+      'version conflict: expected 3, current 4',
+      {'expected': 3, 'current': 4},
+    );
+    for (final (operation, edit) in _wi367Edits().take(2)) {
+      final env = _env(rows: false);
+      final (method, path) = _wi367Routes[operation]!;
+      env.server.route(method, path, status: 409, json: body);
+      final e = await _outcome(edit(env.canvas));
+      expect(e, isA<MemexException>(), reason: operation);
+      e as MemexException;
+      expect(e.kind, MemexErrorKind.versionConflict, reason: operation);
+      expect(e.code, 'version_conflict', reason: operation);
+      expect(e.fields, {'expected': 3, 'current': 4}, reason: operation);
+      _expectSameException(e, _cliFailure(operation, body));
+    }
+  });
+
+  test('a hosted 405 method_not_allowed from an older server reaches the caller unchanged', () async {
+    // D23: an older server has the paths but not these methods; B7 maps
+    // the code to the update-memex snackbar.
+    final body = _wi367C1(
+      'method_not_allowed',
+      'this path does not serve this HTTP method',
+    );
+    for (final (operation, edit) in _wi367Edits()) {
+      final env = _env(rows: false);
+      final (method, path) = _wi367Routes[operation]!;
+      env.server.route(method, path, status: 405, json: body);
+      final e = await _outcome(edit(env.canvas));
+      expect(env.server.requests, hasLength(1), reason: operation);
+      expect(env.last.method, method, reason: operation);
+      expect(e, isA<MemexException>(), reason: operation);
+      e as MemexException;
+      expect(e.code, 'method_not_allowed', reason: operation);
+      expect(e.kind, MemexErrorKind.other, reason: operation);
+      _expectSameException(e, _cliFailure(operation, body));
+    }
+  });
+
+  test(
+    'hosted canvas edits on a disposed vault throw StateError and send nothing',
+    () async {
+      final env = _env(rows: false);
+      final access = HostedVaultAccess(
+        client: env.server.connect(env.container),
+        vaultName: seedVaultName,
+      );
+      // A hosted vault writes through the server (never needs a CLI); a
+      // disposed one refuses every write without sending it.
+      expect(access.canWrite, isTrue);
+      env.server.route(
+        'PATCH',
+        '$_wi84Base/canvases/$_wi84Canvas',
+        json: _wi367RenameJson(),
+      );
+      await access.canvas.renameCanvas(
+        canvasId: _wi84Canvas,
+        title: 'Weekly review 2',
+        expectedVersion: 3,
+      );
+      expect(env.server.requests, hasLength(1), reason: 'routed via access');
+
+      access.dispose();
+      for (final (operation, edit) in _wi367Edits()) {
+        await expectLater(
+          edit(access.canvas),
+          throwsStateError,
+          reason: operation,
+        );
+      }
+      expect(env.server.requests, hasLength(1), reason: 'nothing sent');
+    },
+  );
+
+  test(
+    'hosted canvas edits leave the vault revision to the call sites',
+    () async {
+      final env = _env(rows: false);
+      env.server.route(
+        'PATCH',
+        '$_wi84Base/canvases/$_wi84Canvas',
+        json: _wi367RenameJson(),
+      );
+      env.server.route(
+        'DELETE',
+        '$_wi84Base/canvases/$_wi84Canvas?expected_version=3',
+        json: {'canvas_id': _wi84Canvas, 'vault_id': seedVaultId()},
+      );
+      env.server.route(
+        'DELETE',
+        '$_wi84Base/canvases/$_wi84Canvas/nodes/$_wi84Economy',
+        json: {
+          'canvas_id': _wi84Canvas,
+          'note_id': _wi84Economy,
+          'vault_id': seedVaultId(),
+        },
+      );
+      final before = env.container.read(vaultRevisionProvider);
+      for (final (_, edit) in _wi367Edits()) {
+        await edit(env.canvas);
+      }
+      expect(env.server.requests, hasLength(3));
       expect(env.container.read(vaultRevisionProvider), before);
     },
   );

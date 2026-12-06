@@ -170,4 +170,30 @@ class HostedCanvasAccess implements CanvasAccess {
       body: {'x': x, 'y': y, 'z_order': ?zOrder},
     ),
   );
+
+  // WI #367 skeleton: stubs only.
+  @override
+  Future<CanvasInfo> renameCanvas({
+    required String canvasId,
+    required String title,
+    required int expectedVersion,
+  }) async => CanvasInfo(
+    canvasId: '',
+    title: '',
+    version: 0,
+    createdAt: 0,
+    updatedAt: 0,
+  );
+
+  @override
+  Future<void> deleteCanvas({
+    required String canvasId,
+    required int expectedVersion,
+  }) async {}
+
+  @override
+  Future<void> removeFromCanvas({
+    required String canvasId,
+    required String noteId,
+  }) async {}
 }
