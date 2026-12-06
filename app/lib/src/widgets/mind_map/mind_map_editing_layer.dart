@@ -25,6 +25,7 @@ import '../../mind_map/mind_map_navigation.dart';
 import '../../mind_map/mind_map_paint.dart';
 import '../../mind_map/mind_map_view_state.dart';
 import '../../state/mind_map_controller.dart';
+import '../../state/mind_map_support.dart';
 import '../../state/mind_map_view_providers.dart';
 import '../../state/note_rename.dart';
 import '../../state/settings.dart';
@@ -66,13 +67,24 @@ class MindMapEditingLayer extends ConsumerStatefulWidget {
 class _CentralEdit {
   _CentralEdit({required this.id, required this.title, required this.text});
 
-  final int id;
+  /// The field's session: a new one remounts the field, which takes the
+  /// focus.
+  int id;
 
   /// The title before the edit, put back by Esc while a refusal shows.
   final String title;
   String text;
   String? error;
   bool renaming = false;
+
+  /// The field lost the focus (a click elsewhere) while the rename was
+  /// sent: on success the click's selection stays, on a refusal the field
+  /// takes the focus back.
+  bool blurred = false;
+
+  /// A refusal came while the click that took the focus was still down:
+  /// the field takes the focus back when it ends.
+  bool refocusOnUp = false;
 }
 
 class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
@@ -80,9 +92,10 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
   int _session = 0;
   _CentralEdit? _central;
 
+  /// The node menu: it acts on the selected node (the one right-clicked,
+  /// followed through changes while it shows).
   final _menu = OverlayPortalController();
   Offset _menuAt = Offset.zero;
-  List<int>? _menuPath;
 
   /// Double-click: the node a click just ended on (for the double-click
   /// timeout), and the node a second press went down on.
@@ -97,6 +110,13 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
   MindMapController? _builtMap;
   bool _editingAtBuild = false;
 
+  /// The provider container (for [dispose], where the context is gone).
+  ProviderContainer? _container;
+
+  /// The focus node's key handler before this layer's: keys this layer
+  /// leaves go on to it.
+  FocusOnKeyEventCallback? _chained;
+
   String get _noteId => widget.noteId;
   MindMapController get _map =>
       ref.read(mindMapControllerProvider(_noteId).notifier);
@@ -108,7 +128,7 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
   @override
   void initState() {
     super.initState();
-    widget.focusNode.onKeyEvent = _onKey;
+    _hook(widget.focusNode);
     ref.listenManual<MindMapControllerState>(
       mindMapControllerProvider(_noteId),
       (previous, next) {
@@ -128,9 +148,21 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
   void didUpdateWidget(MindMapEditingLayer old) {
     super.didUpdateWidget(old);
     if (!identical(old.focusNode, widget.focusNode)) {
-      if (old.focusNode.onKeyEvent == _onKey) old.focusNode.onKeyEvent = null;
-      widget.focusNode.onKeyEvent = _onKey;
+      _unhook(old.focusNode);
+      _hook(widget.focusNode);
     }
+  }
+
+  /// Handles keys on [node] before the handler it had, which gets the keys
+  /// this layer leaves.
+  void _hook(FocusNode node) {
+    _chained = node.onKeyEvent;
+    node.onKeyEvent = _onKey;
+  }
+
+  void _unhook(FocusNode node) {
+    if (node.onKeyEvent == _onKey) node.onKeyEvent = _chained;
+    _chained = null;
   }
 
   @override
@@ -140,14 +172,30 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
       MindMapMetrics.desktop,
       textScaler: MediaQuery.textScalerOf(context),
     );
+    _container = ProviderScope.containerOf(context, listen: false);
   }
 
   @override
   void dispose() {
-    if (widget.focusNode.onKeyEvent == _onKey) {
-      widget.focusNode.onKeyEvent = null;
-    }
+    _unhook(widget.focusNode);
     _armTimer?.cancel();
+    // A rename typed but not committed when the view goes (Text view, a tab
+    // switch) is sent, as a click elsewhere would (the field goes without
+    // losing the focus first), after this frame as below.
+    final central = _central;
+    final container = _container;
+    final noteId = _noteId;
+    if (central != null &&
+        container != null &&
+        !central.renaming &&
+        central.error == null) {
+      final title = central.text.trim();
+      if (title.isNotEmpty && title != central.title) {
+        scheduleMicrotask(
+          () => unawaited(renameOpenNote(container, noteId, title)),
+        );
+      }
+    }
     // An edit open when the view goes (Text view, another tab) ends, after
     // this frame: the controller's listeners must not run mid-unmount.
     final map = _builtMap;
@@ -246,20 +294,25 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
       return KeyEventResult.handled;
     }
     // Keys typed into the edit field pass through here on their way up.
-    if (!node.hasPrimaryFocus) return KeyEventResult.ignored;
+    if (!node.hasPrimaryFocus) return _pass(node, event);
     final ms = _ms;
     final selection = ms.selection;
     if (ms.editing != null || _central != null || selection == null) {
-      return KeyEventResult.ignored;
+      return _pass(node, event);
     }
     final result = MindMapKeyMap(link: widget.onLink != null).handle(
       event,
       run: (action) => _perform(action, selection),
       type: (character) => _type(selection, character),
     );
-    if (result != MindMapKeyResult.ignored) _closeMenu();
+    if (result == MindMapKeyResult.ignored) return _pass(node, event);
+    _closeMenu();
     return mindMapKeyEventResult(result);
   }
+
+  /// A key this layer leaves: the focus node's earlier handler gets it.
+  KeyEventResult _pass(FocusNode node, KeyEvent event) =>
+      _chained?.call(node, event) ?? KeyEventResult.ignored;
 
   /// Runs key [action] on the selected node at [path].
   bool _perform(MindMapKeyAction action, List<int> path) {
@@ -420,7 +473,11 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
   /// Starts renaming the note through the central node, the field holding
   /// [text] (the title by default). Whether it started.
   bool _startCentral({String? text}) {
-    if (_central != null || !_canWrite) return false;
+    // As every map write (R54, R55): never on a read-only vault or one
+    // whose server keeps no mind maps.
+    if (_central != null || !_canWrite || !ref.read(mindMapSupportProvider)) {
+      return false;
+    }
     final title = _ms.doc.central.text;
     // No ring or lift while the central node is edited (pack 360).
     _map.clearSelection();
@@ -447,17 +504,30 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
   /// Commits the central title (R14): a changed title renames the note
   /// (Tab then adds a main branch); an empty or unchanged one, or Esc while
   /// a refusal shows, puts the title back and sends nothing.
+  ///
+  /// A refusal shows under the field, which stays in edit mode (D3-02):
+  /// when the field lost the focus to a click elsewhere, it takes the focus
+  /// back and the clicked node is no longer selected.
   Future<void> _onCentralEnd(int session, MindMapEditEnd end) async {
     final edit = _central;
-    if (edit == null || edit.id != session || edit.renaming) return;
+    if (edit == null || edit.id != session) return;
     final blurred = end == MindMapEditEnd.blurred;
+    if (edit.renaming) {
+      // A click elsewhere while the rename is sent: it wins once it lands.
+      if (blurred) edit.blurred = true;
+      return;
+    }
     final title = edit.text.trim();
     final restore =
         title.isEmpty ||
         title == edit.title ||
         ((end == MindMapEditEnd.escaped || blurred) && edit.error != null);
     if (!restore) {
-      setState(() => edit.renaming = true);
+      setState(() {
+        edit
+          ..renaming = true
+          ..blurred = blurred;
+      });
       final error = await renameOpenNote(
         ProviderScope.containerOf(context, listen: false),
         _noteId,
@@ -465,16 +535,42 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
       );
       if (!mounted || !identical(_central, edit)) return;
       if (error != null) {
+        final refocus = edit.blurred;
         setState(() {
           edit
             ..renaming = false
-            ..error = error;
+            ..error = error
+            ..blurred = false;
         });
+        if (refocus) {
+          // The click that took the focus selects its node when it ends:
+          // the field takes the focus back after that.
+          if (_primaryDown) {
+            edit.refocusOnUp = true;
+          } else {
+            _refocusCentral(edit);
+          }
+        }
         return;
       }
     }
-    _closeCentral(reselect: !blurred);
-    if (end == MindMapEditEnd.tabbed) _addChild(const [], tab: true);
+    final left = blurred || edit.blurred;
+    _closeCentral(reselect: !left);
+    if (end == MindMapEditEnd.tabbed && !left) {
+      _addChild(const [], tab: true);
+    }
+  }
+
+  /// Puts the focus back in the central field (a new session remounts it,
+  /// and it takes the focus); no node stays selected.
+  void _refocusCentral(_CentralEdit edit) {
+    if (!identical(_central, edit)) return;
+    setState(() {
+      edit
+        ..refocusOnUp = false
+        ..id = ++_session;
+    });
+    _map.clearSelection();
   }
 
   void _closeCentral({required bool reselect}) {
@@ -500,7 +596,7 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
     final card = _hit(event.localPosition);
     if (event.buttons & kSecondaryButton != 0) {
       _primaryDown = false;
-      if (card != null) _openMenu(card.node.indexPath, event.position);
+      if (card != null) _openMenu(card.node, event.position);
       return;
     }
     _primaryDown = event.buttons & kPrimaryButton != 0;
@@ -510,16 +606,23 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
   void _onPointerUp(PointerUpEvent event) {
     if (!_primaryDown) return;
     _primaryDown = false;
+    final central = _central;
+    if (central != null && central.refocusOnUp) {
+      // After the click's own tap has selected its node.
+      scheduleMicrotask(() {
+        if (mounted) _refocusCentral(central);
+      });
+    }
     final card = _hit(event.localPosition);
     final second = _second;
     _second = null;
     if (card != null && second == card.key) {
       _disarm();
-      final path = card.node.indexPath;
+      final node = card.node;
       // After the node box's own tap has selected it and focused the map.
       scheduleMicrotask(() {
         if (!mounted) return;
-        _editAt(path);
+        _editAt(node);
       });
       return;
     }
@@ -538,42 +641,55 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
     _armed = null;
   }
 
-  /// A double-click on node [path]: edits it (D14).
-  void _editAt(List<int> path) {
+  /// A double-click on [node] (as last drawn): edits it (D14).
+  void _editAt(MindMapNode node) {
     if (_central != null) return;
-    if (_ms.editing != null) _map.endEdit();
-    _startEdit(path);
+    final path = _endEditAt(node);
+    if (path != null) _startEdit(path);
+  }
+
+  /// Ends an open node edit, then gives the index path [node], a node of
+  /// the map as last drawn, has now; null when it is gone. Ending the edit
+  /// of a new node still empty removes that node, which moves the nodes
+  /// after it: then [node] is found again by its text path.
+  List<int>? _endEditAt(MindMapNode node) {
+    if (_ms.editing == null) return node.indexPath;
+    final before = _ms.doc;
+    _map.endEdit();
+    final doc = _ms.doc;
+    if (identical(doc, before)) return node.indexPath;
+    return doc.nodeAtTextPath(node.textPath)?.indexPath;
   }
 
   // ---------------------------------------------------------------- menu
 
-  void _openMenu(List<int> path, Offset global) {
+  /// A right-click on [node] (as last drawn): selects it and opens the
+  /// menu on it.
+  void _openMenu(MindMapNode node, Offset global) {
     if (_central != null) return;
-    if (_ms.editing != null) _map.endEdit();
+    final path = _endEditAt(node);
+    if (path == null) return;
     _map.select(path);
     _focusMap();
-    setState(() {
-      _menuPath = path;
-      _menuAt = global;
-    });
+    setState(() => _menuAt = global);
     _menu.show();
   }
 
   void _closeMenu() {
     if (!_menu.isShowing) return;
     _menu.hide();
-    _menuPath = null;
   }
 
-  /// Closes the menu, then runs [action].
-  VoidCallback _row(VoidCallback action) => () {
+  /// Closes the menu, then runs [action] on the node selected now.
+  VoidCallback _row(void Function(List<int> path) action) => () {
     _closeMenu();
-    action();
+    final path = _ms.selection;
+    if (path != null) action(path);
   };
 
   Widget _menuOverlay(BuildContext context) {
-    final path = _menuPath;
     final ms = ref.read(mindMapControllerProvider(_noteId));
+    final path = ms.selection;
     final node = path == null ? null : _nodeAt(ms.doc, path);
     final box = Overlay.of(context).context.findRenderObject();
     if (path == null || node == null || box is! RenderBox) {
@@ -586,19 +702,24 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
     final bracketed = node.text.contains('[') || node.text.contains(']');
     final onLink = widget.onLink;
     final onTurn = widget.onTurnIntoNote;
+    // A read-only vault disables every row: each one writes (R54).
+    final write = _canWrite;
     final groups = mindMapNodeMenuGroups(
-      onAddChild: _row(() => _addChild(path)),
-      onAddSibling: central ? null : _row(() => _add(AddSiblingBelow(path))),
-      onEdit: _row(() => _startEdit(path)),
-      onFold: canFold ? _row(() => _fold(path)) : null,
-      onTask: central ? null : _row(() => _map.run(ToggleTask(path))),
-      onLink: central || onLink == null || bracketed
+      onAddChild: write ? _row(_addChild) : null,
+      onAddSibling: central || !write
           ? null
-          : _row(() => onLink(path)),
-      onTurnIntoNote: central || onTurn == null || node.links.isNotEmpty
+          : _row((p) => _add(AddSiblingBelow(p))),
+      onEdit: write ? _row(_startEdit) : null,
+      onFold: canFold && write ? _row(_fold) : null,
+      onTask: central || !write ? null : _row((p) => _map.run(ToggleTask(p))),
+      onLink: central || !write || onLink == null || bracketed
           ? null
-          : _row(() => onTurn(path)),
-      onDelete: central ? null : _row(() => _map.run(Delete(path))),
+          : _row(onLink),
+      onTurnIntoNote:
+          central || !write || onTurn == null || node.links.isNotEmpty
+          ? null
+          : _row(onTurn),
+      onDelete: central || !write ? null : _row((p) => _map.run(Delete(p))),
       folded: folded,
       task: node.task != MindMapTask.none,
     );
@@ -628,6 +749,9 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
     _builtMap = _map;
     _editingAtBuild = ms.editing != null;
     final hintsHidden = _settings(watch: true)?.mindMapKeyHintsHidden ?? false;
+    // A read-only vault shows no "+" handle and no editing hints (R54);
+    // the map stays viewable.
+    final canWrite = ref.watch(vaultAccessProvider)?.canWrite == true;
     final vp = widget.viewport;
     final layout = widget.layout;
     final children = <Widget>[
@@ -642,7 +766,10 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
 
     final selection = ms.selection;
     final selected = selection == null ? null : layout.nodes[_key(selection)];
-    if (selected != null && ms.editing == null && _central == null) {
+    if (selected != null &&
+        canWrite &&
+        ms.editing == null &&
+        _central == null) {
       final shown = vp
           .toView(selected.rect)
           .translate(0, -mindMapSelectedLift * vp.zoom);
@@ -742,7 +869,7 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer> {
       }
     }
 
-    if (!hintsHidden) {
+    if (!hintsHidden && canWrite) {
       children.add(
         const Positioned(
           left: kMindMapKeyHintsLeft,
