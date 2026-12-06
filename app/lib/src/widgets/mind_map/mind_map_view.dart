@@ -25,6 +25,7 @@ import '../../state/clock.dart';
 import '../../state/editor_controller.dart';
 import '../../state/mind_map_animation_config.dart';
 import '../../state/mind_map_controller.dart';
+import '../../state/mind_map_find_state.dart';
 import '../../state/mind_map_view_providers.dart';
 import '../../state/note_reveal.dart';
 import '../../state/tabs_state.dart' show NoteTab;
@@ -38,6 +39,8 @@ import 'mind_map_cards.dart';
 import 'mind_map_cluster.dart';
 import 'mind_map_conflict_banner.dart';
 import 'mind_map_editing_layer.dart';
+import 'mind_map_find_bar.dart';
+import 'mind_map_find_host.dart';
 import 'mind_map_key_hints.dart' show MindMapEditingHint;
 import 'mind_map_key_map.dart';
 import 'mind_map_reveal.dart';
@@ -48,6 +51,14 @@ import 'mind_map_top_bar.dart';
 /// Every `layoutMindMap` run the Map view makes (TD9: a pan or a zoom runs
 /// none). A test-only work counter, never read by production code.
 int debugMindMapLayoutRuns = 0;
+
+/// Builds the Map view's text measurer for a text scale (A3 AC23 / L-C2-Q2
+/// precedent; WI #376's board goldens). Tests override it to lay out with
+/// board text widths; null (the default) measures with
+/// `mindMapTextMeasurer(MindMapMetrics.desktop)`.
+@visibleForTesting
+final mindMapMeasurerOverrideProvider =
+    Provider<MindMapMeasurer Function(TextScaler textScaler)?>((ref) => null);
 
 /// How long a node a live change added glows (pack 359, lead default),
 /// timed on `clockProvider`.
@@ -93,12 +104,19 @@ class _MindMapViewState extends ConsumerState<MindMapView>
   final _focus = FocusNode(debugLabel: 'mind-map');
   final _badgeLink = LayerLink();
 
+  /// Centres Find's current match (#376).
+  late final _findCentring = MindMapFindCentring(this);
+
   TextScaler? _scaler;
   MindMapMeasurer? _measurer;
 
   /// The document and view state [_target] was laid out from.
   MindMapDocument? _laidDoc;
   MindMapViewState? _laidView;
+
+  /// The view state [_target] was laid out with: [_laidView], with a fold
+  /// Find opened for its current match unfolded (#376, D11).
+  MindMapViewState? _laidShown;
 
   /// The layout of what the controller shows.
   MindMapLayout? _target;
@@ -155,6 +173,10 @@ class _MindMapViewState extends ConsumerState<MindMapView>
         )
         .read()
         .refusalSeq;
+    ref.listenManual<MindMapFindState>(
+      mindMapFindStateProvider(_noteId),
+      _onFind,
+    );
     // A change from elsewhere that moved nothing on the map: account for
     // it after this notification, so the map listener above still sees it
     // whichever of the two runs first.
@@ -177,13 +199,17 @@ class _MindMapViewState extends ConsumerState<MindMapView>
     final scaler = MediaQuery.textScalerOf(context);
     if (scaler == _scaler && _target != null) return;
     _scaler = scaler;
-    _measurer = mindMapTextMeasurer(MindMapMetrics.desktop, textScaler: scaler);
+    final override = ref.read(mindMapMeasurerOverrideProvider);
+    _measurer = override != null
+        ? override(scaler)
+        : mindMapTextMeasurer(MindMapMetrics.desktop, textScaler: scaler);
     _relayout(ref.read(mindMapControllerProvider(_noteId)), animate: false);
   }
 
   @override
   void dispose() {
     _glowTimer?.cancel();
+    _findCentring.dispose();
     _reflow.dispose();
     _fade.dispose();
     _focus.dispose();
@@ -207,24 +233,26 @@ class _MindMapViewState extends ConsumerState<MindMapView>
   void _relayout(MindMapControllerState ms, {required bool animate}) {
     final measurer = _measurer;
     if (measurer == null) return;
+    final shown = _findView(ms);
     final layout = layoutMindMap(
       ms.doc,
-      ms.viewState.forDocument(ms.doc),
+      shown.forDocument(ms.doc),
       MindMapMetrics.desktop,
       measurer,
     );
     debugMindMapLayoutRuns++;
     _laidDoc = ms.doc;
     _laidView = ms.viewState;
+    _laidShown = shown;
     final previous = _target;
-    final shown = previous == null ? null : _shown;
+    final drawn = previous == null ? null : _shown;
     _target = layout;
     final duration = ref.read(mindMapAnimationConfigProvider).reflowDuration;
     final reduced =
         MediaQuery.reduceMotionOf(context) ||
         MediaQuery.disableAnimationsOf(context);
-    if (animate && shown != null && duration > Duration.zero && !reduced) {
-      _from = shown;
+    if (animate && drawn != null && duration > Duration.zero && !reduced) {
+      _from = drawn;
       _reflow.duration = duration;
       _reflow.forward(from: 0);
     } else {
@@ -267,6 +295,42 @@ class _MindMapViewState extends ConsumerState<MindMapView>
             ?.showSnackBar(SnackBar(content: Text(message)));
       }
     }
+  }
+
+  // ------------------------------------------------------- find (#376)
+
+  /// The view state to lay out [ms] with: a fold Find opened for its
+  /// current match shows unfolded (R41), never in the controller (D11).
+  MindMapViewState _findView(MindMapControllerState ms) => mindMapFindViewState(
+    ref.read(mindMapFindStateProvider(_noteId)),
+    ms.doc,
+    ms.viewState,
+  );
+
+  /// Find moved: lay out again when the folds it opens changed, and centre
+  /// the current match in the map area when the person moved to it (R40;
+  /// at once under Reduce Motion or Remove animations, D18).
+  void _onFind(MindMapFindState? before, MindMapFindState after) {
+    final ms = ref.read(mindMapControllerProvider(_noteId));
+    if (!mindMapSameFolds(_findView(ms), _laidShown)) {
+      _relayout(ms, animate: true);
+    }
+    final path = after.current;
+    final size = _size;
+    final card = path == null ? null : _target?.nodes[_keyOf(path)];
+    if (after.moves == before?.moves || card == null || size == null) return;
+    final now = _now();
+    final reduced =
+        MediaQuery.reduceMotionOf(context) ||
+        MediaQuery.disableAnimationsOf(context);
+    _findCentring.centre(
+      from: now,
+      to: mindMapFindCentred(now, card.rect, Offset.zero & size),
+      duration: reduced
+          ? Duration.zero
+          : ref.read(mindMapAnimationConfigProvider).reflowDuration,
+      set: _viewport.set,
+    );
   }
 
   // ------------------------------------------------------------ live glow
@@ -440,6 +504,8 @@ class _MindMapViewState extends ConsumerState<MindMapView>
   Widget _view(BuildContext context) {
     final ms = ref.watch(mindMapControllerProvider(_noteId));
     final stored = ref.watch(mindMapViewportProvider(_noteId));
+    // #376: Find's matches and current match repaint the map.
+    ref.watch(mindMapFindStateProvider(_noteId));
     final editor = ref.watch(
       editorControllerProvider.select(
         (e) => (
@@ -494,7 +560,7 @@ class _MindMapViewState extends ConsumerState<MindMapView>
                           mode,
                   // MOUNT #376 (Find in map): the Find button here, its layer in the map area.
                   // MOUNT #377 (Export): the Export button here.
-                  actions: const [],
+                  actions: [MindMapFindButton(noteId: _noteId)],
                 ),
                 Expanded(
                   child: _canvas(
@@ -605,10 +671,15 @@ class _MindMapViewState extends ConsumerState<MindMapView>
     final layout = _shown;
     final glow = _glowKeys(layout);
     final selected = ms.selection;
-    final decorations = MindMapDecorations(
-      selected: selected == null ? null : _keyOf(selected),
-      editing: ms.editing == null ? null : _keyOf(ms.editing!.path),
-      glow: glow,
+    // #376: Find's match looks on top of the selection's (R42).
+    final decorations = mindMapFindDecorations(
+      MindMapDecorations(
+        selected: selected == null ? null : _keyOf(selected),
+        editing: ms.editing == null ? null : _keyOf(ms.editing!.path),
+        glow: glow,
+      ),
+      ref.read(mindMapFindStateProvider(_noteId)),
+      ms.doc,
     );
     final style = MindMapPaintStyle.standard.withTextScaler(
       _scaler ?? TextScaler.noScaling,
@@ -673,6 +744,12 @@ class _MindMapViewState extends ConsumerState<MindMapView>
         ),
         // MOUNT A8 (#362): task box and link chip presses, link picker.
         // MOUNT #375 (drag): the drag layer over the node boxes.
+        // MOUNT #376 (Find in map): the Find menu items and the folded-match hint.
+        MindMapFindLayer(
+          key: const ValueKey('mind-map-find-layer'),
+          noteId: _noteId,
+          tabId: _tabId,
+        ),
         if (firstGlow != null)
           _liveLabel(vp.toView(firstGlow.rect), firstGlow.side, size),
         if (hovered != null && hovered.node.hasNote)
@@ -695,6 +772,13 @@ class _MindMapViewState extends ConsumerState<MindMapView>
                       .read(editorControllerProvider.notifier)
                       .dismissError,
                 ),
+              // #376: the Find bar, 12 below the top bar, 16 from the right.
+              MindMapFindBar(
+                key: const ValueKey('mind-map-find-bar-slot'),
+                noteId: _noteId,
+                padding: const EdgeInsets.only(top: 4),
+                onClosed: _focus.requestFocus,
+              ),
             ],
           ),
         ),
@@ -880,6 +964,7 @@ class _MapPainter extends CustomPainter {
       old.decorations.selected != decorations.selected ||
       old.decorations.editing != decorations.editing ||
       !_sameSet(old.decorations.glow, decorations.glow) ||
+      !mindMapSameFindLooks(old.decorations, decorations) ||
       old.style.textScaler != style.textScaler;
 
   static bool _sameSet(Set<String> a, Set<String> b) =>

@@ -117,6 +117,9 @@ List<Override> get _wi371Blocked => [
   mobileWritesBlockedProvider.overrideWithValue(mapsOfflineHint),
 ];
 
+/// A role mind-map note opens as the phone map (#372), not the read view.
+const _wi372MapView = Key('mind-map-view');
+
 void main() {
   holdFontFetches();
 
@@ -320,13 +323,13 @@ void main() {
         ]);
 
         await rig.tapTab(tester, MobileTab.notes);
-        expect(shown(find.byKey(readStandInKey(mapsGarden))), findsNothing);
+        expect(shown(find.byKey(_wi372MapView)), findsNothing);
         await rig.tapTab(tester, MobileTab.maps);
 
         expect(rig.state.stackOf(MobileTab.maps).map((e) => e.noteId), [
           mapsGarden,
         ]);
-        expect(shown(find.byKey(readStandInKey(mapsGarden))), findsOneWidget);
+        expect(shown(find.byKey(_wi372MapView)), findsOneWidget);
         await tapShown(tester, find.byKey(mobileNavBackKey));
         expect(mapsShownRow(mapsGarden), findsOneWidget);
         expect(rig.state.stackOf(MobileTab.maps), isEmpty);
@@ -670,7 +673,7 @@ void main() {
         expect(rig.state.stackOf(MobileTab.maps).map((e) => e.noteId), [
           mapsLaunch,
         ]);
-        expect(shown(find.byKey(readStandInKey(mapsLaunch))), findsOneWidget);
+        expect(shown(find.byKey(_wi372MapView)), findsOneWidget);
         expect(rig.noteGets(mapsLaunch), 1, reason: 'opened once');
         semantics.dispose();
       },
