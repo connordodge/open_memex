@@ -70,10 +70,25 @@ class VaultDb {
     return m['vault_id'] as String;
   }
 
-  List<NoteListItem> listNotes({int limit = 200}) {
+  /// The frontmatter's `$.role` when it is a JSON string; NULL for
+  /// invalid-JSON frontmatter (as `unsortedNotes` reads it) and for any other
+  /// JSON type (an array or object would read as its JSON text).
+  static const _roleSql =
+      '(CASE WHEN json_valid(frontmatter) '
+      "THEN (CASE WHEN json_type(frontmatter, '\$.role') = 'text' "
+      "THEN json_extract(frontmatter, '\$.role') END) END)";
+
+  /// A role column value as a role: strings only (a numeric `role` is none).
+  static String? _role(Object? value) => value is String ? value : null;
+
+  /// The newest [limit] notes, newest `updated_at` first; with [role], only
+  /// the notes whose frontmatter role equals it (filtered before the limit).
+  List<NoteListItem> listNotes({int limit = 200, String? role}) {
     final rows = db.select(
-      'SELECT id, title, content_md, version, updated_at FROM notes ORDER BY updated_at DESC LIMIT ?',
-      [limit],
+      'SELECT id, title, content_md, version, updated_at, $_roleSql AS role '
+      'FROM notes${role == null ? '' : ' WHERE $_roleSql = ?'} '
+      'ORDER BY updated_at DESC LIMIT ?',
+      [?role, limit],
     );
     return rows
         .map(
@@ -83,6 +98,7 @@ class VaultDb {
             snippet: _snippet(r['content_md'] as String),
             version: (r['version'] as num).toInt(),
             updatedAt: (r['updated_at'] as num).toInt(),
+            role: _role(r['role']),
           ),
         )
         .toList();
@@ -168,7 +184,8 @@ class VaultDb {
   /// the kind-chip "More…" picker.
   List<NoteTitle> allTitles({int limit = 1000}) {
     final rows = db.select(
-      'SELECT id, title, updated_at FROM notes ORDER BY updated_at DESC LIMIT ?',
+      'SELECT id, title, updated_at, $_roleSql AS role FROM notes '
+      'ORDER BY updated_at DESC LIMIT ?',
       [limit],
     );
     return rows
@@ -177,6 +194,7 @@ class VaultDb {
             id: r['id'] as String,
             title: r['title'] as String,
             updatedAt: (r['updated_at'] as num).toInt(),
+            role: _role(r['role']),
           ),
         )
         .toList();
@@ -448,12 +466,16 @@ class NoteListItem {
     required this.snippet,
     required this.version,
     required this.updatedAt,
+    this.role,
   });
   final String id;
   final String title;
   final String snippet;
   final int version;
   final int updatedAt;
+
+  /// The note's frontmatter `role` when it is a string, else null.
+  final String? role;
 }
 
 class Note {
@@ -504,6 +526,20 @@ class Note {
     final role = decoded['role'];
     return role is String ? role : null;
   }
+
+  /// The frontmatter's `mind_map` value when it is a JSON object, else null
+  /// (absent, not an object, or invalid-JSON frontmatter).
+  Map<String, Object?>? get mindMap {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(frontmatter);
+    } on FormatException {
+      return null;
+    }
+    if (decoded is! Map) return null;
+    final mindMap = decoded['mind_map'];
+    return mindMap is Map<String, Object?> ? mindMap : null;
+  }
 }
 
 /// One agent-edit revision of a note (`note_revisions`, V8), as `memex
@@ -525,10 +561,18 @@ class NoteRevision {
 }
 
 class NoteTitle {
-  NoteTitle({required this.id, required this.title, required this.updatedAt});
+  NoteTitle({
+    required this.id,
+    required this.title,
+    required this.updatedAt,
+    this.role,
+  });
   final String id;
   final String title;
   final int updatedAt;
+
+  /// The note's frontmatter `role` when it is a string, else null.
+  final String? role;
 }
 
 class LinkRow {

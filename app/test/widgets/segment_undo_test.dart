@@ -76,6 +76,7 @@ class _Wi171WriteCli extends MemexCli {
     required String contentMd,
     bool withEmbeddings = false,
     bool noRenameLinks = false,
+    Map<String, Object?>? mindMap,
   }) async {
     writes.add(contentMd);
     return NoteUpdateResult(

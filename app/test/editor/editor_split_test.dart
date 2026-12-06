@@ -80,6 +80,7 @@ class _FakeCli extends MemexCli {
     required String contentMd,
     bool withEmbeddings = false,
     bool noRenameLinks = false,
+    Map<String, Object?>? mindMap,
   }) async {
     calls.add(
       _UpdateCall(
@@ -114,6 +115,7 @@ class _QueuedCli extends MemexCli {
     required String contentMd,
     bool withEmbeddings = false,
     bool noRenameLinks = false,
+    Map<String, Object?>? mindMap,
   }) {
     final c = Completer<NoteUpdateResult>();
     pending.add(c);

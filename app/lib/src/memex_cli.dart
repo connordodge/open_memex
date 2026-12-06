@@ -208,6 +208,8 @@ class MemexCli {
     return m.group(1)!;
   }
 
+  /// `memex update`, the body on stdin. A non-null [mindMap] appends
+  /// `--mind-map-json <its JSON>` (Spec #349 D5); null sends no flag.
   Future<NoteUpdateResult> updateNote({
     required String vaultPath,
     required String noteId,
@@ -216,6 +218,7 @@ class MemexCli {
     required String contentMd,
     bool withEmbeddings = false,
     bool noRenameLinks = false,
+    Map<String, Object?>? mindMap,
   }) async {
     final args = <String>[
       'update',
@@ -228,6 +231,7 @@ class MemexCli {
       if (title != null && title.isNotEmpty) ...['--title', title],
       if (noRenameLinks) '--no-rename-links',
       if (withEmbeddings) '--with-embeddings',
+      if (mindMap != null) ...['--mind-map-json', jsonEncode(mindMap)],
     ];
     final r = await run(args, stdinBody: contentMd);
     if (r.exitCode != 0) {
