@@ -697,6 +697,32 @@ void main() {
       expect(store.callsOf('writeDraft'), hasLength(2));
     });
 
+    test('a view state changed away and back to a deep-equal copy before the next draft writes no new draft', () async {
+      final store = RecordingUnsentStore();
+      final h = await mapRig(store);
+      final fold = wi366Fold('Getting there');
+
+      h.ctrl.onViewStateChanged(fold);
+      await h.journal.flush();
+      expect(store.callsOf('writeDraft'), hasLength(1));
+      expect(store.draftsWritten.single.mindMap, fold);
+
+      // Away and back to a fresh map holding the same values: the journal
+      // compares them deep, not by identity.
+      h.ctrl.onViewStateChanged(wi366Fold('What to pack'));
+      h.ctrl.onViewStateChanged(wi366Fold('Getting there'));
+      expect(identical(h.ctrl.unconfirmedSave?.mindMap, fold), isFalse);
+      await h.journal.flush();
+
+      expect(store.callsOf('writeDraft'), hasLength(1));
+
+      // A different value still writes.
+      h.ctrl.onViewStateChanged(wi366Fold('Where to stay'));
+      await h.journal.flush();
+      expect(store.callsOf('writeDraft'), hasLength(2));
+      expect(store.draftsWritten.last.mindMap, wi366Fold('Where to stay'));
+    });
+
     test('a fold typed while an earlier save is in flight writes its draft on the debounce before the first response lands', () async {
       final store = RecordingUnsentStore();
       final h = await mapRig(store);
