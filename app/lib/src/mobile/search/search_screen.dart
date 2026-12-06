@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../db.dart' show NoteTitle;
 import '../../state/command_palette_state.dart';
 import '../../state/hosted_connection_state.dart';
 import '../../state/hosted_identity.dart';
@@ -111,9 +112,19 @@ class _MobileSearchScreenState extends ConsumerState<MobileSearchScreen> {
     } else if (_query.isEmpty) {
       body = const SizedBox.shrink();
     } else {
+      // A title row's role (R76): the note titles' `role` (#365).
+      final roles = {
+        for (final t in watchVaultValue(
+          ref,
+          noteTitlesAsyncProvider,
+          const <NoteTitle>[],
+        ))
+          t.id: t.role,
+      };
       body = _Results(
         query: _query,
         titles: titles(_query),
+        roles: roles,
         passages: passages,
         onOpen: _open,
       );
@@ -272,12 +283,17 @@ class _Results extends StatelessWidget {
   const _Results({
     required this.query,
     required this.titles,
+    required this.roles,
     required this.passages,
     required this.onOpen,
   });
 
   final String query;
   final List<NoteItem> titles;
+
+  /// Each listed note's `role` by id (a mind map's title row shows the map
+  /// icon).
+  final Map<String, String?> roles;
   final PassagesView passages;
   final ValueChanged<String> onOpen;
 
@@ -298,7 +314,11 @@ class _Results extends StatelessWidget {
         if (titles.isNotEmpty) ...[
           const _Eyebrow('TITLES', top: 12),
           for (final item in titles)
-            _TitleRow(item: item, onTap: () => onOpen(item.noteId)),
+            _TitleRow(
+              item: item,
+              role: roles[item.noteId],
+              onTap: () => onOpen(item.noteId),
+            ),
         ],
         if (rows.isNotEmpty) ...[
           const _Eyebrow('PASSAGES', top: 20),
@@ -338,11 +358,19 @@ class _Eyebrow extends StatelessWidget {
 }
 
 /// A title row (Key `mobile-search-title-<noteId>`): `fileText` 22 (or
-/// `calendar` for a daily note) and the title; 52 high, no divider.
+/// `calendar` for a daily note, the map icon for a mind map) and the title;
+/// 52 high, no divider.
 class _TitleRow extends StatelessWidget {
-  const _TitleRow({required this.item, required this.onTap});
+  const _TitleRow({
+    required this.item,
+    required this.role,
+    required this.onTap,
+  });
 
   final NoteItem item;
+
+  /// The note's `role`, if known.
+  final String? role;
   final VoidCallback onTap;
 
   @override
@@ -354,9 +382,7 @@ class _TitleRow extends StatelessWidget {
     child: Row(
       children: [
         Icon(
-          item.kind == PaletteNoteKind.daily
-              ? LucideIcons.calendar
-              : LucideIcons.fileText,
+          mobileNoteIcon(role, daily: item.kind == PaletteNoteKind.daily),
           size: 22,
           color: OmColors.fg2,
         ),
@@ -374,9 +400,10 @@ class _TitleRow extends StatelessWidget {
   );
 }
 
-/// A passage row (Key `mobile-search-passage-<chunkId>`): the note's icon,
-/// its title over the snippet (Inter Tight 15/1.4 `fg1`, up to 2 lines)
-/// with each matched word in `fg0` at the same weight.
+/// A passage row (Key `mobile-search-passage-<chunkId>`): the note's icon
+/// (`calendar` for a daily note, the map icon for a mind map, else
+/// `fileText`), its title over the snippet (Inter Tight 15/1.4 `fg1`, up to
+/// 2 lines) with each matched word in `fg0` at the same weight.
 class _PassageRow extends StatelessWidget {
   const _PassageRow({required this.item, required this.onTap});
 
@@ -397,9 +424,7 @@ class _PassageRow extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 1),
             child: Icon(
-              hit.noteRole == 'daily'
-                  ? LucideIcons.calendar
-                  : LucideIcons.fileText,
+              mobileNoteIcon(hit.noteRole, daily: hit.noteRole == 'daily'),
               size: 22,
               color: OmColors.fg2,
             ),

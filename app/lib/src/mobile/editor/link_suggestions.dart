@@ -3,7 +3,6 @@
 // kind label, body match or "+ Create" row), their matched letters bold.
 // Also the panel shell and row the "TAG" panel shares.
 
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../db.dart' show NoteTitle;
@@ -11,6 +10,7 @@ import '../../editor/fuzzy_score.dart';
 import '../../editor/wikilink_suggestions.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
+import '../lists/list_parts.dart' show mobileNoteIcon;
 
 /// The panel's key, and the key of its row [index].
 const mobileLinkSuggestionsKey = Key('mobile-link-suggestions');
@@ -74,7 +74,7 @@ class LinkSuggestions extends StatelessWidget {
       for (final (i, note) in matches.indexed)
         SuggestionRow(
           key: mobileLinkSuggestionKey(i),
-          icon: LucideIcons.fileText,
+          icon: mobileNoteIcon(note.role),
           label: matchedText(note.title, query),
           first: i == 0,
           onTap: () => onChoose(note),

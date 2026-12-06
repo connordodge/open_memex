@@ -223,7 +223,7 @@ void main() {
         final mindMap = entries.single['mindMap']! as Map<String, Object?>;
         expect(
           mindMap['collapsed'],
-          contains(['Eat & drink', 'Pastéis de nata']),
+          contains(equals(['Eat & drink', 'Pastéis de nata'])),
         );
         expect(rig.notes.notes[mobileMapId]!.version, 3, reason: 'not saved');
 
@@ -244,7 +244,7 @@ void main() {
         expect(stored.version, 4);
         expect(
           stored.mindMap?['collapsed'],
-          contains(['Eat & drink', 'Pastéis de nata']),
+          contains(equals(['Eat & drink', 'Pastéis de nata'])),
         );
         expect(rig.unsentQueueFiles(), isEmpty, reason: 'the queue drained');
       },

@@ -4,7 +4,11 @@
 //
 // - P2: Pastéis de nata selected, the one-row sheet up, the tab bar hidden.
 //   Drawn at 100% with the card's slot where the board draws it (168, 321;
-//   the selected card lifts 2 px to y319).
+//   the selected card lifts 2 px to y319). The board's font is not on a test
+//   machine, so the golden and the 3% board check lay the cards out with the
+//   board's text widths through mobileMapMeasurerOverrideProvider (ruling
+//   L-C2-Q2, A3 AC23's precedent); a second test with the real Inter Tight
+//   bounds the same gap at 6%.
 // - P8's base state: nothing selected, the tab bar shown (the board's menu
 //   overlay is #374's, so P8 is compared for the report only).
 //
@@ -25,8 +29,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/mobile/shell/mobile_tab_bar.dart';
+import 'package:open_memex_app/src/mind_map/mind_map_layout.dart';
+import 'package:open_memex_app/src/mind_map/mind_map_paint.dart';
+import 'package:open_memex_app/src/mobile/mind_map/mobile_map_view.dart';
 import 'package:open_memex_app/src/state/mind_map_view_providers.dart';
 
+import '../../mind_map/mind_map_layout_fixtures.dart';
 import '../../support/mobile_map_pump.dart';
 
 final _ios = TargetPlatformVariant.only(TargetPlatform.iOS);
@@ -132,27 +140,54 @@ void main() {
   });
   tearDownAll(() => goldenFileComparator = previous!);
 
+  /// Opens the map, selects Pastéis de nata and puts its slot where board P2
+  /// draws it, at 100%. With [boardWidths] the cards take the board's text
+  /// widths (the design was drawn in a font a test machine does not have)
+  /// and the real measurer's heights, as A3 AC23 does; otherwise the whole
+  /// pipeline is real.
+  Future<MobileMapRig> openP2(
+    WidgetTester tester, {
+    required bool boardWidths,
+  }) async {
+    final widths = boardTextWidths();
+    final rig = await pumpMobileMap(
+      tester,
+      realFonts: true,
+      overrides: [
+        if (boardWidths)
+          mobileMapMeasurerOverrideProvider.overrideWithValue((scaler) {
+            final real = mindMapTextMeasurer(
+              MindMapMetrics.phone,
+              textScaler: scaler,
+            );
+            return MindMapMeasurer((text, role) {
+              final size = real.measure(text, role);
+              return Size(widths[text] ?? size.width, size.height);
+            });
+          }),
+      ],
+    );
+    expect(rig.view, findsOneWidget);
+    await rig.selectNode('2.0');
+    expect(rig.ms().selection, [2, 0]);
+    expect(rig.sheet.hitTestable(), findsOneWidget);
+    expect(find.byType(MobileTabBar).hitTestable(), findsNothing);
+
+    final now = rig.viewport()!;
+    expect(now.zoom, 1.0);
+    final shift = const Offset(168, 321) - rig.rectOf('2.0').topLeft;
+    rig.viewportApi().set(MindMapViewport(offset: now.offset + shift, zoom: 1));
+    await rig.settle();
+    expect(rig.rectOf('2.0').left, closeTo(168, 0.5));
+    expect(tester.getRect(rig.sheet).top, closeTo(749, 1), reason: 'y749');
+    return rig;
+  }
+
   testWidgets(
     'the P2 selected node state matches its golden and board P2 within tolerance',
     (tester) async {
-      final rig = await pumpMobileMap(tester, realFonts: true);
-      expect(rig.view, findsOneWidget);
-      await rig.selectNode('2.0');
-      expect(rig.ms().selection, [2, 0]);
-      expect(rig.sheet.hitTestable(), findsOneWidget);
-      expect(find.byType(MobileTabBar).hitTestable(), findsNothing);
-
-      // Put Pastéis de nata's slot where board P2 draws it, at 100%.
-      final now = rig.viewport()!;
-      expect(now.zoom, 1.0);
-      final shift = const Offset(168, 321) - rig.rectOf('2.0').topLeft;
-      rig.viewportApi().set(
-        MindMapViewport(offset: now.offset + shift, zoom: 1),
-      );
-      await rig.settle();
-      expect(rig.rectOf('2.0').left, closeTo(168, 0.5));
+      final rig = await openP2(tester, boardWidths: true);
       expect(rig.rectOf('2.0').width, closeTo(135.3, 3), reason: 'pack P2');
-      expect(tester.getRect(rig.sheet).top, closeTo(749, 1), reason: 'y749');
 
       await expectLater(
         find.byType(MaterialApp),
@@ -166,6 +201,24 @@ void main() {
         _p2Map,
       );
       expect(map, lessThanOrEqualTo(3.0), reason: 'pack 357 tolerance');
+    },
+    variant: _ios,
+  );
+
+  testWidgets(
+    'the P2 state with the real fonts stays within 6 percent of board P2',
+    (tester) async {
+      final rig = await openP2(tester, boardWidths: false);
+
+      final map = await _mismatch(
+        tester,
+        rig,
+        'P2-selected-node-one-row-sheet',
+        _p2Map,
+      );
+      // The real Inter Tight is narrower than the board's font (A3 bounds the
+      // same gap at 4% on desktop); 6% still fails a wrong layout.
+      expect(map, lessThanOrEqualTo(6.0), reason: 'real-font bound (L-C2-Q2)');
     },
     variant: _ios,
   );

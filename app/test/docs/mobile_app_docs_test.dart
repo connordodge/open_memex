@@ -238,9 +238,9 @@ void main() {
       },
     );
 
-    test('the Mobile app section names the five tabs and search', () {
+    test('the Mobile app section names the six tabs and search', () {
       final section = _mobileSection();
-      for (final tab in ['Today', 'Days', 'Topics', 'Notes', 'Tags']) {
+      for (final tab in ['Today', 'Days', 'Topics', 'Notes', 'Tags', 'Maps']) {
         expect(
           RegExp('\\b$tab\\b').hasMatch(section),
           isTrue,
@@ -255,12 +255,13 @@ void main() {
         "'Topics'",
         "'Notes'",
         "'Tags'",
+        "'Maps'",
       ]) {
         expect(tabBar, contains(label), reason: 'the app has a $label tab');
       }
       _expectPattern(
         _flat(section),
-        r'five tabs.{0,80}bottom',
+        r'six tabs.{0,80}bottom',
         'the tabs run along the bottom',
       );
       expect(_mobileFile('shell/mobile_chrome.dart'), contains("'Search'"));
