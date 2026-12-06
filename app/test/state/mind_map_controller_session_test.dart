@@ -498,6 +498,53 @@ void main() {
       expect(e.ms.selection, [0, 2]);
     });
 
+    test('typing after the edited node is deleted elsewhere and a sibling added leaves the other nodes alone', () async {
+      final e = await wi358Map();
+      e.map.select([2]);
+      e.map.startEdit();
+      const swapped =
+          '- Walk\n'
+          '- See\n'
+          '  - Castle\n'
+          '  - Tram 28\n'
+          '- Eat\n'
+          '  - Market\n';
+      expect(await e.external(body: swapped), isTrue);
+
+      e.map.updateEditText('Hotel');
+      e.map.endEdit();
+      await e.fireDebounce();
+
+      expect(e.ms.doc.toBody(), swapped);
+      expect(e.state.contentMd, swapped);
+      expect(e.stored(wi358MapId).contentMd, swapped);
+      expect(e.ms.canUndo, isFalse);
+      expect(e.ms.editing, isNull);
+    });
+
+    test('typing in a branch whose edited node is deleted elsewhere and another added leaves the other children alone', () async {
+      final e = await wi358Map();
+      e.map.select([0, 1]);
+      e.map.startEdit();
+      const swapped =
+          '- See\n'
+          '  - Gate\n'
+          '  - Castle\n'
+          '- Eat\n'
+          '  - Market\n'
+          '- Stay\n';
+      expect(await e.external(body: swapped), isTrue);
+
+      e.map.updateEditText('Bus');
+      e.map.endEdit();
+      await e.fireDebounce();
+
+      expect(e.ms.doc.toBody(), swapped);
+      expect(e.state.contentMd, swapped);
+      expect(e.stored(wi358MapId).contentMd, swapped);
+      expect(e.ms.canUndo, isFalse);
+    });
+
     test('typing into a node whose branch another device deleted leaves that change as it is', () async {
       final e = await wi358Map();
       e.map.select([1, 0]);
