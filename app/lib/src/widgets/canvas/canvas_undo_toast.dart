@@ -56,40 +56,62 @@ class CanvasUndoToast extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
-          MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
-              key: const Key('canvas-undo-toast-undo'),
-              behavior: HitTestBehavior.opaque,
-              onTap: onUndo,
-              child: Container(
-                height: 28,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(5),
-                  border: Border.all(color: OmColors.line3),
+          // A button named `Undo` to assistive tech, reachable and pressable
+          // from the keyboard (Tab, then Enter or Space).
+          Semantics(
+            button: true,
+            label: 'Undo',
+            onTap: onUndo,
+            excludeSemantics: true,
+            child: FocusableActionDetector(
+              actions: <Type, Action<Intent>>{
+                ActivateIntent: CallbackAction<ActivateIntent>(
+                  onInvoke: (_) {
+                    onUndo();
+                    return null;
+                  },
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      'Undo',
-                      style: OmType.sans(
-                        size: 12.5,
-                        color: OmColors.fg0,
-                        height: 1.2,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Text('⌘', style: hint),
-                    Text('Z', style: hint),
-                  ],
-                ),
-              ),
+              },
+              child: _undoButton(hint),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _undoButton(TextStyle hint) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        key: const Key('canvas-undo-toast-undo'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onUndo,
+        child: Container(
+          height: 28,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(5),
+            border: Border.all(color: OmColors.line3),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Undo',
+                style: OmType.sans(
+                  size: 12.5,
+                  color: OmColors.fg0,
+                  height: 1.2,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text('⌘', style: hint),
+              Text('Z', style: hint),
+            ],
+          ),
+        ),
       ),
     );
   }

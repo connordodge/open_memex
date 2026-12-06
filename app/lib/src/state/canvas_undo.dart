@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../memex_cli.dart';
 import '../vault_access/canvas_access.dart';
+import 'canvas_edit_support.dart';
 import 'tabs_state.dart';
 import 'vault_access_state.dart';
 import 'vault_state.dart';
@@ -69,7 +70,21 @@ enum CanvasUndoOutcome {
 
   /// The replay failed with `not_found`; the step was dropped.
   gone,
+
+  /// The replay would remove a placement on a hosted server without the
+  /// canvas routes (R86, D23): nothing was sent and the step stays put.
+  unsupported,
 }
+
+/// Whether replaying [step] ([redo]) or its inverse removes a placement: the
+/// undo of an add or the redo of a remove. Those need the canvas routes
+/// (`canvasEditsSupportedProvider`, R86, D23).
+bool canvasReplayRemoves(CanvasUndoStep step, {required bool redo}) =>
+    switch (step) {
+      CanvasMoveStep() => false,
+      CanvasAddStep() => !redo,
+      CanvasRemoveStep() => redo,
+    };
 
 /// One canvas's undo and redo stacks, oldest first.
 @immutable
@@ -84,7 +99,8 @@ class CanvasUndoHistory {
 }
 
 /// The per-canvas command stack (TD10, D11). In memory; kept while a tab
-/// shows the canvas and dropped when its last tab closes. Undo replays the
+/// shows the canvas and dropped when its last tab closes or another vault
+/// opens (canvas ids can repeat across vaults). Undo replays the
 /// inverse of the newest step through the canvas ops (`moveNode`,
 /// `removeFromCanvas`, `addToCanvas`), redo replays the step; a new step
 /// clears the redo stack.
@@ -93,23 +109,47 @@ class CanvasUndoHistory {
 /// drops the step: it is on neither stack afterwards and the outcome is
 /// [CanvasUndoOutcome.gone]. Any other failure puts the step back where it
 /// was and rethrows. Every replay that sends a write bumps
-/// `vaultRevisionProvider` once so the canvas refetches.
+/// `vaultRevisionProvider` once so the canvas refetches. A replay that would
+/// remove a placement where `canvasEditsSupportedProvider` is false sends
+/// nothing and reports [CanvasUndoOutcome.unsupported].
+///
+/// Once the history is dropped, writes that were still running when it was
+/// change nothing in it: a replay ending then puts no step back, and a
+/// [record] given the [epoch] read before its write records nothing.
 class CanvasUndoNotifier extends FamilyNotifier<CanvasUndoHistory, String> {
   @override
   CanvasUndoHistory build(String canvasId) {
     // The history lives as long as some tab shows the canvas (zoomed or not,
     // active or not); the moment none does, it is dropped.
     ref.listen<TabsState>(tabsProvider, (_, tabs) {
-      if (!_shownIn(tabs, canvasId)) state = const CanvasUndoHistory();
+      if (!_shownIn(tabs, canvasId)) _drop();
+    });
+    // Another vault may hold a canvas with the same id: its steps are not
+    // this vault's.
+    ref.listen<VaultRef?>(currentVaultProvider, (previous, next) {
+      if (previous != next) _drop();
     });
     return const CanvasUndoHistory();
+  }
+
+  int _epoch = 0;
+
+  /// Changes each time the history is dropped. Read it before a write whose
+  /// step is recorded after the write, and pass it to [record].
+  int get epoch => _epoch;
+
+  void _drop() {
+    _epoch++;
+    state = const CanvasUndoHistory();
   }
 
   static bool _shownIn(TabsState tabs, String canvasId) =>
       tabs.tabs.any((t) => t is CanvasTab && t.id == canvasId);
 
-  /// Pushes [step] and clears the redo stack.
-  void record(CanvasUndoStep step) {
+  /// Pushes [step] and clears the redo stack. With [epoch] (read before the
+  /// step's write), records nothing if the history was dropped since.
+  void record(CanvasUndoStep step, {int? epoch}) {
+    if (epoch != null && epoch != _epoch) return;
     state = CanvasUndoHistory(undoSteps: [...state.undoSteps, step]);
   }
 
@@ -124,8 +164,13 @@ class CanvasUndoNotifier extends FamilyNotifier<CanvasUndoHistory, String> {
     if (from.isEmpty) return CanvasUndoOutcome.nothing;
     final access = ref.read(vaultAccessProvider);
     if (access == null || !access.canWrite) return CanvasUndoOutcome.nothing;
-    final revision = ref.read(vaultRevisionProvider.notifier);
     final step = from.last;
+    if (canvasReplayRemoves(step, redo: redo) &&
+        !ref.read(canvasEditsSupportedProvider)) {
+      return CanvasUndoOutcome.unsupported;
+    }
+    final revision = ref.read(vaultRevisionProvider.notifier);
+    final epoch = _epoch;
     // Off its stack before the first write, so a second ⌘Z while this one
     // runs replays the step before it.
     state = redo
@@ -150,20 +195,24 @@ class CanvasUndoNotifier extends FamilyNotifier<CanvasUndoHistory, String> {
     } catch (_) {
       // Earlier writes of the step may have landed: refetch.
       revision.state++;
-      // Not a stale step: put it back so the user can try again.
-      state = redo
-          ? CanvasUndoHistory(
-              undoSteps: state.undoSteps,
-              redoSteps: [...state.redoSteps, step],
-            )
-          : CanvasUndoHistory(
-              undoSteps: [...state.undoSteps, step],
-              redoSteps: state.redoSteps,
-            );
+      // Not a stale step: put it back so the user can try again (unless the
+      // history was dropped meanwhile).
+      if (epoch == _epoch) {
+        state = redo
+            ? CanvasUndoHistory(
+                undoSteps: state.undoSteps,
+                redoSteps: [...state.redoSteps, step],
+              )
+            : CanvasUndoHistory(
+                undoSteps: [...state.undoSteps, step],
+                redoSteps: state.redoSteps,
+              );
+      }
       rethrow;
     }
     revision.state++;
     if (gone) return CanvasUndoOutcome.gone;
+    if (epoch != _epoch) return CanvasUndoOutcome.applied;
     state = redo
         ? CanvasUndoHistory(
             undoSteps: [...state.undoSteps, step],

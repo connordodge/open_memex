@@ -28,6 +28,10 @@ import 'canvas_edge_painter.dart';
 /// hit-testing edges that anchor at the card center.
 const Size kCanvasNodeSize = Size(168.0, 44.0);
 
+/// A card's drag that is not saved yet: its preview `position`, where the
+/// drag `start`ed, and whether a save is pending (`saving`).
+typedef _UnsavedDrag = ({Offset? position, Offset? start, bool saving});
+
 /// Remove from canvas: ⌫ or forward Delete (R83).
 class _CanvasRemoveIntent extends Intent {
   const _CanvasRemoveIntent();
@@ -192,6 +196,7 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
       final messenger = ScaffoldMessenger.maybeOf(context);
       final revision = ref.read(vaultRevisionProvider.notifier);
       final undo = _undo;
+      final epoch = undo.epoch;
       try {
         final moved = await guardVaultWrite(
           context,
@@ -205,7 +210,10 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
         if (moved == null) return;
         revision.state++;
         if (from != null && from != position) {
-          undo.record(CanvasMoveStep(noteId: noteId, from: from, to: position));
+          undo.record(
+            CanvasMoveStep(noteId: noteId, from: from, to: position),
+            epoch: epoch,
+          );
           if (mounted) _hideToast();
         }
       } catch (e) {
@@ -346,6 +354,10 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
   /// links leave at once and come back if a write fails. The notes are never
   /// written. On a hosted vault whose server predates the canvas routes it
   /// sends nothing and says so (R86, D23).
+  ///
+  /// A removed card's unsaved drag goes with it (its pending save, start and
+  /// preview position) and comes back if its remove fails. The writes run to
+  /// the end even if the view leaves the tree meanwhile (a tab switch).
   Future<void> _removeSelection() async {
     final detail = _detail;
     if (detail == null) return;
@@ -366,6 +378,7 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
     if (access == null || !access.canWrite) return;
     final revision = ref.read(vaultRevisionProvider.notifier);
     final undo = _undo;
+    final epoch = undo.epoch;
     final placements = [
       for (final n in nodes)
         CanvasPlacement(
@@ -374,6 +387,9 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
           y: _nodePosition(n).dy,
         ),
     ];
+    final drags = <String, _UnsavedDrag>{
+      for (final n in nodes) n.noteId: _takeUnsavedDrag(n.noteId),
+    };
     _hideToast();
     setState(() => _hidden.addAll(nodes.map((n) => n.noteId)));
     _selection.state = CanvasSelection.empty;
@@ -381,9 +397,8 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
     final removed = <CanvasPlacement>[];
     Object? failure;
     for (final p in placements) {
-      if (!mounted) break;
       try {
-        final done = await guardVaultWrite(context, () async {
+        final done = await guardVaultWriteTo(messenger, () async {
           await access.canvas.removeFromCanvas(
             canvasId: widget.canvasId,
             noteId: p.noteId,
@@ -400,7 +415,7 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
     }
 
     if (removed.isNotEmpty) {
-      undo.record(CanvasRemoveStep(removed));
+      undo.record(CanvasRemoveStep(removed), epoch: epoch);
       revision.state++;
     }
     if (removed.length == placements.length) {
@@ -413,6 +428,7 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
       setState(() {
         for (final p in placements.skip(removed.length)) {
           _hidden.remove(p.noteId);
+          _restoreUnsavedDrag(p.noteId, drags[p.noteId]!);
         }
       });
       _hideToast();
@@ -427,6 +443,30 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
           ),
         ),
       );
+    }
+  }
+
+  /// Takes [noteId]'s unsaved drag off the canvas: cancels its pending save
+  /// and forgets its start and preview position.
+  _UnsavedDrag _takeUnsavedDrag(String noteId) {
+    final timer = _moveTimers.remove(noteId);
+    timer?.cancel();
+    return (
+      position: _localOverrides.remove(noteId),
+      start: _dragStarts.remove(noteId),
+      saving: timer != null,
+    );
+  }
+
+  /// Puts back what [_takeUnsavedDrag] took, saving the position again if a
+  /// save was pending.
+  void _restoreUnsavedDrag(String noteId, _UnsavedDrag drag) {
+    final position = drag.position;
+    final start = drag.start;
+    if (position != null) _localOverrides[noteId] = position;
+    if (start != null) _dragStarts[noteId] = start;
+    if (drag.saving && position != null) {
+      _scheduleMovePersist(noteId, position);
     }
   }
 
@@ -457,9 +497,19 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
     final history = ref.read(canvasUndoProvider(widget.canvasId));
     final steps = redo ? history.redoSteps : history.undoSteps;
     if (steps.isEmpty) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    void updateMemex() => messenger?.showSnackBar(
+      const SnackBar(content: Text(kUpdateMemexForCanvasEdits)),
+    );
+    // A replay that removes needs the canvas routes (R86, D23): on an older
+    // hosted server it sends nothing and nothing leaves the canvas.
+    if (canvasReplayRemoves(steps.last, redo: redo) &&
+        !ref.read(canvasEditsSupportedProvider)) {
+      updateMemex();
+      return;
+    }
     final revert = _showReplay(steps.last, redo: redo);
     final undo = _undo;
-    final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       final outcome = await guardVaultWrite(
         context,
@@ -468,11 +518,17 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
       if (outcome == CanvasUndoOutcome.applied) return;
       if (outcome == CanvasUndoOutcome.gone) {
         messenger?.showSnackBar(const SnackBar(content: Text(kCanvasUndoGone)));
+      } else if (outcome == CanvasUndoOutcome.unsupported) {
+        updateMemex();
       }
     } catch (e) {
-      messenger?.showSnackBar(
-        SnackBar(content: Text('Could not ${redo ? 'redo' : 'undo'}: $e')),
-      );
+      if (isCanvasEditUnsupported(e)) {
+        updateMemex();
+      } else {
+        messenger?.showSnackBar(
+          SnackBar(content: Text('Could not ${redo ? 'redo' : 'undo'}: $e')),
+        );
+      }
     }
     if (mounted) setState(revert);
   }
@@ -642,6 +698,8 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
         },
         onAcceptWithDetails: (details) async {
           final noteId = details.data;
+          // A drop gives the canvas the keys, so ⌘Z undoes it straight away.
+          _focusNode.requestFocus();
           final localBox = context.findRenderObject() as RenderBox?;
           if (localBox == null) return;
           final local = localBox.globalToLocal(details.offset);
@@ -651,6 +709,7 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
           final messenger = ScaffoldMessenger.maybeOf(context);
           final revision = ref.read(vaultRevisionProvider.notifier);
           final undo = _undo;
+          final epoch = undo.epoch;
           try {
             final placed = await guardVaultWrite(
               context,
@@ -663,7 +722,10 @@ class _CanvasViewState extends ConsumerState<CanvasView> {
             );
             if (placed == null) return;
             revision.state++;
-            undo.record(CanvasAddStep(noteId: noteId, at: canvasCoord));
+            undo.record(
+              CanvasAddStep(noteId: noteId, at: canvasCoord),
+              epoch: epoch,
+            );
             if (mounted) _hideToast();
           } catch (e) {
             messenger?.showSnackBar(
