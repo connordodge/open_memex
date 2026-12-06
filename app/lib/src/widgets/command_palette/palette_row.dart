@@ -324,6 +324,7 @@ class _KindIcon extends StatelessWidget {
       NoteItem(kind: PaletteNoteKind.note) => LucideIcons.fileText,
       NoteItem(kind: PaletteNoteKind.daily) => LucideIcons.calendar,
       NoteItem(kind: PaletteNoteKind.canvas) => LucideIcons.layoutDashboard,
+      NoteItem(kind: PaletteNoteKind.mindMap) => LucideIcons.fileText,
       PassageItem() => LucideIcons.textQuote,
       AttachmentItem(:final attachment) => _attachmentIcon(attachment.name),
     };
@@ -344,6 +345,7 @@ IconData _attachmentIcon(String name) {
 
 IconData _commandIcon(PaletteCommand command) => switch (command) {
   PaletteCommand.newNote => LucideIcons.filePlus,
+  PaletteCommand.newMindMap => LucideIcons.filePlus,
   PaletteCommand.newCanvas => LucideIcons.grid2x2Plus,
   PaletteCommand.attachFile => LucideIcons.paperclip,
   PaletteCommand.insertTable => LucideIcons.table2,

@@ -25,6 +25,7 @@ const _wi77Vault = '/vaults/My Vault';
 /// Requirement 19's fixed order.
 const _order = [
   PaletteCommand.newNote,
+  PaletteCommand.newMindMap,
   PaletteCommand.newCanvas,
   PaletteCommand.openToday,
   PaletteCommand.openVaultGraph,
@@ -90,7 +91,7 @@ class _Wi77Commands {
 }
 
 void main() {
-  test('the empty input lists the 12 commands in requirement 19 order', () {
+  test('the empty input lists the 13 commands in requirement 19 order', () {
     final rig = _Wi77Commands();
 
     expect(rig.commands(''), _order);
@@ -98,6 +99,7 @@ void main() {
       [for (final r in rig.rows('')) r.label],
       [
         'New note',
+        'New mind map',
         'New canvas',
         'Open today',
         'Open vault graph',
@@ -117,10 +119,10 @@ void main() {
     }
   });
 
-  test('a vault that cannot be written leaves out New note and New canvas', () {
+  test('a vault that cannot be written leaves out New note New mind map and New canvas', () {
     final rig = _Wi77Commands(canWrite: false);
 
-    expect(rig.commands(''), _order.skip(2).toList());
+    expect(rig.commands(''), _order.skip(3).toList());
     expect(rig.rows(''), hasLength(10));
     expect(rig.rows('').first.label, 'Open today');
     expect(
@@ -130,11 +132,12 @@ void main() {
     );
   });
 
-  test('a writable vault lists New note and New canvas when typing new', () {
+  test('a writable vault lists New note New mind map and New canvas when typing new', () {
     final rig = _Wi77Commands();
 
     expect(rig.commands('new'), [
       PaletteCommand.newNote,
+      PaletteCommand.newMindMap,
       PaletteCommand.newCanvas,
     ]);
   });
@@ -192,7 +195,7 @@ void main() {
       await rig.container.read(sidebarModeProvider.notifier).select(mode);
 
       final rows = rig.rows('');
-      expect(rows, hasLength(12));
+      expect(rows, hasLength(13));
       for (final r in rows) {
         final expected = switch (r.command) {
           PaletteCommand.openToday => '2026-11-18',

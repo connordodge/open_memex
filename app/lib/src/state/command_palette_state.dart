@@ -13,6 +13,10 @@ import '../vault_access/search_access.dart';
 /// the row key's suffix (`palette-row-command-<name>`).
 enum PaletteCommand {
   newNote,
+
+  /// `New mind map` (Spec #349 R75, D3-19): between New note and New
+  /// canvas.
+  newMindMap,
   newCanvas,
 
   /// `Attach file…` (Spec #123 R10, R11): only while a note is open on a
@@ -39,6 +43,7 @@ enum PaletteCommand {
   /// [rightPanelOpen], `Show right panel` otherwise.
   String label({bool rightPanelOpen = false}) => switch (this) {
     newNote => 'New note',
+    newMindMap => '',
     newCanvas => 'New canvas',
     attachFile => 'Attach file…',
     insertTable => 'Insert table…',
@@ -65,6 +70,7 @@ enum PaletteCommand {
     newNote =>
       'Makes an untitled note in $vaultName and shows it in this tab, '
           'ready to type.',
+    newMindMap => '',
     newCanvas =>
       'Makes an empty canvas in $vaultName and shows it in this tab.',
     attachFile =>
@@ -96,8 +102,9 @@ enum PaletteCommand {
 /// What a palette row is, for its stable [PaletteItemId] and row key.
 enum PaletteItemKind { command, note, daily, canvas, passage, attachment }
 
-/// The kind of a [NoteItem]: a note, a daily note or a canvas.
-enum PaletteNoteKind { note, daily, canvas }
+/// The kind of a [NoteItem]: a note, a daily note, a canvas or a mind map
+/// (a note whose role is `mind-map`, Spec #349 R76).
+enum PaletteNoteKind { note, daily, canvas, mindMap }
 
 /// A row's stable identity: [kind] plus [id] (the command's enum name, the
 /// note or canvas id, or the passage's chunk id). Value equality.
@@ -192,6 +199,7 @@ class NoteItem extends PaletteItem {
     PaletteNoteKind.note => PaletteItemKind.note,
     PaletteNoteKind.daily => PaletteItemKind.daily,
     PaletteNoteKind.canvas => PaletteItemKind.canvas,
+    PaletteNoteKind.mindMap => PaletteItemKind.note,
   }, noteId);
 }
 

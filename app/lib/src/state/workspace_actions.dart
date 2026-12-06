@@ -35,6 +35,12 @@ Future<void> createNote(BuildContext context) async {
   }
 }
 
+/// New mind map (Spec #349 R19-R22, R55, TD7; WI #361): shows a new
+/// virtual mind map in the active tab, its central node in edit mode. Does
+/// nothing on a vault that can't be written; on a vault whose server keeps
+/// no mind maps it shows `Update memex to use mind maps` and opens nothing.
+Future<void> newMindMap(BuildContext context) async {}
+
 /// Asks for a title (the `New canvas` prompt over [context]), makes a
 /// canvas with it and shows it in the active tab. Does nothing on a vault
 /// that can't be written, or when the prompt is cancelled or left empty. A

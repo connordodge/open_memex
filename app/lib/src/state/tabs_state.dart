@@ -73,6 +73,13 @@ class VirtualTodayTab extends NoteTab {
   }
 }
 
+/// The virtual (not yet created) mind map of `New mind map` (Spec #349 R21,
+/// TD7; WI #361): shown until its first committed title creates the note.
+/// A [NoteTab], so the workspace's note branch routes it.
+class VirtualMindMapTab extends NoteTab {
+  const VirtualMindMapTab(super.id);
+}
+
 class CanvasTab extends WorkspaceTab {
   const CanvasTab(super.id, {this.zoomedNoteId});
 
@@ -441,6 +448,14 @@ class TabsNotifier extends StateNotifier<TabsState> {
     _persist();
     _emitSelection();
   }
+
+  /// The virtual mind map [virtualId] became the note [noteId] (its first
+  /// committed title created it, #361): every history entry of it becomes
+  /// `NoteTab(noteId)`, as [resolveVirtualToday] does.
+  void resolveVirtualMindMap({
+    required String virtualId,
+    required String noteId,
+  }) {}
 
   /// Closes every tab showing [tab] (the delete path), in one state write. A
   /// canvas closes every tab on it, zoomed or not. A note closes the tabs
