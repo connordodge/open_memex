@@ -33,10 +33,14 @@ enum ServerProbeKind {
 /// `server_version` for [ServerProbeKind.connected] and
 /// [ServerProbeKind.apiMismatch] (the L9 message names it), else null.
 class ServerProbe {
-  const ServerProbe(this.kind, {this.serverVersion});
+  const ServerProbe(this.kind, {this.serverVersion, this.features = const []});
 
   final ServerProbeKind kind;
   final String? serverVersion;
+
+  /// The string entries of a connected server's info `features` list (D6);
+  /// empty when the list is missing or not a list.
+  final List<String> features;
 }
 
 /// What `GET /api/v1/agent-token` answered (Spec #197 R63, R65-R67;
@@ -147,9 +151,15 @@ class HostedClient {
     required this._serverUrl,
     required this._accessToken,
     required http.Client httpClient,
+    this._onConnectedProbe,
   }) : _http = httpClient;
 
   final Ref _ref;
+
+  /// Called with this client and the probe after each [probeServer] that
+  /// connected (the hosted open keeps the server's `features` current, D6).
+  final void Function(HostedClient client, ServerProbe probe)?
+  _onConnectedProbe;
 
   /// The saved server's id: the `hostedConnectionStatusProvider` key.
   final String serverId;
@@ -313,12 +323,17 @@ class HostedClient {
           ? HostedConnectionStatus.connected
           : HostedConnectionStatus.incompatible,
     );
+    if (probe.kind == ServerProbeKind.connected) {
+      _onConnectedProbe?.call(this, probe);
+    }
     return probe;
   }
 
   /// What an info [response] (not a 401) says: notMemex unless it is a 2xx
   /// JSON object with a string `server_version` and an integer
-  /// `api_version`; apiMismatch when that version isn't [kApiVersion].
+  /// `api_version`; apiMismatch when that version isn't [kApiVersion]. A
+  /// connected probe keeps the string entries of the info's `features` list
+  /// (D6); a missing or non-list `features` reads as none.
   static ServerProbe _readInfo(http.Response response) {
     const notMemex = ServerProbe(ServerProbeKind.notMemex);
     if (!_isSuccess(response.statusCode)) return notMemex;
@@ -327,11 +342,19 @@ class HostedClient {
     final serverVersion = info['server_version'];
     final apiVersion = info['api_version'];
     if (serverVersion is! String || apiVersion is! int) return notMemex;
+    if (apiVersion != kApiVersion) {
+      return ServerProbe(
+        ServerProbeKind.apiMismatch,
+        serverVersion: serverVersion,
+      );
+    }
+    final features = info['features'];
     return ServerProbe(
-      apiVersion == kApiVersion
-          ? ServerProbeKind.connected
-          : ServerProbeKind.apiMismatch,
+      ServerProbeKind.connected,
       serverVersion: serverVersion,
+      features: features is List
+          ? List.unmodifiable(features.whereType<String>())
+          : const [],
     );
   }
 

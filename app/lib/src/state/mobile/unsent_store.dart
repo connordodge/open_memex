@@ -127,9 +127,13 @@ UnsentContents _contentsOf(Map<String, _ServerQueue> docs) {
   );
 }
 
-/// The file format's version.
+/// The file format's version. It stays 1 with the optional per-entry
+/// `mindMap` / `baseMindMap` keys (D20): an older build's decoder ignores
+/// keys it does not know, and a bump would make it set the file aside.
 const _formatVersion = 1;
 
+/// An entry's keys: the v0.11 ones, then `mindMap` and `baseMindMap` only
+/// when non-null, so a text note's entry is byte-identical to a v0.11 one.
 Map<String, Object?> _encodeSave(QueuedSave q) => {
   'server': q.vault.serverId,
   'vault': q.vault.vaultName,
@@ -145,7 +149,16 @@ Map<String, Object?> _encodeSave(QueuedSave q) => {
   'heldMessage': q.heldMessage,
   'baseText': q.baseText,
   'baseTitle': q.baseTitle,
+  if (q.mindMap != null) 'mindMap': q.mindMap,
+  if (q.baseMindMap != null) 'baseMindMap': q.baseMindMap,
 };
+
+/// A decoded entry's `mind_map` value under [key]: null when absent (a
+/// v0.11 entry) or not a JSON object.
+Map<String, Object?>? _decodeMindMap(Map<String, Object?> m, String key) {
+  final value = m[key];
+  return value is Map<String, Object?> ? value : null;
+}
 
 QueuedSave _decodeSave(Map<String, Object?> m) {
   final held = m['heldStatus'] as String?;
@@ -167,6 +180,8 @@ QueuedSave _decodeSave(Map<String, Object?> m) {
     heldMessage: m['heldMessage'] as String?,
     baseText: m['baseText'] as String?,
     baseTitle: m['baseTitle'] as String?,
+    mindMap: _decodeMindMap(m, 'mindMap'),
+    baseMindMap: _decodeMindMap(m, 'baseMindMap'),
   );
 }
 

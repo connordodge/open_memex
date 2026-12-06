@@ -12,17 +12,20 @@ import '../memex_cli.dart';
 /// `fields`); a write on a vault whose `VaultAccess.canWrite` is false throws
 /// a [StateError] and runs nothing.
 ///
-/// Frozen at merge (D13). Test doubles `extends LocalNotesAccess` (D21).
+/// Additions are optional with a null default (Spec #349 D8). Test doubles
+/// `extends LocalNotesAccess` (D21).
 abstract interface class NotesAccess {
   // ---------- reads ----------
 
-  /// `VaultDb.listNotes`: newest `updated_at` first.
-  Future<List<NoteListItem>> listNotes({int limit = 200});
+  /// `VaultDb.listNotes`: newest `updated_at` first. With [role], only the
+  /// notes whose role equals it (hosted: also filtered client-side, as an
+  /// older server ignores `?role=`).
+  Future<List<NoteListItem>> listNotes({int limit = 200, String? role});
 
   /// `VaultDb.getNote`: the note with its tags, or null.
   Future<Note?> getNote(String id);
 
-  /// `VaultDb.allTitles`: every (id, title), newest first.
+  /// `VaultDb.allTitles`: every (id, title, role), newest first.
   Future<List<NoteTitle>> allTitles({int limit = 1000});
 
   /// `VaultDb.linksOutFor`: outgoing links by position.
@@ -54,12 +57,15 @@ abstract interface class NotesAccess {
 
   /// `memex update` (`MemexCli.updateNote`). A stale [expectedVersion]
   /// throws [MemexException] with kind [MemexErrorKind.versionConflict].
+  /// [mindMap] null leaves the note's `mind_map` unchanged (nothing sent);
+  /// non-null sets it (`--mind-map-json` locally, `mind_map` hosted).
   Future<NoteUpdateResult> updateNote({
     required String noteId,
     required int expectedVersion,
     String? title,
     required String contentMd,
     bool noRenameLinks = false,
+    Map<String, Object?>? mindMap,
   });
 
   /// `memex rm` (`NoteCli.deleteNote`).
