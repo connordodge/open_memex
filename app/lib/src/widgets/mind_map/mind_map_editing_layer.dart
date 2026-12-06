@@ -34,13 +34,15 @@ import 'mind_map_add_handle.dart';
 import 'mind_map_edit_field.dart';
 import 'mind_map_key_hints.dart';
 import 'mind_map_key_map.dart';
+import 'mind_map_node_chips.dart';
 import 'mind_map_node_menu.dart';
 
 /// The editing layer of the Map view of note [noteId]: [layout] as drawn
 /// under [viewport]. The [MindMapKeyMap] around [focusNode], the view's
 /// focus node, hands it the map's keys while that node has the focus.
-/// [onLink] and [onTurnIntoNote] are #362's hooks (Link…, ⌘L and Turn into
-/// note stay off until they are given).
+/// [onLink] and [onTurnIntoNote] are #362's hooks: when not given, those
+/// the map's `MindMapLinksLayer` sets in [mindMapLinkHooksProvider]
+/// (Link…, ⌘L and Turn into note stay off while neither is there).
 class MindMapEditingLayer extends ConsumerStatefulWidget {
   const MindMapEditingLayer({
     super.key,
@@ -212,6 +214,13 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
 
   bool get _canWrite => ref.read(vaultAccessProvider)?.canWrite == true;
 
+  /// #362's handlers: the ones given, else the links layer's.
+  void Function(List<int> path)? get _onLink =>
+      widget.onLink ?? ref.read(mindMapLinkHooksProvider(_noteId)).onLink;
+  void Function(List<int> path)? get _onTurnIntoNote =>
+      widget.onTurnIntoNote ??
+      ref.read(mindMapLinkHooksProvider(_noteId)).onTurnIntoNote;
+
   /// The app settings, or null in a host that has none (a bare host).
   AppSettings? _settings({bool watch = false}) {
     try {
@@ -281,7 +290,7 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
   @override
   bool canAct(MindMapKeyAction action) {
     if (action == MindMapKeyAction.closeMenu) return _menu.isShowing;
-    if (action == MindMapKeyAction.link && widget.onLink == null) return false;
+    if (action == MindMapKeyAction.link && _onLink == null) return false;
     return _keyNode != null;
   }
 
@@ -366,7 +375,7 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
       case MindMapKeyAction.toggleHints:
         _toggleHints();
       case MindMapKeyAction.link:
-        if (!central) widget.onLink?.call(path);
+        if (!central) _onLink?.call(path);
       case MindMapKeyAction.closeMenu:
         _closeMenu();
     }
@@ -591,6 +600,22 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
       if (card != null) _openMenu(card.node, event.position);
       return;
     }
+    // A press on a link chip or task box is theirs (D14, #362): it counts
+    // toward no double-click.
+    final measurer = _measurer;
+    if (card != null &&
+        measurer != null &&
+        mindMapNodeChipsTakePress(
+          card,
+          widget.viewport.toMap(event.localPosition),
+          widget.layout.metrics,
+          measurer,
+        )) {
+      _primaryDown = false;
+      _second = null;
+      _disarm();
+      return;
+    }
     _primaryDown = event.buttons & kPrimaryButton != 0;
     _second = card != null && card.key == _armed ? card.key : null;
   }
@@ -692,8 +717,8 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
     final canFold = node.children.isNotEmpty;
     final folded = (card?.hiddenCount ?? 0) > 0;
     final bracketed = node.text.contains('[') || node.text.contains(']');
-    final onLink = widget.onLink;
-    final onTurn = widget.onTurnIntoNote;
+    final onLink = _onLink;
+    final onTurn = _onTurnIntoNote;
     // A read-only vault disables every row: each one writes (R54).
     final write = _canWrite;
     final groups = mindMapNodeMenuGroups(
