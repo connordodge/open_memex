@@ -260,7 +260,9 @@ Future<VaultOpenOutcome> openHostedVault(
 /// whose reads fail into "not loaded" states while the queue accepts
 /// Today's text. A later probe that connects completes the open with that
 /// same composite, and its server `features` become
-/// [hostedSessionFeaturesProvider] (empty until then, D6). The desktop open
+/// [hostedSessionFeaturesProvider] (empty until then, D6). The client probes
+/// by itself when the server first answers one of its requests (a read, a
+/// poll, a save) before any of its probes was answered. The desktop open
 /// path ([openHostedVault]) is unchanged.
 ///
 /// It reads the saved token and builds the client as the open path does,
@@ -305,6 +307,9 @@ Future<VaultOpenOutcome> openHostedVaultOffline(
     accessToken: token,
     httpClient: ref.read(hostedHttpClientProvider),
     onConnectedProbe: _storeProbeFeatures(ref),
+    // A read or poll that the server answers before any probe does
+    // (no resume, no Retry) probes once, so the features arrive.
+    probeWhenAnswered: true,
   );
   final status = ref.read(hostedConnectionStatusProvider(server.id).notifier);
   // The launch probe that failed recorded the status; with none recorded
