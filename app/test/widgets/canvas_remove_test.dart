@@ -592,7 +592,9 @@ void main() {
         await r.backspace();
         await r.land();
 
-        expect(r.canvas.removes, isNotEmpty);
+        // Board order: Inbox zero habit goes first, is refused and ends the
+        // run: exactly one remove was sent.
+        expect(r.canvas.removes, [_wi369Rm(W369.inbox)]);
         expect(r.snackBarTexts, [wi369UpdateText]);
         expect(r.nodeIds(), {W369.weekly, W369.inbox, W369.reading, W369.q1});
         expect(r.toast, findsNothing);

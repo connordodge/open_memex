@@ -8,10 +8,15 @@
 //   where it was and keeps the step for the next Cmd Z.
 // - Undoing the drop of a selected card takes it out of the selection and
 //   leaves the rest of the selection alone.
+// - On a hosted vault without canvas_edits the undo of a drop shows
+//   `Update memex ...`, sends nothing and the card stays; a drag still
+//   undoes. A replay refused with method_not_allowed or a non-C1 HTTP 405
+//   shows the same snackbar, not `Could not undo`, and keeps the step.
 // Every test runs on macOS (desktop only).
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/memex_cli.dart';
+import 'package:open_memex_app/src/vault_access/hosted/hosted_client.dart';
 
 import '../support/canvas_robot.dart' show wi89Debounce;
 import '../support/canvas_seeds.dart';
@@ -20,6 +25,8 @@ import '../support/mac_editing.dart';
 
 Wi89Move _wi369Move(String noteId, Offset at) =>
     (canvasId: W369.board, noteId: noteId, x: at.dx, y: at.dy, zOrder: null);
+
+Wi367Remove _wi369Rm(String noteId) => (canvasId: W369.board, noteId: noteId);
 
 MemexException _wi369Internal(String operation) => MemexException.fromC1(
   operation,
@@ -184,6 +191,99 @@ void main() {
       },
       variant: macOnly,
     );
+  });
+
+  group('older hosted servers', () {
+    testWidgets(
+      'on a hosted vault without canvas_edits Cmd Z after a drop shows the update memex snackbar sends no remove and keeps the card',
+      (tester) async {
+        final r = await pumpWi369(tester, vault: wi369Hosted);
+        await r.dropGarden(const Offset(500, 300));
+        expect(r.canvas.adds, hasLength(1), reason: 'a drop still works');
+        final revision = r.revision;
+
+        await r.undo();
+
+        expect(r.snackBarTexts, [wi369UpdateText]);
+        expect(r.canvas.removes, isEmpty);
+        expect(r.nodeIds(), contains(W369.garden));
+        expect(r.revision, revision, reason: 'nothing was sent');
+      },
+      variant: macOnly,
+    );
+
+    testWidgets(
+      'on a hosted vault listing canvas_edits Cmd Z after a drop removes the card',
+      (tester) async {
+        final r = await pumpWi369(
+          tester,
+          vault: wi369Hosted,
+          features: const {'canvas_edits'},
+        );
+        await r.dropGarden(const Offset(500, 300));
+
+        await r.undo();
+
+        expect(r.canvas.removes, [_wi369Rm(W369.garden)]);
+        expect(r.nodeIds(), isNot(contains(W369.garden)));
+        expect(r.snackBarTexts, isEmpty);
+      },
+      variant: macOnly,
+    );
+
+    testWidgets(
+      'on a hosted vault without canvas_edits Cmd Z after a drag still moves the card back',
+      (tester) async {
+        final r = await pumpWi369(tester, vault: wi369Hosted);
+        await r.drag(W369.reading, const Offset(100, 150));
+
+        await r.undo();
+
+        expect(r.canvas.moves, hasLength(2));
+        expect(r.canvas.moves[1], _wi369Move(W369.reading, W369.readingAt));
+        expect(r.layoutAt(W369.reading), W369.readingAt);
+        expect(r.snackBarTexts, isEmpty);
+      },
+      variant: macOnly,
+    );
+
+    for (final refusal in <(String, Object Function())>[
+      (
+        'an undo refused with method_not_allowed shows the update memex snackbar not the could not undo error and keeps the step',
+        () => MemexException.fromC1('canvas remove', <String, Object?>{
+          'code': 'method_not_allowed',
+          'message': 'Method Not Allowed',
+        }),
+      ),
+      (
+        'an undo refused with a non C1 HTTP 405 shows the update memex snackbar not the could not undo error and keeps the step',
+        () => HostedStatusException('canvas remove', 405),
+      ),
+    ]) {
+      testWidgets(refusal.$1, (tester) async {
+        final r = await pumpWi369(
+          tester,
+          vault: wi369Hosted,
+          features: const {'canvas_edits'},
+        );
+        await r.dropGarden(const Offset(500, 300));
+        r.canvas.failWith = (op, _) => op == 'remove' ? refusal.$2() : null;
+
+        await r.undo();
+
+        expect(r.canvas.removes, [_wi369Rm(W369.garden)], reason: 'tried');
+        expect(r.snackBarTexts, [wi369UpdateText]);
+        expect(r.nodeIds(), contains(W369.garden), reason: 'card is back');
+
+        // The step is still on the stack: the next Cmd Z replays it.
+        r.canvas.failWith = null;
+        await _wi369DismissSnackBar(tester);
+        await r.undo();
+        expect(r.canvas.removes, hasLength(2));
+        expect(r.nodeIds(), isNot(contains(W369.garden)));
+        expect(r.snackBarTexts, isEmpty);
+      }, variant: macOnly);
+    }
   });
 
   group('selection', () {
