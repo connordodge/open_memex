@@ -109,6 +109,79 @@ void main() {
     expect(last.label, 'Below Time Out Market');
   });
 
+  test(
+    'an only child gives Above and Below slots in its top and bottom bands',
+    () {
+      expect(nodeByText(_doc, 'Sintra').children, hasLength(1));
+      final top = _at(_band('Pena Palace', 0.1), 'Cascais');
+      expect(top, isA<DropBetween>());
+      expect((top as DropBetween).parent.text, 'Sintra');
+      expect(top.index, 0);
+      expect(top.above, isNull);
+      expect(top.below?.text, 'Pena Palace');
+      expect(top.label, 'Above Pena Palace');
+
+      final bottom = _at(_band('Pena Palace', 0.9), 'Cascais');
+      expect(bottom, isA<DropBetween>());
+      expect((bottom as DropBetween).parent.text, 'Sintra');
+      expect(bottom.index, 1);
+      expect(bottom.above?.text, 'Pena Palace');
+      expect(bottom.below, isNull);
+      expect(bottom.label, 'Below Pena Palace');
+
+      // Its middle still moves into it.
+      final middle = _at(_band('Pena Palace', 0.5), 'Cascais');
+      expect(middle, isA<DropInto>());
+      expect(middle.label, 'Move into Pena Palace');
+    },
+  );
+
+  test('a gap slot between the dragged branch children is refused and a gap outside the column cancels', () {
+    final below = _rect('Time Out Market');
+    final gap = Offset(below.center.dx, below.top - 4);
+    // Dragging Eat & drink over the slot between its own children.
+    final refused = _at(gap, 'Eat & drink');
+    expect(refused, isA<DropRefused>());
+    expect((refused as DropRefused).target.text, 'Eat & drink');
+    expect(refused.label, 'Can\u2019t drop into its own branch');
+    // Dragging a sibling of theirs there is a slot.
+    expect(_at(gap, 'Cascais'), isA<DropBetween>());
+    // Left or right of the column, the gap is empty space.
+    expect(_at(Offset(below.left - 3, gap.dy), 'Cascais'), isA<DropCancel>());
+    expect(_at(Offset(below.right + 3, gap.dy), 'Cascais'), isA<DropCancel>());
+  });
+
+  test('the central card gives DropInto labelled Move into the title', () {
+    final over = _at(_rect(lisbonTitle).center, 'Cascais');
+    expect(over, isA<DropInto>());
+    expect(over.label, 'Move into $lisbonTitle');
+  });
+
+  test('a slot between main branches in Balanced carries its side and other slots carry none', () {
+    final main = _rect('Where to stay');
+    final mainGap = Offset(main.center.dx, main.top - 4);
+    final onMain = _at(mainGap, 'Cascais');
+    expect(onMain, isA<DropBetween>());
+    expect((onMain as DropBetween).parent.text, lisbonTitle);
+    expect(onMain.side, MindMapSide.right);
+    final leftMain = _rect('Day trips');
+    final onLeft = _at(Offset(leftMain.center.dx, leftMain.top + 1), 'Cascais');
+    expect((onLeft as DropBetween).side, MindMapSide.left);
+    final child = _rect('Time Out Market');
+    final onChild = _at(Offset(child.center.dx, child.top + 1), 'Cascais');
+    expect((onChild as DropBetween).side, isNull);
+    // Right layout: a main-branch slot names no side.
+    final rightMain = cardOf(_right, _doc, 'Where to stay').rect;
+    final inRight = _at(
+      Offset(rightMain.center.dx, rightMain.top + 1),
+      'Cascais',
+      right: true,
+    );
+    expect(inRight, isA<DropBetween>());
+    expect((inRight as DropBetween).parent.text, lisbonTitle);
+    expect(inRight.side, isNull);
+  });
+
   test('the bands split a card 30 40 30', () {
     for (final (f, into) in [
       (0.29, false),

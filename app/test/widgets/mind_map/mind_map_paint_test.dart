@@ -239,6 +239,32 @@ int _outlineThickness(_Shot shot, Rect card) {
 }
 
 void main() {
+  test('withTextScaler keeps every other style value', () {
+    final base = MindMapPaintStyle.standard;
+    expect(base.textScaler, TextScaler.noScaling);
+    const scaler = TextScaler.linear(2);
+    final scaled = base.withTextScaler(scaler);
+    expect(scaled.textScaler, scaler);
+    expect(scaled.background, base.background);
+    expect(scaled.centralFill, base.centralFill);
+    expect(scaled.centralBorder, base.centralBorder);
+    expect(scaled.mainFillBase, base.mainFillBase);
+    expect(scaled.nodeFill, base.nodeFill);
+    expect(scaled.nodeBorder, base.nodeBorder);
+    expect(scaled.text, base.text);
+    expect(scaled.nodeText, base.nodeText);
+    expect(scaled.meta, base.meta);
+    expect(scaled.placeholder, base.placeholder);
+    expect(scaled.accent, base.accent);
+    expect(scaled.accentGlow, base.accentGlow);
+    expect(scaled.shadow, base.shadow);
+    expect(scaled.info, base.info);
+    expect(scaled.infoBg, base.infoBg);
+    expect(scaled.agent, base.agent);
+    expect(scaled.badgeFill, base.badgeFill);
+    expect(scaled.branchHues, base.branchHues);
+  });
+
   group('decorations', () {
     testWidgets(
       'with no decorations a probe just outside each card reads the background',
@@ -259,10 +285,12 @@ void main() {
               reason: '${card.key} $p',
             );
           }
-          // Card fill 4 px inside the corners: undimmed, the role's fill.
+          // Card fill 5 px inside the corners (the boards' 1 px border sits
+          // inside the r12 central card and covers its arc at 4 px): undimmed,
+          // the role's fill.
           for (final p in [
-            Offset(r.left + 4, r.top + 4),
-            Offset(r.right - 4, r.bottom - 4),
+            Offset(r.left + 5, r.top + 5),
+            Offset(r.right - 5, r.bottom - 5),
           ]) {
             expect(
               shot.at(p.dx, p.dy),
@@ -521,6 +549,65 @@ void main() {
         reason: 'sized for the placeholder',
       );
     });
+
+    testWidgets(
+      'empty nodes read Empty and an empty central node reads Central idea',
+      (tester) async {
+        final doc = MindMapDocument.parse('', '- Alpha\n  - \n  - Bravo\n');
+        expect(doc.central.text.trim(), isEmpty);
+        final measure = FakeMeasure();
+        final layout = layoutWith(doc, measure: measure);
+        expect(layout.nodes, isNotEmpty);
+        expect(measure.calls, contains('Central idea|central'));
+        expect(measure.calls, contains('Empty|node'));
+        expect(measure.calls, isNot(contains('Empty|central')));
+        expect(mindMapPlaceholder(MindMapRole.central), 'Central idea');
+        expect(mindMapPlaceholder(MindMapRole.node), 'Empty');
+        expect(mindMapPlaceholder(MindMapRole.mainBranch), 'Empty');
+      },
+    );
+
+    testWidgets(
+      'an empty central node edited reads the derived editing placeholder and otherwise fg3',
+      (tester) async {
+        final style = MindMapPaintStyle.standard;
+        expect(style.editingPlaceholder, _near(const Color(0xFFB8B7B1), 3));
+        final doc = MindMapDocument.parse('', '- Alpha\n');
+        final layout = layoutMindMap(
+          doc,
+          const MindMapViewState(),
+          MindMapMetrics.desktop,
+          mindMapTextMeasurer(MindMapMetrics.desktop),
+        );
+        final central = layout.nodes['c']!;
+        double brightest(_Shot shot) {
+          final inner = central.rect.deflate(3);
+          var best = 0.0;
+          for (var y = inner.top; y < inner.bottom; y += 1 / _scale) {
+            for (var x = inner.left; x < inner.right; x += 1 / _scale) {
+              best = math.max(best, _luma(shot.at(x, y)));
+            }
+          }
+          return best;
+        }
+
+        final plain = await _render(tester, layout);
+        final edited = await _render(
+          tester,
+          layout,
+          decorations: const MindMapDecorations(editing: 'c'),
+        );
+        expect(brightest(plain), lessThanOrEqualTo(_luma(OmColors.fg3) + 12));
+        // The edited placeholder is the lighter derived colour, not fg0.
+        expect(
+          brightest(edited),
+          inInclusiveRange(
+            _luma(OmColors.fg3) + 40,
+            _luma(const Color(0xFFB8B7B1)) + 6,
+          ),
+        );
+      },
+    );
   });
 
   group('boards (AC 23)', () {
@@ -537,11 +624,21 @@ void main() {
       required List<Offset> probes,
     }) async {
       final doc = lisbonDoc(ginjinha: ginjinha);
+      // The boards' card widths come from the font the design was drawn in,
+      // which a test machine does not have: card widths use the board text
+      // widths, heights the real measurer's (the layout rules stay real).
+      final real = mindMapTextMeasurer(MindMapMetrics.desktop);
+      final boardWidths = boardTextWidths();
       final layout = layoutMindMap(
         doc,
         lisbonViewState(style).forDocument(doc),
         MindMapMetrics.desktop,
-        mindMapTextMeasurer(MindMapMetrics.desktop),
+        MindMapMeasurer(
+          (text, role) => Size(
+            boardWidths[text] ?? real.measure(text, role).width,
+            real.measure(text, role).height,
+          ),
+        ),
       );
       expect(layout.nodes, isNotEmpty, reason: 'the map is laid out');
       final centralRect = layout.nodes['c']!.rect;

@@ -97,4 +97,37 @@ void main() {
       expect(half.nodes['0']!.opacity, 1);
     },
   );
+
+  test('lerpLayout interpolates a moved node connector and a new node connector starts at its parent', () {
+    final docA = MindMapDocument.parse('Reflow', '- Alpha\n- Bravo\n');
+    final docB = MindMapDocument.parse(
+      'Reflow',
+      '- Alpha\n  - a one\n- Bravo\n- Charlie\n',
+    );
+    final a = layoutWith(docA, viewState: _right);
+    final b = layoutWith(docB, viewState: _right);
+    final connA = a.nodes['1']!.connector;
+    final connB = b.nodes['1']!.connector;
+    expect(connA, hasLength(4));
+    expect(connB, hasLength(4));
+    expect(connA, isNot(connB));
+    final half = lerpLayout(a, b, 0.5).nodes['1']!.connector;
+    expect(half, hasLength(4));
+    for (var i = 0; i < 4; i++) {
+      expect(half[i].dx, closeTo((connA[i].dx + connB[i].dx) / 2, 0.01));
+      expect(half[i].dy, closeTo((connA[i].dy + connB[i].dy) / 2, 0.01));
+    }
+    // A new node's connector collapses onto its parent's outer edge at t ~ 0.
+    final early = lerpLayout(a, b, 0.001);
+    final parent = early.nodes['0']!.rect;
+    for (final p in early.nodes['0.0']!.connector) {
+      expect(p.dx, closeTo(parent.right, 0.5));
+      expect(p.dy, closeTo(parent.center.dy, 0.5));
+    }
+    // A new main branch (no parent card but the centre) grows from the centre.
+    final charlie = lerpLayout(a, b, 0.001).nodes['2']!;
+    final centre = early.nodes['c']!.rect;
+    expect(charlie.rect.center.dx, closeTo(centre.right, 0.5));
+    expect(charlie.opacity, closeTo(0.001, 0.01));
+  });
 }

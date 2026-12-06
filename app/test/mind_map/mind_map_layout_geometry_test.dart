@@ -53,33 +53,6 @@ const _weightsBody =
 MindMapSide _sideOf(MindMapLayout l, MindMapDocument d, String text) =>
     cardOf(l, d, text).side;
 
-/// D2 (Right layout, 100%): card top-left and width per text; width null
-/// where the card holds more than text (task box, chip, marker, badge).
-const _d2Central = (511.41, 463.0);
-const _d2Cards = <(String, double, double, double?)>[
-  ('Trip to Lisbon', 511.41, 463.0, 184.8),
-  ('Getting there', 744.19, 205.0, 135.09),
-  ('Flights booked', 923.30, 186.0, null),
-  ('Metro from airport', 923.30, 230.0, 157.59),
-  ('Where to stay', 744.19, 305.0, 135.09),
-  ('Lisbon stays', 923.30, 286.0, null),
-  ('Book by Friday', 923.30, 330.0, null),
-  ('Eat & drink', 744.19, 449.0, 118.0),
-  ('Pastéis de nata', 906.19, 408.0, 135.30),
-  ('Manteigaria', 1085.48, 386.0, 105.59),
-  ('Belém bakery', 1085.48, 430.0, 113.0),
-  ('Time Out Market', 906.19, 474.0, 135.30),
-  ('Ginjinha in Rossio', 906.19, 518.0, 157.59),
-  ('See', 744.19, 615.0, 49.59),
-  ('Tram 28', 837.80, 574.0, null),
-  ('Belém Tower', 837.80, 618.0, 105.59),
-  ('Miradouros', 837.80, 662.0, null),
-  ('Day trips', 744.19, 737.0, 100.89),
-  ('Sintra', 889.09, 718.0, 68.50),
-  ('Pena Palace', 1001.69, 718.0, 105.59),
-  ('Cascais', 889.09, 762.0, 75.89),
-];
-
 /// D1 (Balanced, drawn at 90%): the inner-edge x (left edge on the right
 /// side, right edge on the left side) and top per text. Pastéis de nata is
 /// drawn lifted (selected); its slot is 2 px (1.8 at 90%) lower.
@@ -105,18 +78,6 @@ const _d1Cards = <(String, double, double)>[
   ('Pena Palace', 455.77, 520.60),
   ('Cascais', 557.02, 560.20),
 ];
-
-/// Text widths that make the boards' plain cards (card = 13 + text + 13;
-/// central 26.8 each side).
-Map<String, double> _boardTextWidths() => {
-  for (final (text, _, _, w) in _d2Cards)
-    if (w != null) text: w - (text == lisbonTitle ? 53.6 : 26),
-  'Flights booked': 89,
-  'Book by Friday': 90,
-  'Lisbon stays': 76,
-  'Tram 28': 50.89,
-  'Miradouros': 69,
-};
 
 void main() {
   test('laying out the same map twice gives equal rects for every node', () {
@@ -222,19 +183,19 @@ void main() {
     final layout = layoutWith(
       doc,
       viewState: lisbonViewState(MindMapLayoutStyle.right),
-      measure: FakeMeasure(widths: _boardTextWidths()),
+      measure: FakeMeasure(widths: boardTextWidths()),
     );
     final central = cardOf(layout, doc, lisbonTitle).rect;
-    for (final (text, x, y, w) in _d2Cards) {
+    for (final (text, x, y, w) in boardD2Cards) {
       final r = cardOf(layout, doc, text).rect;
       expect(
         r.left - central.left,
-        closeTo(x - _d2Central.$1, 0.25),
+        closeTo(x - boardD2Central.$1, 0.25),
         reason: text,
       );
       expect(
         r.top - central.top,
-        closeTo(y - _d2Central.$2, 0.25),
+        closeTo(y - boardD2Central.$2, 0.25),
         reason: text,
       );
       if (w != null) expect(r.width, closeTo(w, 0.25), reason: text);
@@ -250,7 +211,7 @@ void main() {
     final layout = layoutWith(
       doc,
       viewState: lisbonViewState(MindMapLayoutStyle.balanced),
-      measure: FakeMeasure(widths: _boardTextWidths()),
+      measure: FakeMeasure(widths: boardTextWidths()),
     );
     final central = cardOf(layout, doc, lisbonTitle).rect;
     for (final (text, x, y) in _d1Cards) {

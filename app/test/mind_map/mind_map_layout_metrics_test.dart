@@ -237,4 +237,16 @@ void main() {
       ]);
     });
   });
+
+  test('two nodes with the same text and role are measured once and a different role again', () {
+    final doc = MindMapDocument.parse(
+      'Twins',
+      '- same\n  - same\n  - same\n- other\n  - same\n',
+    );
+    final measure = FakeMeasure();
+    layoutWith(doc, measure: measure);
+    // Main branch "same" once; the three child "same" cards share one call.
+    expect(measure.calls.where((c) => c == 'same|mainBranch'), hasLength(1));
+    expect(measure.calls.where((c) => c == 'same|node'), hasLength(1));
+  });
 }
