@@ -397,6 +397,26 @@ void main() {
       },
     );
 
+    testWidgets('a short map title keeps the back chip hugging its text', (
+      tester,
+    ) async {
+      final h = await wi362Pump(tester);
+
+      await h.click(h.linkChip('1.0'));
+
+      expect(h.textUnder(h.backChip), '←TriptoLisbon');
+      final box = tester.getRect(h.backChip);
+      final text = tester.getRect(
+        find.descendant(
+          of: h.backChip,
+          matching: find.text('← Trip to Lisbon'),
+        ),
+      );
+      // 8 px padding and a 1 px border on each side of the text, no more.
+      expect(box.width, lessThan(kMapBackChipMaxWidth - 40));
+      expect(box.width - text.width, closeTo(18, 2.5));
+    });
+
     testWidgets(
       'a long map title keeps the back chip at most 200 px wide and a button',
       (tester) async {
