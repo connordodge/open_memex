@@ -809,9 +809,11 @@ void main() {
     // which only carries the device pixel ratio.
     Rect semanticsGlobalRect(SemanticsNode node) {
       var rect = node.rect;
-      for (SemanticsNode? n = node; n?.parent != null; n = n!.parent) {
-        final t = n!.transform;
+      SemanticsNode? n = node;
+      while (n != null && n.parent != null) {
+        final t = n.transform;
         if (t != null) rect = MatrixUtils.transformRect(t, rect);
+        n = n.parent;
       }
       return rect;
     }
