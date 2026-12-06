@@ -58,8 +58,15 @@ const _small =
     '- Where to stay\n'
     '- Eat & drink\n';
 
-/// [_small] with a new child under Eat & drink (index key 2.0).
-const _smallPlusOne = '$_small  - Pastéis de nata\n';
+/// [_small] with a new child under Getting there (index key 0.1, on the
+/// right of the centre: a live change never pans the map to show it, so the
+/// new node has to land inside the map area on its own).
+const _smallPlusOne =
+    '- Getting there\n'
+    '  - Metro from airport\n'
+    '  - Airport bus\n'
+    '- Where to stay\n'
+    '- Eat & drink\n';
 
 List<int> _rgb(Color c) => [
   (c.r * 255).round(),
@@ -390,9 +397,9 @@ void main() {
         );
 
         await h.externalChange(body: _smallPlusOne);
-        expect(h.node('2.0'), findsOneWidget);
+        expect(h.node('0.1'), findsOneWidget);
         expect(h.ms.selection, [0]);
-        final r = h.rectOf('2.0');
+        final r = h.rectOf('0.1');
         expect(await h.pixel(Offset(r.center.dx, r.top + 1)), _isAgent);
         expect(h.shows('updated · just now', under: h.view), isTrue);
         // Nodes that were there before do not glow.
@@ -410,13 +417,53 @@ void main() {
         h.clock.advance(const Duration(milliseconds: 400));
         await h.settle();
         expect(h.shows('updated · just now', under: h.view), isFalse);
-        final after = h.rectOf('2.0');
+        final after = h.rectOf('0.1');
         expect(
           await h.pixel(Offset(after.center.dx, after.top + 1)),
           isNot(_isAgent),
         );
       },
     );
+  });
+
+  group('live updates never move the viewport (R37, R53, ruling Q1)', () {
+    testWidgets('a live change adding nodes out of view never pans or zooms', (
+      tester,
+    ) async {
+      final tall = [
+        '- Alpha',
+        for (var i = 0; i < 12; i++) '  - child $i',
+        '- Omega',
+        '',
+      ].join('\n');
+      final h = await pumpMindMap(tester, body: tall);
+      expect(h.view, findsOneWidget);
+      h.viewportApi.actualSize();
+      await h.settle();
+      expect(h.ms.selection, isNull);
+      final offset = h.viewport!.offset;
+      final zoom = h.viewport!.zoom;
+      final omega = h.rectOf('1');
+
+      await h.externalChange(
+        body: [
+          '- Alpha',
+          for (var i = 0; i < 12; i++) '  - child $i',
+          for (var i = 0; i < 30; i++) '  - added $i',
+          '- Omega',
+          '',
+        ].join('\n'),
+      );
+      expect(h.node('0.41'), findsOneWidget);
+      expect(
+        h.canvasRect.overlaps(h.rectOf('0.41')),
+        isFalse,
+        reason: 'the new node is out of view',
+      );
+      expect(h.viewport!.offset, offset);
+      expect(h.viewport!.zoom, zoom);
+      expect(h.rectOf('1').left, closeTo(omega.left, 0.5));
+    });
   });
 
   group('errors and gates (R54, R55)', () {
@@ -454,7 +501,6 @@ void main() {
       'on a vault that cannot be written the Layout menu and Undo are disabled and clicking still selects',
       (tester) async {
         final semantics = tester.ensureSemantics();
-        addTearDown(semantics.dispose);
         final h = await pumpMindMap(tester, canWrite: false);
         expect(h.view, findsOneWidget);
         final layout = find.byKey(const Key('mind-map-layout-button'));
@@ -476,6 +522,7 @@ void main() {
 
         await h.tapNode('0');
         expect(h.ms.selection, [0]);
+        semantics.dispose();
       },
     );
 

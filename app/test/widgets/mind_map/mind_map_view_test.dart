@@ -298,6 +298,9 @@ void main() {
         greaterThan(50),
       );
 
+      // Unmount the first scope so its container timers are cancelled before
+      // the second container is mounted (riverpod reuses the scope element).
+      await tester.pumpWidget(const SizedBox());
       final second = await pumpMindMap(tester);
       expect(identical(second.container, first.container), isFalse);
       _expectRect(second.rectOf('c'), fitted);
@@ -422,12 +425,92 @@ void main() {
     });
   });
 
+  group('mouse wheel and keeping in view (R37, R43)', () {
+    testWidgets(
+      'a mouse wheel pans and with command it zooms about the pointer',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        expect(h.view, findsOneWidget);
+        final wheel = TestPointer(9, PointerDeviceKind.mouse);
+        final at = h.canvasRect.center + const Offset(120, 40);
+        await tester.sendEventToBinding(wheel.hover(at));
+        final start = h.viewport!;
+
+        await tester.sendEventToBinding(wheel.scroll(const Offset(30, 50)));
+        await h.settle();
+        expect(h.viewport!.zoom, start.zoom, reason: 'a plain wheel only pans');
+        expect(h.viewport!.offset.dx, closeTo(start.offset.dx - 30, 1e-6));
+        expect(h.viewport!.offset.dy, closeTo(start.offset.dy - 50, 1e-6));
+
+        final before = h.viewport!;
+        final local = at - h.canvasRect.topLeft;
+        final under = before.toMap(local);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendEventToBinding(wheel.scroll(const Offset(0, -120)));
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await h.settle();
+        final zoomed = h.viewport!;
+        expect(
+          zoomed.zoom,
+          greaterThan(before.zoom),
+          reason: 'wheel up zooms in',
+        );
+        final seen = zoomed.offset + under * zoomed.zoom;
+        expect(seen.dx, closeTo(local.dx, 1e-6));
+        expect(seen.dy, closeTo(local.dy, 1e-6));
+        expect(zoomed.offset, isNot(before.offset));
+      },
+    );
+
+    testWidgets('keeping a rect in view moves the least and leaves a margin', (
+      tester,
+    ) async {
+      final h = await pumpMindMap(tester);
+      expect(h.view, findsOneWidget);
+      final area = h.canvasRect;
+      final vp = h.viewport!;
+      final card = h.rectOf('2');
+      Rect mapRect(Rect screen) => Rect.fromPoints(
+        vp.toMap(screen.topLeft - area.topLeft),
+        vp.toMap(screen.bottomRight - area.topLeft),
+      );
+
+      // Already inside: nothing moves.
+      final inside = vp.offset;
+      h.viewportApi.keepInView(mapRect(card));
+      expect(h.viewport!.offset, inside);
+
+      // A rect below the bottom edge ends a margin above it, panned only
+      // along y.
+      final below = mapRect(card)
+          .shift(Offset(0, (area.bottom - card.top + 200) / vp.zoom));
+      h.viewportApi.keepInView(below);
+      await h.settle();
+      final moved = h.viewport!;
+      expect(moved.zoom, vp.zoom);
+      expect(moved.offset.dx, vp.offset.dx);
+      expect(
+        moved.toView(below).bottom,
+        closeTo(area.height - kMindMapKeepInViewMargin, 1e-6),
+      );
+
+      // A rect left of the area ends a margin inside its left edge.
+      final left = mapRect(card)
+          .shift(Offset(-(card.left - area.left + 500) / vp.zoom, 0));
+      h.viewportApi.keepInView(left);
+      final shifted = h.viewport!;
+      expect(
+        shifted.toView(left).left,
+        closeTo(kMindMapKeepInViewMargin, 1e-6),
+      );
+    });
+  });
+
   group('cluster (R33, R48)', () {
     testWidgets(
       'Undo is disabled on a fresh map, enabled after a fold and undoes on tap',
       (tester) async {
         final semantics = tester.ensureSemantics();
-        addTearDown(semantics.dispose);
         final h = await pumpMindMap(tester);
         expect(h.view, findsOneWidget);
         final undo = h.byKey('mind-map-undo');
@@ -456,6 +539,7 @@ void main() {
           tester.getSemantics(undo),
           isSemantics(hasEnabledState: true, isEnabled: false),
         );
+        semantics.dispose();
       },
     );
 
@@ -603,17 +687,14 @@ void main() {
     testWidgets(
       'after a fold that would move the selected node out of view it stays inside the viewport',
       (tester) async {
-        final h = await pumpMindMap(
-          tester,
-          body: _tall(),
-          viewState: _tallFolded,
-        );
+        final h = await pumpMindMap(tester, body: _tall(), viewState: _right);
         expect(h.view, findsOneWidget);
         await h.tapNode('1');
         expect(h.ms.selection, [1]);
-        // Pan Omega down to the bottom edge of the map area.
+        h.viewportApi.actualSize();
+        await h.settle();
         final area = h.canvasRect;
-        final dy = (area.bottom - 70) - h.rectOf('1').bottom;
+        final dy = (area.top + 70) - h.rectOf('1').top;
         await tester.dragFrom(
           h.emptyPoint(),
           Offset(0, dy),
@@ -622,16 +703,21 @@ void main() {
         await h.settle();
         final before = h.rectOf('1');
         _expectInside(area, [before], reason: 'Omega before');
-        expect(area.bottom - before.bottom, lessThan(150));
+        final offset = h.viewport!.offset;
 
-        // Unfolding Alpha's twenty children pushes Omega far down.
-        h.map.run(const ToggleFold([0]));
+        // Folding Alpha's twenty children pulls Omega far up, out of view.
+        h.map.run(const FoldSiblings([1]));
         await h.settle(10);
         expect(h.ms.selection, [1]);
         final after = h.rectOf('1');
-        _expectInside(area, [after], reason: 'Omega after the unfold');
+        _expectInside(area, [after], reason: 'Omega after the fold');
+        expect(
+          h.viewport!.offset,
+          isNot(offset),
+          reason: 'the map panned to keep Omega in view',
+        );
         // The least pan: Omega ends near the edge it left by, not centred.
-        expect(area.bottom - after.bottom, lessThan(120));
+        expect(after.top - area.top, lessThan(60));
       },
     );
 
