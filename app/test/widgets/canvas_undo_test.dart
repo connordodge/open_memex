@@ -79,7 +79,7 @@ void main() {
         expect(r.canvas.adds, [_wi369Add(W369.garden, at)]);
         expect(r.nodeIds(), contains(W369.garden));
 
-        await r.clickEmpty();
+        // Straight after the drop, with no click in between.
         await r.undo();
         expect(r.canvas.removes, [_wi369Rm(W369.garden)]);
         expect(r.canvas.adds, hasLength(1));
