@@ -162,5 +162,30 @@ void main() {
       expect(typed.single.kind, PaletteNoteKind.mindMap);
       expect(typed.single.title, 'Trip to Lisbon');
     });
+
+    test('a mind map result meta reads mind map and its age and a note meta keeps its kind', () async {
+      final db = FakeVaultDb.v5()
+        ..seedNote(
+          id: 'm-lisbon',
+          title: 'Trip to Lisbon',
+          role: 'mind-map',
+          updatedAt: _hoursAgo(1),
+        )
+        ..seedNote(
+          id: 'n-packing',
+          title: 'Packing list',
+          updatedAt: _hoursAgo(3),
+        );
+      final c = _container(canWrite: true, db: db);
+      await pumpEventQueue();
+
+      final recent = {
+        for (final r in c.read(paletteTitlesSourceProvider)('')) r.noteId: r,
+      };
+      expect(recent['m-lisbon']!.meta, 'mind map · 1 h ago');
+      expect(recent['n-packing']!.meta, 'note · 3 h ago');
+      final typed = c.read(paletteTitlesSourceProvider)('lisbon');
+      expect(typed.single.meta, 'mind map · 1 h ago');
+    });
   });
 }

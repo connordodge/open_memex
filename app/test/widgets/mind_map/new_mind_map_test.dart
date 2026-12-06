@@ -221,7 +221,9 @@ void main() {
           isNot(contains(virtualId)),
           reason: 'the virtual tab is never written',
         );
-        expect([for (final t in h.persistedTabs) t.id], [mindMapPumpTextId]);
+        // Lead Q3: the tab navigated in place onto the untitled new map is
+        // left out of ui_state, as the virtual Today tab is (R21, TD7).
+        expect([for (final t in h.persistedTabs) t.id], isEmpty);
 
         h.tabs.back();
         await h.settle();

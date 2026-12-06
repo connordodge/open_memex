@@ -298,12 +298,15 @@ void main() {
       final map = rowOf(PaletteCommand.newMindMap);
       final canvas = rowOf(PaletteCommand.newCanvas);
       expect(map, findsOneWidget);
+      // Typed `new` keeps #77 fuzzy ranking (lead Q4): New note, New
+      // canvas, New mind map. The board draws the pack order; the region is
+      // anchored on the map row wherever it lands.
       expect(
         tester.getRect(note).top,
-        lessThan(tester.getRect(map).top),
-        reason: 'New note, New mind map, New canvas',
+        lessThan(tester.getRect(canvas).top),
+        reason: 'New note, New canvas, New mind map',
       );
-      expect(tester.getRect(map).top, lessThan(tester.getRect(canvas).top));
+      expect(tester.getRect(canvas).top, lessThan(tester.getRect(map).top));
 
       // Select the row (the board highlights it).
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);

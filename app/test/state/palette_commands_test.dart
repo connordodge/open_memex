@@ -132,13 +132,14 @@ void main() {
     );
   });
 
-  test('a writable vault lists New note New mind map and New canvas when typing new', () {
+  test('a writable vault lists New note New canvas and New mind map when typing new', () {
     final rig = _Wi77Commands();
 
+    // #77 fuzzy ranking: the shorter prefix match scores higher (lead Q4).
     expect(rig.commands('new'), [
       PaletteCommand.newNote,
-      PaletteCommand.newMindMap,
       PaletteCommand.newCanvas,
+      PaletteCommand.newMindMap,
     ]);
   });
 
