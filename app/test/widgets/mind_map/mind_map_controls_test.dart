@@ -69,6 +69,18 @@ Finder _ring(Finder control) => find.descendant(
   }),
 );
 
+/// What a screen reader's double tap does: the tap action of the semantics
+/// node [target] shows (no pointer event).
+void _readerTap(WidgetTester tester, Finder target) {
+  final node = tester.getSemantics(target);
+  expect(
+    node.getSemanticsData().hasAction(SemanticsAction.tap),
+    isTrue,
+    reason: '$target has no tap action',
+  );
+  node.owner!.performAction(node.id, SemanticsAction.tap);
+}
+
 void main() {
   holdFontFetches();
 
@@ -274,6 +286,95 @@ void main() {
         expect(h.reveal.requests, hasLength(1));
       },
     );
+
+    testWidgets(
+      'a screen reader tap runs the Map and Text segments in both views',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final h = await pumpMindMap(tester);
+        const tab = NoteTab(mindMapPumpId);
+        expect(h.view, findsOneWidget);
+        final text = h.byKey('mind-map-mode-text');
+        expect(
+          tester.getSemantics(text),
+          isSemantics(
+            isButton: true,
+            hasTapAction: true,
+            hasSelectedState: true,
+            isSelected: false,
+          ),
+          reason: 'the Text segment of the map top bar',
+        );
+        _readerTap(tester, text);
+        await h.settle();
+        expect(h.modeOf(tab), MindMapViewMode.text);
+
+        final map = h.byKey('mind-map-mode-map');
+        expect(
+          tester.getSemantics(map),
+          isSemantics(
+            isButton: true,
+            hasTapAction: true,
+            hasSelectedState: true,
+            isSelected: false,
+          ),
+          reason: 'the Map segment of the Text view toolbar',
+        );
+        _readerTap(tester, map);
+        await h.settle();
+        expect(h.modeOf(tab), MindMapViewMode.map);
+        expect(h.view, findsOneWidget);
+        semantics.dispose();
+      },
+    );
+
+    testWidgets('a screen reader tap runs the Text badge', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final h = await pumpMindMap(tester, body: _withParagraph);
+      final badge = h.byKey('mind-map-text-badge');
+      expect(badge, findsOneWidget);
+      expect(
+        tester.getSemantics(badge),
+        isSemantics(
+          label: 'Text outside the list',
+          isButton: true,
+          hasTapAction: true,
+        ),
+      );
+      _readerTap(tester, badge);
+      await h.settle();
+      expect(h.modeOf(const NoteTab(mindMapPumpId)), MindMapViewMode.text);
+      expect(h.reveal.requests, hasLength(1));
+      semantics.dispose();
+    });
+
+    testWidgets('a screen reader tap runs the conflict banner buttons', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final h = await conflicted(tester, name: 'Eat & drink');
+      final resolve = h.byKey('mind-map-conflict-resolve');
+      final reload = h.byKey('mind-map-conflict-reload');
+      for (final button in [resolve, reload]) {
+        expect(
+          tester.getSemantics(button),
+          isSemantics(isButton: true, hasTapAction: true),
+        );
+      }
+      _readerTap(tester, resolve);
+      await h.settle();
+      expect(h.modeOf(const NoteTab(mindMapPumpId)), MindMapViewMode.text);
+      expect(h.reveal.requests, hasLength(1));
+      expect(h.editor.reloads, 0);
+
+      await h.shortcut(1);
+      expect(h.byKey('mind-map-conflict-banner'), findsOneWidget);
+      _readerTap(tester, h.byKey('mind-map-conflict-reload'));
+      await h.settle();
+      expect(h.editor.reloads, 1);
+      expect(h.byKey('mind-map-conflict-banner'), findsNothing);
+      semantics.dispose();
+    });
 
     testWidgets(
       'Tab and Enter on the conflict banner buttons resolve and reload',
