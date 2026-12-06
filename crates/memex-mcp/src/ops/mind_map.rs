@@ -121,4 +121,3 @@ pub fn merge(note_id: &str, stored: &Value, view: Value) -> Result<Value, CodedE
         )),
     }
 }
-
