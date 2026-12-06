@@ -18,6 +18,14 @@
 // is printed), and the component's own size is pinned separately. Each
 // prints a `WI361 mismatch` line for the PR body.
 //
+// Per-board bounds (lead ruling #361 Q5, as #359 Q3 and #362 Q1): D3-01
+// keeps the pack's 3%. FA2 (6%) and D3-18 (5%) are text crops whose
+// residual is glyph and text rasterization (Sketch draws Pixel Operator
+// 1-2 px lower than Flutter); their layout stays pinned within 1 px.
+// D3-19 (11%) adds #77's accent highlight on the matched `New`, which the
+// board does not draw, on top of that rasterization. No other board gets
+// these bounds.
+//
 // This file does not call holdFontFetches(): flutter_test_config.dart
 // preloads the bundled fonts.
 import 'dart:io';
@@ -36,6 +44,16 @@ const _packDir = '../design/348-mind-maps/packs/361';
 
 /// The pack's golden tolerance, in percent of the region's pixels.
 const _tolerance = 3.0;
+
+/// Lead ruling Q5: FA2's bound (text and glyph rasterization).
+const _toleranceFa2 = 6.0;
+
+/// Lead ruling Q5: D3-18's bound (text and glyph rasterization).
+const _toleranceD318 = 5.0;
+
+/// Lead ruling Q5: D3-19's bound (rasterization plus #77's accent
+/// highlight on the matched text).
+const _toleranceD319 = 11.0;
 
 /// How far (px) a region may be registered against the board.
 const _slack = 4;
@@ -252,7 +270,7 @@ void main() {
         Rect.fromCenter(center: card.center, width: 226, height: 94),
         Rect.fromCenter(center: const Offset(855, 490), width: 226, height: 94),
       );
-      expect(percent, lessThanOrEqualTo(_tolerance), reason: 'FA2');
+      expect(percent, lessThanOrEqualTo(_toleranceFa2), reason: 'FA2');
     },
   );
 
@@ -279,7 +297,7 @@ void main() {
         region,
         const Rect.fromLTWH(17, 112, 268, 116),
       );
-      expect(percent, lessThanOrEqualTo(_tolerance), reason: 'D3-18');
+      expect(percent, lessThanOrEqualTo(_toleranceD318), reason: 'D3-18');
     },
   );
 
@@ -328,7 +346,7 @@ void main() {
         Rect.fromLTWH(row.left, row.top, 200, 32),
         const Rect.fromLTWH(68, 151, 200, 32),
       );
-      expect(percent, lessThanOrEqualTo(_tolerance), reason: 'D3-19');
+      expect(percent, lessThanOrEqualTo(_toleranceD319), reason: 'D3-19');
     },
   );
 }
