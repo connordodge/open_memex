@@ -3,9 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../db.dart' show NoteListItem;
 import '../mind_map/mind_map_document.dart' show mindMapRole;
 import '../state/canvas_state.dart';
+import '../state/mind_map_list.dart';
 import '../state/mind_map_view_providers.dart' show mindMapModeKey;
+import '../state/new_mind_map.dart' show mindMapHandoffsProvider;
 import '../state/pending_saves.dart';
 import '../state/revision_poller.dart';
 import '../state/tab_not_loaded.dart';
@@ -23,6 +26,7 @@ import '../widgets/command_palette/command_palette_keys.dart';
 import '../widgets/graph/graph_view.dart';
 import '../widgets/hosted/not_loaded_state.dart';
 import '../widgets/mind_map/mind_map_note_host.dart';
+import '../widgets/mind_map/mind_map_view.dart' show MindMapView;
 import '../widgets/note_editor.dart';
 import '../widgets/outline/outline_keys.dart';
 import '../widgets/right_panel.dart';
@@ -221,6 +225,15 @@ class _TabChip extends ConsumerWidget {
     // A hosted save of this note waits for the vault server (#102).
     final pending =
         tab is NoteTab && ref.watch(notePendingSaveProvider(tab.id));
+    // A mind map's chip shows the map glyph (R76), a new map's too.
+    final map =
+        tab is VirtualMindMapTab ||
+        (tab is NoteTab &&
+            watchVaultValue(
+              ref,
+              mindMapsAsyncProvider,
+              const <NoteListItem>[],
+            ).any((m) => m.id == tab.id));
     return Padding(
       padding: const EdgeInsets.only(right: 4),
       child: MouseRegion(
@@ -246,11 +259,13 @@ class _TabChip extends ConsumerWidget {
                   children: [
                     Icon(
                       switch (tab) {
+                        NoteTab() when map => LucideIcons.network,
                         NoteTab() => LucideIcons.fileText,
                         CanvasTab() => LucideIcons.layoutDashboard,
                         GraphTab() => LucideIcons.network,
                       },
-                      size: 11,
+                      // A map's glyph is 12 px (pack 361, "Tab chip").
+                      size: map ? 12 : 11,
                       color: active ? OmColors.fg1 : OmColors.fg3,
                     ),
                     const SizedBox(width: 6),
@@ -353,6 +368,14 @@ class _TabBody extends ConsumerWidget {
         ),
       );
     }
+    // A new map not yet created (#361, TD7): its Map view, no note read.
+    if (active is VirtualMindMapTab) {
+      return MindMapView(
+        key: ValueKey('new-mind-map-${active.id}'),
+        noteId: active.id,
+        tabId: active.tabId,
+      );
+    }
     final notLoadedServer = ref.watch(tabNotLoadedProvider(active));
     if (notLoadedServer != null) {
       return NotLoadedState(
@@ -361,7 +384,10 @@ class _TabBody extends ConsumerWidget {
       );
     }
     if (active is NoteTab) {
-      if (_mindMapShown(ref, active.id)) {
+      // A map just created from a new map goes straight to its host, which
+      // hands it what the new map held (TD7).
+      if (_mindMapShown(ref, active.id) ||
+          ref.read(mindMapHandoffsProvider).containsKey(active.id)) {
         return MindMapNoteHost(
           key: ValueKey('mind-map-host-${active.tabId}-${active.id}'),
           noteId: active.id,

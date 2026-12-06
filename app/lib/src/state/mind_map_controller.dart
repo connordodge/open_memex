@@ -189,13 +189,45 @@ class _Known {
 Map<String, Object?> _meaning(Object? json) =>
     MindMapViewState.fromJson(json).toJson();
 
+/// What a map not yet created hands to its note's controller once the note
+/// exists (#361, TD7): the body and view state its writes held, its
+/// selection, its open edit and its undo history.
+class MindMapHandoff {
+  MindMapHandoff._(
+    this._body,
+    this._mindMap,
+    this._selection,
+    this._session,
+    this._undo,
+    this._redo,
+  );
+
+  final String _body;
+  final Map<String, Object?>? _mindMap;
+  final List<int>? _selection;
+  final _Session? _session;
+  final List<_Step> _undo;
+  final List<_Step> _redo;
+}
+
 /// One open map's controller (TD5).
 class MindMapController extends StateNotifier<MindMapControllerState> {
   MindMapController(this._ref, this.noteId)
     : super(MindMapControllerState(doc: MindMapDocument.parse('', ''))) {
     final editor = _ref.read(editorControllerProvider);
     _seenRevision = editor.externalRevision;
-    if (_editor.activeNoteId == noteId) _follow(editor);
+    if (VirtualMindMapTab.isVirtualId(noteId)) {
+      // A map not yet created (#361, TD7): an empty, untitled map whose
+      // writes wait for its note.
+      _held = const EditorStateValue(
+        title: '',
+        contentMd: '',
+        status: SaveStatus.idle,
+      );
+      _follow(_held!);
+    } else if (_editor.activeNoteId == noteId) {
+      _follow(editor);
+    }
     _ref.listen<EditorStateValue>(
       editorControllerProvider,
       (_, next) => _onEditor(next),
@@ -232,9 +264,75 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
   _Orphan? _orphan;
   bool _orphanScheduled = false;
 
+  /// What a map not yet created (#361, TD7) holds in place of the editor:
+  /// it reads this, and its writes land here, held until its note exists
+  /// ([handOff], [takeOver]). Null for a map note.
+  EditorStateValue? _held;
+
   EditorController get _editor => _ref.read(editorControllerProvider.notifier);
-  EditorStateValue get _editorState => _ref.read(editorControllerProvider);
-  bool get _shown => _editor.activeNoteId == noteId;
+  EditorStateValue get _editorState =>
+      _held ?? _ref.read(editorControllerProvider);
+  bool get _shown => _held != null || _editor.activeNoteId == noteId;
+
+  /// A map not yet created (#361): shows [title] as its central node's
+  /// text, writing nothing and adding no undo step. Nothing for a map note.
+  void setNewTitle(String title) {
+    final held = _held;
+    if (held == null || held.title == title) return;
+    _held = held.copyWith(title: title);
+    _adopt(_held!);
+    _emit();
+  }
+
+  /// A map not yet created (#361) whose note now exists: what its writes
+  /// held, its selection, its open edit and its undo history, for the
+  /// note's controller to [takeOver]. Its edit ends here, writing nothing.
+  /// Null for a map note.
+  MindMapHandoff? handOff() {
+    final held = _held;
+    if (held == null) return null;
+    final handoff = MindMapHandoff._(
+      held.contentMd,
+      held.mindMap,
+      _selection,
+      _session,
+      List.of(_undo),
+      List.of(_redo),
+    );
+    _session = null;
+    _emit();
+    return handoff;
+  }
+
+  /// Takes over [handoff], the map this note was before it existed (#361,
+  /// TD7): the held body and view state go to the editor in one write (one
+  /// save), and its selection, open edit and undo history carry on here.
+  /// Nothing unless the editor shows this note.
+  void takeOver(MindMapHandoff handoff) {
+    if (_held != null || _editor.activeNoteId != noteId) return;
+    _write(handoff._body, handoff._mindMap ?? const {});
+    _adopt(_editorState);
+    final session = handoff._session;
+    _session = session == null
+        ? null
+        : _Session(
+            before: session.before,
+            path: session.path,
+            text: session.text,
+            isNew: session.isNew,
+            newParent: session.newParent,
+            liveDoc: _doc,
+          );
+    final selection = handoff._selection;
+    _selection = selection == null ? null : _validPath(selection);
+    _undo
+      ..clear()
+      ..addAll(handoff._undo);
+    _redo
+      ..clear()
+      ..addAll(handoff._redo);
+    _emit();
+  }
 
   /// Applies [command] and writes the result (D2). A refused or unchanged
   /// command writes nothing and adds no undo step. An add starts editing
@@ -470,19 +568,28 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
   /// `onViewStateChanged`, so B4's debounce saves both in one `updateNote`
   /// (R51). A view state that means the stored one is written as the
   /// stored value itself, so the save compares equal to it; with no stored
-  /// `mind_map`, that value is null (D9a).
+  /// `mind_map`, that value is null (D9a). For a map not yet created the
+  /// write lands in what it holds instead ([_held]), and reaches the editor
+  /// as one write when its note's controller takes it over ([takeOver]).
   void _write(String body, Map<String, Object?> mindMap) {
     final s = _editorState;
+    final meaning = _meaning(mindMap);
+    final viewChanged = !viewStateEquals(meaning, _meaning(s.mindMap));
+    final base = s.baseMindMap;
+    final view = viewStateEquals(meaning, _meaning(base)) ? base : mindMap;
+    final held = _held;
+    if (held != null) {
+      _held = held.copyWith(
+        contentMd: body,
+        mindMap: viewChanged ? (view,) : null,
+      );
+      return;
+    }
     final editor = _editor;
     _writing = true;
     try {
       if (body != s.contentMd) editor.onContentChanged(body);
-      final meaning = _meaning(mindMap);
-      if (!viewStateEquals(meaning, _meaning(s.mindMap))) {
-        final base = s.baseMindMap;
-        final stored = viewStateEquals(meaning, _meaning(base));
-        editor.onViewStateChanged(stored ? base : mindMap);
-      }
+      if (viewChanged) editor.onViewStateChanged(view);
     } finally {
       _writing = false;
     }
@@ -608,7 +715,8 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
   // ---- following the editor ----
 
   void _onEditor(EditorStateValue next) {
-    if (_writing || !mounted) return;
+    // A map not yet created follows no note the editor shows (#361).
+    if (_writing || !mounted || _held != null) return;
     final rose = next.externalRevision != _seenRevision;
     _seenRevision = next.externalRevision;
     if (!_shown) return;

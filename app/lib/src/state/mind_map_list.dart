@@ -3,7 +3,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../db.dart' show NoteListItem;
+import '../mind_map/mind_map_document.dart' show mindMapRole;
 import '../vault_access/vault_scoped.dart';
+import 'vault_access_state.dart';
 import 'vault_state.dart';
 
 /// The open vault's mind map notes, newest first: `listNotes(role:
@@ -12,6 +14,13 @@ import 'vault_state.dart';
 final mindMapsAsyncProvider = FutureProvider<VaultScoped<List<NoteListItem>>>((
   ref,
 ) async {
+  ref.watch(vaultRevisionProvider);
   final vault = ref.watch(currentVaultProvider);
-  return VaultScoped(vault, const <NoteListItem>[]);
+  final access = ref.watch(vaultAccessProvider);
+  if (access == null) return VaultScoped(vault, const <NoteListItem>[]);
+  final rows = await access.notes.listNotes(role: mindMapRole);
+  return VaultScoped(vault, [
+    for (final r in rows)
+      if (r.role == mindMapRole) r,
+  ]);
 });

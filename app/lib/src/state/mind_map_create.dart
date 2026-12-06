@@ -3,7 +3,9 @@
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../mind_map/mind_map_document.dart' show mindMapRole;
 import '../vault_access/notes_access.dart';
+import 'vault_state.dart';
 
 /// Creates the mind map note [title] through [access]: one `addNote` with
 /// an empty body and role `mind-map`, then one `vaultRevisionProvider`
@@ -13,4 +15,12 @@ Future<String> createMindMap(
   NotesAccess access,
   String title, {
   required ProviderContainer container,
-}) => Future.value('');
+}) async {
+  final id = await access.addNote(
+    title: title,
+    contentMd: '',
+    role: mindMapRole,
+  );
+  container.read(vaultRevisionProvider.notifier).state++;
+  return id;
+}

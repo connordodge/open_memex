@@ -340,6 +340,10 @@ class MindMapLayout {
   MindMapNodeLayout? operator [](String key) => nodes[key];
 }
 
+/// The new map's central card width while it is empty (pack 361, D3-01:
+/// 184.8 x 54).
+const mindMapNewCardWidth = 184.8;
+
 /// The placeholder an empty node shows, faint (R28): the central node's is
 /// the new-map placeholder `Central idea`, any other node's is `Empty` (the
 /// same word #360's edit field shows).
@@ -456,6 +460,11 @@ class _Builder {
     if (hidden > 0) {
       width += MindMapMetrics.badgeGap + metrics.badgeWidth(hidden);
       trailing = MindMapMetrics.badgeTrailing;
+    }
+    // An empty central node (a new map, before its title) is the new-map
+    // card at least (#361, D3-01).
+    if (role == MindMapRole.central && mindMapIsEmpty(node)) {
+      return max(width + trailing, mindMapNewCardWidth);
     }
     return width + trailing;
   }

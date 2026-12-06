@@ -43,7 +43,7 @@ enum PaletteCommand {
   /// [rightPanelOpen], `Show right panel` otherwise.
   String label({bool rightPanelOpen = false}) => switch (this) {
     newNote => 'New note',
-    newMindMap => '',
+    newMindMap => 'New mind map',
     newCanvas => 'New canvas',
     attachFile => 'Attach file…',
     insertTable => 'Insert table…',
@@ -70,7 +70,8 @@ enum PaletteCommand {
     newNote =>
       'Makes an untitled note in $vaultName and shows it in this tab, '
           'ready to type.',
-    newMindMap => '',
+    newMindMap =>
+      'Creates a mind map and opens it with the central idea ready to type.',
     newCanvas =>
       'Makes an empty canvas in $vaultName and shows it in this tab.',
     attachFile =>
@@ -501,8 +502,10 @@ typedef PaletteTitlesSource = List<NoteItem> Function(String query);
 
 /// Runs the chosen row's action. [newTab] is the ⌘ flag captured at the key
 /// or click; a chooser never reads `HardwareKeyboard`.
-typedef PaletteChooser<T extends PaletteItem> =
-    void Function(T item, {required bool newTab});
+typedef PaletteChooser<T extends PaletteItem> = void Function(
+  T item, {
+  required bool newTab,
+});
 
 /// Commands source (#77). Default: no rows.
 final paletteCommandsSourceProvider =

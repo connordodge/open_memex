@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../vault_access/errors.dart';
+import 'mind_map_support.dart';
 import 'tabs_state.dart';
 import 'vault_access_state.dart';
 import 'vault_state.dart';
@@ -28,9 +29,8 @@ Future<void> createNote(BuildContext context) async {
     container.read(tabsProvider.notifier).navigate(NoteTab(id));
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Could not create note: $e')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Could not create note: $e')));
     }
   }
 }
@@ -39,7 +39,17 @@ Future<void> createNote(BuildContext context) async {
 /// virtual mind map in the active tab, its central node in edit mode. Does
 /// nothing on a vault that can't be written; on a vault whose server keeps
 /// no mind maps it shows `Update memex to use mind maps` and opens nothing.
-Future<void> newMindMap(BuildContext context) async {}
+Future<void> newMindMap(BuildContext context) async {
+  final container = ProviderScope.containerOf(context, listen: false);
+  final access = container.read(vaultAccessProvider);
+  if (access == null || !access.canWrite) return;
+  if (!container.read(mindMapSupportProvider)) {
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(const SnackBar(content: Text(kUpdateMemexForMindMaps)));
+    return;
+  }
+  container.read(tabsProvider.notifier).navigate(VirtualMindMapTab.next());
+}
 
 /// Asks for a title (the `New canvas` prompt over [context]), makes a
 /// canvas with it and shows it in the active tab. Does nothing on a vault
@@ -61,9 +71,8 @@ Future<void> newCanvas(BuildContext context) async {
     container.read(tabsProvider.notifier).navigate(CanvasTab(c.canvasId));
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Could not create canvas: $e')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Could not create canvas: $e')));
     }
   }
 }
