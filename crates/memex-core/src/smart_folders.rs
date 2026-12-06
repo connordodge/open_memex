@@ -98,7 +98,8 @@ pub struct FolderUpdate {
     pub pinned: Option<bool>,
 }
 
-/// Every folder with its members, plus the unsorted notes and the current
+/// Every folder with its members, plus the unsorted notes (in no folder; not
+/// `daily`, `guide` or `mind-map`, like `GET /unsorted`) and the current
 /// `smart_folder_max_depth`. Folders come parents first (by depth, then
 /// name); members and unsorted notes by title.
 pub fn list_folders(vault: &Vault) -> Result<SmartFolderList> {
@@ -156,7 +157,7 @@ pub fn list_folders(vault: &Vault) -> Result<SmartFolderList> {
          WHERE NOT EXISTS (SELECT 1 FROM smart_folder_members m WHERE m.note_id = notes.id)
            AND COALESCE(CASE WHEN json_valid(frontmatter)
                              THEN json_extract(frontmatter, '$.role') END, '')
-               NOT IN ('daily', 'guide')
+               NOT IN ('daily', 'guide', 'mind-map')
          ORDER BY title COLLATE NOCASE, id",
     )?;
     let unsorted = stmt
@@ -416,6 +417,13 @@ pub fn add_member_added(
                 note.title
             )))
         }
+        // R77b: membership for maps is follow-up #350; an agent keeps the
+        // not-a-topic message below.
+        Some(MIND_MAP) if caller == Caller::Person => {
+            return Err(MemexError::RoleRule(
+                "Mind maps can't go in Smart Folders yet.".into(),
+            ))
+        }
         _ => {
             return Err(MemexError::RoleRule(format!(
                 "\"{}\" is not a topic note; an agent can add only notes with role: topic",
@@ -547,6 +555,7 @@ pub fn remove_member_removed(
 
 const TOPIC: &str = "topic";
 const DAILY: &str = "daily";
+const MIND_MAP: &str = "mind-map";
 
 /// A `smart_folders` row.
 struct FolderRow {

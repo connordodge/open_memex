@@ -79,6 +79,10 @@ enum Commands {
         /// Skip the title-rename pass that rewrites `[[OldTitle]]` in linkers.
         #[arg(long)]
         no_rename_links: bool,
+        /// A mind map's view state as JSON, stored under the `mind_map`
+        /// frontmatter key (mind maps only).
+        #[arg(long)]
+        mind_map_json: Option<String>,
         /// Use real embeddings.
         #[arg(long)]
         with_embeddings: bool,
@@ -331,6 +335,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             expected_version,
             title,
             no_rename_links,
+            mind_map_json,
             with_embeddings,
         } => {
             cmd_update(
@@ -339,6 +344,7 @@ async fn dispatch(command: Commands) -> Result<()> {
                 expected_version,
                 title,
                 no_rename_links,
+                mind_map_json,
                 with_embeddings,
             )
             .await
@@ -478,6 +484,7 @@ async fn cmd_update(
     expected_version: i64,
     title: Option<String>,
     no_rename_links: bool,
+    mind_map_json: Option<String>,
     with_embeddings: bool,
 ) -> Result<()> {
     use std::io::Read;
@@ -487,6 +494,10 @@ async fn cmd_update(
         .read_to_string(&mut buf)
         .context("read note body from stdin")?;
 
+    let mind_map = mind_map_json
+        .as_deref()
+        .map(ops::mind_map::parse)
+        .transpose()?;
     NoteId::parse(&note_id)?;
     let mut vault = Vault::open(&absolute).context("open vault")?;
     let embedder = if with_embeddings {
@@ -500,6 +511,7 @@ async fn cmd_update(
         title,
         content_md: buf,
         no_rename_links,
+        mind_map,
     };
     let out = ops::notes::update(&mut vault, input, &SystemClock, embedder.as_deref())?;
     println!("{}", serde_json::to_string(&out)?);

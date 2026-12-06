@@ -1373,3 +1373,64 @@ async fn get_unsorted_answers_500_on_a_non_string_role() {
     let reply = env.call("GET", "/unsorted", None).await;
     assert_c1(&reply, 500, "internal");
 }
+
+// ---------------------------------------------------------------------------
+// WI #363: mind maps stay out of Unsorted and Smart Folders (R77a, R77b)
+// ---------------------------------------------------------------------------
+
+/// Makes the seed's role-less Loose Thought a mind map in `vault`.
+fn make_loose_a_mind_map(vault: &Path) {
+    let n = db(vault)
+        .execute(
+            "UPDATE notes SET frontmatter = ?1 WHERE id = ?2",
+            params![r#"{"role":"mind-map"}"#, LOOSE],
+        )
+        .unwrap();
+    assert_eq!(n, 1, "precondition: Loose Thought");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn get_unsorted_leaves_out_a_mind_map_in_no_folder() {
+    let env = Env::start().await;
+    make_loose_a_mind_map(&env.server_vault());
+    let reply = env.call("GET", "/unsorted", None).await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(
+        reply.json(),
+        json!({"notes": [
+            {"note_id": BROKEN, "role": null, "title": "Broken Frontmatter"},
+        ]}),
+        "the mind map is gone; the role-less note stays"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_adding_a_mind_map_to_a_smart_folder_is_role_rule_like_memex_folder_add() {
+    let env = Env::start().await;
+    make_loose_a_mind_map(&env.server_vault());
+    make_loose_a_mind_map(&env.cli_vault());
+    let before = memberships(&env.server_vault());
+    let want = memex_core::MemexError::RoleRule("Mind maps can't go in Smart Folders yet.".into())
+        .to_error_json();
+
+    let reply = env
+        .call(
+            "POST",
+            &format!("/smart-folders/{INBOX}/members"),
+            Some(&json!({"note_id": LOOSE})),
+        )
+        .await;
+    assert_c1(&reply, 422, "role_rule");
+    assert_eq!(reply.json(), want, "POST /smart-folders/{{id}}/members");
+    let cli = env.cli(["folder", "add"], &["--id", INBOX, "--note-id", LOOSE]);
+    assert_eq!(cli.error(), want, "memex folder add");
+
+    for vault in [env.server_vault(), env.cli_vault()] {
+        assert_eq!(memberships(&vault), before, "no membership written");
+        assert_eq!(
+            frontmatter_of(&vault, LOOSE),
+            r#"{"role":"mind-map"}"#,
+            "the map keeps its role"
+        );
+    }
+}

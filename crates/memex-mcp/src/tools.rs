@@ -222,8 +222,11 @@ pub struct CreateNoteParams {
     /// Identifier for the agent creating this note. Stored in frontmatter.
     #[serde(default)]
     pub agent_id: Option<String>,
-    /// Optional role, `daily` or `topic`. Stored in frontmatter as `role`;
-    /// any other value is a `role_rule` error.
+    /// Optional role: `daily`, `topic` or `mind-map`. Stored in frontmatter as
+    /// `role`; any other value is a `role_rule` error. A mind map is a note whose
+    /// title is the central node and whose body is a nested bullet list, one node
+    /// per bullet. Its `mind_map` frontmatter key is view state: agents must not
+    /// change it. Mind maps are never filing targets.
     #[serde(default)]
     pub role: Option<String>,
 }
@@ -739,7 +742,7 @@ impl Memex {
             Some(r) => match Role::parse(&r) {
                 Some(role) => Some(role),
                 None => {
-                    let msg = format!("role must be `daily` or `topic`, got `{r}`");
+                    let msg = format!("role must be `daily`, `topic` or `mind-map`, got `{r}`");
                     return err_from("create_note", &MemexError::RoleRule(msg));
                 }
             },

@@ -1522,6 +1522,74 @@ fn each_echo_carries_its_notes_title_role_day_and_updated_at() {
     );
 }
 
+/// WI #363 (TD2): an echo of a mind map carries `note_role: "mind-map"` and
+/// no day; any other role string (inexact spellings included) stays null.
+#[test]
+fn an_echo_of_a_mind_map_carries_note_role_mind_map_and_no_day() {
+    let mut fx = new_vault();
+    let o = open_plain(&mut fx, "Open");
+    let map = fx.create(
+        "Trip Ideas",
+        "- Lighthouse tours\n  - Night ferry\n",
+        Some(json!({ "role": "mind-map" })),
+    );
+    // Titled like a date: `day` stays daily-only.
+    let dated = fx.create(
+        "2026-09-06",
+        "- Lighthouse sketches\n",
+        Some(json!({ "role": "mind-map" })),
+    );
+    let capital = fx.create(
+        "Capital Map",
+        "Lighthouse capital.\n",
+        Some(json!({ "role": "Mind-Map" })),
+    );
+    let underscore = fx.create(
+        "Underscore Map",
+        "Lighthouse underscore.\n",
+        Some(json!({ "role": "mind_map" })),
+    );
+    let project = fx.create(
+        "Project Note",
+        "Lighthouse project.\n",
+        Some(json!({ "role": "project" })),
+    );
+    fx.embed(&map, &near(0, 1, 0.95));
+    fx.embed(&dated, &near(0, 2, 0.93));
+    fx.embed(&capital, &near(0, 3, 0.9));
+    fx.embed(&underscore, &near(0, 4, 0.88));
+    fx.embed(&project, &near(0, 5, 0.85));
+
+    let got = fx.run_unembedded(&o);
+
+    for note in [&map, &dated] {
+        let e = the_echo(&got, note);
+        assert_eq!(
+            (e.note_role.as_deref(), e.day.as_deref()),
+            (Some("mind-map"), None),
+            "{}",
+            e.note_title
+        );
+    }
+    for note in [&capital, &underscore, &project] {
+        let e = the_echo(&got, note);
+        assert_eq!(
+            (e.note_role.as_deref(), e.day.as_deref()),
+            (None, None),
+            "{}",
+            e.note_title
+        );
+    }
+    let json = serde_json::to_value(&got).unwrap();
+    let row = json["echoes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["note_id"] == map.as_str())
+        .unwrap();
+    assert_eq!(row["note_role"], json!("mind-map"), "on the wire: {row}");
+}
+
 #[test]
 fn echoes_serialize_with_the_contract_field_names() {
     let mut fx = new_vault();

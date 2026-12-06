@@ -20,6 +20,7 @@ use crate::{MemexError, Result};
 
 const DAILY_ROLE: &str = "daily";
 const TOPIC_ROLE: &str = "topic";
+const MIND_MAP_ROLE: &str = "mind-map";
 
 /// The text a blank query embeds with a `Ready` embedder, to learn whether
 /// the model loads.
@@ -253,7 +254,7 @@ fn enrich(c: &Connection, hit: SearchHit) -> Result<NoteSearchHit> {
     )?;
     let day = (role.as_deref() == Some(DAILY_ROLE) && parse_iso_date(&title).is_ok())
         .then(|| title.clone());
-    let note_role = role.filter(|r| r == DAILY_ROLE || r == TOPIC_ROLE);
+    let note_role = role.filter(|r| [DAILY_ROLE, TOPIC_ROLE, MIND_MAP_ROLE].contains(&r.as_str()));
     Ok(NoteSearchHit {
         note_id: hit.note_id,
         note_title: hit.note_title,

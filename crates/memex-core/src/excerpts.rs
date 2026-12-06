@@ -27,6 +27,7 @@ use crate::Result;
 
 /// The frontmatter `role` value of a topic note. The match is exact.
 const TOPIC_ROLE: &str = "topic";
+const MIND_MAP_ROLE: &str = "mind-map";
 
 /// How many times an excerpt write reads the topic note and tries to save it
 /// before giving up with `VersionConflict` (Req 31).
@@ -769,13 +770,17 @@ fn requested_ids(block_ids: &[String]) -> Result<Vec<&str>> {
         .collect())
 }
 
-/// The note `id`, which must be `role: topic` (`RoleRule`).
+/// The note `id`, which must be `role: topic` (`RoleRule`; the message
+/// names a mind map, R81).
 fn topic_note(vault: &Vault, id: &NoteId) -> Result<Note> {
     let note = notes::get_note(vault, id)?;
-    if note.frontmatter.get("role").and_then(Value::as_str) != Some(TOPIC_ROLE) {
-        return Err(MemexError::RoleRule(format!(
-            "note {id} is not a topic note (role: topic)"
-        )));
+    let role = note.frontmatter.get("role").and_then(Value::as_str);
+    if role != Some(TOPIC_ROLE) {
+        return Err(MemexError::RoleRule(if role == Some(MIND_MAP_ROLE) {
+            format!("note {id} is a mind map, not a topic note (role: topic)")
+        } else {
+            format!("note {id} is not a topic note (role: topic)")
+        }));
     }
     Ok(note)
 }

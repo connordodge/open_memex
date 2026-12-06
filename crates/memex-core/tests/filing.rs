@@ -485,6 +485,31 @@ fn day_filing_skips_a_note_with_unparseable_frontmatter_instead_of_failing() {
     assert_eq!(f.not_filed, [b1(), b3(), b4(), b5()]);
 }
 
+/// WI #363 (R77, R81): a mind map whose nested bullets hold the day's tokens
+/// is never a filing topic; its blocks stay not filed.
+#[test]
+fn day_filing_never_lists_a_mind_map_holding_the_days_tokens() {
+    let mut w = world();
+    let body = format!("- Trip Ideas\n  - {T1}\n  - {T1_2}\n    - {T3}\n");
+    create(
+        &mut w.vault,
+        "Trip Ideas",
+        &body,
+        Some(json!({ "role": "mind-map" })),
+    );
+    let topic = create_topic(&mut w.vault, "Real", &[T4]);
+    mark_reviewed(&mut w.vault, DAY);
+
+    let f = filing(&w);
+
+    assert_eq!(f.topics, [filed(&topic, "Real", &[b4()])], "no mind map");
+    assert_eq!(
+        f.not_filed,
+        [b1(), b2(), b3(), b5()],
+        "blocks only a mind map holds are not filed"
+    );
+}
+
 #[test]
 fn day_filing_does_not_rely_on_footer_chips() {
     let mut w = world();
