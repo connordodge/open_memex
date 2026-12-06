@@ -9,6 +9,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../db.dart' show NoteListItem;
 import '../../state/clock.dart';
+import '../../state/daily_state.dart';
 import '../../state/mind_map_list.dart';
 import '../../state/mobile/mobile_selection.dart';
 import '../../state/mobile/note_actions_state.dart';
@@ -126,6 +127,8 @@ class MobileMapsList extends ConsumerWidget {
       builder: (context, maps) {
         if (maps.isEmpty) return const _MapsEmpty();
         final selection = ref.read(mobileSelectionProvider.notifier);
+        // Rebuilt at local midnight so `edited <when>` moves on a day.
+        ref.watch(todayDateProvider);
         final now = ref.watch(clockProvider).now();
         final sorted = mobileSortNotes(maps, sort);
         return CustomScrollView(
