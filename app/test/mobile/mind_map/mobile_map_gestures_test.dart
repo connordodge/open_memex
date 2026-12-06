@@ -6,8 +6,12 @@
 // viewport lives for the session and the first open fits at most 100%; the
 // task box and the link chip take their own press.
 
+import 'package:flutter_riverpod/flutter_riverpod.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/mind_map/mind_map_document.dart';
+import 'package:open_memex_app/src/mind_map/mind_map_layout.dart';
+import 'package:open_memex_app/src/mind_map/mind_map_paint.dart';
 import 'package:open_memex_app/src/mobile/mind_map/mobile_map_view.dart';
 import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
 
@@ -19,6 +23,62 @@ final _ios = TargetPlatformVariant.only(TargetPlatform.iOS);
 /// Leaf nodes of the Lisbon map tried, in order, for an empty spot beside
 /// a card's right edge.
 const _rightEdgeCandidates = ['2.1', '0.1', '1.1', '3.1', '4.1', '2.0.1'];
+
+/// Counts the real measurer's work (AC12: a pinch or a pan never lays out):
+/// [measures] every `measure` call of every measurer built, [builds] each
+/// measurer built for a text scale. Wraps the measurer the phone map builds
+/// by default.
+class _Wi372MeasureLog {
+  int measures = 0;
+  int builds = 0;
+
+  Override get override => mobileMapMeasurerOverrideProvider.overrideWithValue((
+    scaler,
+  ) {
+    builds++;
+    return _Wi372CountingMeasurer(
+      mindMapTextMeasurer(MindMapMetrics.phone, textScaler: scaler).measureText,
+      this,
+    );
+  });
+}
+
+class _Wi372CountingMeasurer extends MindMapMeasurer {
+  _Wi372CountingMeasurer(super.measureText, this.log);
+
+  final _Wi372MeasureLog log;
+
+  @override
+  Size measure(String text, MindMapRole role) {
+    log.measures++;
+    return super.measure(text, role);
+  }
+}
+
+/// The link chips of [node] as the painter lays them out inside the card
+/// (R45): each chip's left edge from the card's left, its width and its
+/// target, at zoom 1. A task box, the plain runs and the chips before it
+/// push a chip right.
+List<({double left, double width, String target})> _wi372Chips(
+  MindMapNode node,
+) {
+  const m = MindMapMetrics.phone;
+  final measurer = mindMapTextMeasurer(m);
+  var x = m.node.padX;
+  if (node.task != MindMapTask.none) x += m.taskIconSize + m.taskGap;
+  final chips = <({double left, double width, String target})>[];
+  for (final run in node.displayRuns) {
+    final width = measurer.measure(run.text, MindMapRole.node).width;
+    if (run.kind == MindMapRunKind.link) {
+      final chip = m.chipWidth(width);
+      chips.add((left: x, width: chip, target: run.target!));
+      x += chip;
+    } else {
+      x += width;
+    }
+  }
+  return chips;
+}
 
 /// The rects of every card shown.
 Map<String, Rect> _cards(MobileMapRig rig) => {
@@ -233,10 +293,11 @@ void main() {
     testWidgets(
       'a pinch zooms around its focal point and runs no layout and sends no request',
       (tester) async {
-        debugMobileMapLayoutRuns = 0;
-        final rig = await pumpMobileMap(tester);
-        expect(debugMobileMapLayoutRuns, greaterThan(0), reason: 'laid out');
-        final runs = debugMobileMapLayoutRuns;
+        final log = _Wi372MeasureLog();
+        final rig = await pumpMobileMap(tester, overrides: [log.override]);
+        expect(log.measures, greaterThan(0), reason: 'laid out and measured');
+        final runs = log.measures;
+        final builds = log.builds;
         final requests = rig.requests.length;
         final before = rig.viewport()!;
         // Room for both fingers to spread to ±80 inside the map.
@@ -264,7 +325,8 @@ void main() {
         expect(moved.top, closeTo(expected.dy, 2));
         expect(moved.width, closeTo(node.width * scale, 1));
 
-        expect(debugMobileMapLayoutRuns, runs, reason: 'no layout (TD9)');
+        expect(log.measures, runs, reason: 'no measuring (TD9)');
+        expect(log.builds, builds, reason: 'no new measurer');
         expect(rig.requests.length, requests, reason: 'no request');
       },
       variant: _ios,
@@ -273,9 +335,12 @@ void main() {
     testWidgets(
       'a drag on empty space pans and runs no layout and sends no request',
       (tester) async {
-        final rig = await pumpMobileMap(tester);
+        final log = _Wi372MeasureLog();
+        final rig = await pumpMobileMap(tester, overrides: [log.override]);
         expect(rig.view, findsOneWidget, reason: 'the map host shows');
-        final runs = debugMobileMapLayoutRuns;
+        final runs = log.measures;
+        final builds = log.builds;
+        expect(runs, greaterThan(0), reason: 'laid out and measured');
         final requests = rig.requests.length;
         final zoom = rig.viewport()!.zoom;
         final node = rig.rectOf('2');
@@ -292,13 +357,14 @@ void main() {
         expect(moved.top - node.top, closeTo(80, 20), reason: 'panned y');
         expect(rig.viewport()!.zoom, zoom, reason: 'a pan keeps the zoom');
         expect(rig.ms().selection, isNull, reason: 'a pan selects nothing');
-        expect(debugMobileMapLayoutRuns, runs, reason: 'no layout (TD9)');
+        expect(log.measures, runs, reason: 'no measuring (TD9)');
+        expect(log.builds, builds, reason: 'no new measurer');
         expect(rig.requests.length, requests, reason: 'no request');
 
         // A fold lays out again: the counter counts.
         await rig.selectNode('2.0');
         await rig.tapFold();
-        expect(debugMobileMapLayoutRuns, greaterThan(runs));
+        expect(log.measures, greaterThan(runs));
       },
       variant: _ios,
     );
@@ -344,6 +410,245 @@ void main() {
       expect(small, isNotNull, reason: 'the first open set a viewport');
       expect(small!.zoom, 1.0);
     }, variant: _ios);
+  });
+
+  group('AC6 AC15 AC16 touch hits at the fit zoom a map opens at', () {
+    // Pack 372: task box 15 at 13 in from a node card's left; link chip 21
+    // tall at 13 in. The press slop round both is 4 screen pt (D14); every
+    // number scales with the map's zoom, which a first open sets below 1.
+    const m = MindMapMetrics.phone;
+    final padX = m.node.padX;
+    final box = m.taskIconSize;
+    // A map narrow enough that its fit zoom (about 0.6) keeps the 15 pt box
+    // and the 21 pt chip big enough to tell scaled from unscaled hit rects.
+    const narrow = '- Plans\n  - [ ] Book soon\n  - [[Lisbon stays]]\n';
+
+    for (final (name, dx, dy, toggles)
+        in <(String, double Function(double), double Function(double), bool)>[
+          (
+            'a tap on the centre of a task box at the fit zoom toggles the task',
+            (z) => (padX + box / 2) * z,
+            (z) => 0.0,
+            true,
+          ),
+          (
+            'a tap 3 pt left of a task box at the fit zoom is still on its press slop',
+            (z) => padX * z - 3,
+            (z) => 0.0,
+            true,
+          ),
+          (
+            'a tap 5 and a half pt right of a task box at the fit zoom only selects the node',
+            (z) => (padX + box) * z + 5.5,
+            (z) => 0.0,
+            false,
+          ),
+          (
+            'a tap 5 pt below a task box at the fit zoom only selects the node',
+            (z) => (padX + box / 2) * z,
+            (z) => box / 2 * z + 5,
+            false,
+          ),
+        ]) {
+      testWidgets(name, (tester) async {
+        final rig = await pumpMobileMap(tester, title: 'Trip', body: narrow);
+        final zoom = rig.viewport()!.zoom;
+        expect(zoom, inInclusiveRange(0.45, 0.8), reason: 'the fit zoom');
+        final card = rig.rectOf('0.0');
+        final body = rig.notes.notes[mobileMapId]!.body;
+        expect(body, contains('  - [ ] Book soon\n'));
+
+        await tester.tapAt(
+          Offset(card.left + dx(zoom), card.center.dy + dy(zoom)),
+        );
+        await rig.settle();
+
+        if (toggles) {
+          expect(rig.editorState.contentMd, contains('  - [x] Book soon\n'));
+          expect(rig.ms().selection, isNull, reason: 'the box never selects');
+          await rig.fireDebounce();
+          expect(rig.patches(), hasLength(1));
+        } else {
+          expect(rig.editorState.contentMd, body, reason: 'not toggled');
+          expect(rig.ms().selection, [0, 0], reason: 'the card took it');
+          await rig.fireDebounce();
+          expect(rig.patches(), isEmpty);
+        }
+      }, variant: _ios);
+    }
+
+    for (final (name, dx, dy, follows)
+        in <
+          (
+            String,
+            double Function(double, double),
+            double Function(double),
+            bool,
+          )
+        >[
+          (
+            'a tap on the centre of a link chip at the fit zoom opens the linked note',
+            (z, w) => (padX + w / 2) * z,
+            (z) => 0.0,
+            true,
+          ),
+          (
+            'a tap 3 pt left of a link chip at the fit zoom is still on its press slop',
+            (z, w) => padX * z - 3,
+            (z) => 0.0,
+            true,
+          ),
+          (
+            'a tap 3 pt right of a link chip at the fit zoom is still on its press slop',
+            (z, w) => (padX + w) * z + 3,
+            (z) => 0.0,
+            true,
+          ),
+          (
+            'a tap 5 and a half pt right of a link chip at the fit zoom only selects the node',
+            (z, w) => (padX + w) * z + 5.5,
+            (z) => 0.0,
+            false,
+          ),
+          (
+            'a tap 5 pt below a link chip at the fit zoom only selects the node',
+            (z, w) => (padX + w / 2) * z,
+            (z) => m.chipHeight / 2 * z + 5,
+            false,
+          ),
+        ]) {
+      testWidgets(name, (tester) async {
+        final rig = await pumpMobileMap(tester, title: 'Trip', body: narrow);
+        final zoom = rig.viewport()!.zoom;
+        expect(zoom, inInclusiveRange(0.45, 0.8), reason: 'the fit zoom');
+        final chip = m.chipWidth(
+          mindMapTextMeasurer(m)
+              .measure('Lisbon stays', MindMapRole.node)
+              .width,
+        );
+        final card = rig.rectOf('0.1');
+
+        await tester.tapAt(
+          Offset(card.left + dx(zoom, chip), card.center.dy + dy(zoom)),
+        );
+        await rig.settle();
+
+        expect(
+          rig.state.top?.noteId,
+          follows ? mobileMapStaysId : mobileMapId,
+          reason: follows ? 'the chip opened its note' : 'the card took it',
+        );
+        expect(rig.ms().selection, follows ? isNull : [0, 1]);
+      }, variant: _ios);
+    }
+
+    for (final (name, gap, selects) in [
+      ('a tap 20 pt above the top card at the fit zoom selects it', 20.0, true),
+      (
+        'a tap 22 and a half pt above the top card at the fit zoom clears the selection',
+        22.5,
+        false,
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        final rig = await pumpMobileMap(tester);
+        expect(rig.viewport()!.zoom, lessThan(0.75), reason: 'the fit zoom');
+        if (!selects) {
+          // Something selected to clear: the Pastéis de nata card.
+          await tester.tapAt(rig.rectOf('2.0').center);
+          await rig.settle();
+          expect(rig.ms().selection, [2, 0]);
+        }
+        var top = rig.nodeKeys.first;
+        for (final k in rig.nodeKeys) {
+          if (rig.rectOf(k).top < rig.rectOf(top).top) top = k;
+        }
+        final card = rig.rectOf(top);
+        final at = Offset(card.center.dx, card.top - gap);
+        expect(
+          at.dy,
+          greaterThan(rig.viewRect.top + 1),
+          reason: 'room above the top card',
+        );
+        for (final k in rig.nodeKeys) {
+          expect(
+            rectDistance(rig.rectOf(k), at),
+            greaterThanOrEqualTo(gap - 0.01),
+            reason: 'no card nearer than the top one',
+          );
+        }
+
+        await tester.tapAt(at);
+        await tester.pump();
+
+        expect(
+          rig.ms().selection,
+          selects ? _path(top) : isNull,
+          reason: '$gap screen pt from the card, slop 22',
+        );
+      }, variant: _ios);
+    }
+  });
+
+  group('AC16 a link chip lies where the painter draws it', () {
+    const body =
+        '- Plans\n'
+        '  - [ ] Read [[Lisbon stays]] and [[Packing list]]\n';
+
+    testWidgets(
+      'on a task node with leading text and two links the first chip follows its link and the second only selects the node',
+      (tester) async {
+        final rig = await pumpMobileMap(tester, body: body);
+        final doc = MindMapDocument.parse(lisbonTitle, body);
+        final node = doc.central.children.single.children.single;
+        final chips = _wi372Chips(node);
+        expect(chips.map((c) => c.target), ['Lisbon stays', 'Packing list']);
+        final zoom = rig.viewport()!.zoom;
+        expect(zoom, lessThan(0.75), reason: 'the fit zoom');
+        final card = rig.rectOf('0.0');
+        final cy = card.center.dy;
+        double at(double x) => card.left + x * zoom;
+        final first = chips[0];
+        final second = chips[1];
+
+        // The painter draws the first chip's fill where the test computed it.
+        final inside = await rig.pixels(
+          Rect.fromLTWH(at(first.left + first.width - 1), cy, 1, 1),
+        );
+        final outside = await rig.pixels(
+          Rect.fromLTWH(at(first.left) - 3, cy, 1, 1),
+        );
+        expect(
+          inside.toList(),
+          isNot(outside.toList()),
+          reason: 'the chip fill is drawn inside the computed rect',
+        );
+
+        for (final x in [
+          first.left - 2 / zoom,
+          first.left + first.width / 2,
+          first.left + first.width + 2 / zoom,
+        ]) {
+          await tester.tapAt(Offset(at(x), cy));
+          await rig.settle();
+          expect(
+            rig.state.top?.noteId,
+            mobileMapStaysId,
+            reason: 'a tap at ${x.toStringAsFixed(1)} of the card is the chip',
+          );
+          expect(rig.ms().selection, isNull);
+          await rig.tapKey('mobile-nav-back');
+          expect(rig.state.top?.noteId, mobileMapId);
+        }
+
+        final stack = rig.stackLength;
+        await tester.tapAt(Offset(at(second.left + second.width / 2), cy));
+        await rig.settle();
+        expect(rig.stackLength, stack, reason: 'the second chip opens nothing');
+        expect(rig.ms().selection, [0, 0], reason: 'it selects the node');
+      },
+      variant: _ios,
+    );
   });
 
   group('AC15 the task box takes its press', () {
