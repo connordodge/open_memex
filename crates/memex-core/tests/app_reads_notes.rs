@@ -9,7 +9,7 @@
 //! API under test:
 //!   memex_core::app_reads::notes::snippet(&str) -> String
 //!   memex_core::app_reads::notes::list_notes(&Vault, limit) -> Result<Vec<NoteListItem>>
-//!   NoteListItem { id, title, snippet, version, updated_at }
+//!   NoteListItem { id, title, snippet, version, updated_at, role }
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -170,6 +170,8 @@ fn list_notes_returns_snippets_newest_first_up_to_the_limit() {
             snippet: snippet.to_string(),
             version: note.version,
             updated_at: note.updated_at,
+            // WI #363: role-less notes list with no role.
+            role: None,
         }
     };
     assert_eq!(
