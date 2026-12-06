@@ -59,4 +59,36 @@ class LocalCanvasAccess implements CanvasAccess {
     y: y,
     zOrder: zOrder,
   );
+
+  @override
+  Future<CanvasInfo> renameCanvas({
+    required String canvasId,
+    required String title,
+    required int expectedVersion,
+  }) async => _cli.renameCanvas(
+    vaultPath: vaultPath,
+    canvasId: canvasId,
+    title: title,
+    expectedVersion: expectedVersion,
+  );
+
+  @override
+  Future<void> deleteCanvas({
+    required String canvasId,
+    required int expectedVersion,
+  }) async => _cli.deleteCanvas(
+    vaultPath: vaultPath,
+    canvasId: canvasId,
+    expectedVersion: expectedVersion,
+  );
+
+  @override
+  Future<void> removeFromCanvas({
+    required String canvasId,
+    required String noteId,
+  }) async => _cli.removeFromCanvas(
+    vaultPath: vaultPath,
+    canvasId: canvasId,
+    noteId: noteId,
+  );
 }

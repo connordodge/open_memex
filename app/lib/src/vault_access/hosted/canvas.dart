@@ -7,7 +7,8 @@ import 'hosted_client.dart';
 /// one `/vaults/<vaultName>/api/v1` route through [client] (D17).
 ///
 /// Errors carry the `MemexCli` wrapper's operation label (`canvas new`,
-/// `canvas add`, `canvas move`; reads use `canvas ls` and `canvas get`).
+/// `canvas add`, `canvas move`, `canvas rename`, `canvas rm`, `canvas
+/// remove`; reads use `canvas ls` and `canvas get`).
 /// Coordinates go out and come back as doubles. Writes leave
 /// `vaultRevisionProvider` to their call sites.
 class HostedCanvasAccess implements CanvasAccess {
@@ -22,12 +23,14 @@ class HostedCanvasAccess implements CanvasAccess {
     String method,
     String path, {
     required String operation,
+    Map<String, String>? query,
     Object? body,
   }) => client.vaultRequest(
     method,
     vaultName,
     path,
     operation: operation,
+    query: query,
     body: body,
   );
 
@@ -110,21 +113,24 @@ class HostedCanvasAccess implements CanvasAccess {
   /// `POST /canvases {title}`: the `memex canvas new` object, with absent
   /// timestamps read as 0 (as `MemexCli.createCanvas` does).
   @override
-  Future<CanvasInfo> createCanvas({required String title}) async {
-    final json = await _call(
+  Future<CanvasInfo> createCanvas({required String title}) async => _info(
+    await _call(
       'POST',
       '/canvases',
       operation: 'canvas new',
       body: {'title': title},
-    );
-    return CanvasInfo(
-      canvasId: json['canvas_id'] as String,
-      title: json['title'] as String,
-      version: _int(json['version']),
-      createdAt: _intOr0(json['created_at']),
-      updatedAt: _intOr0(json['updated_at']),
-    );
-  }
+    ),
+  );
+
+  /// The `memex canvas new` / `memex canvas rename` object as a
+  /// [CanvasInfo]; absent timestamps are 0, as `MemexCli` reads them.
+  static CanvasInfo _info(Map<String, Object?> j) => CanvasInfo(
+    canvasId: j['canvas_id'] as String,
+    title: j['title'] as String,
+    version: _int(j['version']),
+    createdAt: _intOr0(j['created_at']),
+    updatedAt: _intOr0(j['updated_at']),
+  );
 
   /// The `memex canvas add` / `memex canvas move` object as a
   /// [CanvasNodeInfo]; an absent `placed_at` (always, for a move) is 0.
@@ -170,4 +176,48 @@ class HostedCanvasAccess implements CanvasAccess {
       body: {'x': x, 'y': y, 'z_order': ?zOrder},
     ),
   );
+
+  /// `PATCH /canvases/{canvas_id} {title, expected_version}`: the `memex
+  /// canvas rename` object (no `created_at`, read as 0 like the CLI's).
+  @override
+  Future<CanvasInfo> renameCanvas({
+    required String canvasId,
+    required String title,
+    required int expectedVersion,
+  }) async => _info(
+    await _call(
+      'PATCH',
+      _canvas(canvasId),
+      operation: 'canvas rename',
+      body: {'title': title, 'expected_version': expectedVersion},
+    ),
+  );
+
+  /// `DELETE /canvases/{canvas_id}?expected_version=N`, no body.
+  @override
+  Future<void> deleteCanvas({
+    required String canvasId,
+    required int expectedVersion,
+  }) async {
+    await _call(
+      'DELETE',
+      _canvas(canvasId),
+      operation: 'canvas rm',
+      query: {'expected_version': '$expectedVersion'},
+    );
+  }
+
+  /// `DELETE /canvases/{canvas_id}/nodes/{note_id}`, no body. A note that is
+  /// not placed completes, as `memex canvas remove` does.
+  @override
+  Future<void> removeFromCanvas({
+    required String canvasId,
+    required String noteId,
+  }) async {
+    await _call(
+      'DELETE',
+      '${_canvas(canvasId)}/nodes/${Uri.encodeComponent(noteId)}',
+      operation: 'canvas remove',
+    );
+  }
 }

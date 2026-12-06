@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "version_conflict",
+    "current": 7,
+    "expected": 6,
+    "message": "version conflict: expected 6, current 7"
+  }
+}

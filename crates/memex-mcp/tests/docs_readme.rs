@@ -8674,3 +8674,79 @@ fn mind_maps_doc_documents_the_format_and_its_real_commands_in_glossary_terms() 
         "{WI364_DOC} says a mind map is never a filing target"
     );
 }
+
+// ---------- WI #367: docs/canvas.md names the hosted canvas edit routes ----------
+
+const WI367_DOC: &str = "docs/canvas.md";
+
+/// WI #367 (Spec #349 TD12): `docs/canvas.md` shows each hosted route beside
+/// the CLI command it runs: `DELETE /canvases/{canvas_id}/nodes/{note_id}`
+/// in "Remove a node", `DELETE /canvases/{canvas_id}?expected_version=N` in
+/// "Delete a canvas", and `PATCH /canvases/{canvas_id}` with
+/// `memex canvas rename` in one section. It still links the hosted vault doc
+/// and never says "single device".
+#[test]
+fn canvas_doc_names_the_hosted_rename_delete_and_remove_routes_beside_the_cli() {
+    let doc = read_repo_file(WI367_DOC);
+    let rename_route = Regex::new(r"\bPATCH\s+[^\s`]*/canvases/\{canvas_id\}(?:[\s`]|$)").unwrap();
+    let delete_route =
+        Regex::new(r"\bDELETE\s+[^\s`]*/canvases/\{canvas_id\}\?expected_version=").unwrap();
+    let remove_route =
+        Regex::new(r"\bDELETE\s+[^\s`]*/canvases/\{canvas_id\}/nodes/\{note_id\}").unwrap();
+
+    let remove = hosted_section(&doc, "removing a node", r"^remove a node$");
+    assert!(
+        remove_route.is_match(&remove.body),
+        "{WI367_DOC} `Remove a node` names DELETE /canvases/{{canvas_id}}/nodes/{{note_id}}:\n{}",
+        remove.body
+    );
+    assert!(
+        remove.body.contains("memex canvas remove"),
+        "{WI367_DOC} `Remove a node` keeps `memex canvas remove`"
+    );
+
+    let delete = hosted_section(&doc, "deleting a canvas", r"^delete a canvas$");
+    assert!(
+        delete_route.is_match(&delete.body),
+        "{WI367_DOC} `Delete a canvas` names DELETE /canvases/{{canvas_id}}?expected_version=N:\n{}",
+        delete.body
+    );
+    assert!(
+        delete.body.contains("memex canvas rm"),
+        "{WI367_DOC} `Delete a canvas` keeps `memex canvas rm`"
+    );
+
+    let sections = hosted_sections(&doc);
+    let rename = sections
+        .iter()
+        .find(|s| {
+            s.level >= 2
+                && s.body.contains("memex canvas rename")
+                && rename_route.is_match(&s.body)
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "{WI367_DOC} has a section showing `memex canvas rename` and PATCH /canvases/{{canvas_id}}"
+            )
+        });
+    assert!(
+        rename.body.contains("--expected-version") && rename.body.contains("expected_version"),
+        "{WI367_DOC} `{}` shows the expected version for the CLI and the route",
+        rename.title
+    );
+
+    // Every command shown is real, `memex canvas rename` included.
+    assert_commands_are_real(WI367_DOC, &doc);
+
+    // Still links the hosted vault doc, and no single-device wording.
+    let lower = hosted_flat_lower(&doc);
+    for stale in ["single device", "single-device"] {
+        assert!(!lower.contains(stale), "{WI367_DOC} says `{stale}`");
+    }
+    assert!(
+        Regex::new(r"\]\([^)\s#]*hosted-vault\.md")
+            .unwrap()
+            .is_match(&doc),
+        "{WI367_DOC} links hosted-vault.md"
+    );
+}

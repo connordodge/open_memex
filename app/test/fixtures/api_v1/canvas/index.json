@@ -86,5 +86,63 @@
     "request": "move_node.request.json",
     "response": "move_node_unknown_canvas.json",
     "status": 404
+  },
+  {
+    "method": "PATCH",
+    "path": "/vaults/seed/api/v1/canvases/01M5DQAYZJET989N2YR8341XAN",
+    "request": "rename_canvas.request.json",
+    "response": "rename_canvas.json",
+    "status": 200
+  },
+  {
+    "method": "PATCH",
+    "path": "/vaults/seed/api/v1/canvases/01M5DQAYZJET989N2YR8341XAN",
+    "request": "rename_canvas_stale.request.json",
+    "response": "rename_canvas_stale.json",
+    "status": 409
+  },
+  {
+    "method": "PATCH",
+    "path": "/vaults/seed/api/v1/canvases/01M5DQAYZJET989N2YR8341XAN",
+    "request": "rename_canvas_title_conflict.request.json",
+    "response": "rename_canvas_title_conflict.json",
+    "status": 409
+  },
+  {
+    "method": "PATCH",
+    "path": "/vaults/seed/api/v1/canvases/01J9Z8Y7X6W5V4T3S2R1Q0P9N8",
+    "request": "rename_canvas_not_found.request.json",
+    "response": "rename_canvas_not_found.json",
+    "status": 404
+  },
+  {
+    "method": "DELETE",
+    "path": "/vaults/seed/api/v1/canvases/01M5DQAYZJET989N2YR8341XAN/nodes/01M5DQAYZ47QW55S90ZF0A56AH",
+    "response": "remove_node.json",
+    "status": 200
+  },
+  {
+    "method": "DELETE",
+    "path": "/vaults/seed/api/v1/canvases/01M5DQAYZJET989N2YR8341XAN/nodes/01M5DQAYZ4RYSGA8T0YEEF8QRS",
+    "response": "remove_node_not_placed.json",
+    "status": 200
+  },
+  {
+    "method": "DELETE",
+    "path": "/vaults/seed/api/v1/canvases/01M5DQAYZJET989N2YR8341XAN?expected_version=7",
+    "response": "delete_canvas_stale.json",
+    "status": 409
+  },
+  {
+    "method": "DELETE",
+    "path": "/vaults/seed/api/v1/canvases/01J9Z8Y7X6W5V4T3S2R1Q0P9N8?expected_version=1",
+    "response": "delete_canvas_not_found.json",
+    "status": 404
+  },
+  {
+    "method": "DELETE",
+    "path": "/vaults/seed/api/v1/canvases/01M5DQAYZJET989N2YR8341XAN?expected_version=8",
+    "response": "delete_canvas.json",
+    "status": 200
   }
 ]

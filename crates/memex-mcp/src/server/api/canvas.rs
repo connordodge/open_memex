@@ -12,7 +12,7 @@ use memex_core::Clock;
 use serde::Deserialize;
 
 use crate::ops::canvas as canvas_ops;
-use crate::server::error::{ApiError, ApiJson, ApiPath};
+use crate::server::error::{ApiError, ApiJson, ApiPath, ApiQuery};
 use crate::server::registry::{with_vault, ServedVault};
 use crate::server::request_clock::RequestClock;
 
@@ -20,9 +20,15 @@ use crate::server::request_clock::RequestClock;
 pub fn router() -> Router {
     Router::new()
         .route("/canvases", get(list_canvases).post(create_canvas))
-        .route("/canvases/{canvas_id}", get(get_canvas))
+        .route(
+            "/canvases/{canvas_id}",
+            get(get_canvas).patch(rename_canvas).delete(delete_canvas),
+        )
         .route("/canvases/{canvas_id}/nodes", post(add_node))
-        .route("/canvases/{canvas_id}/nodes/{note_id}", patch(move_node))
+        .route(
+            "/canvases/{canvas_id}/nodes/{note_id}",
+            patch(move_node).delete(remove_node),
+        )
 }
 
 /// The `{canvas_id}` of a canvas path (the nested router also holds
@@ -169,6 +175,96 @@ async fn move_node(
     let embedder = entry.state.embedder.clone();
     let out = with_vault(&entry, move |vault| {
         Ok(canvas_ops::move_node(
+            vault,
+            input,
+            &clock as &dyn Clock,
+            embedder.as_deref(),
+        )?)
+    })
+    .await?;
+    Ok(Json(out))
+}
+
+/// The body of `PATCH /canvases/{canvas_id}`: both fields are required.
+#[derive(Deserialize)]
+struct RenameCanvas {
+    title: String,
+    expected_version: i64,
+}
+
+/// `PATCH /canvases/{canvas_id} {title, expected_version}`: the `memex canvas
+/// rename` object. A stale version is `version_conflict`, a title another
+/// canvas holds `title_conflict`.
+async fn rename_canvas(
+    ServedVault(entry): ServedVault,
+    clock: RequestClock,
+    ApiPath(path): ApiPath<CanvasPath>,
+    ApiJson(body): ApiJson<RenameCanvas>,
+) -> Result<Json<canvas_ops::RenameOutput>, ApiError> {
+    let input = canvas_ops::RenameInput {
+        canvas_id: path.canvas_id,
+        title: body.title,
+        expected_version: body.expected_version,
+    };
+    let embedder = entry.state.embedder.clone();
+    let out = with_vault(&entry, move |vault| {
+        Ok(canvas_ops::rename(
+            vault,
+            input,
+            &clock as &dyn Clock,
+            embedder.as_deref(),
+        )?)
+    })
+    .await?;
+    Ok(Json(out))
+}
+
+/// The query of `DELETE /canvases/{canvas_id}`: `expected_version` is a
+/// required integer.
+#[derive(Deserialize)]
+struct DeleteCanvasQuery {
+    expected_version: i64,
+}
+
+/// `DELETE /canvases/{canvas_id}?expected_version=N`: the `memex canvas rm`
+/// object. Placements cascade; notes and links stay.
+async fn delete_canvas(
+    ServedVault(entry): ServedVault,
+    clock: RequestClock,
+    ApiPath(path): ApiPath<CanvasPath>,
+    ApiQuery(query): ApiQuery<DeleteCanvasQuery>,
+) -> Result<Json<canvas_ops::RmOutput>, ApiError> {
+    let input = canvas_ops::RmInput {
+        canvas_id: path.canvas_id,
+        expected_version: query.expected_version,
+    };
+    let embedder = entry.state.embedder.clone();
+    let out = with_vault(&entry, move |vault| {
+        Ok(canvas_ops::rm(
+            vault,
+            input,
+            &clock as &dyn Clock,
+            embedder.as_deref(),
+        )?)
+    })
+    .await?;
+    Ok(Json(out))
+}
+
+/// `DELETE /canvases/{canvas_id}/nodes/{note_id}`: the `memex canvas remove`
+/// object. Removing a note that is not placed writes nothing.
+async fn remove_node(
+    ServedVault(entry): ServedVault,
+    clock: RequestClock,
+    ApiPath(path): ApiPath<NodePath>,
+) -> Result<Json<canvas_ops::RemoveOutput>, ApiError> {
+    let input = canvas_ops::RemoveInput {
+        canvas_id: path.canvas_id,
+        note_id: path.note_id,
+    };
+    let embedder = entry.state.embedder.clone();
+    let out = with_vault(&entry, move |vault| {
+        Ok(canvas_ops::remove(
             vault,
             input,
             &clock as &dyn Clock,
