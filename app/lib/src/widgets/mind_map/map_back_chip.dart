@@ -54,16 +54,20 @@ class MapBackChip extends ConsumerWidget {
               // title ellipsizes here instead of pushing the buttons out.
               constraints: const BoxConstraints(maxWidth: kMapBackChipMaxWidth),
               padding: const EdgeInsets.symmetric(horizontal: 8),
-              alignment: Alignment.center,
               decoration: BoxDecoration(
                 border: Border.all(color: OmColors.line2),
                 borderRadius: BorderRadius.circular(4),
               ),
-              child: Text(
-                '← $title',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: OmType.mono(size: 11, color: OmColors.fg1),
+              // widthFactor 1 hugs the text: a bare alignment would fill
+              // the finite maxWidth, so a short title would get a 200 px box.
+              child: Align(
+                widthFactor: 1,
+                child: Text(
+                  '← $title',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: OmType.mono(size: 11, color: OmColors.fg1),
+                ),
               ),
             ),
           ),
