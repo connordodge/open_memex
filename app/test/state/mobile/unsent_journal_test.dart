@@ -696,5 +696,34 @@ void main() {
       await h.journal.flush();
       expect(store.callsOf('writeDraft'), hasLength(2));
     });
+
+    test('a fold typed while an earlier save is in flight writes its draft on the debounce before the first response lands', () async {
+      final store = RecordingUnsentStore();
+      final h = await mapRig(store);
+      final gate = h.notes.writeGate = Completer<void>();
+      addTearDown(() async {
+        if (!gate.isCompleted) gate.complete();
+        await pumpEventQueue();
+      });
+      final first = wi366Fold('Getting there');
+      final second = wi366Fold('What to pack');
+      h.ctrl.onViewStateChanged(first);
+      await h.fireDebounce();
+      final before = store.draftsWritten.length;
+      expect(store.draftsWritten.last.mindMap, first);
+
+      h.ctrl.onViewStateChanged(second);
+      h.clock.advance(saveDebounce - const Duration(milliseconds: 100));
+      await pumpEventQueue();
+      expect(store.draftsWritten, hasLength(before), reason: 'not yet');
+      h.clock.advance(const Duration(milliseconds: 100));
+      await pumpEventQueue();
+
+      expect(h.notes.writes, ['updateNote:$wi366MapId@3'], reason: 'one save');
+      expect(store.draftsWritten, hasLength(before + 1));
+      expect(store.draftsWritten.last.mindMap, second);
+      expect(store.draftsWritten.last.baseMindMap, {'layout': 'right'});
+      expect(store.callsOf('removeDraft'), isEmpty);
+    });
   });
 }

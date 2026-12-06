@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/memex_cli.dart';
 import 'package:open_memex_app/src/state/editor_controller.dart';
 import 'package:open_memex_app/src/state/mind_map_support.dart';
+import 'package:open_memex_app/src/state/today_state.dart';
 
 import '../support/editor_mind_map_rig.dart';
 
@@ -377,6 +378,190 @@ void main() {
         {'layout': 'right'},
       ]);
       expect(e.state.status, SaveStatus.clean);
+    });
+  });
+
+  group('view-only guard', () {
+    test(
+      'a fold then a text edit then an unfold still saves the text',
+      () async {
+        final e = await wi366Editor();
+        e.open(wi366MapId);
+        const typed = 'Getting there\nWhere to stay\nWhat to pack light\n';
+
+        e.ctrl.onViewStateChanged(wi366Fold('Where to stay'));
+        e.ctrl.onContentChanged(typed);
+        e.ctrl.onViewStateChanged(wi366LoadedMap());
+        await e.fireDebounce();
+
+        expect(e.notes.writes, ['updateNote:$wi366MapId@3']);
+        expect(e.notes.updateBodies, [typed]);
+        expect(e.notes.updateMindMaps, [null]);
+        expect(e.stored(wi366MapId).contentMd, typed);
+        expect(e.state.status, SaveStatus.clean);
+        expect(e.state.lastSavedVersion, 4);
+      },
+    );
+
+    test(
+      'a fold then a title edit then an unfold still saves the title',
+      () async {
+        final e = await wi366Editor();
+        e.open(wi366MapId);
+
+        e.ctrl.onViewStateChanged(wi366Fold('Where to stay'));
+        e.ctrl.onTitleChanged('Weekend trip');
+        e.ctrl.onViewStateChanged(wi366LoadedMap());
+        await e.fireDebounce();
+
+        expect(e.notes.writes, ['updateNote:$wi366MapId@3']);
+        expect(e.notes.updateMindMaps, [null]);
+        expect(e.stored(wi366MapId).title, 'Weekend trip');
+        expect(e.state.status, SaveStatus.clean);
+      },
+    );
+
+    test('a text edit then a fold and an unfold saves the text once with no mindMap', () async {
+      final e = await wi366Editor();
+      e.open(wi366MapId);
+      const typed = 'Getting there\nWhere to stay\nWhat to pack light\n';
+
+      e.ctrl.onContentChanged(typed);
+      e.ctrl.onViewStateChanged(wi366Fold('Getting there'));
+      e.ctrl.onViewStateChanged(wi366LoadedMap());
+      await e.fireDebounce();
+
+      expect(e.notes.updateBodies, [typed]);
+      expect(e.notes.updateMindMaps, [null]);
+      expect(e.state.status, SaveStatus.clean);
+    });
+
+    test(
+      'a view state change clears the error of an earlier failed save',
+      () async {
+        final e = await wi366Editor();
+        e.open(wi366MapId);
+        e.notes.writeError = MemexException('update failed: disk is full');
+        e.ctrl.onViewStateChanged(wi366Fold('Getting there'));
+        await e.fireDebounce();
+        expect(e.state.status, SaveStatus.error);
+        expect(e.state.errorMessage, isNotNull);
+
+        e.ctrl.onViewStateChanged(wi366Fold('Where to stay'));
+
+        expect(e.state.status, SaveStatus.dirty);
+        expect(e.state.errorMessage, isNull);
+      },
+    );
+
+    test(
+      'onViewStateChanged on the virtual Today note changes nothing',
+      () async {
+        final e = await wi366Editor();
+        e.ctrl.loadNote(virtualTodayNote('2026-12-05'));
+        final before = e.state;
+
+        e.ctrl.onViewStateChanged(wi366Fold('Getting there'));
+        await e.fireDebounce();
+
+        expect(e.state.mindMap, isNull);
+        expect(e.state.status, before.status);
+        expect(e.notes.writes, isEmpty);
+      },
+    );
+  });
+
+  group('view state changed while a save is in flight', () {
+    test('a fold made while a fold save is in flight stays dirty on the version it stored and saves next', () async {
+      final e = await wi366Editor();
+      e.open(wi366MapId);
+      final first = wi366Fold('Getting there');
+      final second = wi366Fold('What to pack');
+      e.beforeUpdates.add(() => e.ctrl.onViewStateChanged(second));
+
+      e.ctrl.onViewStateChanged(first);
+      await e.fireDebounce();
+
+      expect(e.notes.updateMindMaps, [first]);
+      expect(e.state.status, SaveStatus.dirty);
+      expect(e.state.mindMap, second);
+      expect(e.state.baseMindMap, first);
+      expect(e.state.lastSavedVersion, 4);
+      expect(e.state.externalRevision, 0);
+
+      await e.fireDebounce();
+
+      expect(e.notes.writes, [
+        'updateNote:$wi366MapId@3',
+        'updateNote:$wi366MapId@4',
+      ]);
+      expect(e.notes.updateMindMaps, [first, second]);
+      expect(wi366StoredMindMap(e.db, wi366MapId), second);
+      expect(e.state.status, SaveStatus.clean);
+      expect(e.state.baseMindMap, second);
+      expect(e.state.externalRevision, 0);
+    });
+
+    test(
+      'a fold undone while its save is in flight sends the original map next',
+      () async {
+        final e = await wi366Editor();
+        e.open(wi366MapId);
+        final fold = wi366Fold('Getting there');
+        e.beforeUpdates.add(() => e.ctrl.onViewStateChanged(wi366LoadedMap()));
+
+        e.ctrl.onViewStateChanged(fold);
+        await e.fireDebounce();
+
+        expect(e.state.status, SaveStatus.dirty);
+        expect(e.state.mindMap, {'layout': 'right'});
+        expect(e.state.baseMindMap, fold);
+
+        await e.fireDebounce();
+
+        expect(e.notes.updateMindMaps, [
+          fold,
+          {'layout': 'right'},
+        ]);
+        expect(wi366StoredMindMap(e.db, wi366MapId), {'layout': 'right'});
+        expect(e.state.status, SaveStatus.clean);
+      },
+    );
+
+    test('a fold made while a merged save is in flight stays dirty on the merged body and saves next', () async {
+      final e = await wi366Editor();
+      e.open(wi366MapId);
+      const local = 'Getting there\nWhere to stay\nWhat to pack light\n';
+      const merged =
+          'Getting there by train\nWhere to stay\nWhat to pack light\n';
+      final fold = wi366Fold('Getting there');
+      e.ctrl.onContentChanged(local);
+      wi366ForeignWrite(
+        e.db,
+        wi366MapId,
+        version: 4,
+        body: 'Getting there by train\nWhere to stay\nWhat to pack\n',
+      );
+      e.beforeUpdates.addAll([null, () => e.ctrl.onViewStateChanged(fold)]);
+
+      await e.fireDebounce();
+
+      expect(e.notes.updateMindMaps, [null, null]);
+      expect(e.state.status, SaveStatus.dirty);
+      expect(e.state.contentMd, merged);
+      expect(e.state.mindMap, fold);
+      expect(e.state.baseMindMap, {'layout': 'right'});
+      expect(e.state.lastSavedVersion, 5);
+      expect(e.state.externalRevision, 1);
+
+      await e.fireDebounce();
+
+      expect(e.notes.updateMindMaps, [null, null, fold]);
+      expect(e.notes.updateBodies.last, merged);
+      expect(wi366StoredMindMap(e.db, wi366MapId), fold);
+      expect(e.state.status, SaveStatus.clean);
+      expect(e.state.baseMindMap, fold);
+      expect(e.state.externalRevision, 1);
     });
   });
 }

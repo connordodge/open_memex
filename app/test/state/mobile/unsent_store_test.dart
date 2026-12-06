@@ -852,5 +852,54 @@ void main() {
       }
       expect(_queueNames(tmp.dir), ['queue-${_hex(_nasId)}.json']);
     });
+
+    test('an entry whose view state keys are not objects loads with null view state and nothing set aside', () async {
+      final tmp = UnsentTempDir.create();
+      tmp.dir.createSync(recursive: true);
+      Map<String, Object?> entry(String noteId, Map<String, Object?> extra) => {
+        'server': _nasId,
+        'vault': 'home',
+        'noteId': noteId,
+        'title': 'Plan',
+        'text': 'queued $noteId',
+        'baseVersion': 3,
+        'sinceUs': wi254Start.microsecondsSinceEpoch,
+        'sinceUtc': false,
+        'serverName': 'nas',
+        'sendTitle': 'Plan',
+        'heldStatus': null,
+        'heldMessage': null,
+        'baseText': 'old',
+        'baseTitle': 'Plan',
+        ...extra,
+      };
+      _overwriteQueue(tmp, _nasId, {
+        'format': 1,
+        'serverId': _nasId,
+        'entries': [
+          entry(_noteA, {'mindMap': 'folded', 'baseMindMap': 7}),
+          entry(_noteB, {
+            'mindMap': ['a'],
+            'baseMindMap': null,
+          }),
+          entry(_noteC, {
+            'mindMap': {'layout': 'right'},
+          }),
+        ],
+        'drafts': <Object?>[],
+        'photos': <Object?>[],
+      });
+
+      final loaded = await tmp.open().load();
+
+      expect(_ids(loaded.entries), [_noteA, _noteB, _noteC]);
+      expect(loaded.entries[0].mindMap, isNull);
+      expect(loaded.entries[0].baseMindMap, isNull);
+      expect(loaded.entries[1].mindMap, isNull);
+      expect(loaded.entries[1].baseMindMap, isNull);
+      expect(loaded.entries[2].mindMap, {'layout': 'right'});
+      expect(loaded.entries[2].baseMindMap, isNull);
+      expect(_queueNames(tmp.dir), ['queue-${_hex(_nasId)}.json']);
+    });
   });
 }

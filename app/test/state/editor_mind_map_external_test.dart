@@ -221,6 +221,60 @@ void main() {
     });
   });
 
+  group('serverChanged keeps the instance', () {
+    test('serverChanged with a deep-equal mind_map in another key order keeps the editor map instance and bumps once for the body', () async {
+      final db = wi366Vault(
+        mindMap: {
+          'layout': 'balanced',
+          'sides': {'Where to stay': 'left', 'What to pack': 'right'},
+        },
+      );
+      final e = await wi366Editor(db);
+      e.open(wi366MapId);
+      final shown = e.state.mindMap;
+      wi366ForeignWrite(
+        e.db,
+        wi366MapId,
+        version: 4,
+        body: 'Getting there\nWhere to stay\n',
+        mindMapJson:
+            '{"sides":{"What to pack":"right","Where to stay":"left"},'
+            '"layout":"balanced"}',
+      );
+
+      expect(await e.ctrl.serverChanged(wi366MapId), isTrue);
+
+      expect(e.state.contentMd, 'Getting there\nWhere to stay\n');
+      expect(identical(e.state.mindMap, shown), isTrue);
+      expect(identical(e.state.baseMindMap, shown), isTrue);
+      expect(e.state.externalRevision, 1);
+    });
+
+    test('serverChanged for a deep-equal mind_map in another key order bumps nothing', () async {
+      final db = wi366Vault(
+        mindMap: {
+          'layout': 'balanced',
+          'sides': {'Where to stay': 'left', 'What to pack': 'right'},
+        },
+      );
+      final e = await wi366Editor(db);
+      e.open(wi366MapId);
+      wi366ForeignWrite(
+        e.db,
+        wi366MapId,
+        version: 4,
+        mindMapJson:
+            '{"sides":{"What to pack":"right","Where to stay":"left"},'
+            '"layout":"balanced"}',
+      );
+
+      expect(await e.ctrl.serverChanged(wi366MapId), isTrue);
+
+      expect(e.state.lastSavedVersion, 4);
+      expect(e.state.externalRevision, 0);
+    });
+  });
+
   group('reloadFromServer', () {
     for (final c in _reloadCases) {
       test(c.name, () async {
