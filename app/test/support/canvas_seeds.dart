@@ -176,6 +176,12 @@ typedef Wi89Move = ({
 });
 typedef Wi89Add = ({String canvasId, String noteId, double x, double y});
 
+/// WI #367: one recorded `renameCanvas`, `deleteCanvas` or
+/// `removeFromCanvas` call.
+typedef Wi367Rename = ({String canvasId, String title, int expectedVersion});
+typedef Wi367Delete = ({String canvasId, int expectedVersion});
+typedef Wi367Remove = ({String canvasId, String noteId});
+
 /// A canvas domain that serves [canvases] and [details], optionally holds
 /// every read on a [Completer], and records (then optionally fails) every
 /// write instead of running the CLI.
@@ -205,6 +211,12 @@ class Wi89Canvas extends LocalCanvasAccess {
   /// Every `moveNode` / `addToCanvas`, recorded before any [writeError].
   final moves = <Wi89Move>[];
   final adds = <Wi89Add>[];
+
+  /// WI #367: every `renameCanvas` / `deleteCanvas` / `removeFromCanvas`,
+  /// recorded before any [writeError].
+  final renames = <Wi367Rename>[];
+  final deletes = <Wi367Delete>[];
+  final removes = <Wi367Remove>[];
 
   /// Thrown by every write after it is recorded.
   Object? writeError;
@@ -266,6 +278,46 @@ class Wi89Canvas extends LocalCanvasAccess {
       zOrder: 0,
       placedAt: 1759500000000,
     );
+  }
+
+  /// Answers the renamed canvas at `expectedVersion + 1`.
+  @override
+  Future<CanvasInfo> renameCanvas({
+    required String canvasId,
+    required String title,
+    required int expectedVersion,
+  }) async {
+    renames.add((
+      canvasId: canvasId,
+      title: title,
+      expectedVersion: expectedVersion,
+    ));
+    if (writeError != null) throw writeError!;
+    return CanvasInfo(
+      canvasId: canvasId,
+      title: title,
+      version: expectedVersion + 1,
+      createdAt: 0,
+      updatedAt: 1759500000001,
+    );
+  }
+
+  @override
+  Future<void> deleteCanvas({
+    required String canvasId,
+    required int expectedVersion,
+  }) async {
+    deletes.add((canvasId: canvasId, expectedVersion: expectedVersion));
+    if (writeError != null) throw writeError!;
+  }
+
+  @override
+  Future<void> removeFromCanvas({
+    required String canvasId,
+    required String noteId,
+  }) async {
+    removes.add((canvasId: canvasId, noteId: noteId));
+    if (writeError != null) throw writeError!;
   }
 }
 

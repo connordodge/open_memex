@@ -1060,3 +1060,113 @@ fn edit_note_over_stdio_memex_serve_edits_the_note() {
         "Form B without expected_version over stdio",
     );
 }
+
+// ======================================================================
+// WI #364 (Spec #349 TD4, ruling D7): MCP gets no `mind_map` path. An agent
+// body edit of a mind map keeps its stored `mind_map` key and `role`, and
+// no tool takes a `mind_map` or `frontmatter` argument.
+// ======================================================================
+
+const WI364_MAP_BODY: &str = "- Getting there\n  - Train from Porto\n- Where to stay\n  - Alfama\n";
+
+/// A mind map with a stored `mind_map` key and another key besides `role`.
+fn wi364_map_frontmatter() -> Value {
+    json!({
+        "role": "mind-map",
+        "color": "teal",
+        "mind_map": {
+            "layout": "right",
+            "collapsed": [["Getting there"]],
+            "sides": {"Where to stay": "left"}
+        }
+    })
+}
+
+#[tokio::test]
+async fn agent_body_edit_keeps_mind_map_and_role_in_form_a_and_form_b() {
+    let mut id = String::new();
+    let w = world(|v| {
+        id = person_note(v, "Lisbon Trip", WI364_MAP_BODY, wi364_map_frontmatter())
+            .id
+            .to_string();
+    })
+    .await;
+    let (_, _, frontmatter, version) = stored(&w.db(), &id);
+    assert_eq!(
+        serde_json::from_str::<Value>(&frontmatter).unwrap(),
+        wi364_map_frontmatter(),
+        "fixture"
+    );
+
+    let a = w.form_a(&id, &[("Alfama", "Graça")], None).await;
+    assert!(a.get("error").is_none(), "Form A on a mind map: {a}");
+    let (_, content, now_fm, now_version) = stored(&w.db(), &id);
+    assert!(content.contains("  - Graça\n"), "{content:?}");
+    assert_eq!(now_version, version + 1);
+    assert_eq!(now_fm, frontmatter, "Form A keeps `mind_map` and `role`");
+
+    let b = w
+        .form_b(
+            &id,
+            "- Getting there\n  - Night bus\n- Eat & drink\n",
+            Some(now_version),
+        )
+        .await;
+    assert!(b.get("error").is_none(), "Form B on a mind map: {b}");
+    let (_, content, last_fm, last_version) = stored(&w.db(), &id);
+    assert!(
+        content.starts_with("- Getting there\n  - Night bus\n"),
+        "{content:?}"
+    );
+    assert_eq!(last_version, now_version + 1);
+    assert_eq!(last_fm, frontmatter, "Form B keeps `mind_map` and `role`");
+}
+
+/// Every property name anywhere in a JSON schema (nested and `$defs` too).
+fn wi364_property_names(schema: &Value, out: &mut BTreeSet<String>) {
+    match schema {
+        Value::Object(map) => {
+            if let Some(Value::Object(props)) = map.get("properties") {
+                out.extend(props.keys().cloned());
+            }
+            for v in map.values() {
+                wi364_property_names(v, out);
+            }
+        }
+        Value::Array(items) => {
+            for v in items {
+                wi364_property_names(v, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[tokio::test]
+async fn no_mcp_tool_input_schema_has_a_mind_map_or_frontmatter_property() {
+    let w = world(|_| {}).await;
+    let tools = w.client.list_all_tools().await.expect("tools/list");
+    let names: BTreeSet<String> = tools.iter().map(|t| t.name.to_string()).collect();
+    assert!(
+        names.contains("edit_note") && names.contains("create_note"),
+        "tools/list holds the note tools: {names:?}"
+    );
+    let mut scanned = 0;
+    let mut offending = Vec::new();
+    for tool in &tools {
+        let schema = serde_json::to_value(&tool.input_schema).expect("schema is JSON");
+        let mut props = BTreeSet::new();
+        wi364_property_names(&schema, &mut props);
+        scanned += props.len();
+        for bad in ["mind_map", "frontmatter"] {
+            if props.contains(bad) {
+                offending.push(format!("{}.{bad}", tool.name));
+            }
+        }
+    }
+    assert!(scanned > 0, "the scan read the schemas' properties");
+    assert!(
+        offending.is_empty(),
+        "MCP gets no frontmatter path: {offending:?}"
+    );
+}

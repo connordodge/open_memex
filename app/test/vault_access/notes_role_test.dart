@@ -175,6 +175,44 @@ void main() {
         'map-1',
       ]);
     });
+
+    test('an array or object frontmatter role reads as null in listNotes and allTitles', () async {
+      final db = _wi365Db();
+      db.seedNote(
+        id: 'arr-role',
+        title: 'Listed',
+        frontmatter: '{"role":["mind-map"]}',
+        updatedAt: 1764900001000,
+      );
+      db.seedNote(
+        id: 'obj-role',
+        title: 'Mapped',
+        frontmatter: '{"role":{"kind":"mind-map"}}',
+        updatedAt: 1764900002000,
+      );
+      db.seedNote(
+        id: 'map-1',
+        title: 'Map',
+        role: 'mind-map',
+        updatedAt: 1764900003000,
+      );
+      final notes = LocalVaultAccess(vaultPath: _wi365Vault, db: db).notes;
+
+      final byId = {for (final n in await notes.listNotes()) n.id: n};
+      expect(byId.keys.toSet(), {'arr-role', 'obj-role', 'map-1'});
+      expect(byId['arr-role']!.role, isNull);
+      expect(byId['obj-role']!.role, isNull);
+      expect(byId['map-1']!.role, 'mind-map');
+
+      final titles = {for (final t in await notes.allTitles()) t.id: t};
+      expect(titles['arr-role']!.role, isNull);
+      expect(titles['obj-role']!.role, isNull);
+      expect(titles['map-1']!.role, 'mind-map');
+
+      expect((await notes.listNotes(role: 'mind-map')).map((n) => n.id), [
+        'map-1',
+      ]);
+    });
   });
 
   group('local allTitles role (AC4)', () {

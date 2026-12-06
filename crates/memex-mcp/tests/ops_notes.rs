@@ -508,6 +508,7 @@ fn ops_update_with_a_title_renames_and_rewrites_linkers() {
         title: Some("Beta Two".into()),
         content_md: "b\n".into(),
         no_rename_links: false,
+        mind_map: None,
     };
     ops::update(&mut f.vault, input, &SystemClock, None).unwrap();
     assert_eq!(f.stored(&beta).title, "Beta Two");
@@ -525,6 +526,7 @@ fn ops_update_with_no_rename_links_leaves_linkers_alone() {
         title: Some("Beta Two".into()),
         content_md: "b\n".into(),
         no_rename_links: true,
+        mind_map: None,
     };
     ops::update(&mut f.vault, input, &SystemClock, None).unwrap();
     assert_eq!(f.stored(&beta).title, "Beta Two");

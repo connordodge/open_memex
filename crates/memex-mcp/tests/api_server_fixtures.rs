@@ -182,6 +182,99 @@ fn errors_fixture_rows_cover_every_vault_server_error_body_and_match_the_server(
     run_domain("errors");
 }
 
+/// WI #364 (Spec #349 TD16, ruling D6): `GET /api/v1/info` lists the hosted
+/// features the app gates on; the per-vault info answers no `features`; the
+/// `server/info.json` fixture is that body.
+#[test]
+fn api_info_lists_the_mind_maps_feature_and_the_vault_info_does_not() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let root = tempfile::tempdir().unwrap();
+    materialize_seed(root.path());
+    let srv = rt.block_on(TestServer::start_in(root));
+    let get = |path: &str| {
+        let head = format!(
+            "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nAuthorization: {}\r\n",
+            srv.bearer()
+        );
+        let reply = rt.block_on(raw_request(srv.addr(), &head, &[]));
+        assert_eq!(reply.status, 200, "{path}: {}", reply.body);
+        reply.json()
+    };
+
+    let info = get("/api/v1/info");
+    assert_eq!(
+        info,
+        serde_json::json!({
+            "server_version": env!("CARGO_PKG_VERSION"),
+            "api_version": 1,
+            // WI #367 (ruling D6) appends `canvas_edits`.
+            "features": ["mind_maps", "canvas_edits"],
+        }),
+        "GET /api/v1/info"
+    );
+    let fixture = response_json(&api_v1_dir().join("server"), "info.json");
+    assert_eq!(fixture["features"], info["features"], "info.json matches");
+    assert_eq!(fixture["api_version"], info["api_version"], "info.json");
+
+    let vault_info = get(&format!("/vaults/{SEED_VAULT_NAME}/api/v1/info"));
+    let keys: BTreeSet<&str> = vault_info
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        BTreeSet::from(["name", "schema_version", "vault_id"]),
+        "the per-vault info is unchanged: {vault_info}"
+    );
+    drop(srv);
+}
+
+/// WI #367 (Spec #349 R86, ruling D6): `features` is `mind_maps` then
+/// `canvas_edits`, in that order, and `server/info.json` is the whole body
+/// the server answers (its `server_version` pinned to the crate version).
+#[test]
+fn api_info_features_are_mind_maps_then_canvas_edits_and_info_json_is_the_body() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let root = tempfile::tempdir().unwrap();
+    materialize_seed(root.path());
+    let srv = rt.block_on(TestServer::start_in(root));
+    let head = format!(
+        "GET /api/v1/info HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nAuthorization: {}\r\n",
+        srv.bearer()
+    );
+    let reply = rt.block_on(raw_request(srv.addr(), &head, &[]));
+    drop(srv);
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let info = reply.json();
+    let features: Vec<&str> = info["features"]
+        .as_array()
+        .unwrap_or_else(|| panic!("features is a list: {info}"))
+        .iter()
+        .map(|f| f.as_str().expect("a feature is a string"))
+        .collect();
+    assert_eq!(features, vec!["mind_maps", "canvas_edits"]);
+    let fixture = response_json(&api_v1_dir().join("server"), "info.json");
+    assert_eq!(
+        fixture, info,
+        "server/info.json is the GET /api/v1/info body"
+    );
+    assert_eq!(
+        fixture["server_version"],
+        env!("CARGO_PKG_VERSION"),
+        "info.json is pinned to the crate version"
+    );
+}
+
 /// WI #205 (Spec #197 R63): the `agent_token/` row is served, and its body
 /// is what `GET /api/v1/agent-token` answers with the access token.
 #[test]

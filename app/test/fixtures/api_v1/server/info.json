@@ -1,4 +1,8 @@
 {
   "api_version": 1,
+  "features": [
+    "mind_maps",
+    "canvas_edits"
+  ],
   "server_version": "0.11.0"
 }
