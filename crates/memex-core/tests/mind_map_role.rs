@@ -19,7 +19,7 @@
 
 use std::cell::Cell;
 
-use memex_core::app_reads::notes::{all_titles, list_notes};
+use memex_core::app_reads::notes::{all_titles, list_notes, list_notes_with_role};
 use memex_core::app_reads::topics::unsorted_notes;
 use memex_core::excerpts::{add_excerpt, remove_excerpt, remove_excerpt_block};
 use memex_core::footer::{self, ChipOrigin};
@@ -299,6 +299,54 @@ fn list_and_titles_rows_serialize_role_as_a_string_or_null() {
     }
 }
 
+fn ids_with_role(vault: &Vault, limit: i64, role: Option<&str>) -> Vec<String> {
+    list_notes_with_role(vault, limit, role)
+        .expect("list_notes_with_role")
+        .into_iter()
+        .map(|r| r.id)
+        .collect()
+}
+
+#[test]
+fn list_notes_with_role_keeps_only_the_exact_role_and_limits_after_the_filter() {
+    let (_dir, vault) = role_vault();
+    assert_eq!(ids_with_role(&vault, 200, Some("mind-map")), vec![N_C]);
+    // The map is the third newest note: limit 1 still returns it, so the limit
+    // applies after the filter.
+    assert_eq!(ids_with_role(&vault, 1, Some("mind-map")), vec![N_C]);
+    // Broken frontmatter that mentions "topic" does not match.
+    assert_eq!(ids_with_role(&vault, 200, Some("topic")), vec![N_B]);
+    assert_eq!(ids_with_role(&vault, 200, Some("daily")), vec![N_A]);
+    assert_eq!(ids_with_role(&vault, 200, Some("project")), vec![N_J]);
+    // Exact and case-sensitive; an unused role lists nothing.
+    for role in ["Mind-Map", "mind_map", "mindmap", "nope", ""] {
+        assert_eq!(
+            ids_with_role(&vault, 200, Some(role)),
+            Vec::<String>::new(),
+            "role {role:?}"
+        );
+    }
+    // No role: no filter, every row, same as list_notes.
+    assert_eq!(ids_with_role(&vault, 200, None).len(), ROLE_CASES.len());
+    assert_eq!(ids_with_role(&vault, 2, None), vec![N_A, N_B]);
+}
+
+#[test]
+fn list_notes_with_role_returns_matching_rows_newest_first_with_their_role() {
+    let (_dir, vault) = fresh();
+    raw_note(&vault, N_A, "Old Map", r#"{"role":"mind-map"}"#, T0);
+    raw_note(&vault, N_B, "Plain", "{}", T0 + 1_000);
+    raw_note(&vault, N_C, "New Map", r#"{"role":"mind-map"}"#, T0 + 2_000);
+    raw_note(&vault, N_D, "Topic", r#"{"role":"topic"}"#, T0 + 3_000);
+    let rows = list_notes_with_role(&vault, 200, Some("mind-map")).unwrap();
+    assert_eq!(
+        rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        vec![N_C, N_A]
+    );
+    assert!(rows.iter().all(|r| r.role.as_deref() == Some("mind-map")));
+    assert_eq!(ids_with_role(&vault, 1, Some("mind-map")), vec![N_C]);
+}
+
 // ---------------------------------------------------------------------------
 // AC 14: unsorted leaves out mind maps
 // ---------------------------------------------------------------------------
@@ -329,6 +377,42 @@ fn unsorted_leaves_out_mind_maps_and_keeps_role_less_and_topic_notes() {
             (N_F.to_string(), Some("mind_map".to_string())),
         ],
         "no mind map, no daily note"
+    );
+}
+
+#[test]
+fn list_folders_unsorted_leaves_out_mind_maps_like_the_unsorted_route() {
+    let (_dir, vault) = fresh();
+    raw_note(&vault, N_A, "Packing List", r#"{"role":"topic"}"#, T0);
+    raw_note(&vault, N_B, "Trip Ideas", r#"{"role":"mind-map"}"#, T0);
+    raw_note(&vault, N_C, "Loose Thought", "{}", T0);
+    raw_note(&vault, N_D, "2026-10-18", r#"{"role":"daily"}"#, T0);
+    raw_note(&vault, N_E, "Capital Map", r#"{"role":"Mind-Map"}"#, T0);
+    raw_note(&vault, N_F, "Underscore Map", r#"{"role":"mind_map"}"#, T0);
+    raw_note(&vault, N_G, "Guide", r#"{"role":"guide"}"#, T0);
+
+    let from_folders: Vec<String> = sf::list_folders(&vault)
+        .expect("list_folders")
+        .unsorted
+        .into_iter()
+        .map(|n| n.note_id)
+        .collect();
+    assert_eq!(
+        from_folders,
+        vec![N_E, N_C, N_A, N_F],
+        "by title; no mind map, no daily note, no guide"
+    );
+    let mut from_route: Vec<String> = unsorted_notes(&vault)
+        .expect("unsorted_notes")
+        .into_iter()
+        .map(|r| r.note_id)
+        .collect();
+    from_route.sort();
+    let mut folders_sorted = from_folders.clone();
+    folders_sorted.sort();
+    assert_eq!(
+        folders_sorted, from_route,
+        "both Unsorted lists hold the same notes"
     );
 }
 

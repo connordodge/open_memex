@@ -169,8 +169,9 @@ fn memex_add_mind_map_with_whitespace_stdin_is_accepted() {
         ],
         "  \n\t\n",
     ));
-    let (title, _, fm) = stored(&vault, &parse_added_id(&out));
+    let (title, content_md, fm) = stored(&vault, &parse_added_id(&out));
     assert_eq!(title, "Blank Map");
+    assert_eq!(content_md, "  \n\t\n", "stored as given, not trimmed");
     assert_eq!(fm, json!({ "role": "mind-map" }));
 }
 

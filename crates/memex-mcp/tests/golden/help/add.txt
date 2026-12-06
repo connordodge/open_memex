@@ -6,6 +6,6 @@ Options:
       --vault <VAULT>    Vault directory
       --title <TITLE>    Title (default: derived from first line)
       --tags <TAGS>      Comma-separated tags
-      --role <ROLE>      Note role, stored in frontmatter as `role` [possible values: daily, topic]
+      --role <ROLE>      Note role, stored in frontmatter as `role` [possible values: daily, topic, mind-map]
       --with-embeddings  Use real embeddings (downloads BGE-small on first call)
   -h, --help             Print help
