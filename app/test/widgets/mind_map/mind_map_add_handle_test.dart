@@ -62,10 +62,7 @@ void main() {
         await h.select('1');
         expect(h.addHandle, findsOneWidget);
         final rect = tester.getRect(h.addHandle);
-        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-        addTearDown(mouse.removePointer);
-        await mouse.addPointer(location: h.emptyPoint());
-        await h.settle();
+        final mouse = await h.hoverMouse(h.emptyPoint());
         final idle = await h.pixels(rect);
 
         await mouse.moveTo(rect.center);

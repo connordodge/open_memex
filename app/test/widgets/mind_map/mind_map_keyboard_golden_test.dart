@@ -23,7 +23,6 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -216,10 +215,7 @@ void main() {
       await h.rightClick('2.0', at: at);
       expect(h.nodeMenu, findsOneWidget);
       // The pointer leaves the menu alone, as on the board.
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      addTearDown(mouse.removePointer);
-      await mouse.addPointer(location: at);
-      await h.settle();
+      await h.hoverMouse(at);
       final menu = tester.getRect(h.nodeMenu);
 
       await expectLater(

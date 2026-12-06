@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
+import 'package:open_memex_app/src/widgets/mind_map/mind_map_node_menu.dart';
 
 import '../../support/font_fetch_hold.dart';
 import '../../support/mind_map_keyboard_rig.dart';
@@ -252,5 +253,53 @@ void main() {
         expect(h.ms.editing, isNull);
       },
     );
+  });
+  group('AC19 menu origin arithmetic (R30)', () {
+    const window = Size(1000, 800);
+
+    test('the menu opens at the pointer plus five below it', () {
+      expect(
+        mindMapNodeMenuOrigin(const Offset(100, 200), window),
+        const Offset(100, 205),
+      );
+    });
+
+    test('the menu flips left only when it would cross the right edge', () {
+      final fits = window.width - kMindMapNodeMenuSize.width;
+      expect(
+        mindMapNodeMenuOrigin(Offset(fits, 100), window).dx,
+        fits,
+        reason: 'its right edge exactly at the window edge still fits',
+      );
+      expect(
+        mindMapNodeMenuOrigin(Offset(fits + 1, 100), window).dx,
+        fits + 1 - kMindMapNodeMenuSize.width,
+        reason: 'one pixel over flips left of the pointer',
+      );
+    });
+
+    test('the menu flips up only when it would cross the bottom edge', () {
+      final fits = window.height - kMindMapNodeMenuSize.height - 5;
+      expect(
+        mindMapNodeMenuOrigin(Offset(100, fits), window).dy,
+        fits + 5,
+        reason: 'its bottom exactly at the window edge still fits',
+      );
+      expect(
+        mindMapNodeMenuOrigin(Offset(100, fits + 1), window).dy,
+        fits + 1 - kMindMapNodeMenuSize.height,
+        reason: 'one pixel over flips above the pointer',
+      );
+    });
+
+    test('the menu never starts left of or above the window', () {
+      // A window narrower than the menu: flipping would go negative.
+      final narrow = mindMapNodeMenuOrigin(
+        const Offset(100, 10),
+        const Size(150, 100),
+      );
+      expect(narrow.dx, 0, reason: 'clamped at the left edge');
+      expect(narrow.dy, 0, reason: 'clamped at the top edge');
+    });
   });
 }

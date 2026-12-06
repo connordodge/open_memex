@@ -190,6 +190,21 @@ extension Wi360Keys on MindMapHarness {
     await settle();
   }
 
+  /// A hovering mouse on its own device (9), so it never collides with the
+  /// device 1 that [WidgetTester.tapAt] leaves tracked after a click.
+  Future<TestGesture> hoverMouse(Offset at) async {
+    final mouse = TestGesture(
+      dispatcher: tester.sendEventToBinding,
+      kind: PointerDeviceKind.mouse,
+      pointer: 99,
+      device: 9,
+    );
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: at);
+    await settle();
+    return mouse;
+  }
+
   /// Double-clicks node [key].
   Future<void> doubleClick(String key) async {
     final at = tester.getCenter(node(key));
