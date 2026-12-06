@@ -341,9 +341,10 @@ class MindMapLayout {
 }
 
 /// The placeholder an empty node shows, faint (R28): the central node's is
-/// the new-map placeholder.
+/// the new-map placeholder `Central idea`, any other node's is `Empty` (the
+/// same word #360's edit field shows).
 String mindMapPlaceholder(MindMapRole role) =>
-    role == MindMapRole.central ? 'Central idea' : 'Empty idea';
+    role == MindMapRole.central ? 'Central idea' : 'Empty';
 
 /// Whether [node] has no text to show (it shows [mindMapPlaceholder]).
 bool mindMapIsEmpty(MindMapNode node) => mindMapText(node).trim().isEmpty;

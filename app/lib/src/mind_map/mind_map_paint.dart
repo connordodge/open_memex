@@ -102,6 +102,11 @@ class MindMapPaintStyle {
   Color get paper =>
       Color.alphaBlend(text.withValues(alpha: 0.2), mainFillBase);
 
+  /// The empty central node's placeholder while it is edited: [text] at 67%
+  /// over [paper] (pack _common.md, `#B8B7B1`, a derived colour).
+  Color get editingPlaceholder =>
+      Color.alphaBlend(text.withValues(alpha: 0.67), paper);
+
   /// This style with [scaler] as its [textScaler].
   MindMapPaintStyle withTextScaler(TextScaler scaler) => MindMapPaintStyle(
     background: background,
@@ -411,6 +416,7 @@ class _MapPainter {
     final empty = mindMapIsEmpty(node);
     final done = node.task == MindMapTask.done;
     final base = switch (role) {
+      MindMapRole.central when empty && editing => style.editingPlaceholder,
       _ when empty => style.placeholder,
       _ when done => style.meta,
       _ when editing => style.text,

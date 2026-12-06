@@ -112,7 +112,8 @@ const mindMapSlotBarHeight = 2.0;
 ///
 /// Over a card: [DropRefused] inside the dragged branch, else its bands
 /// (top 30% the slot above it, bottom 30% the slot below it, middle 40%
-/// [DropInto]; an only child and the central card are all "into"). Between
+/// [DropInto]; the central card is all "into", and an only child's bands
+/// read `Above A` and `Below A`). Between
 /// two sibling cards: that slot. On empty space past the central card's
 /// centre, a main branch from the other side gives [DropToSide] in
 /// Balanced. Anywhere else: [DropCancel].
@@ -193,9 +194,6 @@ class _Drop {
   DropOutcome overCard(MindMapNodeLayout card, Offset point) {
     final parentKey = mindMapParentKey(card.node);
     if (parentKey == null) return DropInto(card.node);
-    if (layout.nodes[parentKey]!.node.children.length < 2) {
-      return DropInto(card.node);
-    }
     final f = (point.dy - card.rect.top) / card.rect.height;
     final stack = stackOf(card);
     final at = stack.indexOf(card);
