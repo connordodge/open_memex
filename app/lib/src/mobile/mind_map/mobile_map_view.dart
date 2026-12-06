@@ -352,9 +352,14 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
 
   /// Completes or reopens the task at [path] (R47; one undo step). The box
   /// takes the press, so the selection stays as it was (D14).
-  void _toggleDone(List<int> path) {
+  void _toggleDone(List<int> path) => _runKeepingSelection(ToggleDone(path));
+
+  /// Runs [command] and puts back the selection the controller's `run`
+  /// moved to the command's node, so the sheet stays on the node the
+  /// person acted from.
+  void _runKeepingSelection(MindMapCommand command) {
     final keep = ref.read(mindMapControllerProvider(_noteId)).selection;
-    _map.run(ToggleDone(path));
+    _map.run(command);
     final now = ref.read(mindMapControllerProvider(_noteId)).selection;
     if (keep == null) {
       if (now != null) _map.clearSelection();
@@ -569,8 +574,11 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
           : () => slot(MobileMapEditAction.addSibling),
       onFold: readOnly || foldable < 0
           ? null
-          : () =>
-                _map.run(central ? FoldSiblings([foldable]) : ToggleFold(path)),
+          : central
+          // Fold on the central node folds every main branch and keeps the
+          // central node selected, so a second Fold unfolds them all.
+          ? () => _runKeepingSelection(FoldSiblings([foldable]))
+          : () => _map.run(ToggleFold(path)),
       onMore: menu == null ? null : () => menu(context, _noteId, path),
     );
   }
