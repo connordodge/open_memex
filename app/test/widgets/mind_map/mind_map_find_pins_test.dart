@@ -1,0 +1,361 @@
+// WI #376 (C6, Spec #349 R40-R42; design pack 376): contracts of the desktop
+// Find bar that mind_map_find_test.dart's journeys leave open: the numpad
+// Return keys, the disabled Previous and Next without a match (semantics,
+// glyph colour, hover, no tap), the counter colours, the field's focus
+// border, a query set outside the field, a second Find asking for the
+// field again, the hint naming the outermost fold, and the top bar's Find
+// button as one leaf button. Invented note text only.
+import 'dart:ui' show SemanticsAction;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show SemanticsNode;
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/mind_map/mind_map_view_state.dart';
+import 'package:open_memex_app/src/state/find_in_note_state.dart';
+import 'package:open_memex_app/src/state/mind_map_find_state.dart';
+import 'package:open_memex_app/src/theme/colors.dart';
+
+import '../../support/font_fetch_hold.dart';
+import '../../support/mind_map_pump.dart';
+
+final _mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+
+Finder _key(String key) => find.byKey(Key(key));
+
+Finder get _field => find.descendant(
+  of: _key('mind-map-find-field'),
+  matching: find.byType(EditableText),
+  matchRoot: true,
+);
+
+EditableText _editable(WidgetTester tester) =>
+    tester.widget<EditableText>(_field);
+
+String _counter(WidgetTester tester) => [
+  for (final e
+      in find
+          .descendant(
+            of: _key('mind-map-find-counter'),
+            matching: find.byType(RichText),
+            matchRoot: true,
+          )
+          .evaluate())
+    (e.widget as RichText).text.toPlainText(),
+].join().trim();
+
+Future<void> _dispatch(MindMapHarness h, FindMenuAction action) async {
+  h.read(findMenuActionsProvider.notifier).dispatch(action);
+  await h.settle();
+}
+
+Future<void> _show(WidgetTester tester, MindMapHarness h, String query) async {
+  await _dispatch(h, FindMenuAction.show);
+  expect(_field, findsOneWidget, reason: 'the Find field shows');
+  await tester.enterText(_field, query);
+  await h.settle();
+}
+
+/// The look of a bar button's box: its fill and its glyph colour.
+Color? _boxFill(WidgetTester tester, String key) =>
+    (tester.widget<Container>(_key(key)).decoration! as BoxDecoration).color;
+
+/// The colour of the glyph painted in the box [key] (a MindMapGlyph's
+/// painter, which is private; its `color` field is read dynamically).
+Color _glyphColor(WidgetTester tester, String key) {
+  final paint = find.descendant(
+    of: _key(key),
+    matching: find.byType(CustomPaint),
+  );
+  final painter = tester.widget<CustomPaint>(paint).painter;
+  return (painter! as dynamic).color as Color;
+}
+
+Color? _fieldBorder(WidgetTester tester) {
+  final box = tester.widget<DecoratedBox>(
+    find
+        .descendant(
+          of: _key('mind-map-find-field'),
+          matching: find.byType(DecoratedBox),
+        )
+        .first,
+  );
+  return ((box.decoration as BoxDecoration).border! as Border).top.color;
+}
+
+Color _counterColor(WidgetTester tester) {
+  final text = find.descendant(
+    of: _key('mind-map-find-counter'),
+    matching: find.byType(Text),
+  );
+  return tester.widget<Text>(text).style!.color!;
+}
+
+SemanticsNode _node(String label) =>
+    find.semantics.byLabel(label).evaluate().single;
+
+const _nestedBody =
+    '- Eat & drink\n'
+    '  - Graça market\n'
+    '- See\n'
+    '  - Miradouros\n'
+    '    - Graça\n';
+
+void main() {
+  holdFontFetches();
+
+  group('AC4 the numpad Return keys', () {
+    testWidgets('numpad Return steps and shift numpad Return steps back', (
+      tester,
+    ) async {
+      final h = await pumpMindMap(tester);
+      await _show(tester, h, 'belém');
+      expect(_counter(tester), '1 of 2');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter);
+      await h.settle();
+      expect(_counter(tester), '2 of 2');
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await h.settle();
+      expect(_counter(tester), '1 of 2');
+    }, variant: _mac);
+  });
+
+  group('AC5 no match leaves the step buttons off', () {
+    testWidgets(
+      'with no match Previous and Next are disabled buttons and Close still works',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        final h = await pumpMindMap(tester);
+        await _show(tester, h, 'belém');
+        for (final label in ['Previous match', 'Next match']) {
+          expect(
+            _node(label),
+            isSemantics(isButton: true, isEnabled: true, hasTapAction: true),
+            reason: '$label steps while there is a match',
+          );
+        }
+        expect(_glyphColor(tester, 'mind-map-find-next'), OmColors.fg1);
+        expect(_counterColor(tester), OmColors.fg1);
+
+        await tester.enterText(_field, 'zzz');
+        await h.settle();
+        expect(_counter(tester), 'None');
+        for (final label in ['Previous match', 'Next match']) {
+          expect(
+            _node(label),
+            isSemantics(isButton: true, isEnabled: false, hasTapAction: false),
+            reason: '$label is disabled with no match',
+          );
+        }
+        expect(_glyphColor(tester, 'mind-map-find-next'), OmColors.fg3);
+        expect(_glyphColor(tester, 'mind-map-find-previous'), OmColors.fg3);
+        expect(_glyphColor(tester, 'mind-map-find-close'), OmColors.fg1);
+        expect(
+          _counterColor(tester),
+          OmColors.fg2,
+          reason: 'None is quieter than a count',
+        );
+        expect(_node('Close find'), isSemantics(isEnabled: true));
+
+        await tester.tap(
+          _key('mind-map-find-close'),
+          kind: PointerDeviceKind.mouse,
+        );
+        await h.settle();
+        expect(_key('mind-map-find-bar'), findsNothing);
+        handle.dispose();
+      },
+      variant: _mac,
+    );
+
+    testWidgets('a button takes the hover fill only while it is enabled', (
+      tester,
+    ) async {
+      final h = await pumpMindMap(tester);
+      await _show(tester, h, 'belém');
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+
+      expect(_boxFill(tester, 'mind-map-find-next'), isNull, reason: 'at rest');
+      await mouse.moveTo(tester.getCenter(_key('mind-map-find-next')));
+      await tester.pump();
+      expect(_boxFill(tester, 'mind-map-find-next'), OmColors.surface4);
+      expect(_boxFill(tester, 'mind-map-find-previous'), isNull);
+      await mouse.moveTo(Offset.zero);
+      await tester.pump();
+      expect(
+        _boxFill(tester, 'mind-map-find-next'),
+        isNull,
+        reason: 'the pointer left',
+      );
+
+      await tester.enterText(_field, 'zzz');
+      await h.settle();
+      await mouse.moveTo(tester.getCenter(_key('mind-map-find-next')));
+      await tester.pump();
+      expect(
+        _boxFill(tester, 'mind-map-find-next'),
+        isNull,
+        reason: 'a disabled button does not light up',
+      );
+      await mouse.moveTo(tester.getCenter(_key('mind-map-find-close')));
+      await tester.pump();
+      expect(_boxFill(tester, 'mind-map-find-close'), OmColors.surface4);
+    }, variant: _mac);
+  });
+
+  group('AC3 the field', () {
+    testWidgets(
+      'the field border is accentSoft while it has focus and line3 without',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        await _dispatch(h, FindMenuAction.show);
+        expect(_editable(tester).focusNode.hasFocus, isTrue);
+        expect(_fieldBorder(tester), OmColors.accentSoft);
+
+        _editable(tester).focusNode.unfocus();
+        await h.settle();
+        expect(_editable(tester).focusNode.hasFocus, isFalse);
+        expect(_fieldBorder(tester), OmColors.line3);
+      },
+      variant: _mac,
+    );
+
+    testWidgets('a second show focuses the field again and selects its text', (
+      tester,
+    ) async {
+      final h = await pumpMindMap(tester);
+      await _show(tester, h, 'belém');
+      _editable(tester).focusNode.unfocus();
+      await h.settle();
+      expect(_editable(tester).focusNode.hasFocus, isFalse);
+      expect(_counter(tester), '1 of 2');
+
+      await _dispatch(h, FindMenuAction.show);
+
+      expect(_editable(tester).focusNode.hasFocus, isTrue);
+      expect(_editable(tester).controller.text, 'belém');
+      expect(
+        _editable(tester).controller.selection,
+        const TextSelection(baseOffset: 0, extentOffset: 5),
+        reason: 'the query is selected, ready to type over',
+      );
+      expect(_counter(tester), '1 of 2', reason: 'no step, no new query');
+    }, variant: _mac);
+
+    testWidgets('a reopened bar shows the last query selected', (tester) async {
+      final h = await pumpMindMap(tester);
+      await _show(tester, h, 'belém');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await h.settle();
+      expect(_field, findsNothing);
+
+      await _dispatch(h, FindMenuAction.show);
+
+      expect(_editable(tester).controller.text, 'belém');
+      expect(_editable(tester).controller.selection.isCollapsed, isFalse);
+      expect(_counter(tester), '1 of 2');
+    }, variant: _mac);
+
+    testWidgets(
+      'a query set outside the field shows in the field with the caret at its end',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        await _dispatch(h, FindMenuAction.show);
+        h
+            .read(mindMapFindStateProvider(mindMapPumpId).notifier)
+            .setQuery('tower');
+        await h.settle();
+
+        expect(_editable(tester).controller.text, 'tower');
+        expect(
+          _editable(tester).controller.selection,
+          const TextSelection.collapsed(offset: 5),
+        );
+        expect(_counter(tester), '1 of 1');
+      },
+      variant: _mac,
+    );
+
+    testWidgets('typing keeps the caret where the person typed it', (
+      tester,
+    ) async {
+      final h = await pumpMindMap(tester);
+      await _show(tester, h, 'belém');
+      _editable(tester).controller.value = const TextEditingValue(
+        text: 'belém',
+        selection: TextSelection.collapsed(offset: 2),
+      );
+      await tester.pump();
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'bexlém',
+          selection: TextSelection.collapsed(offset: 3),
+        ),
+      );
+      await h.settle();
+
+      expect(_editable(tester).controller.text, 'bexlém');
+      expect(
+        _editable(tester).controller.selection.baseOffset,
+        3,
+        reason: 'the query echo does not move the caret to the end',
+      );
+    }, variant: _mac);
+  });
+
+  group('AC7 the hint', () {
+    testWidgets(
+      'the hint names the outermost fold when two nested folds opened',
+      (tester) async {
+        final h = await pumpMindMap(
+          tester,
+          body: _nestedBody,
+          viewState: MindMapViewState(
+            collapsed: const [
+              ['See', 'Miradouros'],
+              ['See'],
+            ],
+          ),
+        );
+        await _show(tester, h, 'graça');
+        expect(_counter(tester), '1 of 2');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await h.settle();
+        expect(_counter(tester), '2 of 2');
+        expect(h.node('1.0.0'), findsOneWidget, reason: 'both folds opened');
+
+        expect(
+          h.textUnder(_key('mind-map-find-hint')),
+          'See open for find · folds again on close'.replaceAll(' ', ''),
+        );
+      },
+      variant: _mac,
+    );
+  });
+
+  group('AC12 the top bar Find button', () {
+    testWidgets('the top bar Find button is one leaf button with its label', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await pumpMindMap(tester);
+
+      final nodes = find.semantics.byLabel('Find in map').evaluate().toList();
+      final button = nodes.where(
+        (n) =>
+            n.childrenCount == 0 &&
+            n.getSemanticsData().hasAction(SemanticsAction.tap),
+      );
+      expect(button, hasLength(1), reason: 'one leaf node with a tap action');
+      expect(button.single, isSemantics(isButton: true));
+      handle.dispose();
+    }, variant: _mac);
+  });
+}
