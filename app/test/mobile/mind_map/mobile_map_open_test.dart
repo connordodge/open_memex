@@ -122,11 +122,8 @@ void main() {
       'a mind map note opened from the Maps tab shows the map in Map view',
       (tester) async {
         final rig = await pumpMobileMap(tester, open: false);
-        // #371 adds the Maps tab; its list rows open through openFromList.
-        // Until #371 is merged the same call runs from another tab's stack:
-        // the map branch of NoteScreen does not depend on which tab pushed it.
-        final mapsTabs = MobileTab.values.where((t) => t.name == 'maps');
-        final tab = mapsTabs.isEmpty ? MobileTab.topics : mapsTabs.single;
+        // The Maps tab's list rows open a note through openFromList.
+        const tab = MobileTab.maps;
         unawaited(rig.selection.selectTab(tab));
         await rig.settle();
         unawaited(rig.selection.openFromList(mobileMapId));
