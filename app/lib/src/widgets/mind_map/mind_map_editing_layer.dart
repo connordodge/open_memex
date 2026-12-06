@@ -163,7 +163,9 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
     _armTimer?.cancel();
     // A rename typed but not committed when the view goes (Text view, a tab
     // switch) is sent, as a click elsewhere would (the field goes without
-    // losing the focus first), after this frame as below.
+    // losing the focus first), after this frame as below. After a tab
+    // switch the editor holds another note: the server's copy is renamed
+    // once the leaving's save has landed, as the phone does.
     final central = _central;
     final container = _container;
     final noteId = _noteId;
@@ -174,7 +176,9 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
       final title = central.text.trim();
       if (title.isNotEmpty && title != central.title) {
         scheduleMicrotask(
-          () => unawaited(renameOpenNote(container, noteId, title)),
+          () => unawaited(
+            renameOpenNote(container, noteId, title, readIfLeft: true),
+          ),
         );
       }
     }
@@ -451,11 +455,16 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
         final node = clicked == null || _samePath(clicked, editing.path)
             ? null
             : _nodeAt(ms.doc, clicked);
-        _map.endEdit();
-        if (clicked == null) {
-          _map.clearSelection();
-        } else if (node != null) {
-          _map.selectTextPath(node.textPath);
+        if (node == null) {
+          _map.endEdit();
+          if (clicked == null) _map.clearSelection();
+        } else {
+          final path = _endEditAt(node);
+          if (path == null) {
+            _map.clearSelection();
+          } else {
+            _map.select(path);
+          }
         }
     }
   }
@@ -642,15 +651,47 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
 
   /// Ends an open node edit, then gives the index path [node], a node of
   /// the map as last drawn, has now; null when it is gone. Ending the edit
-  /// of a new node still empty removes that node, which moves the nodes
-  /// after it: then [node] is found again by its text path.
+  /// of a new node still empty removes that node (a new parent's children
+  /// take its place), which moves the nodes after it: [node]'s path is
+  /// carried by that removal (sibling texts may repeat, R17, so not found
+  /// again by text). Only when a change from elsewhere applied at the end
+  /// leaves another node there is [node] found by its text path.
   List<int>? _endEditAt(MindMapNode node) {
-    if (_ms.editing == null) return node.indexPath;
+    final editing = _ms.editing;
+    if (editing == null) return node.indexPath;
     final before = _ms.doc;
+    final edited = _nodeAt(before, editing.path);
     _map.endEdit();
     final doc = _ms.doc;
     if (identical(doc, before)) return node.indexPath;
-    return doc.nodeAtTextPath(node.textPath)?.indexPath;
+    var path = node.indexPath;
+    var textPath = node.textPath;
+    if (editing.isNew && editing.text.isEmpty && edited != null) {
+      final carried = mindMapPathAfterRemoval(
+        path,
+        editing.path,
+        edited.children.length,
+      );
+      if (carried == null) return null;
+      final depth = editing.path.length - 1;
+      if (path.length > editing.path.length &&
+          _samePath(path.sublist(0, editing.path.length), editing.path)) {
+        // Below a removed new parent: its empty text leaves the text path.
+        textPath = [...textPath]..removeAt(depth);
+      }
+      path = carried;
+    }
+    final there = _nodeAt(doc, path);
+    if (there != null && _sameTexts(there.textPath, textPath)) return path;
+    return doc.nodeAtTextPath(textPath)?.indexPath;
+  }
+
+  static bool _sameTexts(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   // ---------------------------------------------------------------- menu
@@ -882,4 +923,39 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
       ),
     );
   }
+}
+
+/// The index path that [path], a node of the map before an edit end, has
+/// once that end removed the new node at [removed] (R28) and put its
+/// [children] children (a new parent's; 0 for a new node) in its place:
+/// later siblings shift by `children - 1`, a removed parent's descendants
+/// move up a level; null for the removed node itself.
+@visibleForTesting
+List<int>? mindMapPathAfterRemoval(
+  List<int> path,
+  List<int> removed,
+  int children,
+) {
+  if (removed.isEmpty) return path;
+  final depth = removed.length - 1;
+  if (path.length <= depth) return path;
+  for (var k = 0; k < depth; k++) {
+    if (path[k] != removed[k]) return path;
+  }
+  final at = removed[depth];
+  final index = path[depth];
+  if (index < at) return path;
+  if (index > at) {
+    return [
+      ...path.sublist(0, depth),
+      index + children - 1,
+      ...path.sublist(depth + 1),
+    ];
+  }
+  if (path.length == removed.length) return null;
+  return [
+    ...path.sublist(0, depth),
+    at + path[depth + 1],
+    ...path.sublist(depth + 2),
+  ];
 }
