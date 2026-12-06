@@ -261,7 +261,7 @@ fn routes(config: &ServerConfig, registry: Arc<Registry>, service: Arc<BackupSer
 
 /// The features `GET /api/v1/info` lists; the app gates on them, as a
 /// server built before a release still reports the old version (TD16, D6).
-const FEATURES: [&str; 1] = ["mind_maps"];
+const FEATURES: [&str; 2] = ["mind_maps", "canvas_edits"];
 
 /// `GET /api/v1/info`.
 async fn info() -> Json<Value> {

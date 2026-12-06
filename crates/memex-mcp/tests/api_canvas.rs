@@ -11,6 +11,9 @@
 //! | `POST /canvases {title}` | 201, the `memex canvas new` object; a used title: C1 `title_conflict` with `existing_id` |
 //! | `POST /canvases/{canvas_id}/nodes {note_id,x,y}` | the `memex canvas add` object (idempotent) |
 //! | `PATCH /canvases/{canvas_id}/nodes/{note_id} {x,y,z_order?}` | the `memex canvas move` object (no `placed_at`) |
+//! | `PATCH /canvases/{canvas_id} {title,expected_version}` | WI #367: the `memex canvas rename` object `{canvas_id,title,updated_at,vault_id,version}` |
+//! | `DELETE /canvases/{canvas_id}?expected_version=N` | WI #367: the `memex canvas rm` object `{canvas_id,vault_id}` |
+//! | `DELETE /canvases/{canvas_id}/nodes/{note_id}` | WI #367: the `memex canvas remove` object `{canvas_id,note_id,vault_id}` (idempotent) |
 //!
 //! Errors are the C1 body the CLI prints for the same failure. The fixture
 //! rows in `app/test/fixtures/api_v1/canvas/index.json` were made with the
@@ -37,6 +40,7 @@ use memex_core::Clock;
 use memex_mcp::server::error::status_for_code;
 use memex_mcp::server::{router, ServerConfig};
 use regex::Regex;
+use rusqlite::types::ValueRef;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -44,7 +48,7 @@ use tokio::net::TcpListener;
 
 use api_fixtures::{
     api_v1_dir, bless_requested, canonical_json, load_rows, materialize_seed, normalize_volatile,
-    run_rows, FixtureRequest, FixtureResponse, FixtureRow, SEED_VAULT_NAME,
+    run_rows, seed_vault_id, FixtureRequest, FixtureResponse, FixtureRow, SEED_VAULT_NAME,
 };
 use server::{
     assert_wrong_method_is_c1_405, client, raw_request, Reply, TestServer, PROBE_METHODS,
@@ -318,6 +322,8 @@ fn exec_cli(vault: &Path, req: &FixtureRequest) -> FixtureResponse {
         .path
         .strip_prefix(BASE)
         .unwrap_or_else(|| panic!("row path {} is not under {BASE}", req.path));
+    // WI #367: `DELETE /canvases/{id}?expected_version=N` carries a query.
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
     let seg: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let body: Value = req
         .body
@@ -363,6 +369,46 @@ fn exec_cli(vault: &Path, req: &FixtureRequest) -> FixtureResponse {
             }
             ("move", args, false)
         }
+        // WI #367: rename, rm and remove.
+        ("PATCH", ["canvases", id]) => (
+            "rename",
+            vec![
+                "--canvas-id".into(),
+                id.to_string(),
+                format!("--title={}", s("title")),
+                format!(
+                    "--expected-version={}",
+                    body["expected_version"]
+                        .as_i64()
+                        .expect("expected_version is an integer")
+                ),
+            ],
+            false,
+        ),
+        ("DELETE", ["canvases", id]) => {
+            let version = query
+                .strip_prefix("expected_version=")
+                .unwrap_or_else(|| panic!("{}: no expected_version query", req.path));
+            (
+                "rm",
+                vec![
+                    "--canvas-id".into(),
+                    id.to_string(),
+                    format!("--expected-version={version}"),
+                ],
+                false,
+            )
+        }
+        ("DELETE", ["canvases", id, "nodes", note]) => (
+            "remove",
+            vec![
+                "--canvas-id".into(),
+                id.to_string(),
+                "--note-id".into(),
+                note.to_string(),
+            ],
+            false,
+        ),
         other => panic!("no memex canvas command for {other:?}"),
     };
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -385,26 +431,33 @@ fn exec_cli(vault: &Path, req: &FixtureRequest) -> FixtureResponse {
     }
 }
 
-/// `(METHOD, path template)` of a row: ULIDs become `{id}`.
+/// `(METHOD, path template)` of a row: ULIDs become `{id}`, and the query
+/// (WI #367: only `DELETE /canvases/{id}?expected_version=N` has one) is
+/// not part of the route.
 fn template(row: &FixtureRow) -> (String, String) {
     let ulid = Regex::new(r"[0-7][0-9A-HJKMNP-TV-Z]{25}").unwrap();
     let path = row
         .path
         .strip_prefix(BASE)
         .unwrap_or_else(|| panic!("row path {} is not under {BASE}", row.path));
+    let path = path.split_once('?').map_or(path, |(p, _)| p);
     (
         row.method.clone(),
         ulid.replace_all(path, "{id}").into_owned(),
     )
 }
 
-/// The routes of the WI #84 table, as `(METHOD, path)` under `BASE`.
+/// The routes of the WI #84 table plus WI #367's rename, delete and
+/// remove-node, as `(METHOD, path)` under `BASE`.
 const ROUTES: &[(&str, &str)] = &[
     ("GET", "/canvases"),
     ("GET", "/canvases/{id}"),
     ("POST", "/canvases"),
     ("POST", "/canvases/{id}/nodes"),
     ("PATCH", "/canvases/{id}/nodes/{id}"),
+    ("PATCH", "/canvases/{id}"),
+    ("DELETE", "/canvases/{id}"),
+    ("DELETE", "/canvases/{id}/nodes/{id}"),
 ];
 
 // ---------------------------------------------------------------------------
@@ -444,6 +497,15 @@ fn canvas_fixture_rows_cover_every_route_and_match_the_server_on_the_seed() {
         ("POST", 404, "/canvases/{id}/nodes"),
         ("PATCH", 200, "/canvases/{id}/nodes/{id}"),
         ("PATCH", 404, "/canvases/{id}/nodes/{id}"),
+        // WI #367: rename (renamed, stale, title taken, unknown), delete
+        // (stale, unknown, deleted) and remove-node (placed, not placed).
+        ("PATCH", 200, "/canvases/{id}"),
+        ("PATCH", 409, "/canvases/{id}"),
+        ("PATCH", 404, "/canvases/{id}"),
+        ("DELETE", 200, "/canvases/{id}"),
+        ("DELETE", 409, "/canvases/{id}"),
+        ("DELETE", 404, "/canvases/{id}"),
+        ("DELETE", 200, "/canvases/{id}/nodes/{id}"),
     ] {
         let want = (m.to_string(), status, t.to_string());
         assert!(seen.contains(&want), "canvas/ has a row for {want:?}");
@@ -1047,8 +1109,29 @@ fn canvas_index_routes_are_exactly_the_wi_table_and_take_no_sql_or_argv() {
         served, table,
         "canvas/index.json routes == the WI #84 table"
     );
+    let delete_query = Regex::new(r"^expected_version=[0-9]+$").unwrap();
     for row in &rows {
-        assert!(!row.path.contains('?'), "{}: no query", row.path);
+        // WI #367: only `DELETE /canvases/{id}` takes a query, and it is
+        // exactly `expected_version=<integer>`; every other route takes none.
+        let (m, t) = template(row);
+        if (m.as_str(), t.as_str()) == ("DELETE", "/canvases/{id}") {
+            let query = row
+                .path
+                .split_once('?')
+                .unwrap_or_else(|| panic!("{}: DELETE needs ?expected_version=N", row.path))
+                .1;
+            assert!(
+                delete_query.is_match(query),
+                "{}: the query is expected_version=<integer>",
+                row.path
+            );
+            assert!(row.request.is_none(), "{}: DELETE has no body", row.path);
+        } else {
+            assert!(!row.path.contains('?'), "{}: no query", row.path);
+        }
+        if m == "DELETE" {
+            assert!(row.request.is_none(), "{}: DELETE has no body", row.path);
+        }
         if let Some(file) = &row.request {
             let body: Value =
                 serde_json::from_slice(&std::fs::read(canvas_dir().join(file)).unwrap()).unwrap();
@@ -1057,6 +1140,8 @@ fn canvas_index_routes_are_exactly_the_wi_table_and_take_no_sql_or_argv() {
                 "/canvases" => &["title"],
                 "/canvases/{id}/nodes" => &["note_id", "x", "y"],
                 "/canvases/{id}/nodes/{id}" => &["x", "y", "z_order"],
+                // WI #367: rename.
+                "/canvases/{id}" => &["title", "expected_version"],
                 other => panic!("{file}: a body on {other}"),
             };
             for key in obj.keys() {
@@ -1082,7 +1167,7 @@ async fn serve_canvas_router_alone() -> (std::net::SocketAddr, tokio::task::Join
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn canvas_router_serves_exactly_the_table_routes_and_no_rename_delete_or_remove() {
+async fn canvas_router_serves_exactly_the_table_routes_and_no_alias_paths() {
     let (addr, task) = serve_canvas_router_alone().await;
     let http = client();
     let concrete = |p: &str| p.replacen("{id}", CANVAS, 1).replacen("{id}", ECONOMY, 1);
@@ -1109,7 +1194,8 @@ async fn canvas_router_serves_exactly_the_table_routes_and_no_rename_delete_or_r
             }
         }
     }
-    // No rename, delete, remove-node or batch route under another path.
+    // Rename, delete and remove-node live only on the table's paths (WI
+    // #367): no alias or batch route under another path.
     for path in [
         format!("/canvases/{CANVAS}/rename"),
         format!("/canvases/{CANVAS}/title"),
@@ -1127,9 +1213,10 @@ async fn canvas_router_serves_exactly_the_table_routes_and_no_rename_delete_or_r
                 &url,
             );
             let status = req.send().await.unwrap().status().as_u16();
-            // `/canvases/ls` is `/canvases/{canvas_id}`: GET is served
-            // there (the id just isn't a ULID), every other method is not.
-            if path == "/canvases/ls" && method == "GET" {
+            // `/canvases/ls` is `/canvases/{canvas_id}`: GET, and since WI
+            // #367 PATCH and DELETE, are served there (the id just isn't a
+            // ULID); POST is not.
+            if path == "/canvases/ls" && ["GET", "PATCH", "DELETE"].contains(&method) {
                 continue;
             }
             assert!(
@@ -1152,11 +1239,11 @@ async fn canvas_routes_answer_wrong_methods_with_the_c1_405() {
         &env.srv,
         &[
             (list.as_str(), &["GET", "POST"][..]),
-            // No rename (PATCH/PUT) or delete on a canvas.
-            (one.as_str(), &["GET"][..]),
+            // WI #367: rename (PATCH) and delete; never PUT.
+            (one.as_str(), &["GET", "PATCH", "DELETE"][..]),
             (nodes.as_str(), &["POST"][..]),
-            // No remove-node (DELETE) on a placement.
-            (node.as_str(), &["PATCH"][..]),
+            // WI #367: remove-node (DELETE) beside move.
+            (node.as_str(), &["PATCH", "DELETE"][..]),
         ],
     )
     .await;
@@ -1235,6 +1322,843 @@ async fn canvas_writes_are_stamped_by_the_server_request_clock() {
         canvas_version(&vault, CANVAS).1,
         NOW,
         "move stamps updated_at"
+    );
+    task.abort();
+}
+
+// ---------------------------------------------------------------------------
+// WI #367: rename, delete and remove-node (Spec #349 R86, TD12, ruling D5)
+// ---------------------------------------------------------------------------
+
+/// Every row of `table` in a vault, ordered by its first column, as JSON
+/// arrays: what "untouched" compares.
+fn wi367_table(vault: &Path, table: &str) -> Value {
+    let conn = db(vault);
+    let mut stmt = conn
+        .prepare(&format!("SELECT * FROM \"{table}\" ORDER BY 1"))
+        .unwrap();
+    let n = stmt.column_count();
+    let rows: Vec<Value> = stmt
+        .query_map([], |r| {
+            let mut out = Vec::with_capacity(n);
+            for i in 0..n {
+                out.push(match r.get_ref(i)? {
+                    ValueRef::Null => Value::Null,
+                    ValueRef::Integer(v) => json!(v),
+                    ValueRef::Real(v) => json!(v),
+                    ValueRef::Text(t) => json!(String::from_utf8_lossy(t)),
+                    ValueRef::Blob(b) => json!(b),
+                });
+            }
+            Ok(Value::Array(out))
+        })
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    Value::Array(rows)
+}
+
+/// The `notes` and `links` tables of a vault.
+fn wi367_notes_and_links(vault: &Path) -> Value {
+    json!({
+        "notes": wi367_table(vault, "notes"),
+        "links": wi367_table(vault, "links"),
+    })
+}
+
+/// The stored title of a canvas.
+fn wi367_title(vault: &Path, id: &str) -> String {
+    db(vault)
+        .query_row(
+            "SELECT title FROM canvases WHERE id = ?",
+            params![id],
+            |r| r.get(0),
+        )
+        .unwrap_or_else(|e| panic!("no canvas {id}: {e}"))
+}
+
+/// How many `canvases` rows have `id`, and how many `canvas_nodes` rows
+/// have `canvas_id`.
+fn wi367_rows_of(vault: &Path, id: &str) -> (i64, i64) {
+    let conn = db(vault);
+    let canvases = conn
+        .query_row(
+            "SELECT COUNT(*) FROM canvases WHERE id = ?",
+            params![id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let nodes = conn
+        .query_row(
+            "SELECT COUNT(*) FROM canvas_nodes WHERE canvas_id = ?",
+            params![id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    (canvases, nodes)
+}
+
+/// The placed note ids of a canvas, as `GET /canvases/{canvas_id}` lists
+/// them.
+async fn wi367_placed(env: &Env, id: &str) -> Vec<String> {
+    let get = env.call("GET", &format!("/canvases/{id}"), None).await;
+    assert_eq!(get.status, 200, "{}", get.body);
+    get.json()["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["note_id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+// AC 1: rename answers like `memex canvas rename`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rename_canvas_answers_like_memex_canvas_rename_and_stores_the_title_and_version() {
+    let env = Env::start().await;
+    let nodes_before = canvas_state(&env.server_vault())["canvas_nodes"].clone();
+    let reply = env
+        .call(
+            "PATCH",
+            &format!("/canvases/{CANVAS}"),
+            Some(&json!({"title": "Weekly review 2", "expected_version": 3})),
+        )
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let cli = env.cli(
+        "rename",
+        &[
+            "--canvas-id",
+            CANVAS,
+            "--title",
+            "Weekly review 2",
+            "--expected-version",
+            "3",
+        ],
+    );
+    assert_eq!(
+        norm(&reply.json()),
+        norm(&cli.json()),
+        "== memex canvas rename (timestamps from the request clock)"
+    );
+    let v = reply.json();
+    let keys: BTreeSet<&str> = v
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        BTreeSet::from(["canvas_id", "title", "updated_at", "vault_id", "version"]),
+        "the memex canvas rename object: {v}"
+    );
+    assert_eq!(v["canvas_id"], CANVAS);
+    assert_eq!(v["title"], "Weekly review 2");
+    assert_eq!(v["version"], 4, "3 -> 4");
+    assert_eq!(v["vault_id"], seed_vault_id());
+
+    // Stored: the title, the version and the answered updated_at.
+    let (version, updated_at) = canvas_version(&env.server_vault(), CANVAS);
+    assert_eq!(version, 4);
+    assert_eq!(json!(updated_at), v["updated_at"]);
+    assert_eq!(wi367_title(&env.server_vault(), CANVAS), "Weekly review 2");
+    assert_eq!(
+        wi367_title(&env.server_vault(), CANVAS),
+        wi367_title(&env.cli_vault(), CANVAS),
+        "the same title as the CLI's copy"
+    );
+    let get = env
+        .call("GET", &format!("/canvases/{CANVAS}"), None)
+        .await
+        .json();
+    assert_eq!(
+        (get["title"].clone(), get["version"].clone()),
+        (json!("Weekly review 2"), json!(4))
+    );
+    assert_eq!(
+        canvas_state(&env.server_vault())["canvas_nodes"],
+        nodes_before,
+        "a rename moves no placement"
+    );
+}
+
+// AC 2: a stale expected_version.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rename_canvas_with_a_stale_expected_version_is_version_conflict_and_changes_nothing() {
+    let env = Env::start().await;
+    let before = canvas_state(&env.server_vault());
+    for stale in [2_i64, 4, 0] {
+        let reply = env
+            .call(
+                "PATCH",
+                &format!("/canvases/{CANVAS}"),
+                Some(&json!({"title": "Weekly review 2", "expected_version": stale})),
+            )
+            .await;
+        assert_c1(&reply, 409, "version_conflict");
+        let err = reply.json()["error"].clone();
+        assert_eq!(
+            (err["expected"].clone(), err["current"].clone()),
+            (json!(stale), json!(3)),
+            "expected and current: {err}"
+        );
+        let cli = env.cli(
+            "rename",
+            &[
+                "--canvas-id",
+                CANVAS,
+                "--title",
+                "Weekly review 2",
+                &format!("--expected-version={stale}"),
+            ],
+        );
+        assert_eq!(reply.json(), cli.error(), "the CLI's version_conflict body");
+        assert_eq!(canvas_state(&env.server_vault()), before, "nothing written");
+    }
+}
+
+// AC 3: another canvas's title, and the canvas's own title.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rename_canvas_to_another_canvas_title_is_title_conflict_and_to_its_own_title_succeeds() {
+    let env = Env::start().await;
+    let created = env
+        .call("POST", "/canvases", Some(&json!({"title": "Level Flow"})))
+        .await;
+    assert_eq!(created.status, 201, "{}", created.body);
+    let other = created.json()["canvas_id"].as_str().unwrap().to_string();
+    assert!(env.cli("new", &["--title", "Level Flow"]).ok);
+
+    let before = canvas_state(&env.server_vault());
+    let reply = env
+        .call(
+            "PATCH",
+            &format!("/canvases/{CANVAS}"),
+            Some(&json!({"title": "Level Flow", "expected_version": 3})),
+        )
+        .await;
+    assert_c1(&reply, 409, "title_conflict");
+    assert_eq!(reply.json()["error"]["existing_id"], other.as_str());
+    let cli = env.cli(
+        "rename",
+        &[
+            "--canvas-id",
+            CANVAS,
+            "--title",
+            "Level Flow",
+            "--expected-version",
+            "3",
+        ],
+    );
+    assert_eq!(
+        norm(&reply.json()),
+        norm(&cli.error()),
+        "the CLI's title_conflict body (minted ids normalized)"
+    );
+    assert_eq!(canvas_state(&env.server_vault()), before, "nothing written");
+
+    // The canvas's own title is no conflict: the rename goes through.
+    let reply = env
+        .call(
+            "PATCH",
+            &format!("/canvases/{CANVAS}"),
+            Some(&json!({"title": "Prototype Map", "expected_version": 3})),
+        )
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(reply.json()["title"], "Prototype Map");
+    assert_eq!(reply.json()["version"], 4);
+    let cli = env.cli(
+        "rename",
+        &[
+            "--canvas-id",
+            CANVAS,
+            "--title",
+            "Prototype Map",
+            "--expected-version",
+            "3",
+        ],
+    );
+    assert_eq!(
+        norm(&reply.json()),
+        norm(&cli.json()),
+        "== memex canvas rename"
+    );
+    assert_eq!(canvas_version(&env.server_vault(), CANVAS).0, 4);
+}
+
+// AC 4: an unknown canvas.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rename_canvas_for_an_unknown_id_is_c1_not_found_like_memex_canvas_rename() {
+    let env = Env::start().await;
+    let before = canvas_state(&env.server_vault());
+    let reply = env
+        .call(
+            "PATCH",
+            &format!("/canvases/{UNKNOWN}"),
+            Some(&json!({"title": "Weekly review 2", "expected_version": 1})),
+        )
+        .await;
+    assert_c1(&reply, 404, "not_found");
+    let cli = env.cli(
+        "rename",
+        &[
+            "--canvas-id",
+            UNKNOWN,
+            "--title",
+            "Weekly review 2",
+            "--expected-version",
+            "1",
+        ],
+    );
+    assert_eq!(reply.json(), cli.error(), "the CLI's not_found body");
+
+    // An id that isn't a ULID gets the CLI's own error body too.
+    let reply = env
+        .call(
+            "PATCH",
+            "/canvases/not-a-ulid",
+            Some(&json!({"title": "Weekly review 2", "expected_version": 1})),
+        )
+        .await;
+    let cli = env.cli(
+        "rename",
+        &[
+            "--canvas-id",
+            "not-a-ulid",
+            "--title",
+            "Weekly review 2",
+            "--expected-version",
+            "1",
+        ],
+    );
+    assert_eq!(reply.json(), cli.error(), "the CLI's body for a bad id");
+    assert_eq!(
+        reply.status,
+        status_for_code(&reply.c1_code()).as_u16(),
+        "the status follows the C1 code"
+    );
+    assert_eq!(canvas_state(&env.server_vault()), before, "nothing written");
+}
+
+// AC 1 (error path): a malformed rename body.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn malformed_rename_bodies_get_400_invalid_argument_and_write_nothing() {
+    let env = Env::start().await;
+    let one = format!("/canvases/{CANVAS}");
+    let json_ct = Some("application/json");
+    let cases: Vec<(Option<&str>, &str)> = vec![
+        (json_ct, r#"{"title": "#),
+        (json_ct, "not json"),
+        (json_ct, "[]"),
+        (json_ct, "{}"),
+        (json_ct, ""),
+        (json_ct, r#"{"title": "Weekly review 2"}"#),
+        (json_ct, r#"{"expected_version": 3}"#),
+        (
+            json_ct,
+            r#"{"title": "Weekly review 2", "expected_version": "3"}"#,
+        ),
+        (
+            json_ct,
+            r#"{"title": "Weekly review 2", "expected_version": 3.5}"#,
+        ),
+        (
+            json_ct,
+            r#"{"title": "Weekly review 2", "expected_version": null}"#,
+        ),
+        (json_ct, r#"{"title": 7, "expected_version": 3}"#),
+        (json_ct, r#"{"title": null, "expected_version": 3}"#),
+        (
+            json_ct,
+            r#"{"name": "Weekly review 2", "expected_version": 3}"#,
+        ),
+        (
+            None,
+            r#"{"title": "Weekly review 2", "expected_version": 3}"#,
+        ),
+    ];
+    for (ct, body) in &cases {
+        let reply = env.call_raw("PATCH", &one, *ct, body.as_bytes()).await;
+        assert_eq!(
+            (reply.status, reply.c1_code()),
+            (400, "invalid_argument".to_string()),
+            "PATCH {one} {ct:?} {body}: {}",
+            reply.body
+        );
+    }
+    assert_eq!(
+        canvas_state(&env.server_vault()),
+        canvas_state(&env.cli_vault()),
+        "no malformed rename wrote anything"
+    );
+    // The route is there: a well-formed rename goes through.
+    let reply = env
+        .call(
+            "PATCH",
+            &one,
+            Some(&json!({"title": "Weekly review 2", "expected_version": 3})),
+        )
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+}
+
+// AC 5: delete answers like `memex canvas rm`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delete_canvas_answers_like_memex_canvas_rm_and_cascades_only_placements() {
+    let env = Env::start().await;
+    // A second canvas holding a note the deleted one also shows: its
+    // placement must survive.
+    let created = env
+        .call("POST", "/canvases", Some(&json!({"title": "Level Flow"})))
+        .await;
+    assert_eq!(created.status, 201, "{}", created.body);
+    let other = created.json()["canvas_id"].as_str().unwrap().to_string();
+    let placed = env
+        .call(
+            "POST",
+            &format!("/canvases/{other}/nodes"),
+            Some(&json!({"note_id": PLAYER_LOOP, "x": 5.0, "y": 6.0})),
+        )
+        .await;
+    assert_eq!(placed.status, 200, "{}", placed.body);
+    let other_before = env
+        .call("GET", &format!("/canvases/{other}"), None)
+        .await
+        .json();
+    let notes_links = wi367_notes_and_links(&env.server_vault());
+    assert_eq!(wi367_rows_of(&env.server_vault(), CANVAS), (1, 2));
+
+    let reply = env
+        .call(
+            "DELETE",
+            &format!("/canvases/{CANVAS}?expected_version=3"),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let cli = env.cli("rm", &["--canvas-id", CANVAS, "--expected-version", "3"]);
+    assert_eq!(reply.json(), cli.json(), "== memex canvas rm");
+    assert_eq!(
+        reply.json(),
+        json!({"canvas_id": CANVAS, "vault_id": seed_vault_id()})
+    );
+
+    // The canvas and its placements are gone, on the server as in the CLI.
+    assert_eq!(wi367_rows_of(&env.server_vault(), CANVAS), (0, 0));
+    assert_eq!(wi367_rows_of(&env.cli_vault(), CANVAS), (0, 0));
+    let get = env.call("GET", &format!("/canvases/{CANVAS}"), None).await;
+    assert_c1(&get, 404, "not_found");
+    let list = env.call("GET", "/canvases", None).await.json();
+    let ids: Vec<&str> = list["canvases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["canvas_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec![other.as_str()], "only the other canvas is left");
+
+    // Every note and link it showed, and the other canvas, are unchanged.
+    assert_eq!(
+        wi367_notes_and_links(&env.server_vault()),
+        notes_links,
+        "notes and links untouched"
+    );
+    let other_after = env
+        .call("GET", &format!("/canvases/{other}"), None)
+        .await
+        .json();
+    assert_eq!(other_after, other_before, "the other canvas is untouched");
+}
+
+// AC 6: a stale version, and an unknown canvas.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delete_canvas_with_a_stale_version_is_version_conflict_and_deletes_nothing() {
+    let env = Env::start().await;
+    let before = canvas_state(&env.server_vault());
+    for stale in [2_i64, 4] {
+        let reply = env
+            .call(
+                "DELETE",
+                &format!("/canvases/{CANVAS}?expected_version={stale}"),
+                None,
+            )
+            .await;
+        assert_c1(&reply, 409, "version_conflict");
+        let err = reply.json()["error"].clone();
+        assert_eq!(
+            (err["expected"].clone(), err["current"].clone()),
+            (json!(stale), json!(3)),
+            "expected and current: {err}"
+        );
+        let cli = env.cli(
+            "rm",
+            &[
+                "--canvas-id",
+                CANVAS,
+                &format!("--expected-version={stale}"),
+            ],
+        );
+        assert_eq!(reply.json(), cli.error(), "the CLI's version_conflict body");
+        assert_eq!(canvas_state(&env.server_vault()), before, "nothing deleted");
+    }
+
+    let reply = env
+        .call(
+            "DELETE",
+            &format!("/canvases/{UNKNOWN}?expected_version=1"),
+            None,
+        )
+        .await;
+    assert_c1(&reply, 404, "not_found");
+    let cli = env.cli("rm", &["--canvas-id", UNKNOWN, "--expected-version", "1"]);
+    assert_eq!(reply.json(), cli.error(), "the CLI's not_found body");
+    assert_eq!(canvas_state(&env.server_vault()), before, "nothing deleted");
+}
+
+// AC 6: expected_version is a required integer query parameter.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delete_canvas_without_an_integer_expected_version_is_invalid_argument_and_deletes_nothing()
+{
+    let env = Env::start().await;
+    for query in [
+        "",
+        "?expected_version=x",
+        "?expected_version=",
+        "?expected_version=3.5",
+        "?expected_version=3x",
+        "?expected_version=99999999999999999999",
+        "?version=3",
+    ] {
+        let reply = env
+            .call("DELETE", &format!("/canvases/{CANVAS}{query}"), None)
+            .await;
+        assert_c1(&reply, 400, "invalid_argument");
+        assert_eq!(
+            wi367_rows_of(&env.server_vault(), CANVAS),
+            (1, 2),
+            "DELETE {query:?} deleted nothing"
+        );
+    }
+    // A JSON body never stands in for the query parameter.
+    let reply = env
+        .call(
+            "DELETE",
+            &format!("/canvases/{CANVAS}"),
+            Some(&json!({"expected_version": 3})),
+        )
+        .await;
+    assert_c1(&reply, 400, "invalid_argument");
+    assert_eq!(
+        canvas_state(&env.server_vault()),
+        canvas_state(&env.cli_vault()),
+        "nothing deleted"
+    );
+    // The route is there: the integer query deletes.
+    let reply = env
+        .call(
+            "DELETE",
+            &format!("/canvases/{CANVAS}?expected_version=3"),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(wi367_rows_of(&env.server_vault(), CANVAS), (0, 0));
+}
+
+// AC 7: remove a placed note.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remove_node_answers_like_memex_canvas_remove_and_bumps_the_version_once() {
+    let env = Env::start().await;
+    let notes_links = wi367_notes_and_links(&env.server_vault());
+    let nodes_before = canvas_state(&env.server_vault())["canvas_nodes"].clone();
+    let reply = env
+        .call(
+            "DELETE",
+            &format!("/canvases/{CANVAS}/nodes/{ECONOMY}"),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let cli = env.cli("remove", &["--canvas-id", CANVAS, "--note-id", ECONOMY]);
+    assert_eq!(reply.json(), cli.json(), "== memex canvas remove");
+    assert_eq!(
+        reply.json(),
+        json!({"canvas_id": CANVAS, "note_id": ECONOMY, "vault_id": seed_vault_id()})
+    );
+    assert_eq!(
+        canvas_version(&env.server_vault(), CANVAS).0,
+        4,
+        "a removal bumps the version by 1: 3 -> 4"
+    );
+    assert_eq!(
+        canvas_version(&env.server_vault(), CANVAS).0,
+        canvas_version(&env.cli_vault(), CANVAS).0,
+        "the CLI's version"
+    );
+
+    // Only that placement is gone: Player Loop keeps its row exactly.
+    let nodes_after = canvas_state(&env.server_vault())["canvas_nodes"].clone();
+    let keep: Vec<Value> = nodes_before
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n[1] != ECONOMY)
+        .cloned()
+        .collect();
+    assert_eq!(nodes_after, Value::Array(keep));
+    assert_eq!(
+        nodes_after,
+        canvas_state(&env.cli_vault())["canvas_nodes"],
+        "the CLI's placements"
+    );
+    assert_eq!(wi367_placed(&env, CANVAS).await, vec![PLAYER_LOOP]);
+    assert_eq!(
+        wi367_notes_and_links(&env.server_vault()),
+        notes_links,
+        "the note and its links are untouched"
+    );
+}
+
+// AC 7: a note that is not placed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remove_node_of_an_unplaced_note_answers_200_and_leaves_the_canvas_version() {
+    let env = Env::start().await;
+    let before = canvas_state(&env.server_vault());
+    for note in [PACING, LOOSE, UNKNOWN] {
+        let reply = env
+            .call("DELETE", &format!("/canvases/{CANVAS}/nodes/{note}"), None)
+            .await;
+        assert_eq!(reply.status, 200, "{note}: {}", reply.body);
+        let cli = env.cli("remove", &["--canvas-id", CANVAS, "--note-id", note]);
+        assert_eq!(
+            reply.json(),
+            cli.json(),
+            "== memex canvas remove for {note}"
+        );
+        assert_eq!(
+            canvas_state(&env.server_vault()),
+            before,
+            "{note}: nothing written, the version stays 3"
+        );
+    }
+
+    // Removing twice: the second removal is a no-op too.
+    let at = format!("/canvases/{CANVAS}/nodes/{ECONOMY}");
+    assert_eq!(env.call("DELETE", &at, None).await.status, 200);
+    let once = canvas_version(&env.server_vault(), CANVAS);
+    assert_eq!(once.0, 4);
+    let again = env.call("DELETE", &at, None).await;
+    assert_eq!(again.status, 200, "{}", again.body);
+    assert_eq!(canvas_version(&env.server_vault(), CANVAS), once);
+}
+
+// AC 7: as `memex canvas remove` does, for an unknown or malformed canvas.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remove_node_on_an_unknown_or_malformed_canvas_answers_like_memex_canvas_remove() {
+    let env = Env::start().await;
+    let before = canvas_state(&env.server_vault());
+    for canvas in [UNKNOWN, "not-a-ulid"] {
+        let reply = env
+            .call(
+                "DELETE",
+                &format!("/canvases/{canvas}/nodes/{ECONOMY}"),
+                None,
+            )
+            .await;
+        let cli = env.cli("remove", &["--canvas-id", canvas, "--note-id", ECONOMY]);
+        if cli.ok {
+            assert_eq!(reply.status, 200, "{canvas}: {}", reply.body);
+            assert_eq!(reply.json(), cli.json(), "{canvas}");
+        } else {
+            assert_eq!(reply.json(), cli.error(), "{canvas}: the CLI's body");
+            assert_eq!(
+                reply.status,
+                status_for_code(&reply.c1_code()).as_u16(),
+                "{canvas}: the status follows the C1 code"
+            );
+        }
+    }
+    assert_eq!(canvas_state(&env.server_vault()), before, "nothing written");
+}
+
+// AC 8: every new route needs the bearer token.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn canvas_rename_delete_and_remove_answer_401_without_a_bearer_token() {
+    let env = Env::start().await;
+    // In this order, with the token: rename (3 -> 4), remove (4 -> 5),
+    // delete at 5.
+    let routes: Vec<(&str, String, Option<Value>)> = vec![
+        (
+            "PATCH",
+            format!("{BASE}/canvases/{CANVAS}"),
+            Some(json!({"title": "Weekly review 2", "expected_version": 3})),
+        ),
+        (
+            "DELETE",
+            format!("{BASE}/canvases/{CANVAS}/nodes/{ECONOMY}"),
+            None,
+        ),
+        (
+            "DELETE",
+            format!("{BASE}/canvases/{CANVAS}?expected_version=5"),
+            None,
+        ),
+    ];
+    let send = |method: &str, path: &str, body: &Option<Value>, auth: Option<String>| {
+        let mut req = client().request(
+            reqwest::Method::from_bytes(method.as_bytes()).unwrap(),
+            env.srv.url(path),
+        );
+        if let Some(b) = body {
+            req = req.json(b);
+        }
+        if let Some(a) = auth {
+            req = req.header("authorization", a);
+        }
+        req
+    };
+    for (method, path, body) in &routes {
+        for auth in [
+            None,
+            Some("Bearer not-the-token".to_string()),
+            Some(format!("Basic {TEST_TOKEN}")),
+        ] {
+            let reply =
+                Reply::read(send(method, path, body, auth.clone()).send().await.unwrap()).await;
+            assert_eq!(
+                (reply.status, reply.c1_code()),
+                (401, "unauthorized".to_string()),
+                "{method} {path} with {auth:?}: {}",
+                reply.body
+            );
+            assert!(!reply.body.contains(TEST_TOKEN));
+        }
+    }
+    assert_eq!(
+        canvas_state(&env.server_vault()),
+        canvas_state(&env.cli_vault()),
+        "nothing was written without the token"
+    );
+    // With the token each one is served.
+    for (method, path, body) in &routes {
+        let reply = Reply::read(
+            send(method, path, body, Some(env.srv.bearer()))
+                .send()
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(reply.status, 200, "{method} {path}: {}", reply.body);
+    }
+    assert_eq!(wi367_rows_of(&env.server_vault(), CANVAS), (0, 0));
+}
+
+// AC 8 (review r1): the read-only agent token reaches none of the new
+// destructive routes; the access token alone may write canvases.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn canvas_rename_delete_and_remove_with_the_agent_token_are_403_and_write_nothing() {
+    const AGENT: &str = "wi367-agent-token-3b9d7f1e5a2c4860b8d0e2f4a6c8e0b2";
+    let server_root = tempfile::tempdir().unwrap();
+    let vault = materialize_seed(server_root.path());
+    let srv = TestServer::start_with(server_root, |c| c.with_agent_token(AGENT)).await;
+    let cli_root = tempfile::tempdir().unwrap();
+    let cli_vault = materialize_seed(cli_root.path());
+    let routes: Vec<(&str, String, Option<Value>)> = vec![
+        (
+            "PATCH",
+            format!("{BASE}/canvases/{CANVAS}"),
+            Some(json!({"title": "Weekly review 2", "expected_version": 3})),
+        ),
+        (
+            "DELETE",
+            format!("{BASE}/canvases/{CANVAS}/nodes/{ECONOMY}"),
+            None,
+        ),
+        (
+            "DELETE",
+            format!("{BASE}/canvases/{CANVAS}?expected_version=3"),
+            None,
+        ),
+    ];
+    for (method, path, body) in &routes {
+        let mut req = client()
+            .request(
+                reqwest::Method::from_bytes(method.as_bytes()).unwrap(),
+                srv.url(path),
+            )
+            .header("authorization", format!("Bearer {AGENT}"));
+        if let Some(b) = body {
+            req = req.json(b);
+        }
+        let reply = Reply::read(req.send().await.unwrap()).await;
+        assert_eq!(
+            (reply.status, reply.c1_code()),
+            (403, "agent_token_not_allowed".to_string()),
+            "{method} {path}: {}",
+            reply.body
+        );
+        assert!(!reply.body.contains(AGENT));
+    }
+    assert_eq!(
+        canvas_state(&vault),
+        canvas_state(&cli_vault),
+        "nothing was written with the agent token"
+    );
+}
+
+// AC 1, 7: rename and remove are stamped by the request clock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rename_and_remove_node_are_stamped_by_the_server_request_clock() {
+    const NOW: i64 = 1_770_000_654_321;
+    let root = tempfile::tempdir().unwrap();
+    let vault = materialize_seed(root.path());
+    let config = ServerConfig::new(root.path().to_path_buf(), TEST_TOKEN)
+        .with_clock(Arc::new(FixedClock(NOW)));
+    let app = router(config);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let send = |method: &str, path: &str, body: Option<Value>| {
+        let url = format!("http://{addr}{BASE}{path}");
+        let mut req = client()
+            .request(reqwest::Method::from_bytes(method.as_bytes()).unwrap(), url)
+            .header("authorization", format!("Bearer {TEST_TOKEN}"));
+        if let Some(b) = body {
+            req = req.json(&b);
+        }
+        async move { Reply::read(req.send().await.unwrap()).await }
+    };
+
+    let renamed = send(
+        "PATCH",
+        &format!("/canvases/{CANVAS}"),
+        Some(json!({"title": "Clocked", "expected_version": 3})),
+    )
+    .await;
+    assert_eq!(renamed.status, 200, "{}", renamed.body);
+    assert_eq!(renamed.json()["updated_at"], NOW);
+    assert_eq!(canvas_version(&vault, CANVAS), (4, NOW), "rename stamps");
+
+    let conn = Connection::open(vault.join("memex.db")).unwrap();
+    conn.execute(
+        "UPDATE canvases SET updated_at = 1 WHERE id = ?",
+        params![CANVAS],
+    )
+    .unwrap();
+    drop(conn);
+    let removed = send(
+        "DELETE",
+        &format!("/canvases/{CANVAS}/nodes/{ECONOMY}"),
+        None,
+    )
+    .await;
+    assert_eq!(removed.status, 200, "{}", removed.body);
+    assert_eq!(
+        canvas_version(&vault, CANVAS),
+        (5, NOW),
+        "remove stamps updated_at"
     );
     task.abort();
 }
