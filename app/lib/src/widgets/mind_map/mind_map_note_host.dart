@@ -36,8 +36,8 @@ class MindMapNoteHost extends ConsumerStatefulWidget {
   final bool rightPanelOpen;
   final VoidCallback onToggleRightPanel;
 
-  /// The tab showing the note, whose Map/Text mode this host shows (TD7);
-  /// a note tab on [noteId] when null.
+  /// The [mindMapModeKey] of the tab showing the note, whose Map/Text mode
+  /// this host shows (TD7); a note tab on [noteId] when null.
   final String? tabId;
 
   @override

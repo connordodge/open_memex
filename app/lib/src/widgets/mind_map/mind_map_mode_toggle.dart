@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../state/mind_map_view_providers.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
+import 'mind_map_pressable.dart';
 
 /// The two-segment toggle showing [mode] as active; [onChanged] switches.
 class MindMapModeToggle extends StatelessWidget {
@@ -23,7 +24,8 @@ class MindMapModeToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     key: const Key('mind-map-mode-toggle'),
-    height: 26,
+    // At least the board's 26; taller with a larger text scale (R91).
+    constraints: const BoxConstraints(minHeight: 26),
     padding: const EdgeInsets.all(2),
     decoration: BoxDecoration(
       borderRadius: BorderRadius.circular(6),
@@ -70,33 +72,37 @@ class _Segment extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     button: true,
     selected: active,
-    child: MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Container(
-          width: 60.7,
-          height: 20,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: active ? OmColors.surface4 : null,
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                label,
-                style: OmType.sans(
-                  size: 12.5,
-                  height: 1.2,
-                  color: active ? OmColors.fg0 : OmColors.fg2,
+    child: MindMapPressable(
+      radius: 4,
+      onTap: onTap,
+      child: Container(
+        // The board's 60.7 × 20 at least; wider and taller with a larger
+        // text scale (R91).
+        constraints: const BoxConstraints(minWidth: 60.7, minHeight: 20),
+        decoration: BoxDecoration(
+          color: active ? OmColors.surface4 : null,
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: OmType.sans(
+                    size: 12.5,
+                    height: 1.2,
+                    color: active ? OmColors.fg0 : OmColors.fg2,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 4),
-              MindMapKeyHint(digit),
-            ],
+                const SizedBox(width: 4),
+                MindMapKeyHint(digit),
+              ],
+            ),
           ),
         ),
       ),

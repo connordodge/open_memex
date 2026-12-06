@@ -31,6 +31,7 @@ import '../../state/today_state.dart';
 import '../../state/vault_access_state.dart';
 import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
+import '../editor/note_menu.dart' show NoteDeleteError;
 import '../inline_error.dart';
 import 'mind_map_cards.dart';
 import 'mind_map_cluster.dart';
@@ -70,7 +71,8 @@ class MindMapView extends ConsumerStatefulWidget {
 
   final String noteId;
 
-  /// The tab whose Map/Text mode the view switches (TD7).
+  /// The [mindMapModeKey] of the tab whose Map/Text mode the view switches
+  /// (TD7).
   final String? tabId;
 
   @override
@@ -358,6 +360,36 @@ class _MindMapViewState extends ConsumerState<MindMapView>
     _gestureFocal = null;
   }
 
+  // A trackpad's two-finger scroll and pinch arrive as pan-zoom events. The
+  // map area's Listener takes them wherever the pointer is, over a node box
+  // too (the background's scale recognizer would only see them on empty
+  // space, so it ignores the trackpad).
+
+  void _onPanZoomStart(PointerPanZoomStartEvent event) {
+    _gestureStart = _now();
+    _gestureFocal = event.localPosition;
+  }
+
+  void _onPanZoomUpdate(PointerPanZoomUpdateEvent event) {
+    final start = _gestureStart;
+    final focal = _gestureFocal;
+    if (start == null || focal == null) return;
+    final zoom = clampMindMapZoom(start.zoom * event.scale);
+    // `pan`, not `localPan`: the map area is only translated from the
+    // screen, and `localPan` subtracts that translation from the pan.
+    _viewport.set(
+      MindMapViewport(
+        offset: event.localPosition + event.pan - start.toMap(focal) * zoom,
+        zoom: zoom,
+      ),
+    );
+  }
+
+  void _onPanZoomEnd(PointerPanZoomEndEvent event) {
+    _gestureStart = null;
+    _gestureFocal = null;
+  }
+
   /// A mouse wheel pans; with ⌘ it zooms about the pointer.
   void _onPointerSignal(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
@@ -521,6 +553,9 @@ class _MindMapViewState extends ConsumerState<MindMapView>
       final vp = stored ?? _viewport.fitted!;
       return Listener(
         onPointerSignal: _onPointerSignal,
+        onPointerPanZoomStart: _onPanZoomStart,
+        onPointerPanZoomUpdate: _onPanZoomUpdate,
+        onPointerPanZoomEnd: _onPanZoomEnd,
         child: ClipRect(
           child: SizedBox.expand(
             key: const Key('mind-map-canvas'),
@@ -564,6 +599,14 @@ class _MindMapViewState extends ConsumerState<MindMapView>
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             dragStartBehavior: DragStartBehavior.down,
+            // The trackpad goes through the map area's Listener.
+            supportedDevices: const {
+              PointerDeviceKind.mouse,
+              PointerDeviceKind.touch,
+              PointerDeviceKind.stylus,
+              PointerDeviceKind.invertedStylus,
+              PointerDeviceKind.unknown,
+            },
             onTap: _clearSelection,
             onScaleStart: _onScaleStart,
             onScaleUpdate: _onScaleUpdate,
@@ -588,6 +631,7 @@ class _MindMapViewState extends ConsumerState<MindMapView>
               key: Key('mind-map-node-${card.key}'),
               card: card,
               zoom: vp.zoom,
+              selected: decorations.selected == card.key,
               onSelect: () => _select(card.node.indexPath),
               onNoteHover: (on) => setState(
                 () => _noteHover = on
@@ -611,6 +655,9 @@ class _MindMapViewState extends ConsumerState<MindMapView>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ?banner,
+              // A failed Delete note or Read-only for agents from the map's
+              // More menu.
+              NoteDeleteError(noteId: _noteId),
               if (error != null)
                 InlineError(
                   message: error,
@@ -673,18 +720,22 @@ class _MindMapViewState extends ConsumerState<MindMapView>
 
 /// One visible node's transparent box at its card rect (D14): a press
 /// selects (R25); the note marker shows the note card on hover. Its
-/// semantics read the node (R89).
+/// semantics read the node and whether it is selected (R89).
 class _NodeBox extends StatelessWidget {
   const _NodeBox({
     super.key,
     required this.card,
     required this.zoom,
+    required this.selected,
     required this.onSelect,
     required this.onNoteHover,
   });
 
   final MindMapNodeLayout card;
   final double zoom;
+
+  /// The node is the selection: read as selected, not only drawn (R89).
+  final bool selected;
   final VoidCallback onSelect;
   final ValueChanged<bool> onNoteHover;
 
@@ -693,6 +744,8 @@ class _NodeBox extends StatelessWidget {
     final marker = card.node.hasNote ? _markerRect() : null;
     return Semantics(
       container: true,
+      button: true,
+      selected: selected,
       label: mindMapNodeLabel(card),
       onTap: onSelect,
       child: GestureDetector(

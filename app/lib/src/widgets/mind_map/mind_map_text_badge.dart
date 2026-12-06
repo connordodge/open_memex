@@ -9,6 +9,7 @@ import '../../mind_map/mind_map_document.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import 'mind_map_glyph.dart';
+import 'mind_map_pressable.dart';
 import 'mind_map_reveal.dart';
 
 /// The `Text` chip (pack 359: 22 high, r4, surface4, 1 accentSoft border,
@@ -30,15 +31,15 @@ class MindMapTextBadge extends StatelessWidget {
     label: 'Text outside the list',
     excludeSemantics: true,
     child: MouseRegion(
-      cursor: SystemMouseCursors.click,
       onEnter: (_) => onHover(true),
       onExit: (_) => onHover(false),
-      child: GestureDetector(
+      child: MindMapPressable(
         key: const Key('mind-map-text-badge'),
-        behavior: HitTestBehavior.opaque,
+        radius: 4,
         onTap: onTap,
         child: Container(
-          height: 22,
+          // The board's 22 high at least (R91).
+          constraints: const BoxConstraints(minHeight: 22),
           padding: const EdgeInsets.only(left: 7, right: 7),
           decoration: BoxDecoration(
             color: OmColors.surface4,

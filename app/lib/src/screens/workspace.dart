@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../mind_map/mind_map_document.dart' show mindMapRole;
 import '../state/canvas_state.dart';
+import '../state/mind_map_view_providers.dart' show mindMapModeKey;
 import '../state/pending_saves.dart';
 import '../state/revision_poller.dart';
 import '../state/tab_not_loaded.dart';
@@ -424,7 +425,7 @@ class _CanvasTabContent extends ConsumerWidget {
           ? MindMapNoteHost(
               key: Key('zoomed-map-$noteId'),
               noteId: noteId,
-              tabId: CanvasTab(canvasId).tabId,
+              tabId: mindMapModeKey(CanvasTab(canvasId, zoomedNoteId: noteId)),
               rightPanelOpen: rightPanelOpen,
               onToggleRightPanel: onToggleRightPanel,
             )

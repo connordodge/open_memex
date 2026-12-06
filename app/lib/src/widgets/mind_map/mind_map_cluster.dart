@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import 'mind_map_glyph.dart';
+import 'mind_map_pressable.dart';
 
 /// The three pills (pack 359: surface2, 1 line2, r8, 34 high, gap 8).
 class MindMapCluster extends StatelessWidget {
@@ -68,10 +69,11 @@ class MindMapCluster extends StatelessWidget {
       ),
       const SizedBox(width: 8),
       Container(
-        width: 106,
-        height: 34,
+        // The board's 106 × 34 at least (R91).
+        constraints: const BoxConstraints(minWidth: 106, minHeight: 34),
         decoration: _pillDecoration,
         child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
             _Pill(
               key: const Key('mind-map-zoom-out'),
@@ -81,7 +83,9 @@ class MindMapCluster extends StatelessWidget {
               onTap: onZoomOut,
               child: const MindMapGlyph(LucideIcons.minus, color: OmColors.fg1),
             ),
-            Expanded(
+            ConstrainedBox(
+              // The rest of the pill's 104 inner width.
+              constraints: const BoxConstraints(minWidth: 32),
               child: Text(
                 '${(zoom * 100).round()}%',
                 key: const Key('mind-map-zoom-label'),
@@ -148,18 +152,21 @@ class _Pill extends StatelessWidget {
     label: label,
     excludeSemantics: true,
     onTap: onTap,
-    child: MouseRegion(
-      cursor: onTap == null ? MouseCursor.defer : SystemMouseCursors.click,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        excludeFromSemantics: true,
-        onTap: onTap,
-        child: Container(
-          width: width,
-          height: 34,
-          alignment: Alignment.center,
-          decoration: bare ? null : _pillDecoration,
-          child: child,
+    child: MindMapPressable(
+      radius: 8,
+      onTap: onTap,
+      child: Container(
+        // The board's size at least; larger with a larger text scale
+        // (R91). A bare part sits inside the zoom pill's 1 px border.
+        constraints: BoxConstraints(minWidth: width, minHeight: bare ? 32 : 34),
+        decoration: bare ? null : _pillDecoration,
+        child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: bare ? 0 : 8),
+            child: child,
+          ),
         ),
       ),
     ),

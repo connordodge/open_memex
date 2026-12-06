@@ -13,6 +13,7 @@ import '../../theme/typography.dart';
 import '../editor/note_menu.dart';
 import 'mind_map_glyph.dart';
 import 'mind_map_mode_toggle.dart';
+import 'mind_map_pressable.dart';
 
 /// The top bar over the map (pack 359: 44 high, surface1, 1 line1 bottom
 /// border).
@@ -49,7 +50,8 @@ class MindMapTopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     key: const Key('mind-map-top-bar'),
-    height: 44,
+    // The board's 44 at least; taller with a larger text scale (R91).
+    constraints: const BoxConstraints(minHeight: 44),
     decoration: BoxDecoration(
       color: OmColors.surface1,
       border: Border(bottom: BorderSide(color: OmColors.line1)),
@@ -164,38 +166,34 @@ class MindMapLayoutButton extends StatelessWidget {
       button: true,
       enabled: enabled,
       onTap: toggle,
-      child: MouseRegion(
-        cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          excludeFromSemantics: true,
-          onTap: toggle,
-          child: Container(
-            height: 28,
-            padding: const EdgeInsets.only(left: 9, right: 9),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: OmColors.line2),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'Layout · ${nameOf(style)}',
-                  style: OmType.sans(
-                    size: 12.5,
-                    height: 1.2,
-                    color: enabled ? OmColors.fg1 : OmColors.fg3,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                MindMapGlyph(
-                  LucideIcons.chevronDown,
-                  size: 12,
+      child: MindMapPressable(
+        onTap: toggle,
+        child: Container(
+          // The board's 28 high at least (R91).
+          constraints: const BoxConstraints(minHeight: 28),
+          padding: const EdgeInsets.only(left: 9, right: 9),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: OmColors.line2),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Layout · ${nameOf(style)}',
+                style: OmType.sans(
+                  size: 12.5,
+                  height: 1.2,
                   color: enabled ? OmColors.fg1 : OmColors.fg3,
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 6),
+              MindMapGlyph(
+                LucideIcons.chevronDown,
+                size: 12,
+                color: enabled ? OmColors.fg1 : OmColors.fg3,
+              ),
+            ],
           ),
         ),
       ),

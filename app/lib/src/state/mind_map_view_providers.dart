@@ -8,15 +8,39 @@ import 'dart:ui' show Offset, Rect, Size;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../mind_map/mind_map_layout.dart';
+import 'tabs_state.dart';
 
 /// Which view a mind map tab shows (TD7).
 enum MindMapViewMode { map, text }
 
-/// The view mode of one tab, keyed by the tab's `tabId` (TD7, D17): Map
-/// until the person switches, in memory.
-final mindMapViewModeProvider = StateProvider.family<MindMapViewMode, String>(
-  (ref, tabId) => MindMapViewMode.map,
-);
+/// The key of [tab]'s Map/Text mode (TD7): a note tab's `tabId`; for a
+/// canvas tab zoomed into a note, the canvas tab's `tabId` and that note, so
+/// each map zoomed from one canvas tab has its own mode. Null for a tab that
+/// shows no note.
+String? mindMapModeKey(WorkspaceTab tab) => switch (tab) {
+  NoteTab() => tab.tabId,
+  CanvasTab(:final zoomedNoteId?) => '${tab.tabId}/$zoomedNoteId',
+  _ => null,
+};
+
+/// The view mode of one tab, keyed by [mindMapModeKey] (TD7, D17): Map
+/// until the person switches, in memory. A mode lasts while an open tab
+/// shows that key: closing the tab, or moving it to another entry (a
+/// navigate, Back, Forward, leaving a canvas zoom), resets it, so every
+/// opening of a map lands in Map view (R23). Switching between open tabs
+/// keeps it.
+final mindMapViewModeProvider = StateProvider.family<MindMapViewMode, String>((
+  ref,
+  key,
+) {
+  ref.listen<bool>(
+    tabsProvider.select((s) => s.tabs.any((t) => mindMapModeKey(t) == key)),
+    (_, open) {
+      if (!open) ref.invalidateSelf();
+    },
+  );
+  return MindMapViewMode.map;
+});
 
 /// The zoom limits of the map (the canvas's, `canvas_view.dart`).
 const kMindMapMinZoom = 0.1;
