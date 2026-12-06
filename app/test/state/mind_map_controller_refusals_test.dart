@@ -276,4 +276,177 @@ void main() {
       expect(patches.single, contains('"mind_map":{"collapsed":[["See"]]}'));
     });
   });
+  group('every refused attempt is observable in refusalSeq (AC23, AC24)', () {
+    test('refusalSeq starts at zero', () async {
+      final h = await _wi358Hosted(['canvas_edits']);
+      expect(_wi358HostedState(h).refusalSeq, 0);
+      final e = await wi358Map();
+      expect(e.ms.refusalSeq, 0);
+    });
+
+    test('two refused folds with mindMapSupportProvider false give refusalSeq 1 then 2 and zero updateNote', () async {
+      final h = await _wi358Hosted(null);
+      expect(h.read(mindMapSupportProvider), isFalse);
+      final map = _wi358HostedMap(h);
+
+      map.run(const ToggleFold([0]));
+      expect(_wi358HostedState(h).refusalSeq, 1);
+      expect(_wi358HostedState(h).refusal, kUpdateMemexForMindMaps);
+
+      map.run(const ToggleFold([0]));
+      expect(_wi358HostedState(h).refusalSeq, 2);
+      expect(_wi358HostedState(h).refusal, kUpdateMemexForMindMaps);
+
+      map.run(const Indent([0]));
+      expect(_wi358HostedState(h).refusalSeq, 3);
+
+      h.clock.advance(saveDebounce);
+      await pumpEventQueue();
+      expect(_wi358Patches(h), isEmpty);
+    });
+
+    test('every command refused for a missing mind_maps feature raises refusalSeq by exactly 1', () async {
+      final h = await _wi358Hosted(['canvas_edits']);
+      final map = _wi358HostedMap(h);
+      var expected = 0;
+
+      for (final command in _wi358EveryCommand()) {
+        map.run(command);
+        expected++;
+        expect(_wi358HostedState(h).refusalSeq, expected, reason: '$command');
+      }
+    });
+
+    test(
+      'a refused undo and a refused redo each raise refusalSeq by 1',
+      () async {
+        final h = await _wi358Hosted(['mind_maps']);
+        final map = _wi358HostedMap(h);
+        map.run(const ToggleFold([0]));
+        map.undo();
+        expect(_wi358HostedState(h).canUndo, isFalse);
+        expect(_wi358HostedState(h).canRedo, isTrue);
+        map.redo();
+        expect(_wi358HostedState(h).canUndo, isTrue);
+        expect(_wi358HostedState(h).refusalSeq, 0);
+
+        h.read(hostedSessionFeaturesProvider.notifier).state = ['canvas_edits'];
+        map.undo();
+        expect(_wi358HostedState(h).refusalSeq, 1);
+        expect(_wi358HostedState(h).refusal, kUpdateMemexForMindMaps);
+        expect(_wi358HostedState(h).canUndo, isTrue, reason: 'nothing undone');
+
+        h.read(hostedSessionFeaturesProvider.notifier).state = ['mind_maps'];
+        map.undo();
+        expect(_wi358HostedState(h).canRedo, isTrue);
+        expect(_wi358HostedState(h).refusalSeq, 1, reason: 'a real undo');
+
+        h.read(hostedSessionFeaturesProvider.notifier).state = ['canvas_edits'];
+        map.redo();
+        expect(_wi358HostedState(h).refusalSeq, 2);
+        expect(_wi358HostedState(h).canRedo, isTrue, reason: 'nothing redone');
+      },
+    );
+
+    test(
+      'an undo or redo with nothing to undo or redo does not raise refusalSeq',
+      () async {
+        final h = await _wi358Hosted(['canvas_edits']);
+        final map = _wi358HostedMap(h);
+
+        map.undo();
+        map.redo();
+
+        expect(_wi358HostedState(h).refusalSeq, 0);
+        expect(_wi358HostedState(h).refusal, isNull);
+      },
+    );
+
+    test('selection and edit session calls leave refusalSeq unchanged on an unsupported server', () async {
+      final h = await _wi358Hosted(['canvas_edits']);
+      final map = _wi358HostedMap(h);
+      map.run(const ToggleFold([0]));
+      expect(_wi358HostedState(h).refusalSeq, 1);
+
+      map.select([2]);
+      map.selectTextPath(['Eat', 'Market']);
+      map.clearSelection();
+      map.select([2]);
+      map.startEdit(replaceWith: 'x');
+      map.updateEditText('xy');
+      map.endEdit();
+
+      expect(_wi358HostedState(h).refusalSeq, 1);
+    });
+
+    test('a successful command leaves refusalSeq unchanged and an A2 refusal or no-op does too', () async {
+      final h = await _wi358Hosted(['canvas_edits']);
+      final map = _wi358HostedMap(h);
+      map.run(const ToggleFold([0]));
+      map.run(const ToggleFold([0]));
+      expect(_wi358HostedState(h).refusalSeq, 2);
+
+      h.read(hostedSessionFeaturesProvider.notifier).state = ['mind_maps'];
+      map.run(const ToggleFold([0]));
+      expect(_wi358HostedState(h).canUndo, isTrue, reason: 'it ran');
+      map.run(const AddSiblingBelow([]));
+      expect(_wi358HostedState(h).refusalSeq, 2, reason: 'central refuses');
+      map.run(const Link([2], 'a[b'));
+      expect(_wi358HostedState(h).refusalSeq, 2, reason: 'a silent no-op');
+      map.undo();
+      map.redo();
+      expect(_wi358HostedState(h).refusalSeq, 2);
+    });
+
+    test('a vault that cannot write raises refusalSeq on every refused run with refusal null', () async {
+      final e = await wi358Map(canWrite: false);
+      expect(e.ms.refusalSeq, 0);
+
+      e.map.run(const ToggleFold([0]));
+      expect(e.ms.refusalSeq, 1);
+      expect(e.ms.refusal, isNull);
+
+      e.map.run(const SetText([2], 'Hostel'));
+      expect(e.ms.refusalSeq, 2);
+      expect(e.ms.refusal, isNull);
+
+      for (final command in _wi358EveryCommand()) {
+        e.map.run(command);
+      }
+      expect(e.ms.refusalSeq, 2 + _wi358EveryCommand().length);
+      expect(e.calls, isEmpty);
+      expect(e.updates, isEmpty);
+    });
+
+    test('a read only vault does not raise refusalSeq on selection or edit session calls', () async {
+      final e = await wi358Map(canWrite: false);
+
+      e.map.select([2]);
+      e.map.selectTextPath(['Eat']);
+      e.map.clearSelection();
+      e.map.startEdit(replaceWith: 'x');
+      e.map.updateEditText('xy');
+      e.map.endEdit();
+      e.map.undo();
+      e.map.redo();
+
+      expect(e.ms.refusalSeq, 0);
+    });
+
+    test(
+      'a successful command on a supported vault leaves refusalSeq at zero',
+      () async {
+        final e = await wi358Map();
+
+        e.map.run(const ToggleFold([0]));
+        e.map.run(const AddSiblingBelow([]));
+        e.map.select([1]);
+        e.map.undo();
+        e.map.redo();
+
+        expect(e.ms.refusalSeq, 0);
+        expect(e.ms.canUndo, isTrue);
+      },
+    );
+  });
 }

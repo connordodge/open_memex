@@ -58,6 +58,7 @@ class MindMapControllerState {
     this.undoLabel,
     this.redoLabel,
     this.refusal,
+    this.refusalSeq = 0,
   });
 
   /// The parse of the editor's title and body.
@@ -85,6 +86,13 @@ class MindMapControllerState {
   /// does not support mind maps (R55), cleared by the next command that
   /// runs.
   final String? refusal;
+
+  /// Counts the run, undo and redo attempts refused because the vault does
+  /// not support mind maps (R55) or cannot be written (R54): up by exactly 1
+  /// on each, so a view can show the snackbar on every refused attempt, not
+  /// only the first. Selection, edits that succeed and commands the mind
+  /// map itself refuses or leaves unchanged do not change it.
+  final int refusalSeq;
 }
 
 /// What one side of an undo step restores: the body, the `mind_map` (its
@@ -203,6 +211,7 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
   MindMapViewState _view = const MindMapViewState();
   List<int>? _selection;
   String? _refusal;
+  int _refusalSeq = 0;
   _Session? _session;
   final List<_Step> _undo = [];
   final List<_Step> _redo = [];
@@ -243,7 +252,7 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
       if (carried == null) return;
       cmd = carried;
     }
-    if (!_mayWrite()) return;
+    if (!_mayWrite(attempt: true)) return;
     final edit = applyMindMapCommand(_doc, _view, cmd);
     _refusal = null;
     if (edit.refusal != null || !edit.changed) {
@@ -415,7 +424,7 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
       endEdit();
       if (session.removesNode) return;
     }
-    if (_undo.isEmpty || !_mayWrite()) return;
+    if (_undo.isEmpty || !_mayWrite(attempt: true)) return;
     final step = _undo.removeLast();
     _restore(step.before);
     _redo.add(step);
@@ -425,7 +434,7 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
   /// Reapplies the last undone step (TD10).
   void redo() {
     if (_session != null) endEdit();
-    if (_redo.isEmpty || !_mayWrite()) return;
+    if (_redo.isEmpty || !_mayWrite(attempt: true)) return;
     final step = _redo.removeLast();
     _restore(step.after);
     _undo.add(step);
@@ -436,14 +445,22 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
 
   /// Whether a command may write: the vault supports mind maps (R55; else
   /// the refusal message is set), can be written (R54), and the editor
-  /// shows this note.
-  bool _mayWrite() {
+  /// shows this note. A refused [attempt] (a run, undo or redo) raises
+  /// the refusal count by 1 (R54, R55).
+  bool _mayWrite({bool attempt = false}) {
     if (!_ref.read(mindMapSupportProvider)) {
       _refusal = kUpdateMemexForMindMaps;
+      if (attempt) _refusalSeq++;
       _emit();
       return false;
     }
-    if (_ref.read(vaultAccessProvider)?.canWrite != true) return false;
+    if (_ref.read(vaultAccessProvider)?.canWrite != true) {
+      if (attempt) {
+        _refusalSeq++;
+        _emit();
+      }
+      return false;
+    }
     return _shown;
   }
 
@@ -745,6 +762,7 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
       undoLabel: _undo.isEmpty ? null : _undo.last.label,
       redoLabel: _redo.isEmpty ? null : _redo.last.label,
       refusal: _refusal,
+      refusalSeq: _refusalSeq,
     );
   }
 }
