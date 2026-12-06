@@ -473,7 +473,7 @@ If you cannot scan, choose "Enter manually" and type the server URL, for example
 
 ### Using the mobile app
 
-- **Tabs.** Five tabs run along the bottom on an iPhone: Today, Days, Topics, Notes and Tags. Each tab lists what its name says, and the Search button in the top bar finds notes by their text and titles.
+- **Tabs.** Six tabs run along the bottom on an iPhone: Today, Days, Topics, Notes, Tags and Maps. Each tab lists what its name says (Maps lists your mind maps), and the Search button in the top bar finds notes by their text and titles.
 - **Read view.** Opening a note shows the read view: the note laid out for reading, with wikilinks you can tap and the photos in place. Choose Edit in the top bar to open the editor. At the largest text sizes the top bar hides Edit, and tapping the note's text opens the editor instead.
 - **Editor.** The editor is the note's text. Above the keyboard an accessory bar holds the buttons that need no typing: Link to note, Tag, Checklist, Bullet list, Indent, Outdent and Add photo. The editor saves as you type.
 - **Create, rename, delete.** Choose New note on the Notes tab to start a note. The note's menu, the More button in the top bar, has Edit, Rename and Delete…; a Daily note has no menu. Delete… asks first (Cancel or Delete) and leaves wikilinks to the note as unresolved links, and Rename and Delete… are disabled with "Needs a connection to <server>" while the server cannot be reached.
