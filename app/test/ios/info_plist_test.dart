@@ -16,6 +16,9 @@ const _purposeStrings = <String, String>{
       'for your notes.',
   'NSPhotoLibraryUsageDescription':
       'Open Memex adds the photos you choose to your notes.',
+  // WI #377 (pack 377): the share sheet's Save Image on an exported map.
+  'NSPhotoLibraryAddUsageDescription':
+      'Open Memex saves the mind map images you export to your photos.',
   'NSLocalNetworkUsageDescription':
       'Open Memex connects to your vault server on your local network.',
   'NSAppleMusicUsageDescription': "Open Memex doesn't use your media library.",
@@ -105,13 +108,22 @@ void main() {
       expect(plist['ITSAppUsesNonExemptEncryption'], same(false));
     });
 
-    test('Info.plist holds exactly the five purpose strings, verbatim', () {
+    test('Info.plist holds exactly the six purpose strings, verbatim', () {
       final plist = readXmlPlist(iosInfoPlistPath);
       final usage = {
         for (final e in plist.entries)
           if (e.key.endsWith('UsageDescription')) e.key: e.value,
       };
       expect(usage, _purposeStrings);
+    });
+
+    // WI #377 (AC 19): iOS terminates an app that saves to Photos without
+    // this key; the share sheet offers Save Image for an exported PNG.
+    test('Info.plist has the photo library add purpose string', () {
+      final plist = readXmlPlist(iosInfoPlistPath);
+      final add = plist['NSPhotoLibraryAddUsageDescription'];
+      expect(add, isA<String>());
+      expect((add! as String).trim(), isNotEmpty);
     });
   });
 
