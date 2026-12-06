@@ -41,6 +41,9 @@ class CanvasesRail extends ConsumerWidget {
           final c = canvases[i];
           final active = c.canvasId == activeCanvasId;
           return _CanvasRow(
+            // Keyed by canvas, so a reorder while a row's menu is open keeps
+            // that menu (and its highlight) on the canvas it was opened for.
+            key: ValueKey(c.canvasId),
             canvas: c,
             active: active,
             onTap: () =>
@@ -56,6 +59,7 @@ class CanvasesRail extends ConsumerWidget {
 
 class _CanvasRow extends StatefulWidget {
   const _CanvasRow({
+    super.key,
     required this.canvas,
     required this.active,
     required this.onTap,
@@ -79,7 +83,12 @@ class _CanvasRowState extends State<_CanvasRow> {
   /// accentSoft outline (pack 370, C3).
   bool _menuOpen = false;
 
+  /// Opens the row menu and runs the picked item on the canvas that was
+  /// right-clicked: the callbacks are read before the menu opens, so a list
+  /// re-read while it is open never retargets the pick.
   Future<void> _openMenu(TapUpDetails details) async {
+    final onRename = widget.onRename;
+    final onDelete = widget.onDelete;
     final box = context.findRenderObject()! as RenderBox;
     final row = box.localToGlobal(Offset.zero) & box.size;
     setState(() => _menuOpen = true);
@@ -92,9 +101,9 @@ class _CanvasRowState extends State<_CanvasRow> {
     setState(() => _menuOpen = false);
     switch (choice) {
       case CanvasRowMenuChoice.rename:
-        widget.onRename();
+        onRename();
       case CanvasRowMenuChoice.delete:
-        widget.onDelete();
+        onDelete();
       case null:
         break;
     }

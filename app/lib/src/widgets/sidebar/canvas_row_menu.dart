@@ -165,31 +165,87 @@ class _RowMenuItem extends StatefulWidget {
 
 class _RowMenuItemState extends State<_RowMenuItem> {
   bool _hovered = false;
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: Container(
-          height: 28,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          alignment: Alignment.centerLeft,
-          decoration: BoxDecoration(
-            color: _hovered ? OmColors.surface4 : null,
-            borderRadius: BorderRadius.circular(5),
-          ),
-          child: Text(
-            widget.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: OmType.sans(size: 13, color: widget.color),
+    return _KeyboardButton(
+      onTap: widget.onTap,
+      onFocusChange: (f) => setState(() => _focused = f),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: Container(
+            height: 28,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            alignment: Alignment.centerLeft,
+            decoration: BoxDecoration(
+              color: _hovered || _focused ? OmColors.surface4 : null,
+              borderRadius: BorderRadius.circular(5),
+            ),
+            child: Text(
+              widget.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: OmType.sans(size: 13, color: widget.color),
+            ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The keys that press a focused [_KeyboardButton]: Return, the numpad
+/// Return and Space, with no modifier held.
+const Map<ShortcutActivator, Intent> _kPressKeys = {
+  SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+  SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
+  SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+};
+
+/// Makes [child] a keyboard button: focusable while [onTap] is set, pressed
+/// by Return or Space while it has focus (the key then never reaches the
+/// dialog's own Return binding), and announced as a button.
+class _KeyboardButton extends StatelessWidget {
+  const _KeyboardButton({
+    required this.onTap,
+    required this.onFocusChange,
+    required this.child,
+    this.autofocus = false,
+  });
+
+  final VoidCallback? onTap;
+  final ValueChanged<bool> onFocusChange;
+  final bool autofocus;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final onTap = this.onTap;
+    return FocusableActionDetector(
+      enabled: onTap != null,
+      autofocus: autofocus,
+      onFocusChange: onFocusChange,
+      shortcuts: _kPressKeys,
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            onTap?.call();
+            return null;
+          },
+        ),
+      },
+      child: Semantics(
+        container: true,
+        button: true,
+        enabled: onTap != null,
+        onTap: onTap,
+        child: child,
       ),
     );
   }
@@ -280,8 +336,10 @@ class _CanvasDialogFrame extends StatelessWidget {
 TextStyle _dialogTitleStyle() =>
     OmType.sans(size: 16, weight: FontWeight.w600, height: 1.25);
 
-/// A 30 px dialog button: [label] centred with 15 px sides. [ring] draws the
-/// default button's focus ring while it has focus.
+/// A 30 px dialog button: [label] centred with 15 px sides. Return or Space
+/// presses it while it has focus. [ring] draws the default button's focus
+/// ring while it has focus; any other button shows its focus as a 1 px
+/// accent outline.
 class _DialogButton extends StatefulWidget {
   const _DialogButton({
     super.key,
@@ -310,9 +368,9 @@ class _DialogButtonState extends State<_DialogButton> {
   @override
   Widget build(BuildContext context) {
     final border = widget.border;
-    return Focus(
+    return _KeyboardButton(
+      onTap: widget.onTap,
       autofocus: widget.autofocus,
-      canRequestFocus: widget.onTap != null,
       onFocusChange: (f) => setState(() => _focused = f),
       child: MouseRegion(
         cursor: widget.onTap == null
@@ -336,6 +394,13 @@ class _DialogButtonState extends State<_DialogButton> {
                     ]
                   : null,
             ),
+            // Drawn over the button, so the outline moves nothing.
+            foregroundDecoration: !widget.ring && _focused
+                ? BoxDecoration(
+                    border: Border.all(color: OmColors.accent),
+                    borderRadius: BorderRadius.circular(6),
+                  )
+                : null,
             child: widget.label,
           ),
         ),
@@ -347,7 +412,8 @@ class _DialogButtonState extends State<_DialogButton> {
 /// The rename dialog (X1 `Rename…`, C5; Key `canvas-rename-dialog`): the
 /// title `Rename canvas`, the field (Key `canvas-rename-field`) holding
 /// [title] selected in full, and `Cancel` (`canvas-rename-cancel`) and
-/// `Rename` (`canvas-rename-confirm`). Return renames and Esc cancels.
+/// `Rename` (`canvas-rename-confirm`). Return renames (or presses the
+/// button that has focus) and Esc cancels.
 /// `Rename` is disabled while the trimmed text is empty or equals [title].
 ///
 /// [onRename] gets the field's text and resolves the inline error to show
@@ -530,8 +596,9 @@ class _CanvasRenameDialogState extends State<CanvasRenameDialog> {
 /// The delete confirm (X1 `Delete… confirm`, C4; Key
 /// `canvas-delete-dialog`): `Delete canvas “<title>”?`, its body, the hint
 /// `default · ↵ esc`, `Cancel` (`canvas-delete-cancel`, the default, focused)
-/// and `Delete ⌘⌫` (`canvas-delete-confirm`). Return and Esc cancel; ⌘⌫ or a
-/// click on Delete deletes. Pops true to delete, false otherwise.
+/// and `Delete ⌘⌫` (`canvas-delete-confirm`). Return and Esc cancel; ⌘⌫, a
+/// click on Delete, or Return or Space once Tab has moved focus to Delete
+/// deletes. Pops true to delete, false otherwise.
 class CanvasDeleteDialog extends StatelessWidget {
   const CanvasDeleteDialog({super.key, required this.title});
 
