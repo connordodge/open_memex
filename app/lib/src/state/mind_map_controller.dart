@@ -10,6 +10,8 @@
 // loads a note). While the editor shows another note the controller keeps
 // what it last showed and writes nothing.
 
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../mind_map/mind_map_document.dart';
@@ -114,11 +116,13 @@ class _Session {
     required this.text,
     required this.isNew,
     required this.newParent,
-  });
+    required this.liveDoc,
+  }) : livePath = path;
 
   /// The editor before the session (before the add, for a new node).
   final _Snapshot before;
 
+  /// The edited node's index path in the document the map shows.
   final List<int> path;
   String text;
   final bool isNew;
@@ -126,7 +130,36 @@ class _Session {
   /// The new node is a new parent (AddParent): its removal keeps its
   /// children (R28).
   final bool newParent;
+
+  /// The parse of what the editor holds. It differs from the shown document
+  /// once a change from elsewhere arrives during the session (R53).
+  MindMapDocument liveDoc;
+
+  /// The edited node's index path in [liveDoc]; null once that node is gone.
+  List<int>? livePath;
+
+  /// Whether ending the session removes its node (R28).
+  bool get removesNode => isNew && text.isEmpty;
 }
+
+/// A new node whose session ended still empty while the editor showed
+/// another note: removed when the map is shown again (R28).
+class _Orphan {
+  const _Orphan(this.doc, this.path, this.newParent);
+
+  /// The editor's body when the session ended, and the node's path in it.
+  final MindMapDocument doc;
+  final List<int> path;
+  final bool newParent;
+}
+
+/// Carries index paths across the end of an edit session: [path] maps a
+/// node's path (null when the node is gone), [slot] a sibling slot index
+/// under a parent given by its old path.
+typedef _Remap = ({
+  List<int>? Function(List<int>) path,
+  int Function(List<int> parent, int index) slot,
+});
 
 /// What the controller last knew of the editor's note: a difference that
 /// is not the controller's own write is a change from elsewhere.
@@ -181,9 +214,14 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
   /// True while the controller's own writes reach the editor.
   bool _writing = false;
 
-  /// A change from elsewhere arrived during the edit session: applied once,
-  /// when it ends (R53).
+  /// A change from elsewhere arrived during the edit session, or while the
+  /// editor showed another note after it: applied once, when the session
+  /// ends and the editor shows this note (R53).
   bool _pendingExternal = false;
+
+  /// A new node left empty while the editor showed another note.
+  _Orphan? _orphan;
+  bool _orphanScheduled = false;
 
   EditorController get _editor => _ref.read(editorControllerProvider.notifier);
   EditorStateValue get _editorState => _ref.read(editorControllerProvider);
@@ -191,31 +229,43 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
 
   /// Applies [command] and writes the result (D2). A refused or unchanged
   /// command writes nothing and adds no undo step. An add starts editing
-  /// the new node (R28). An open edit session ends first.
+  /// the new node (R28). An open edit session ends first: [command]'s paths
+  /// are those of the document shown before it ended and are carried over
+  /// to the document after it, and a command aimed at a new node the end
+  /// removed (still empty, R28) does nothing more.
   void run(MindMapCommand command) {
-    if (_session != null) endEdit();
+    final session = _session;
+    var cmd = command;
+    if (session != null) {
+      final remap = _remapAcross(session);
+      endEdit();
+      final carried = _carryCommand(command, remap);
+      if (carried == null) return;
+      cmd = carried;
+    }
     if (!_mayWrite()) return;
-    final edit = applyMindMapCommand(_doc, _view, command);
+    final edit = applyMindMapCommand(_doc, _view, cmd);
     _refusal = null;
     if (edit.refusal != null || !edit.changed) {
       _emit();
       return;
     }
     final before = _snapshot();
-    final label = _label(command, edit);
+    final label = _label(cmd, edit);
     final keep = _textPath(_selection);
     _writeThrough(edit.body, edit.viewState.toJson());
-    _selection = command is SetLayout
+    _selection = cmd is SetLayout
         ? _indexPath(keep)
         : _validPath(edit.selection);
-    if (_isAdd(command)) {
+    if (_isAdd(cmd)) {
       final node = _nodeAt(_doc, edit.selection);
       _session = _Session(
         before: before,
         path: edit.selection,
         text: node?.text ?? '',
         isNew: true,
-        newParent: command is AddParent,
+        newParent: cmd is AddParent,
+        liveDoc: _doc,
       );
     } else {
       _push(_Step(before, _snapshot(), label));
@@ -258,6 +308,7 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
       text: node.text,
       isNew: false,
       newParent: false,
+      liveDoc: _doc,
     );
     _emit();
     if (replaceWith != null) updateEditText(replaceWith);
@@ -265,6 +316,9 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
 
   /// The edited node's text changed (R26): runs SetText, so the editor's
   /// debounce saves it as Text view does. No undo step until [endEdit].
+  /// While a change from elsewhere is pending the text goes into the
+  /// editor's body at the node's place there, which follows renames and
+  /// moves of the node and its ancestors.
   void updateEditText(String text) {
     final session = _session;
     if (session == null || text == session.text || !_mayWrite()) return;
@@ -272,20 +326,17 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
     if (_pendingExternal) {
       // The editor holds a change from elsewhere the map shows only when
       // the edit ends: write the text into the editor's body, not over it.
-      final shownNode = _nodeAt(_doc, session.path);
-      final s = _editorState;
-      final live = MindMapDocument.parse(s.title, s.contentMd);
-      final liveNode = shownNode == null
-          ? null
-          : live.nodeAtTextPath(shownNode.textPath);
-      if (liveNode != null) {
+      final at = session.livePath;
+      if (at != null) {
         final edit = applyMindMapCommand(
-          live,
-          MindMapViewState.fromJson(s.mindMap),
-          SetText(liveNode.indexPath, text),
+          session.liveDoc,
+          MindMapViewState.fromJson(_editorState.mindMap),
+          SetText(at, text),
         );
         if (edit.changed) {
           _write(edit.body, edit.viewState.toJson());
+          final s = _editorState;
+          session.liveDoc = MindMapDocument.parse(s.title, s.contentMd);
         }
       }
       final local = applyMindMapCommand(_doc, _view, command);
@@ -295,7 +346,10 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
       }
     } else {
       final edit = applyMindMapCommand(_doc, _view, command);
-      if (edit.changed) _writeThrough(edit.body, edit.viewState.toJson());
+      if (edit.changed) {
+        _writeThrough(edit.body, edit.viewState.toJson());
+        session.liveDoc = _doc;
+      }
     }
     session.text = text;
     _emit();
@@ -303,18 +357,33 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
 
   /// Ends editing and keeps the text (R27): the node stays selected and the
   /// session is one undo step. A new node still empty is removed, leaving
-  /// the history as it was before the add (R28). A change from elsewhere
-  /// that arrived during the session is applied now, once (R53).
+  /// the history as it was before the add (R28); while the editor shows
+  /// another note it is removed when the map is shown again. A change from
+  /// elsewhere that arrived during the session is applied now, once, or
+  /// when the map is shown again (R53).
   void endEdit() {
     final session = _session;
     if (session == null) return;
     _session = null;
+    if (!_shown) {
+      // Nothing reaches this note while the editor shows another one.
+      if (session.removesNode) {
+        final at = session.livePath;
+        if (at != null) {
+          _orphan = _Orphan(session.liveDoc, at, session.newParent);
+        }
+        _selection = _indexPath(session.before.selection);
+      } else {
+        _selection = _validPath(session.path);
+      }
+      _emit();
+      return;
+    }
     final shownNode = _nodeAt(_doc, session.path);
-    final shownPath = shownNode?.textPath;
-    if (session.isNew && session.text.isEmpty) {
-      _removeNew(session, shownPath);
+    if (session.removesNode) {
+      _removeNew(session);
       if (_pendingExternal) {
-        _applyExternal(_editorState, session.before.selection);
+        _applyExternal(_editorState, textPath: session.before.selection);
       } else {
         _selection = _indexPath(session.before.selection);
         _emit();
@@ -322,26 +391,30 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
       return;
     }
     if (_pendingExternal) {
-      _applyExternal(_editorState, shownPath);
+      _applyExternal(_editorState, path: session.livePath);
       return;
     }
     _selection = _validPath(session.path);
-    if (_shown) {
-      final after = _snapshot();
-      if (!after.sameContent(session.before)) {
-        final label = session.isNew
-            ? 'Add node'
-            : 'Edit ${_quote(_display(shownNode))}';
-        _push(_Step(session.before, after, label));
-      }
+    final after = _snapshot();
+    if (!after.sameContent(session.before)) {
+      final label = session.isNew
+          ? 'Add node'
+          : 'Edit ${_quote(_display(shownNode))}';
+      _push(_Step(session.before, after, label));
     }
     _emit();
   }
 
   /// Restores the step before the last one through the same two writes
-  /// (one save) and its selection (TD10).
+  /// (one save) and its selection (TD10). An open edit session ends first;
+  /// when that end removes a new node still empty, the removal is the undo
+  /// (of the add) and no step is undone.
   void undo() {
-    if (_session != null) endEdit();
+    final session = _session;
+    if (session != null) {
+      endEdit();
+      if (session.removesNode) return;
+    }
     if (_undo.isEmpty || !_mayWrite()) return;
     final step = _undo.removeLast();
     _restore(step.before);
@@ -378,15 +451,19 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
   /// not yet created, #361): a changed [body] through `onContentChanged`,
   /// then a changed view state [mindMap] (by meaning) through
   /// `onViewStateChanged`, so B4's debounce saves both in one `updateNote`
-  /// (R51).
+  /// (R51). A view state that means the stored one is written as the
+  /// stored value itself, so the save compares equal to it.
   void _write(String body, Map<String, Object?> mindMap) {
     final s = _editorState;
     final editor = _editor;
     _writing = true;
     try {
       if (body != s.contentMd) editor.onContentChanged(body);
-      if (!viewStateEquals(_meaning(mindMap), _meaning(s.mindMap))) {
-        editor.onViewStateChanged(mindMap);
+      final meaning = _meaning(mindMap);
+      if (!viewStateEquals(meaning, _meaning(s.mindMap))) {
+        final base = s.baseMindMap;
+        final stored = base != null && viewStateEquals(meaning, _meaning(base));
+        editor.onViewStateChanged(stored ? base : mindMap);
       }
     } finally {
       _writing = false;
@@ -405,27 +482,103 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
     _selection = _indexPath(snapshot.selection);
   }
 
-  /// Removes the empty new node of [session] (R28): Delete, or
-  /// DeleteKeepChildren for a new parent so its children stay.
-  void _removeNew(_Session session, List<String>? shownPath) {
-    if (!_shown) return;
-    MindMapCommand remove(List<int> path) =>
-        session.newParent ? DeleteKeepChildren(path) : Delete(path);
+  /// Removes the empty new node of [session] from the editor's body (R28):
+  /// Delete, or DeleteKeepChildren for a new parent so its children stay.
+  /// Nothing when the node is gone, has text, or (not a new parent) has
+  /// children.
+  void _removeNew(_Session session) {
+    final at = session.livePath;
+    if (at == null) return;
+    final node = _nodeAt(session.liveDoc, at);
+    if (!_removable(node, session.newParent)) return;
+    final remove = session.newParent ? DeleteKeepChildren(at) : Delete(at);
     if (_pendingExternal) {
-      final s = _editorState;
-      final live = MindMapDocument.parse(s.title, s.contentMd);
-      final node = shownPath == null ? null : live.nodeAtTextPath(shownPath);
-      if (node == null) return;
       final edit = applyMindMapCommand(
-        live,
-        MindMapViewState.fromJson(s.mindMap),
-        remove(node.indexPath),
+        session.liveDoc,
+        MindMapViewState.fromJson(_editorState.mindMap),
+        remove,
       );
       if (edit.changed) _write(edit.body, edit.viewState.toJson());
       return;
     }
-    final edit = applyMindMapCommand(_doc, _view, remove(session.path));
+    final edit = applyMindMapCommand(_doc, _view, remove);
     if (edit.changed) _writeThrough(edit.body, edit.viewState.toJson());
+  }
+
+  /// Removes the [_orphan] now that the editor shows this note again (R28):
+  /// no undo step, the selection kept by text path.
+  void _removeOrphan() {
+    _orphanScheduled = false;
+    final orphan = _orphan;
+    if (orphan == null || !mounted || _session != null || !_shown) return;
+    if (!_mayWrite()) return;
+    _orphan = null;
+    final at = _carry(orphan.doc, orphan.path, _doc);
+    if (at == null || !_removable(_nodeAt(_doc, at), orphan.newParent)) {
+      return;
+    }
+    final keep = _textPath(_selection);
+    final remove = orphan.newParent ? DeleteKeepChildren(at) : Delete(at);
+    final edit = applyMindMapCommand(_doc, _view, remove);
+    if (!edit.changed) return;
+    _writeThrough(edit.body, edit.viewState.toJson());
+    _selection = _indexPath(keep);
+    _emit();
+  }
+
+  /// How index paths of the document shown before [session] ends carry
+  /// over to the document after it (R27, R28): unchanged after a plain end;
+  /// shifted round the new node an end removes, which itself maps to null;
+  /// node by node when a change from elsewhere is applied at the end.
+  _Remap _remapAcross(_Session session) {
+    final shown = _doc;
+    final at = session.path;
+    final removes = session.removesNode && _shown;
+    if (_pendingExternal) {
+      final livePath = session.livePath;
+      return (
+        path: (p) {
+          if (_samePath(p, at)) return removes ? null : livePath;
+          if (removes && session.newParent && _isUnder(p, at)) {
+            final texts = _nodeAt(shown, p)?.textPath;
+            if (texts == null) return null;
+            final lifted = [...texts]..removeAt(at.length);
+            return _doc.nodeAtTextPath(lifted)?.indexPath;
+          }
+          return _carry(shown, p, _doc);
+        },
+        slot: (_, index) => index,
+      );
+    }
+    if (!removes) return (path: (p) => p, slot: (_, index) => index);
+    final parent = at.sublist(0, at.length - 1);
+    final r = at.last;
+    final lifted = session.newParent
+        ? (_nodeAt(shown, at)?.children.length ?? 0)
+        : 0;
+    return (
+      path: (p) {
+        if (_samePath(p, at)) return null;
+        if (_isUnder(p, at)) {
+          if (!session.newParent) return null;
+          return [...parent, r + p[at.length], ...p.sublist(at.length + 1)];
+        }
+        if (p.length > parent.length &&
+            _isUnder(p, parent) &&
+            p[parent.length] > r) {
+          return [
+            ...parent,
+            p[parent.length] + lifted - 1,
+            ...p.sublist(parent.length + 1),
+          ];
+        }
+        return p;
+      },
+      slot: (of, index) {
+        if (_samePath(of, parent) && index > r) return index + lifted - 1;
+        return index;
+      },
+    );
   }
 
   // ---- following the editor ----
@@ -440,12 +593,27 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
       _follow(next);
       return;
     }
-    if (!rose && known.matches(next)) return;
-    if (_session != null) {
-      _pendingExternal = true;
-      return;
+    if (rose || _pendingExternal || !known.matches(next)) {
+      final session = _session;
+      if (session != null) {
+        _pendingExternal = true;
+        _track(session, next);
+        return;
+      }
+      _applyExternal(next, textPath: _textPath(_selection));
     }
-    _applyExternal(next, _textPath(_selection));
+    if (_orphan != null && !_orphanScheduled) {
+      _orphanScheduled = true;
+      scheduleMicrotask(_removeOrphan);
+    }
+  }
+
+  /// Follows the edited node into the editor's body [s] holds now (R53).
+  void _track(_Session session, EditorStateValue s) {
+    final live = MindMapDocument.parse(s.title, s.contentMd);
+    final at = session.livePath;
+    session.livePath = at == null ? null : _carry(session.liveDoc, at, live);
+    session.liveDoc = live;
   }
 
   /// The editor shows this note for the first time: show it.
@@ -455,12 +623,17 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
   }
 
   /// A change this device did not make (another device, an agent, Text
-  /// view, a reload on arrival): re-parse, keep the selection by text path
-  /// where the node still exists, and clear the history (R50, R53, L22).
-  void _applyExternal(EditorStateValue s, List<String>? selection) {
+  /// view, a reload on arrival): re-parse, select the node at [path], else
+  /// the one at [textPath], where it still exists, and clear the history
+  /// (R50, R53, L22).
+  void _applyExternal(
+    EditorStateValue s, {
+    List<String>? textPath,
+    List<int>? path,
+  }) {
     _pendingExternal = false;
     _adopt(s);
-    _selection = _indexPath(selection);
+    _selection = path == null ? _indexPath(textPath) : _validPath(path);
     _undo.clear();
     _redo.clear();
     _emit();
@@ -585,6 +758,95 @@ MindMapNode? _nodeAt(MindMapDocument doc, List<int> path) {
     node = node.children[i];
   }
   return node;
+}
+
+bool _samePath<T>(List<T> a, List<T> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+/// Whether [path] is [prefix] or a path below it.
+bool _isUnder(List<int> path, List<int> prefix) =>
+    path.length >= prefix.length &&
+    _samePath(path.sublist(0, prefix.length), prefix);
+
+/// Whether [node] is a new node an edit end may remove (R28): empty text,
+/// and no children unless it is a new parent (whose children stay).
+bool _removable(MindMapNode? node, bool newParent) =>
+    node != null && node.text.isEmpty && (newParent || node.children.isEmpty);
+
+/// The index path in [to] of the node at [path] in [from], or null when it
+/// is gone: the same path when the node there has the same text path; else
+/// the node with its text path; else (it or an ancestor renamed) the same
+/// index under its carried parent when that parent kept its child count,
+/// or the first child there with the same text.
+List<int>? _carry(MindMapDocument from, List<int> path, MindMapDocument to) {
+  final node = _nodeAt(from, path);
+  if (node == null) return null;
+  if (path.isEmpty) return const [];
+  final same = _nodeAt(to, path);
+  if (same != null && _samePath(same.textPath, node.textPath)) return path;
+  final byText = to.nodeAtTextPath(node.textPath);
+  if (byText != null) return byText.indexPath;
+  final parentPath = path.sublist(0, path.length - 1);
+  final parentTo = _carry(from, parentPath, to);
+  if (parentTo == null) return null;
+  final was = _nodeAt(from, parentPath)!.children;
+  final now = _nodeAt(to, parentTo)!.children;
+  if (now.length == was.length) return [...parentTo, path.last];
+  for (var k = 0; k < now.length; k++) {
+    if (now[k].text == node.text) return [...parentTo, k];
+  }
+  return null;
+}
+
+/// [command] with its paths carried by [remap]; null when one is gone.
+MindMapCommand? _carryCommand(MindMapCommand command, _Remap remap) {
+  T? on<T>(List<int> path, T Function(List<int>) make) {
+    final p = remap.path(path);
+    return p == null ? null : make(p);
+  }
+
+  return switch (command) {
+    SetText(:final path, :final text) => on(path, (p) => SetText(p, text)),
+    AddChild(:final path) => on(path, AddChild.new),
+    AddSiblingBelow(:final path) => on(path, AddSiblingBelow.new),
+    AddSiblingAbove(:final path) => on(path, AddSiblingAbove.new),
+    AddMainBranch() => command,
+    AddParent(:final path) => on(path, AddParent.new),
+    Delete(:final path) => on(path, Delete.new),
+    DeleteKeepChildren(:final path) => on(path, DeleteKeepChildren.new),
+    MoveUp(:final path) => on(path, MoveUp.new),
+    MoveDown(:final path) => on(path, MoveDown.new),
+    Indent(:final path) => on(path, Indent.new),
+    Outdent(:final path) => on(path, Outdent.new),
+    SetSide(:final path, :final side) => on(path, (p) => SetSide(p, side)),
+    MoveInto(:final path, :final target) => on<MindMapCommand?>(
+      path,
+      (p) => on(target, (t) => MoveInto(p, t)),
+    ),
+    MoveTo(:final path, :final parent, :final index, :final side) =>
+      on<MindMapCommand?>(
+        path,
+        (p) => on(
+          parent,
+          (q) => MoveTo(p, q, remap.slot(parent, index), side: side),
+        ),
+      ),
+    ToggleFold(:final path) => on(path, ToggleFold.new),
+    FoldSiblings(:final path) => on(path, FoldSiblings.new),
+    SetLayout() => command,
+    ToggleTask(:final path) => on(path, ToggleTask.new),
+    ToggleDone(:final path) => on(path, ToggleDone.new),
+    Link(:final path, :final title) => on(path, (p) => Link(p, title)),
+    TurnIntoNote(:final path, :final title) => on(
+      path,
+      (p) => TurnIntoNote(p, title),
+    ),
+  };
 }
 
 /// [node]'s text as shown (link markup resolved to its label).
