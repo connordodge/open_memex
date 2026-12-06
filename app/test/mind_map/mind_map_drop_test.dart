@@ -151,6 +151,50 @@ void main() {
     expect(_at(Offset(below.right + 3, gap.dy), 'Cascais'), isA<DropCancel>());
   });
 
+  test('a gap between the lower children of a narrow branch gives their slot, not the wide sibling slot', () {
+    // Right layout: Root -> [Narrow (a1..a4), a very wide sibling]. The wide
+    // card makes the main-branch stack's x range cover Narrow's children
+    // column, and a gap below Narrow's own card lies inside that range too.
+    final doc = MindMapDocument.parse(
+      'Root',
+      '- Narrow\n'
+          '  - a1\n'
+          '  - a2\n'
+          '  - a3\n'
+          '  - a4\n'
+          '- Wide sibling with a very long line of text that reaches far to the right\n'
+          '  - z1\n',
+    );
+    final state = const MindMapViewState(layout: MindMapLayoutStyle.right)
+        .forDocument(doc);
+    final layout = layoutMindMap(
+      doc,
+      state,
+      MindMapMetrics.desktop,
+      MindMapMeasurer(FakeMeasure().call),
+    );
+    final narrow = cardOf(layout, doc, 'Narrow').rect;
+    final wide = layout.nodes['1']!.rect;
+    final a3 = cardOf(layout, doc, 'a3').rect;
+    final a4 = cardOf(layout, doc, 'a4').rect;
+    // The scenario holds: the gap is below Narrow's card, left of the wide
+    // card's right edge, and within the union of both main cards' x range.
+    expect(a3.bottom, greaterThan(narrow.bottom));
+    expect(a3.center.dx, lessThan(wide.right));
+    expect(a3.center.dx, greaterThan(narrow.right));
+    final point = Offset(a3.center.dx, (a3.bottom + a4.top) / 2);
+    final outcome = dropOutcomeAt(layout, point, [1, 0], state);
+    expect(outcome, isA<DropBetween>());
+    final between = outcome as DropBetween;
+    expect(between.parent.text, 'Narrow');
+    expect(between.index, 3);
+    expect(between.above?.text, 'a3');
+    expect(between.below?.text, 'a4');
+    expect(between.label, 'Between a3 and a4');
+    // The slot bar sits in that gap, not between the main branches.
+    expect(between.slotRect.center.dy, closeTo(point.dy, 1.01));
+  });
+
   test('the central card gives DropInto labelled Move into the title', () {
     final over = _at(_rect(lisbonTitle).center, 'Cascais');
     expect(over, isA<DropInto>());

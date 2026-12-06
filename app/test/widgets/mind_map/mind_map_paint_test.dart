@@ -285,12 +285,15 @@ void main() {
               reason: '${card.key} $p',
             );
           }
-          // Card fill 5 px inside the corners (the boards' 1 px border sits
-          // inside the r12 central card and covers its arc at 4 px): undimmed,
-          // the role's fill.
+          // Card fill 4 px inside the midpoint of each edge (D14, lead ruling
+          // Q2): undimmed, the role's fill. The corner diagonal is not
+          // probed: the 1 px border sits inside the r12 central card and
+          // covers its arc there.
           for (final p in [
-            Offset(r.left + 5, r.top + 5),
-            Offset(r.right - 5, r.bottom - 5),
+            Offset(r.left + 4, r.center.dy),
+            Offset(r.right - 4, r.center.dy),
+            Offset(r.center.dx, r.top + 4),
+            Offset(r.center.dx, r.bottom - 4),
           ]) {
             expect(
               shot.at(p.dx, p.dy),
@@ -428,6 +431,159 @@ void main() {
         expect(plainColumns, everyElement(isFalse));
       },
     );
+
+    testWidgets(
+      'dimmed fades the dragged branch cards and connectors and nothing else',
+      (tester) async {
+        final (doc, layout) = _lisbon();
+        final root = cardOf(layout, doc, 'Pastéis de nata');
+        final child = cardOf(layout, doc, 'Manteigaria');
+        final sibling = cardOf(layout, doc, 'Time Out Market');
+        final parent = cardOf(layout, doc, 'Eat & drink');
+        final plain = await _render(tester, layout);
+        final shot = await _render(
+          tester,
+          layout,
+          decorations: MindMapDecorations(dimmed: root.key),
+        );
+        Color dimmedFill(MindMapNodeLayout card) =>
+            Color.alphaBlend(_fillOf(card).withValues(alpha: 0.35), _bg);
+        // The root and a descendant: their fill blends toward the background.
+        for (final card in [root, child]) {
+          final p = Offset(card.rect.left + 4, card.rect.center.dy);
+          expect(plain.at(p.dx, p.dy), _near(_fillOf(card), 4));
+          expect(
+            shot.at(p.dx, p.dy),
+            _near(dimmedFill(card), 4),
+            reason: '${card.key} dimmed',
+          );
+          expect(
+            _dist(shot.at(p.dx, p.dy), _fillOf(card)),
+            greaterThan(8),
+            reason: '${card.key} differs from undimmed',
+          );
+        }
+        // The parent and a sibling of the dragged root are untouched.
+        for (final card in [parent, sibling]) {
+          final p = Offset(card.rect.left + 4, card.rect.center.dy);
+          expect(
+            shot.at(p.dx, p.dy),
+            _near(_fillOf(card), 4),
+            reason: card.key,
+          );
+        }
+        // Connectors: the dragged root's and its child's dim (hue at 75% x
+        // 35% over the background); a sibling's stays at 75%.
+        Color connectorProbe(_Shot s, MindMapNodeLayout card) {
+          final c = card.connector;
+          return s.at((c[2].dx + c[3].dx) / 2, c[3].dy);
+        }
+
+        Color hueAt(MindMapNodeLayout card, double alpha) => Color.alphaBlend(
+          OmColors.branchHues[card.colorIndex].withValues(alpha: alpha),
+          _bg,
+        );
+        for (final card in [root, child]) {
+          expect(
+            connectorProbe(shot, card),
+            _near(hueAt(card, 0.75 * 0.35), 6),
+            reason: '${card.key} connector dimmed',
+          );
+        }
+        expect(
+          connectorProbe(shot, sibling),
+          _near(hueAt(sibling, 0.75), 6),
+          reason: 'sibling connector',
+        );
+        // Dimming the central node dims the whole map.
+        final all = await _render(
+          tester,
+          layout,
+          decorations: const MindMapDecorations(dimmed: 'c'),
+        );
+        for (final card in [sibling, parent, layout.nodes['c']!]) {
+          final p = Offset(card.rect.left + 4, card.rect.center.dy);
+          expect(
+            all.at(p.dx, p.dy),
+            _near(dimmedFill(card), 4),
+            reason: '${card.key} under a dimmed central',
+          );
+        }
+      },
+    );
+
+    testWidgets('dimming branch 1 never dims branch 10', (tester) async {
+      final lines = [
+        for (var i = 0; i < 12; i++) '- m$i${i == 1 ? '\n  - kid' : ''}',
+      ];
+      final doc = MindMapDocument.parse('Many', '${lines.join('\n')}\n');
+      final layout = layoutMindMap(
+        doc,
+        const MindMapViewState(layout: MindMapLayoutStyle.right),
+        MindMapMetrics.desktop,
+        mindMapTextMeasurer(MindMapMetrics.desktop),
+      );
+      final shot = await _render(
+        tester,
+        layout,
+        decorations: const MindMapDecorations(dimmed: '1'),
+      );
+      Color at(String key) => shot.at(
+        layout.nodes[key]!.rect.left + 4,
+        layout.nodes[key]!.rect.center.dy,
+      );
+      Color dimmed(String key) => Color.alphaBlend(
+        _fillOf(layout.nodes[key]!).withValues(alpha: 0.35),
+        _bg,
+      );
+      expect(at('1'), _near(dimmed('1'), 4));
+      expect(at('1.0'), _near(dimmed('1.0'), 4));
+      for (final key in ['0', '2', '10', '11']) {
+        expect(at(key), _near(_fillOf(layout.nodes[key]!), 4), reason: key);
+      }
+    });
+
+    testWidgets('glow draws an agent ring and halo and no accent ring', (
+      tester,
+    ) async {
+      final (doc, layout) = _lisbon();
+      final card = cardOf(layout, doc, 'Time Out Market');
+      final other = cardOf(layout, doc, 'Belém Tower');
+      final r = card.rect;
+      final plain = await _render(tester, layout);
+      final shot = await _render(
+        tester,
+        layout,
+        decorations: MindMapDecorations(glow: {card.key}),
+      );
+      // 2 px agent border inside the card edge.
+      expect(shot.at(r.left + 1, r.center.dy), _near(OmColors.agent, 8));
+      expect(shot.at(r.center.dx, r.top + 1), _near(OmColors.agent, 8));
+      expect(
+        plain.at(r.left + 1, r.center.dy),
+        isNot(_near(OmColors.agent, 40)),
+      );
+      // 18% agent halo up to 4 px outside, then background.
+      final halo = Color.alphaBlend(
+        OmColors.agent.withValues(alpha: 0.18),
+        _bg,
+      );
+      // (Probed above and below the card: a connector enters its left edge.)
+      expect(shot.at(r.center.dx, r.top - 2), _near(halo, 3));
+      expect(shot.at(r.center.dx, r.bottom + 2), _near(halo, 3));
+      expect(shot.at(r.center.dx, r.top - 6), _near(_bg, 2));
+      expect(plain.at(r.center.dx, r.top - 2), _near(_bg, 2));
+      // The fill is the role's own, and no accent ring (selection) shows.
+      expect(shot.at(r.left + 4, r.center.dy), _near(_fillOf(card), 4));
+      expect(_ringRows(shot, r), isNull);
+      // Cards not in the set glow nothing.
+      final o = other.rect;
+      expect(shot.at(o.center.dx, o.top - 2), _near(_bg, 2));
+      expect(
+        shot.at(o.left + 1, o.center.dy),
+        isNot(_near(OmColors.agent, 40)),
+      );
+    });
   });
 
   testWidgets('a probe on each connector reads its branch hue', (tester) async {
@@ -513,6 +669,104 @@ void main() {
         }
       }
       expect(drawn, greaterThan(20), reason: 'marker pixels');
+    });
+
+    testWidgets('a folded node draws the plus N badge and an open node none', (
+      tester,
+    ) async {
+      final (doc, layout) = _lisbon();
+      final folded = cardOf(layout, doc, 'Miradouros');
+      expect(folded.hiddenCount, 4);
+      final open = cardOf(layout, doc, 'Belém Tower');
+      expect(open.hiddenCount, 0);
+      final shot = await _render(tester, layout);
+      // Badge pixels: the surface5 pill, over the card fill.
+      (int, double, double, double, double) badge(Rect r) {
+        var n = 0;
+        var minX = double.infinity;
+        var maxX = -double.infinity;
+        var minY = double.infinity;
+        var maxY = -double.infinity;
+        for (var y = r.top + 2; y < r.bottom - 2; y += 1 / _scale) {
+          for (var x = r.left + 4; x < r.right - 4; x += 1 / _scale) {
+            if (_dist(shot.at(x, y), OmColors.surface5) <= 3) {
+              n++;
+              minX = math.min(minX, x);
+              maxX = math.max(maxX, x);
+              minY = math.min(minY, y);
+              maxY = math.max(maxY, y);
+            }
+          }
+        }
+        return (n, minX, maxX, minY, maxY);
+      }
+
+      final (n, minX, maxX, minY, maxY) = badge(folded.rect);
+      final fr = folded.rect;
+      // A 24.6 x 15 pill: well over a thousand device pixels of fill, inside
+      // the card's trailing pad, vertically centred, and in the right half of
+      // the card (after the text).
+      expect(n, greaterThan(1500), reason: 'pill fill pixels');
+      expect(maxX, lessThanOrEqualTo(fr.right - 12));
+      expect(minX, greaterThan(fr.center.dx));
+      expect(maxX - minX, closeTo(24.6, 3));
+      expect(maxY - minY, closeTo(15, 2));
+      expect((minY + maxY) / 2, closeTo(fr.center.dy, 1));
+      // The count text is drawn on it: bright fg0 pixels inside the pill.
+      var ink = 0;
+      for (var y = minY; y < maxY; y += 1 / _scale) {
+        for (var x = minX; x < maxX; x += 1 / _scale) {
+          if (_dist(shot.at(x, y), OmColors.fg0) < 40) ink++;
+        }
+      }
+      expect(ink, greaterThan(40), reason: 'plus 4 text');
+      // No badge on a card that hides nothing.
+      expect(badge(open.rect).$1, 0);
+    });
+
+    testWidgets('a link run draws an info chip with a glyph and info text', (
+      tester,
+    ) async {
+      final (doc, layout) = _lisbon();
+      final linked = cardOf(layout, doc, 'Lisbon stays');
+      final plainCard = cardOf(layout, doc, 'Metro from airport');
+      expect(
+        linked.node.displayRuns.any((r) => r.kind == MindMapRunKind.link),
+        isTrue,
+      );
+      final shot = await _render(tester, layout);
+      final chipFill = Color.alphaBlend(OmColors.infoBg, OmColors.surface3);
+      final r = linked.rect;
+      final x = r.left + MindMapMetrics.desktop.of(linked.role).padX;
+      final cy = r.center.dy;
+      // The chip is 21 high and starts at the card pad: its fill differs
+      // from the card fill, inside the chip and not outside it.
+      expect(_dist(chipFill, OmColors.surface3), greaterThan(4));
+      expect(shot.at(x + 2, cy), _near(chipFill, 2));
+      expect(shot.at(x + 9, cy - 9.5), _near(chipFill, 2));
+      expect(shot.at(x + 9, cy + 9.5), _near(chipFill, 2));
+      expect(shot.at(x + 9, cy - 12), _near(OmColors.surface3, 2));
+      expect(shot.at(x + 9, cy + 12), _near(OmColors.surface3, 2));
+      expect(shot.at(x - 2, cy), _near(OmColors.surface3, 2));
+      // Info-coloured glyph and text pixels sit on the chip.
+      var info = 0;
+      for (var yy = cy - 8; yy < cy + 8; yy += 1 / _scale) {
+        for (var xx = x; xx < r.right - 8; xx += 1 / _scale) {
+          if (_dist(shot.at(xx, yy), OmColors.info) <= 40) info++;
+        }
+      }
+      expect(info, greaterThan(150), reason: 'glyph and text in info');
+      // A plain card has no chip fill and no info pixels.
+      final pr = plainCard.rect;
+      final px = pr.left + MindMapMetrics.desktop.of(plainCard.role).padX;
+      expect(shot.at(px + 9, pr.center.dy - 9.5), _near(OmColors.surface3, 2));
+      var plainInfo = 0;
+      for (var yy = pr.center.dy - 8; yy < pr.center.dy + 8; yy += 1 / _scale) {
+        for (var xx = pr.left + 4; xx < pr.right - 4; xx += 1 / _scale) {
+          if (_dist(shot.at(xx, yy), OmColors.info) <= 40) plainInfo++;
+        }
+      }
+      expect(plainInfo, 0);
     });
 
     testWidgets('an empty node draws a faint placeholder', (tester) async {
@@ -622,23 +876,29 @@ void main() {
       required Offset central,
       required MindMapDecorations Function(MindMapDocument) decorations,
       required List<Offset> probes,
+      bool boardWidths = true,
+      double bound = 3.0,
     }) async {
       final doc = lisbonDoc(ginjinha: ginjinha);
       // The boards' card widths come from the font the design was drawn in,
       // which a test machine does not have: card widths use the board text
       // widths, heights the real measurer's (the layout rules stay real).
+      // With [boardWidths] false the whole pipeline is real: the painter's
+      // own measurer, the layout, the painter.
       final real = mindMapTextMeasurer(MindMapMetrics.desktop);
-      final boardWidths = boardTextWidths();
+      final widths = boardTextWidths();
       final layout = layoutMindMap(
         doc,
         lisbonViewState(style).forDocument(doc),
         MindMapMetrics.desktop,
-        MindMapMeasurer(
-          (text, role) => Size(
-            boardWidths[text] ?? real.measure(text, role).width,
-            real.measure(text, role).height,
-          ),
-        ),
+        boardWidths
+            ? MindMapMeasurer(
+                (text, role) => Size(
+                  widths[text] ?? real.measure(text, role).width,
+                  real.measure(text, role).height,
+                ),
+              )
+            : real,
       );
       expect(layout.nodes, isNotEmpty, reason: 'the map is laid out');
       final centralRect = layout.nodes['c']!.rect;
@@ -694,7 +954,10 @@ void main() {
       }
       final percent = 100 * differing / (w * h);
       // ignore: avoid_print
-      print('WI357 mismatch $board: ${percent.toStringAsFixed(2)}%');
+      print(
+        'WI357 mismatch $board${boardWidths ? '' : ' (real measurer)'}: '
+        '${percent.toStringAsFixed(2)}%',
+      );
 
       // D14 probes: card fill 4 px inside each listed card's top-left corner.
       Color px(Uint8List b, Offset p) {
@@ -712,7 +975,7 @@ void main() {
           reason: '$board fill at $p',
         );
       }
-      expect(percent, lessThanOrEqualTo(3.0), reason: '$board mismatch');
+      expect(percent, lessThanOrEqualTo(bound), reason: '$board mismatch');
     }
 
     testWidgets('the D1 map region matches board D1 within tolerance', (
@@ -766,5 +1029,43 @@ void main() {
         ],
       );
     });
+
+    testWidgets(
+      'the real measurer pipeline stays within 4 percent of boards D1 and D2',
+      (tester) async {
+        // The end-to-end path (mindMapTextMeasurer, layoutMindMap,
+        // paintMindMap): the boards' card widths come from a font this
+        // machine lacks, so this bound is looser than the AC 23 3% above and
+        // guards against the real path drifting further from the boards.
+        await compareBoard(
+          tester,
+          board: 'D1-balanced-layout-node-selected',
+          style: MindMapLayoutStyle.balanced,
+          ginjinha: false,
+          zoom: 0.9,
+          central: const Offset(730.74, 465.70),
+          decorations: (doc) => MindMapDecorations(
+            selected: nodeByText(doc, 'Pastéis de nata').indexKey,
+          ),
+          probes: const [],
+          boardWidths: false,
+          bound: 4.0,
+        );
+        await compareBoard(
+          tester,
+          board: 'D2-right-layout-editing-a-new-sibling',
+          style: MindMapLayoutStyle.right,
+          ginjinha: true,
+          zoom: 1,
+          central: const Offset(511.41, 463.0),
+          decorations: (doc) => MindMapDecorations(
+            editing: nodeByText(doc, 'Ginjinha in Rossio').indexKey,
+          ),
+          probes: const [],
+          boardWidths: false,
+          bound: 4.0,
+        );
+      },
+    );
   });
 }
