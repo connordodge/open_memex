@@ -60,9 +60,8 @@ int _wi365Probes(HostedServerFixture nas) => nas.server.requests
 /// ignores: the request the server answers (or refuses) after an offline open.
 Future<void> _wi365Read(HostedHarness h) async {
   try {
-    await _wi365SessionClient(
-      h,
-    ).vaultRequest('GET', seedVaultName, '/info', operation: 'read vault');
+    await _wi365SessionClient(h)
+        .vaultRequest('GET', seedVaultName, '/info', operation: 'read vault');
   } on Object {
     // Only the client's reaction to the answer matters.
   }
@@ -258,57 +257,63 @@ void main() {
       expect(h.read(mindMapSupportProvider), isTrue);
     });
 
-    test('an apiMismatch answer to the automatic probe stops further probes', () async {
-      final nas = _wi365Nas(['mind_maps']);
-      final h = await _wi365Offline(nas);
-      final before = _wi365Probes(nas);
-      nas.server.route(
-        'GET',
-        '/api/v1/info',
-        json: {'api_version': kApiVersion + 1, 'server_version': '9.0.0'},
-      );
-      nas.server.failure = null;
-
-      await _wi365Read(h);
-      await pumpEventQueue();
-      expect(_wi365Probes(nas), before + 1);
-
-      await _wi365Read(h);
-      await _wi365Read(h);
-      await pumpEventQueue();
-
-      expect(_wi365Probes(nas), before + 1);
-      expect(h.read(serverFeaturesProvider), isEmpty);
-      expect(h.read(mindMapSupportProvider), isFalse);
-    });
-
-    test('a probe that got no answer is retried by the next answered read', () async {
-      final nas = _wi365Nas(['mind_maps']);
-      final h = await _wi365Offline(nas);
-      final before = _wi365Probes(nas);
-      nas.server.failure = null;
-      var infoAnswers = 0;
-      nas.server.onRequest = (request) {
-        final isProbe =
-            request.url.path.endsWith('/api/v1/info') &&
-            !request.url.path.contains('/vaults/');
-        if (!isProbe || infoAnswers++ > 0) return null;
-        return Future.error(
-          fakeTransportException(FakeServerFailure.drop, request.url)!,
+    test(
+      'an apiMismatch answer to the automatic probe stops further probes',
+      () async {
+        final nas = _wi365Nas(['mind_maps']);
+        final h = await _wi365Offline(nas);
+        final before = _wi365Probes(nas);
+        nas.server.route(
+          'GET',
+          '/api/v1/info',
+          json: {'api_version': kApiVersion + 1, 'server_version': '9.0.0'},
         );
-      };
+        nas.server.failure = null;
 
-      await _wi365Read(h);
-      await pumpEventQueue();
-      expect(_wi365Probes(nas), before + 1);
-      expect(h.read(mindMapSupportProvider), isFalse);
+        await _wi365Read(h);
+        await pumpEventQueue();
+        expect(_wi365Probes(nas), before + 1);
 
-      await _wi365Read(h);
-      await pumpEventQueue();
+        await _wi365Read(h);
+        await _wi365Read(h);
+        await pumpEventQueue();
 
-      expect(_wi365Probes(nas), before + 2);
-      expect(h.read(mindMapSupportProvider), isTrue);
-    });
+        expect(_wi365Probes(nas), before + 1);
+        expect(h.read(serverFeaturesProvider), isEmpty);
+        expect(h.read(mindMapSupportProvider), isFalse);
+      },
+    );
+
+    test(
+      'a probe that got no answer is retried by the next answered read',
+      () async {
+        final nas = _wi365Nas(['mind_maps']);
+        final h = await _wi365Offline(nas);
+        final before = _wi365Probes(nas);
+        nas.server.failure = null;
+        var infoAnswers = 0;
+        nas.server.onRequest = (request) {
+          final isProbe =
+              request.url.path.endsWith('/api/v1/info') &&
+              !request.url.path.contains('/vaults/');
+          if (!isProbe || infoAnswers++ > 0) return null;
+          return Future.error(
+            fakeTransportException(FakeServerFailure.drop, request.url)!,
+          );
+        };
+
+        await _wi365Read(h);
+        await pumpEventQueue();
+        expect(_wi365Probes(nas), before + 1);
+        expect(h.read(mindMapSupportProvider), isFalse);
+
+        await _wi365Read(h);
+        await pumpEventQueue();
+
+        expect(_wi365Probes(nas), before + 2);
+        expect(h.read(mindMapSupportProvider), isTrue);
+      },
+    );
 
     test('reads answered while the automatic probe is still waiting start no second probe', () async {
       final nas = _wi365Nas(['mind_maps']);
@@ -342,27 +347,30 @@ void main() {
       expect(h.read(mindMapSupportProvider), isTrue);
     });
 
-    test('an offline open whose server then answers a raw download probes once', () async {
-      final nas = _wi365Nas(['mind_maps']);
-      final h = await _wi365Offline(nas);
-      final before = _wi365Probes(nas);
-      nas.server.failure = null;
+    test(
+      'an offline open whose server then answers a raw download probes once',
+      () async {
+        final nas = _wi365Nas(['mind_maps']);
+        final h = await _wi365Offline(nas);
+        final before = _wi365Probes(nas);
+        nas.server.failure = null;
 
-      try {
-        await _wi365SessionClient(h).downloadBytes(
-          seedVaultName,
-          '/info',
-          operation: 'download',
-          expectedBytes: 10,
-        );
-      } on Object {
-        // Only the client's reaction to the answer matters.
-      }
-      await pumpEventQueue();
+        try {
+          await _wi365SessionClient(h).downloadBytes(
+            seedVaultName,
+            '/info',
+            operation: 'download',
+            expectedBytes: 10,
+          );
+        } on Object {
+          // Only the client's reaction to the answer matters.
+        }
+        await pumpEventQueue();
 
-      expect(_wi365Probes(nas), before + 1);
-      expect(h.read(mindMapSupportProvider), isTrue);
-    });
+        expect(_wi365Probes(nas), before + 1);
+        expect(h.read(mindMapSupportProvider), isTrue);
+      },
+    );
 
     test('reads after a connected open never probe', () async {
       final nas = _wi365Nas(['mind_maps']);
@@ -375,6 +383,56 @@ void main() {
       await pumpEventQueue();
 
       expect(_wi365Probes(nas), before);
+      expect(h.read(mindMapSupportProvider), isTrue);
+    });
+  });
+
+  group('an offline open after a probe of its URL (edit-URL Save, Q1)', () {
+    test('an offline open whose URL newest probe connected supports mind maps at once and sends no probe on an answered read', () async {
+      final nas = _wi365Nas(['mind_maps']);
+      final h = await hostedContainer(servers: [nas]);
+      // A connected open probes the URL, as the edit-URL Save's probe does.
+      expect(await h.controller.openVault(seedHostedRef), isA<VaultOpened>());
+      await _wi365SessionClient(h).probeServer();
+      final before = _wi365Probes(nas);
+
+      final outcome = await openHostedVaultOffline(
+        h.read(_wi365RefProvider),
+        seedHostedRef,
+      );
+
+      expect(outcome, isA<VaultOpened>());
+      expect(h.read(serverFeaturesProvider), {'mind_maps'});
+      expect(h.read(mindMapSupportProvider), isTrue);
+      await _wi365Read(h);
+      await _wi365Read(h);
+      await pumpEventQueue();
+      expect(_wi365Probes(nas), before);
+    });
+
+    test('an offline open whose URL newest probe was unreachable has no features and probes on the first answered read', () async {
+      final nas = _wi365Nas(['mind_maps']);
+      final h = await hostedContainer(servers: [nas]);
+      expect(await h.controller.openVault(seedHostedRef), isA<VaultOpened>());
+      final probing = _wi365SessionClient(h);
+      expect((await probing.probeServer()).kind, ServerProbeKind.connected);
+      nas.server.failure = FakeServerFailure.refused;
+      expect((await probing.probeServer()).kind, ServerProbeKind.unreachable);
+
+      final outcome = await openHostedVaultOffline(
+        h.read(_wi365RefProvider),
+        seedHostedRef,
+      );
+      expect(outcome, isA<VaultOpened>());
+      expect(h.read(serverFeaturesProvider), isEmpty);
+      expect(h.read(mindMapSupportProvider), isFalse);
+
+      nas.server.failure = null;
+      final before = _wi365Probes(nas);
+      await _wi365Read(h);
+      await pumpEventQueue();
+
+      expect(_wi365Probes(nas), before + 1);
       expect(h.read(mindMapSupportProvider), isTrue);
     });
   });
