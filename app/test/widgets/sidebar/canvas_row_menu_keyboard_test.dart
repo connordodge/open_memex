@@ -605,5 +605,81 @@ void main() {
         expect(r.rowDecoration(W370.q1).color, Colors.transparent);
       },
     );
+
+    testWidgets(
+      'a right-clicked canvas that moves to the top row still takes the pick and keeps its highlight',
+      (tester) async {
+        final r = await pumpWi370(tester);
+        await r.rightClick(W370.q1);
+        expect(r.railIds, [W370.weekly, W370.q1, W370.reading]);
+
+        await reorderToTop(r, W370.q1);
+        expect(r.railIds.first, W370.q1);
+        expect(r.rowDecoration(W370.q1).color, OmColors.surface4);
+        expect(
+          r.rowDecoration(W370.reading).color,
+          Colors.transparent,
+          reason: 'only the right-clicked canvas is highlighted',
+        );
+        await r.tapKey(r.menuDelete);
+
+        expect(
+          r.textUnder(r.deleteDialog),
+          contains('Delete canvas “Q1 plans”?'),
+        );
+        await r.cmdBackspace();
+        expect(r.canvas.deletes, [
+          (canvasId: W370.q1, expectedVersion: W370.q1Version),
+        ]);
+      },
+    );
+
+    testWidgets(
+      'a canvas deleted elsewhere while its menu is open takes no pick and opens no dialog',
+      (tester) async {
+        final r = await pumpWi370(tester);
+        await r.rightClick(W370.q1);
+
+        r.canvas.canvases = [
+          for (final c in r.canvas.canvases)
+            if (c.canvasId != W370.q1) c,
+        ];
+        r.container.read(vaultRevisionProvider.notifier).state++;
+        await r.land();
+        expect(r.railIds, [W370.weekly, W370.reading]);
+        await r.tapKey(r.menuDelete);
+
+        expect(r.menu, findsNothing);
+        expect(r.deleteDialog, findsNothing);
+        expect(r.renameDialog, findsNothing);
+        expect(r.canvas.deletes, isEmpty);
+        expect(r.canvas.renames, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('merged button semantics keep the focus state', () {
+    testWidgets(
+      'the focus state sits on the merged button node of the focused button',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        final r = await pumpWi370(tester);
+        await r.openDelete(W370.weekly);
+
+        var cancel = _wi370ButtonNamed(tester, 'Cancel')!;
+        var delete = _wi370ButtonNamed(tester, 'Delete\n⌘⌫')!;
+        expect(cancel.flagsCollection.isFocused, Tristate.isTrue);
+        expect(delete.flagsCollection.isFocused, Tristate.isFalse);
+
+        await r.press(LogicalKeyboardKey.tab);
+
+        cancel = _wi370ButtonNamed(tester, 'Cancel')!;
+        delete = _wi370ButtonNamed(tester, 'Delete\n⌘⌫')!;
+        expect(cancel.flagsCollection.isFocused, Tristate.isFalse);
+        expect(delete.flagsCollection.isFocused, Tristate.isTrue);
+        handle.dispose();
+      },
+    );
   });
 }
