@@ -1,6 +1,7 @@
 // WI #258 (B1, Spec #248 Req 22, 25, 41, 54-56; boards A1.1, A1.9, A7.1;
 // pack 258 "iPhone shell", "Dynamic Type 200%"): the iPhone shell. The
-// bottom tab bar (Today · Days · Topics · Notes · Tags), one push stack per
+// bottom tab bar (Today · Days · Topics · Notes · Tags · Maps; Maps since
+// WI #371, TEST-CHANGE), one push stack per
 // tab, back within a tab, a search button in every nav bar, the flush
 // before a tab switch or a pop, the theme and type, text scale 2.0, and the
 // 44 pt / VoiceOver / contrast floor of the tab bar and search.
@@ -22,13 +23,14 @@ import '../../support/mobile_shell_rig.dart';
 final _ios = TargetPlatformVariant.only(TargetPlatform.iOS);
 
 /// The tab bar's icons (pack 258: sun, calendar, folderTree, fileText,
-/// hash).
+/// hash; WI #371 pack 371: network for Maps).
 const _wi258TabIcons = {
   MobileTab.today: LucideIcons.sun,
   MobileTab.days: LucideIcons.calendar,
   MobileTab.topics: LucideIcons.folderTree,
   MobileTab.notes: LucideIcons.fileText,
   MobileTab.tags: LucideIcons.hash,
+  MobileTab.maps: LucideIcons.network,
 };
 
 /// The label Text of [tab]'s item.
@@ -219,6 +221,10 @@ void main() {
       (
         'the Tags root nav bar has a Search button that opens the search slot',
         MobileTab.tags,
+      ),
+      (
+        'the Maps root nav bar has a Search button that opens the search slot',
+        MobileTab.maps,
       ),
     ]) {
       testWidgets(name, (tester) async {

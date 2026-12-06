@@ -406,6 +406,79 @@ void main() {
     );
   });
 
+  group('AC18 the clicked node is carried through an empty node removal (R17, review r2)', () {
+    const duplicates = '- Buy\n- Buy\n  - Detail\n- Other\n';
+
+    testWidgets(
+      'right-clicking the second of two siblings with the same text while a new empty sibling is edited opens the menu on that one and Delete removes it',
+      (tester) async {
+        final h = await pumpMindMap(tester, body: duplicates);
+        await h.select('0');
+        await h.press(LogicalKeyboardKey.enter);
+        expect(h.editingKey, '1', reason: 'a new empty sibling below Buy');
+        expect(h.textOf('2'), 'Buy', reason: 'the second Buy moved down');
+        expect(h.textOf('2.0'), 'Detail');
+
+        await h.rightClick('2');
+
+        expect(h.ms.editing, isNull);
+        expect(h.selectedKey, '1', reason: 'the second Buy, not the first');
+        expect(h.textOf('1.0'), 'Detail');
+        expect(h.nodeMenu, findsOneWidget);
+
+        await _tapRow(h, 'Delete');
+        expect(h.body, '- Buy\n- Other\n', reason: 'the second Buy went');
+        expect(h.selectedKey, '0');
+      },
+    );
+
+    testWidgets(
+      'right-clicking a descendant of a new empty parent ends the edit and opens the menu on that node moved up',
+      (tester) async {
+        final h = await pumpMindMap(tester, body: '- A\n  - B\n- C\n');
+        await h.select('0.0');
+        await h.press(LogicalKeyboardKey.tab, wi360Alt);
+        expect(h.editingKey, '0.0', reason: 'a new parent');
+        expect(h.ms.editing!.isNew, isTrue);
+        expect(h.textOf('0.0.0'), 'B', reason: 'B is its child now');
+
+        await h.rightClick('0.0.0');
+
+        expect(h.ms.editing, isNull);
+        expect(h.selectedKey, '0.0', reason: 'B took the empty parent place');
+        expect(h.textOf('0.0'), 'B');
+        expect(h.nodeAt('0.0.0'), isNull);
+        expect(h.nodeMenu, findsOneWidget);
+        expect(h.body, '- A\n  - B\n- C\n');
+      },
+    );
+  });
+
+  group('AC18 a change from elsewhere during an edit (R53, review r2)', () {
+    testWidgets(
+      'right-clicking a node while a new empty node is edited and a change from elsewhere lands at the end finds that node by its text',
+      (tester) async {
+        final h = await pumpMindMap(tester, body: '- A\n- B\n');
+        await h.select('0');
+        await h.press(LogicalKeyboardKey.enter);
+        expect(h.editingKey, '1');
+        expect(h.textOf('2'), 'B');
+
+        // Another device puts Z first: held until the edit ends.
+        await h.fireDebounce();
+        await h.externalChange(body: '- Z\n- A\n- \n- B\n');
+        expect(h.editingKey, '1', reason: 'the edit goes on');
+
+        await h.rightClick('2');
+
+        expect(h.ms.editing, isNull);
+        expect(h.textOf('2'), 'B', reason: 'Z came in first');
+        expect(h.selectedKey, '2', reason: 'B where it is now');
+        expect(h.nodeMenu, findsOneWidget);
+      },
+    );
+  });
+
   group('AC18 a read-only vault disables the editing rows (R54)', () {
     testWidgets(
       'in a read-only vault every row of the menu is disabled and a tap writes nothing',

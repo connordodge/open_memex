@@ -328,6 +328,48 @@ void main() {
     });
   });
 
+  group(
+    'AC6 a click on another node ends the edit and selects it (R17, review r2)',
+    () {
+      testWidgets(
+        'clicking the second of two siblings with the same text while a new empty sibling is edited selects that one',
+        (tester) async {
+          final h = await pumpMindMap(
+            tester,
+            body: '- Buy\n- Buy\n  - Detail\n- Other\n',
+          );
+          await h.select('0');
+          await h.press(_enter);
+          expect(h.editingKey, '1');
+          expect(h.textOf('2.0'), 'Detail');
+
+          await h.tapNode('2');
+
+          expect(h.ms.editing, isNull);
+          expect(h.selectedKey, '1', reason: 'the second Buy, not the first');
+          expect(h.textOf('1.0'), 'Detail');
+          expect(h.nodeCount, 4, reason: 'the empty node is gone');
+        },
+      );
+
+      testWidgets(
+        'clicking a node below a new empty parent while it is edited selects that node moved up',
+        (tester) async {
+          final h = await pumpMindMap(tester, body: '- A\n  - B\n- C\n');
+          await h.select('0.0');
+          await h.press(_tab, wi360Alt);
+          expect(h.editingKey, '0.0');
+
+          await h.tapNode('0.0.0');
+
+          expect(h.ms.editing, isNull);
+          expect(h.selectedKey, '0.0');
+          expect(h.textOf('0.0'), 'B');
+        },
+      );
+    },
+  );
+
   group('AC10 held keys in the field (D13, review r1)', () {
     testWidgets(
       'a held Backspace in the edit field removes a character per repeat and changes nothing on the map',

@@ -45,6 +45,7 @@ const mobileTabLabels = {
   MobileTab.topics: 'Topics',
   MobileTab.notes: 'Notes',
   MobileTab.tags: 'Tags',
+  MobileTab.maps: 'Maps',
 };
 
 /// The Key of the read view stand-in for [noteId].
