@@ -789,7 +789,9 @@ bool _removable(MindMapNode? node, bool newParent) =>
 /// is gone: the same path when the node there has the same text path; else
 /// the node with its text path; else (it or an ancestor renamed) the same
 /// index under its carried parent when that parent kept its child count,
-/// or the first child there with the same text.
+/// or the first child there with the same text. Neither fallback takes a
+/// node whose text path names another node of [from]: that node is still
+/// there, so it is not the one carried.
 List<int>? _carry(MindMapDocument from, List<int> path, MindMapDocument to) {
   final node = _nodeAt(from, path);
   if (node == null) return null;
@@ -803,9 +805,16 @@ List<int>? _carry(MindMapDocument from, List<int> path, MindMapDocument to) {
   if (parentTo == null) return null;
   final was = _nodeAt(from, parentPath)!.children;
   final now = _nodeAt(to, parentTo)!.children;
-  if (now.length == was.length) return [...parentTo, path.last];
+  bool other(MindMapNode candidate) {
+    final there = from.nodeAtTextPath(candidate.textPath);
+    return there != null && !_samePath(there.indexPath, path);
+  }
+
+  if (now.length == was.length && !other(now[path.last])) {
+    return [...parentTo, path.last];
+  }
   for (var k = 0; k < now.length; k++) {
-    if (now[k].text == node.text) return [...parentTo, k];
+    if (now[k].text == node.text && !other(now[k])) return [...parentTo, k];
   }
   return null;
 }
