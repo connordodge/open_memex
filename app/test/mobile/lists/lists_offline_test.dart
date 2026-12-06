@@ -31,6 +31,9 @@ Finder _wi259Loaded(MobileTab tab) => shown(
     MobileTab.notes => listsNotesRowKey(listsVaultGuide),
     MobileTab.tags => listsTagsRowKey('errands'),
     MobileTab.today => throw ArgumentError('Today has no list'),
+    // WI #371 (TEST-CHANGE): the enum gained maps; its offline states are
+    // in maps_list_test.dart.
+    MobileTab.maps => throw ArgumentError('Maps is tested in WI 371'),
   }),
 );
 
