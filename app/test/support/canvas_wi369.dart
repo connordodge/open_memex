@@ -355,6 +355,7 @@ Future<Wi369Rig> pumpWi369(
   List<WorkspaceTab> tabs = const [CanvasTab(W369.board)],
   Size size = const Size(800, 600),
   bool dropStrip = true,
+  bool canWrite = true,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
@@ -381,14 +382,14 @@ Future<Wi369Rig> pumpWi369(
       ),
       currentVaultProvider.overrideWith((_) => vault),
       vaultDbProvider.overrideWithValue(null),
-      memexCliProvider.overrideWithValue(cli),
+      memexCliProvider.overrideWithValue(canWrite ? cli : null),
       serverFeaturesProvider.overrideWithValue(
         vault is HostedVaultRef ? features : const <String>{},
       ),
       vaultAccessProvider.overrideWith(
         (ref) => LocalVaultAccess(
           vaultPath: '/vaults/My Vault',
-          cli: cli,
+          cli: canWrite ? cli : null,
           canvas: live,
           notes: notes,
         ),
@@ -535,10 +536,11 @@ class Wi369Rig {
     await tester.pump();
   }
 
-  /// The empty canvas point the tests click: (600, 300) in the view, clear
-  /// of every card, link, chip and toast.
+  /// The empty canvas point the tests click: (300, 400) in the view, clear
+  /// of every card, link, chip, toast and the edge inspector (which floats
+  /// over the top right of the pane, to about y 315 in the view).
   Offset emptyPoint([String canvasId = W369.board]) =>
-      tester.getTopLeft(view(canvasId)) + const Offset(600, 300);
+      tester.getTopLeft(view(canvasId)) + const Offset(300, 400);
 
   /// A primary click on empty canvas space (gives the canvas focus).
   Future<void> clickEmpty([String canvasId = W369.board]) async {
