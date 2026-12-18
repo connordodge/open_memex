@@ -508,6 +508,289 @@ void main() {
     );
   });
 
+  group('export menu contracts (AC 9, AC 11, AC 13)', () {
+    /// Starts `exportMindMap` straight (no menu) and waits for its outcome.
+    Future<MapExportOutcome> outcomeOf(
+      _Rig r,
+      Object error, {
+      MapExportFormat format = MapExportFormat.png,
+    }) async {
+      r.sink.respond = (_) => throw error;
+      MapExportOutcome? out;
+      unawaited(
+        exportMindMap(
+          r.tester.element(r.h.view),
+          noteId: mindMapPumpId,
+          format: format,
+        ).then((o) => out = o),
+      );
+      await _until(r.tester, () => out != null);
+      return out!;
+    }
+
+    String reasonOf(MapExportOutcome o) {
+      expect(o, isA<MapExportFailed>());
+      return (o as MapExportFailed).message;
+    }
+
+    testWidgets('a short reason is kept and the os message is preferred', (
+      tester,
+    ) async {
+      final r = await _pump(tester);
+      expect(
+        reasonOf(
+          await outcomeOf(
+            r,
+            const FileSystemException(
+              'Cannot write',
+              '/vaults/My Vault/Exports/Trip to Lisbon.png',
+              OSError('No space left on device', 28),
+            ),
+          ),
+        ),
+        'No space left on device',
+        reason: 'osError.message beats FileSystemException.message',
+      );
+      expect(
+        reasonOf(
+          await outcomeOf(
+            r,
+            const FileSystemException(
+              'Cannot write',
+              '/vaults/My Vault/Exports/Trip to Lisbon.png',
+              OSError('', 28),
+            ),
+          ),
+        ),
+        'Cannot write',
+        reason: 'an empty os message falls back to the exception message',
+      );
+      expect(
+        reasonOf(
+          await outcomeOf(
+            r,
+            const FileSystemException(
+              '  Disk full  ',
+              '/vaults/My Vault/Exports/Trip to Lisbon.png',
+            ),
+          ),
+        ),
+        'Disk full',
+        reason: 'trimmed',
+      );
+      expect(
+        reasonOf(
+          await outcomeOf(r, PlatformException(code: 'share', message: 'Busy')),
+        ),
+        'Busy',
+      );
+      expect(
+        reasonOf(await outcomeOf(r, PlatformException(code: 'share'))),
+        '',
+        reason: 'a platform error with no message',
+      );
+      expect(
+        reasonOf(await outcomeOf(r, StateError('internal detail'))),
+        '',
+        reason: 'other errors show no reason',
+      );
+      expect(
+        (await outcomeOf(r, StateError('x')) as MapExportFailed).fileName,
+        'Trip to Lisbon.png',
+        reason: 'always names the file',
+      );
+    });
+
+    testWidgets('a reason of 80 characters stays and 81 is dropped', (
+      tester,
+    ) async {
+      final r = await _pump(tester);
+      final ok = 'r' * 80;
+      expect(
+        reasonOf(await outcomeOf(r, FileSystemException(ok, '/vaults/x'))),
+        ok,
+      );
+      expect(
+        reasonOf(
+          await outcomeOf(r, FileSystemException('r' * 81, '/vaults/x')),
+        ),
+        '',
+      );
+    });
+
+    testWidgets('a reason with a new line is dropped', (tester) async {
+      final r = await _pump(tester);
+      expect(
+        reasonOf(
+          await outcomeOf(
+            r,
+            const FileSystemException('first line\nsecond line', '/vaults/x'),
+          ),
+        ),
+        '',
+      );
+      expect(
+        reasonOf(
+          await outcomeOf(r, PlatformException(code: 'share', message: 'a\nb')),
+        ),
+        '',
+      );
+    });
+
+    testWidgets('an empty title offers Mind map in the dialog title', (
+      tester,
+    ) async {
+      final r = await _pump(tester, title: '');
+      await _choose(r, _png);
+      await _finish(r);
+      var req = r.sink.requests.single;
+      expect(req.fileName, 'Mind map.png');
+      expect(req.dialogTitle, 'Export “Mind map” as PNG');
+      await _choose(r, _pdf);
+      await _finish(r, answers: 2);
+      req = r.sink.requests.last;
+      expect(req.fileName, 'Mind map.pdf');
+      expect(req.dialogTitle, 'Export “Mind map” as PDF');
+    });
+
+    testWidgets('the exported snackbar names the file that was saved', (
+      tester,
+    ) async {
+      final r = await _pump(tester);
+      r.sink.respond = (_) =>
+          MapExportOutcome.exported('/vaults/My Vault/Exports/Renamed.png');
+      await _choose(r, _png);
+      await _finish(r);
+      expect(find.text('Exported Renamed.png'), findsOneWidget);
+      expect(find.text('Exported Trip to Lisbon.png'), findsNothing);
+      final action = tester.widget<SnackBarAction>(find.byType(SnackBarAction));
+      expect(action.label, 'Show in Finder');
+      expect(action.textColor, OmColors.info);
+    });
+
+    testWidgets('an export with no saved path names the file with no action', (
+      tester,
+    ) async {
+      final r = await _pump(tester);
+      r.sink.respond = (_) => const MapExportOutcome.exported();
+      await _choose(r, _pdf);
+      await _finish(r);
+      expect(find.text('Exported Trip to Lisbon.pdf'), findsOneWidget);
+      expect(find.byType(SnackBarAction), findsNothing);
+      expect(find.text('Show in Finder'), findsNothing);
+    });
+
+    testWidgets('the export rows carry their detail as the semantics hint', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final r = await _pump(tester);
+      await _openMenu(r);
+      final png = tester.getSemantics(find.byKey(_png)).getSemanticsData();
+      final pdf = tester.getSemantics(find.byKey(_pdf)).getSemanticsData();
+      expect(png.label, 'Export as PNG…');
+      expect(png.hint, '2× · as shown, folds included');
+      expect(pdf.label, 'Export as PDF…');
+      expect(pdf.hint, 'one page, sized to the map');
+      semantics.dispose();
+    });
+
+    testWidgets('the first row is highlighted and the hovered row follows', (
+      tester,
+    ) async {
+      final r = await _pump(tester);
+      await _openMenu(r);
+      Future<Color> fill(Key row) async {
+        final rect = tester.getRect(find.byKey(row));
+        return r.h.pixel(Offset(rect.left + 3, rect.center.dy));
+      }
+
+      expect(await fill(_png), OmColors.surface4, reason: 'first by default');
+      expect(await fill(_pdf), OmColors.surface3);
+
+      // The menu's own tap left the mouse device in the tester: move it.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.moveTo(tester.getCenter(find.byKey(_pdf)));
+      await tester.pump();
+      expect(await fill(_pdf), OmColors.surface4, reason: 'hovered');
+      expect(await fill(_png), OmColors.surface3, reason: 'not hovered');
+
+      await mouse.moveTo(tester.getCenter(find.byKey(_png)));
+      await tester.pump();
+      expect(await fill(_png), OmColors.surface4);
+      expect(await fill(_pdf), OmColors.surface3);
+
+      await mouse.moveTo(const Offset(2, 2));
+      await tester.pump();
+      expect(await fill(_png), OmColors.surface4, reason: 'first again');
+      expect(await fill(_pdf), OmColors.surface3);
+    });
+
+    testWidgets('the open button has the accent border and the closed line2', (
+      tester,
+    ) async {
+      final r = await _pump(tester);
+      final rect = tester.getRect(find.byKey(_button));
+      final y = rect.center.dy;
+      final bg = await r.h.pixel(Offset(rect.left - 4, y));
+      // The 1 px border sits at a fractional x, so it spreads over two
+      // pixels: the sum of their steps off the bar is the border's step.
+      Future<int> step() async {
+        var sum = 0;
+        for (var dx = 0; dx < 2; dx++) {
+          final c = await r.h.pixel(Offset(rect.left.floorToDouble() + dx, y));
+          sum += (c.g * 255).round() - (bg.g * 255).round();
+        }
+        return sum;
+      }
+
+      final line2 = Color.alphaBlend(OmColors.line2, bg);
+      final closedWant = (line2.g * 255).round() - (bg.g * 255).round();
+      final closed = await step();
+      expect(closed, closeTo(closedWant, 3), reason: 'line2 over the bar');
+      await _openMenu(r);
+      // The outer pixel is mostly border (the inner one is mixed with the
+      // fill): accentSoft is green-heavy where line2 is grey.
+      final open = await r.h.pixel(Offset(rect.left.floorToDouble(), y));
+      expect(
+        (open.g - open.r) * 255,
+        greaterThan(60),
+        reason: 'accentSoft border, not line2',
+      );
+    });
+
+    testWidgets('the export button toggles the menu', (tester) async {
+      final r = await _pump(tester);
+      await _openMenu(r);
+      // The open menu's barrier sits over the button: the press closes it.
+      await tester.tap(
+        find.byKey(_button),
+        kind: PointerDeviceKind.mouse,
+        warnIfMissed: false,
+      );
+      await r.h.settle();
+      expect(find.byKey(_menu), findsNothing, reason: 'a second press closes');
+      expect(r.sink.requests, isEmpty);
+    });
+
+    testWidgets('escape hands the focus back to where it was', (tester) async {
+      final r = await _pump(tester);
+      // A focused map, as in use (a node click focuses the map).
+      await r.h.tapNode(r.h.nodeKeys.first);
+      final before = FocusManager.instance.primaryFocus;
+      expect(before, isNotNull, reason: 'something has focus');
+      await _openMenu(r);
+      expect(
+        FocusManager.instance.primaryFocus,
+        isNot(before),
+        reason: 'the menu took the focus',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await r.h.settle();
+      expect(FocusManager.instance.primaryFocus, before);
+    });
+  });
+
   group('failure text (AC 13)', () {
     test('the failure text names the file in curly quotes with the reason', () {
       expect(
@@ -519,6 +802,11 @@ void main() {
       expect(
         mapExportFailureText(const MapExportFailed('Trip to Lisbon.pdf', '')),
         'Couldn’t export “Trip to Lisbon.pdf”',
+      );
+      expect(
+        mapExportFailureText(const MapExportFailed('Trip to Lisbon.pdf', '  ')),
+        'Couldn’t export “Trip to Lisbon.pdf”',
+        reason: 'a blank reason shows no colon',
       );
     });
   });

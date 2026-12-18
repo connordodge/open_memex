@@ -372,5 +372,17 @@ void main() {
       expect(mindMapExportFileName('', MapExportFormat.png), 'Mind map.png');
       expect(mindMapExportFileName('', MapExportFormat.pdf), 'Mind map.pdf');
     });
+
+    test(
+      'a blank title exports as Mind map and a spaced title keeps its name',
+      () {
+        expect(
+          mindMapExportFileName('  ', MapExportFormat.png),
+          'Mind map.png',
+        );
+        expect(mindMapExportTitle(' \t'), 'Mind map');
+        expect(mindMapExportTitle(' Trip '), ' Trip ');
+      },
+    );
   });
 }

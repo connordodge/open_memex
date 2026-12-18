@@ -212,6 +212,136 @@ void main() {
     });
   });
 
+  group('phone sink cleanup is best effort (AC 16)', () {
+    /// Makes the temporary directory unwritable, so deleting the export's
+    /// subdirectory fails.
+    void lockTemp() {
+      expect(Process.runSync('chmod', ['555', temp.path]).exitCode, 0);
+    }
+
+    void unlockTemp() => Process.runSync('chmod', ['755', temp.path]);
+
+    test(
+      'a directory that cannot be deleted does not fail the export',
+      () async {
+        addTearDown(unlockTemp);
+        final sink = PhoneMapExportSink(
+          share: (path, {origin}) async {
+            lockTemp();
+            return MapShareResult.shared;
+          },
+          temporaryDirectory: () async => temp,
+        );
+        final outcome = await sink.save(_request());
+        unlockTemp();
+        expect(outcome, isA<MapExportExported>());
+        // The leftover is real: the delete did fail, and nothing threw.
+        expect(temp.listSync(), hasLength(1));
+      },
+    );
+
+    test('a failed delete does not hide a failed share', () async {
+      addTearDown(unlockTemp);
+      final sink = PhoneMapExportSink(
+        share: (path, {origin}) async {
+          lockTemp();
+          throw PlatformException(code: 'share', message: 'No activity');
+        },
+        temporaryDirectory: () async => temp,
+      );
+      await expectLater(
+        sink.save(_request()),
+        throwsA(
+          isA<PlatformException>().having(
+            (e) => e.message,
+            'message',
+            'No activity',
+          ),
+        ),
+      );
+    });
+  });
+
+  group('share sheet mapping (AC 16)', () {
+    const channel = MethodChannel('dev.fluttercommunity.plus/share');
+    late List<MethodCall> calls;
+    Object? reply;
+
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      calls = [];
+      reply = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            calls.add(call);
+            if (reply is Exception) throw reply!;
+            return reply;
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+    });
+
+    test('a dismissed share sheet is dismissed', () async {
+      File('${temp.path}/Trip to Lisbon.png').writeAsBytesSync([1]);
+      reply = '';
+      final result = await shareMapFile('${temp.path}/Trip to Lisbon.png');
+      expect(result, MapShareResult.dismissed);
+    });
+
+    test('a completed share and an unavailable result are shared', () async {
+      final path = '${temp.path}/Trip to Lisbon.png';
+      File(path).writeAsBytesSync([1]);
+      reply = 'com.apple.UIKit.activity.SaveToCameraRoll';
+      expect(await shareMapFile(path), MapShareResult.shared);
+      // The platform cannot tell (null): not a cancel, so not silently lost.
+      reply = null;
+      expect(await shareMapFile(path), MapShareResult.shared);
+    });
+
+    test(
+      'the share sheet gets the file, its type and the caller rect',
+      () async {
+        final png = '${temp.path}/Trip to Lisbon.png';
+        final pdf = '${temp.path}/Trip to Lisbon.pdf';
+        File(png).writeAsBytesSync([1]);
+        File(pdf).writeAsBytesSync([1]);
+        reply = 'x';
+        await shareMapFile(png, origin: const Rect.fromLTWH(340, 52, 44, 36));
+        await shareMapFile(pdf);
+        expect(calls, hasLength(2));
+        final first = calls[0].arguments as Map;
+        expect(first['paths'], [png]);
+        expect(first['mimeTypes'], ['image/png']);
+        expect(first['originX'], 340);
+        expect(first['originY'], 52);
+        expect(first['originWidth'], 44);
+        expect(first['originHeight'], 36);
+        final second = calls[1].arguments as Map;
+        expect(second['paths'], [pdf]);
+        expect(second['mimeTypes'], ['application/pdf']);
+        expect(
+          second.containsKey('originX'),
+          isFalse,
+          reason: 'no rect, no origin',
+        );
+      },
+    );
+
+    test('a failing share sheet throws out of shareMapFile', () async {
+      final path = '${temp.path}/Trip to Lisbon.png';
+      File(path).writeAsBytesSync([1]);
+      await expectLater(() async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (call) async {
+              throw PlatformException(code: 'share', message: 'No activity');
+            });
+        await shareMapFile(path);
+      }(), throwsA(isA<PlatformException>()));
+    });
+  });
+
   group('sink by platform (AC 18)', () {
     test('the sink provider gives the phone sink on ios and the desktop sink on macos', () {
       final ios = ProviderContainer(
