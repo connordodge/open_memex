@@ -588,4 +588,78 @@ void main() {
       expect(_pickerField, findsNothing);
     }, variant: _ios);
   });
+
+  group('mutation batch 2: menus under reduced motion', () {
+    // The opacity of the menu's fade right after the frame that opens it.
+    Future<double> openFadeOpacity(
+      MobileMapRig rig,
+      String openerKey,
+      String menuKey,
+    ) async {
+      final tester = rig.tester;
+      await tester.tap(find.byKey(Key(openerKey)).hitTestable());
+      await tester.pump();
+      final fade = find.ancestor(
+        of: find.byKey(Key(menuKey)),
+        matching: find.byType(FadeTransition),
+      );
+      expect(fade, findsWidgets, reason: '$menuKey shows in a fade route');
+      return tester.widget<FadeTransition>(fade.first).opacity.value;
+    }
+
+    for (final (name, reduce, disable) in [
+      ('Reduce Motion alone', true, false),
+      ('the animations-off flag alone', false, true),
+      ('both flags', true, true),
+    ]) {
+      testWidgets('with $name the map menu shows at once, with no fade', (
+        tester,
+      ) async {
+        final rig = await pumpMobileMap(
+          tester,
+          reduceMotion: reduce,
+          disableAnimations: disable,
+          animation: wi374Animation,
+        );
+        final opacity = await openFadeOpacity(
+          rig,
+          'mobile-map-more',
+          wi374MapMenu,
+        );
+        expect(opacity, 1.0, reason: 'no fade under reduced motion');
+      }, variant: _ios);
+
+      testWidgets('with $name the node menu shows at once, with no fade', (
+        tester,
+      ) async {
+        final rig = await pumpMobileMap(
+          tester,
+          reduceMotion: reduce,
+          disableAnimations: disable,
+          animation: wi374Animation,
+        );
+        await rig.selectNode('3.0');
+        final opacity = await openFadeOpacity(
+          rig,
+          'mobile-map-sheet-more',
+          wi374NodeMenu,
+        );
+        expect(opacity, 1.0, reason: 'no fade under reduced motion');
+      }, variant: _ios);
+    }
+
+    testWidgets('with neither flag the map menu fades in', (tester) async {
+      final rig = await pumpMobileMap(
+        tester,
+        reduceMotion: false,
+        animation: wi374Animation,
+      );
+      final opacity = await openFadeOpacity(
+        rig,
+        'mobile-map-more',
+        wi374MapMenu,
+      );
+      expect(opacity, lessThan(1.0), reason: 'the 150 ms fade has begun');
+    }, variant: _ios);
+  });
 }

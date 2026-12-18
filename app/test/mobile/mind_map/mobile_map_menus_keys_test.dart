@@ -7,6 +7,10 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/mobile/mind_map/mobile_map_link_picker.dart'
+    show MobileMapKeyAction;
+import 'package:open_memex_app/src/widgets/mind_map/mind_map_key_map.dart'
+    show MindMapKeyAction, MindMapKeyIntent;
 
 import '../../support/font_fetch_hold.dart';
 import '../../support/mobile_map_pump.dart';
@@ -32,6 +36,19 @@ Future<void> _cmd(
   if (shift) await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
   await t.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
   await rig.settle();
+}
+
+/// A key map Action above the map that enables every intent and does not
+/// consume the key (a later layer's `DoNothingAction(consumesKey: false)`).
+class _Wi374LetGoAction extends Action<MindMapKeyIntent> {
+  @override
+  bool isEnabled(MindMapKeyIntent intent) => true;
+
+  @override
+  bool consumesKey(MindMapKeyIntent intent) => false;
+
+  @override
+  Object? invoke(MindMapKeyIntent intent) => null;
 }
 
 void main() {
@@ -161,6 +178,49 @@ void main() {
         expect(rig.fieldText, 'Queue early', reason: 'the field is unchanged');
       },
       variant: _ios,
+    );
+  });
+
+  group('mutation batch 2: which keys the phone key Action consumes', () {
+    testWidgets(
+      'the key Action consumes the link and redo keys itself and leaves the others to the key map above',
+      (tester) async {
+        late MobileMapKeyAction action;
+        await tester.pumpWidget(
+          Actions(
+            actions: {MindMapKeyIntent: _Wi374LetGoAction()},
+            child: Builder(
+              builder: (above) {
+                action = MobileMapKeyAction(
+                  '01M7C4KEYS0000000000000374',
+                  above: above,
+                );
+                return const SizedBox();
+              },
+            ),
+          ),
+        );
+
+        expect(
+          action.consumesKey(const MindMapKeyIntent(MindMapKeyAction.redo)),
+          isTrue,
+          reason: 'the redo key is the picker Action\'s own, whatever is above',
+        );
+        expect(
+          action.consumesKey(const MindMapKeyIntent(MindMapKeyAction.link)),
+          isTrue,
+          reason: 'the link key is the picker Action\'s own',
+        );
+        expect(
+          action.consumesKey(const MindMapKeyIntent(MindMapKeyAction.addChild)),
+          isFalse,
+          reason: 'any other key is as the key map above says (it lets go)',
+        );
+        expect(
+          action.consumesKey(const MindMapKeyIntent(MindMapKeyAction.up)),
+          isFalse,
+        );
+      },
     );
   });
 }
