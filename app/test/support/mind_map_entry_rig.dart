@@ -60,6 +60,9 @@ class Wi361Add {
   /// Answer every `add` with [wi361RoleRefusal] (exit 2).
   bool oldCli = false;
 
+  /// Answer every `add` with this server error `(code, message)`.
+  (String, String)? refuse;
+
   /// The id the next create gets.
   String nextId = wi361NewId;
 
@@ -101,6 +104,8 @@ Future<(MindMapHarness, Wi361Add)> pumpWi361(
     final held = add.hold;
     if (held != null) await held.future;
     if (add.oldCli) return FakeMemexCli.failure(wi361RoleRefusal, exitCode: 2);
+    final refuse = add.refuse;
+    if (refuse != null) return FakeMemexCli.error(refuse.$1, refuse.$2);
     final title = call.flag('title') ?? '';
     final taken = h.db.db.select('SELECT id FROM notes WHERE title = ?', [
       title,

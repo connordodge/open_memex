@@ -322,6 +322,50 @@ void main() {
     );
   });
 
+  group('AC10 an empty title ends nothing (R21, verify)', () {
+    for (final (name, key) in <(String, LogicalKeyboardKey)>[
+      (
+        'Return on an empty new map title keeps the central node editing and creates nothing',
+        _enter,
+      ),
+      (
+        'Tab on an empty new map title keeps the central node editing and creates nothing',
+        _tab,
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        final (h, _) = await pumpWi361(tester);
+        await h.openTab(_textTab);
+        await h.tapNew();
+
+        await h.press(key);
+
+        _expectNewMap(h);
+        expect(h.editField, findsOneWidget, reason: 'still editing');
+        expect(h.fieldFocused, isTrue);
+        expect(h.node('c'), findsOneWidget, reason: 'no first branch started');
+        expect(h.adds, isEmpty);
+        expect(h.updates, isEmpty);
+      });
+    }
+
+    testWidgets(
+      'Esc on an empty new map title closes the edit and creates nothing',
+      (tester) async {
+        final (h, _) = await pumpWi361(tester);
+        await h.openTab(_textTab);
+        await h.tapNew();
+
+        await h.press(_escape);
+
+        expect(h.editField, findsNothing, reason: 'the edit closed');
+        expect(h.adds, isEmpty);
+        expect(h.updates, isEmpty);
+        expect(h.onVirtualMap, isTrue, reason: 'the map stays virtual');
+      },
+    );
+  });
+
   group('AC12 a vault without mind map support (R55, TD16)', () {
     for (final (name, start)
         in <(String, Future<void> Function(MindMapHarness))>[
@@ -358,6 +402,81 @@ void main() {
     }
   });
 
+  group('AC10 clicking elsewhere from the new title (R21, R22, verify)', () {
+    testWidgets(
+      'clicking elsewhere on an empty new map title closes the edit and creates nothing',
+      (tester) async {
+        final (h, _) = await pumpWi361(tester);
+        await h.openTab(_textTab);
+        await h.tapNew();
+        expect(h.editField, findsOneWidget);
+
+        FocusManager.instance.primaryFocus!.unfocus();
+        await h.settle();
+
+        expect(h.editField, findsNothing, reason: 'the edit closed');
+        expect(h.onVirtualMap, isTrue, reason: 'the map stays virtual');
+        expect(h.adds, isEmpty);
+        expect(h.updates, isEmpty);
+      },
+    );
+
+    testWidgets('clicking elsewhere on a typed new map title creates the map', (
+      tester,
+    ) async {
+      final (h, _) = await pumpWi361(tester);
+      await h.openTab(_textTab);
+      await h.tapNew();
+      await h.typeTitle(wi361Title);
+
+      FocusManager.instance.primaryFocus!.unfocus();
+      await h.settle();
+
+      expect(h.addNotes, [_created]);
+      expect(h.tabState.activeTab, _newTab);
+      expect(h.anyVirtualTab, isFalse);
+    });
+
+    testWidgets(
+      'clicking elsewhere after a duplicate first title leaves the error showing and the map virtual without the hint',
+      (tester) async {
+        final (h, _) = await pumpWi361(tester, mapTitle: wi361Title);
+        await h.openTab(_textTab);
+        await h.tapNew();
+        expect(h.shows(_hint), isTrue, reason: 'the hint before the refusal');
+        await h.typeTitle(wi361Title);
+        await h.press(_enter);
+        final error = _text('A note called “$wi361Title” already exists');
+        expect(error, findsOneWidget);
+        expect(h.shows(_hint), isFalse, reason: 'the error replaces the hint');
+
+        FocusManager.instance.primaryFocus!.unfocus();
+        await h.settle();
+
+        expect(error, findsOneWidget, reason: 'a blur leaves the error');
+        expect(h.onVirtualMap, isTrue, reason: 'and the map');
+        expect(h.adds, hasLength(1), reason: 'a blur sends nothing more');
+      },
+    );
+  });
+
+  group('AC6 a vault that cannot be written (R19, verify)', () {
+    testWidgets(
+      'on a vault that cannot be written the header new action opens nothing and shows no snackbar',
+      (tester) async {
+        final (h, _) = await pumpWi361(tester, canWrite: false);
+        await h.openTab(_textTab);
+
+        await h.tapNew();
+
+        expect(h.tabState.activeTab, _textTab, reason: 'nothing opens');
+        expect(h.anyVirtualTab, isFalse);
+        expect(find.byType(SnackBar), findsNothing);
+        expect(h.adds, isEmpty);
+      },
+    );
+  });
+
   group('AC13 an older local CLI (R55)', () {
     testWidgets(
       'a local CLI that refuses the mind map role shows Update memex to use mind maps at the central node and creates nothing',
@@ -386,6 +505,41 @@ void main() {
         expect(h.onVirtualMap, isTrue);
         expect(h.adds, hasLength(1));
         expect(h.db.getNote(wi361NewId), isNull);
+      },
+    );
+  });
+
+  group('AC11 any other refusal of the first title (R22, verify)', () {
+    testWidgets(
+      'a refused first title shows the server message without its operation label under the central node and creates nothing',
+      (tester) async {
+        final (h, add) = await pumpWi361(tester);
+        add.refuse = ('title_too_long', 'a title has at most 200 characters');
+        await h.tapNew();
+        await h.typeTitle(wi361Title);
+
+        await h.press(_enter);
+
+        final message = _text('a title has at most 200 characters');
+        expect(message, findsOneWidget);
+        expect(_text('failed:'), findsNothing, reason: 'the label is cut');
+        expect(
+          tester.getRect(message).top,
+          greaterThan(h.rectOf('c').bottom),
+          reason: 'under the central node',
+        );
+        expect(h.editField, findsOneWidget, reason: 'still in edit mode');
+        expect(h.fieldText, wi361Title);
+        expect(h.onVirtualMap, isTrue);
+        expect(h.db.getNote(wi361NewId), isNull);
+
+        // The message is the last refusal's: a retry that succeeds clears it.
+        add.refuse = null;
+        await h.press(_enter);
+
+        expect(message, findsNothing);
+        expect(h.onVirtualMap, isFalse, reason: 'the retry created the map');
+        expect(h.tabState.activeTab, _newTab);
       },
     );
   });

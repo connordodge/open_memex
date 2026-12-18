@@ -12,6 +12,7 @@
 // TabsRecorder on the navigation seam. Pixel probes sit 4 px inside the row
 // at an edge midpoint (D14a). Invented note text only.
 import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -68,6 +69,15 @@ Future<Color> _fill(MindMapHarness h, Finder row) {
   final r = h.tester.getRect(row);
   return h.pixel(Offset(r.right - 4, r.center.dy));
 }
+
+/// The `edited ...` words of map [id]'s row.
+String _editedOf(MindMapHarness h, String id) => h.tester
+    .widgetList<Text>(
+      find.descendant(of: h.row(id), matching: find.byType(Text)),
+    )
+    .map((t) => t.data!)
+    .firstWhere((t) => t.startsWith('edited '))
+    .substring('edited '.length);
 
 void main() {
   holdFontFetches();
@@ -215,6 +225,110 @@ void main() {
         expect(h.tabState.tabs, hasLength(1), reason: 'the same tab');
         expect(await _fill(h, h.row(mindMapPumpOtherMapId)), OmColors.surface4);
         expect(await _fill(h, h.row(mindMapPumpId)), OmColors.surface1);
+      },
+    );
+  });
+
+  group('AC1 a row reads as one button (R74, verify)', () {
+    testWidgets(
+      'a mind map row hovers to surface3 and the active row stays surface4',
+      (tester) async {
+        final (h, _) = await pumpWi361(tester, vault: _vault());
+        await h.openTab(const NoteTab(mindMapPumpId));
+        final other = h.row(mindMapPumpOtherMapId);
+        expect(await _fill(h, other), OmColors.surface1, reason: 'at rest');
+
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        addTearDown(mouse.removePointer);
+        await mouse.moveTo(tester.getRect(other).center);
+        await h.settle();
+
+        expect(await _fill(h, other), OmColors.surface3, reason: 'hovered');
+
+        await mouse.moveTo(tester.getRect(h.row(mindMapPumpId)).center);
+        await h.settle();
+
+        expect(await _fill(h, other), OmColors.surface1, reason: 'left');
+        expect(
+          await _fill(h, h.row(mindMapPumpId)),
+          OmColors.surface4,
+          reason: 'the active row keeps its fill under the pointer',
+        );
+      },
+    );
+
+    testWidgets(
+      'a mind map row is one selected-when-active button leaf with its title and edited time',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        final (h, _) = await pumpWi361(tester, vault: _vault());
+        await h.openTab(const NoteTab(mindMapPumpId));
+        SemanticsNode node(String id) => tester.getSemantics(
+          find
+              .ancestor(
+                of: h.row(id),
+                matching: find.byWidgetPredicate(
+                  (w) => w is Semantics && w.properties.button == true,
+                ),
+              )
+              .first,
+        );
+
+        final active = node(mindMapPumpId);
+        final idle = node(_launchId);
+
+        expect(
+          active.label,
+          'Weekend in Porto, edited ${_editedOf(h, mindMapPumpId)}',
+        );
+        for (final n in [active, idle]) {
+          final flags = n.getSemanticsData().flagsCollection;
+          expect(flags.isButton, true, reason: 'a row is a button');
+        }
+        expect(
+          active.getSemanticsData().flagsCollection.isSelected.name,
+          'isTrue',
+        );
+        expect(
+          idle.getSemanticsData().flagsCollection.isSelected.name,
+          'isFalse',
+        );
+        expect(idle.label, 'Q1 product launch, edited 3 hours ago');
+        expect(idle.childrenCount, 0, reason: 'a leaf: children excluded');
+        expect(active.childrenCount, 0);
+        handle.dispose();
+      },
+    );
+
+    testWidgets(
+      'the active mind map row draws its title and glyph in fg0 and the others in fg1',
+      (tester) async {
+        final (h, _) = await pumpWi361(tester, vault: _vault());
+        await h.openTab(const NoteTab(mindMapPumpId));
+        Color title(String id, String text) => tester
+            .widget<Text>(
+              find.descendant(of: h.row(id), matching: find.text(text)),
+            )
+            .style!
+            .color!;
+        Color glyph(String id) => tester
+            .widget<Icon>(
+              find.descendant(
+                of: h.row(id),
+                matching: find.byIcon(LucideIcons.network),
+              ),
+            )
+            .color!;
+
+        expect(title(mindMapPumpId, 'Weekend in Porto'), OmColors.fg0);
+        expect(glyph(mindMapPumpId), OmColors.fg0);
+        expect(title(_launchId, 'Q1 product launch'), OmColors.fg1);
+        expect(glyph(_launchId), OmColors.fg1);
+        expect(
+          title(_launchId, 'edited 3 hours ago'),
+          OmColors.fg2,
+          reason: 'the edited time stays fg2',
+        );
       },
     );
   });

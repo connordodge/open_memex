@@ -33,7 +33,9 @@ Future<ProviderContainer> _launch({
 }) async {
   final dir = await Directory.systemTemp.createTemp('virtual_map_tabs');
   final db = FakeVaultDb.v5()
-    ..seedNote(id: _noteId, title: 'Packing list', content: 'socks\n');
+    ..seedNote(id: _noteId, title: 'Packing list', content: 'socks\n')
+    // The created map: Forward re-checks it exists (TD9).
+    ..seedNote(id: _newId, title: 'Trip to Lisbon', content: '');
   if (restored.isNotEmpty) {
     final seed = UiStateStore(vaultPath: dir.path);
     await seed.write(
@@ -173,5 +175,153 @@ void main() {
       {'kind': 'canvas', 'id': _canvasId},
       {'kind': 'note', 'id': _newId},
     ]);
+  });
+
+  group('discardVirtualMindMap (Esc after a refused first title, R22)', () {
+    test('discardVirtualMindMap on the active tab goes Back to the earlier entry and forgets the map', () async {
+      final c = await _launch();
+      final tabs = c.read(tabsProvider.notifier);
+      tabs.navigate(const NoteTab(_noteId));
+      tabs.navigate(VirtualMindMapTab(_virtualId()));
+      final arrivals = c.read(tabsProvider).arrivals;
+
+      tabs.discardVirtualMindMap(_virtualId());
+      await _settle();
+
+      final state = c.read(tabsProvider);
+      expect(state.arrivals, arrivals + 1, reason: 'the tab shows a new page');
+      expect(state.activeTab, const NoteTab(_noteId));
+      expect(state.tabs, hasLength(1));
+      expect(state.canGoForward, isFalse, reason: 'its entry is gone');
+      expect(c.read(selectedNoteIdProvider), _noteId);
+    });
+
+    test('discardVirtualMindMap closes a tab holding only the map and keeps the other tab active', () async {
+      final c = await _launch(
+        restored: [PersistedTab(kind: PersistedTab.kindCanvas, id: _canvasId)],
+      );
+      final tabs = c.read(tabsProvider.notifier);
+      tabs.openOrFocus(VirtualMindMapTab(_virtualId()));
+      tabs.setActive(1);
+      expect(c.read(tabsProvider).activeTab, const CanvasTab(_canvasId));
+      expect(c.read(tabsProvider).tabs, hasLength(3));
+
+      tabs.discardVirtualMindMap(_virtualId());
+
+      final state = c.read(tabsProvider);
+      expect(state.tabs, hasLength(2), reason: 'the map tab closed');
+      expect(state.tabs.whereType<VirtualMindMapTab>(), isEmpty);
+      expect(state.activeIndex, 1);
+      expect(state.activeTab, const CanvasTab(_canvasId));
+    });
+
+    test('discardVirtualMindMap on a background tab steps that tab back and leaves the active tab alone', () async {
+      final c = await _launch(
+        restored: [PersistedTab(kind: PersistedTab.kindCanvas, id: _canvasId)],
+      );
+      final tabs = c.read(tabsProvider.notifier);
+      tabs.openOrFocus(const NoteTab(_noteId));
+      tabs.navigate(VirtualMindMapTab(_virtualId()));
+      final held = c.read(tabsProvider).activeIndex;
+      tabs.setActive(0);
+      expect(c.read(tabsProvider).tabs[held], isA<VirtualMindMapTab>());
+
+      tabs.discardVirtualMindMap(_virtualId());
+      await _settle();
+
+      var state = c.read(tabsProvider);
+      expect(state.activeIndex, 0, reason: 'the active tab stays');
+      expect(state.tabs[held], const NoteTab(_noteId));
+      expect(state.tabs.whereType<VirtualMindMapTab>(), isEmpty);
+      tabs.setActive(held);
+      state = c.read(tabsProvider);
+      expect(state.activeTab, const NoteTab(_noteId));
+      expect(state.canGoForward, isFalse, reason: 'no entry of the map');
+    });
+
+    test('discardVirtualMindMap drops an earlier entry of the map and keeps the current one', () async {
+      final c = await _launch();
+      final tabs = c.read(tabsProvider.notifier);
+      tabs.navigate(VirtualMindMapTab(_virtualId()));
+      tabs.navigate(const NoteTab(_noteId));
+
+      tabs.discardVirtualMindMap(_virtualId());
+      await _settle();
+
+      final state = c.read(tabsProvider);
+      expect(state.activeTab, const NoteTab(_noteId));
+      expect(state.canGoForward, isFalse);
+
+      tabs.back();
+      await _settle();
+
+      expect(
+        c.read(tabsProvider).activeTab,
+        isNot(isA<VirtualMindMapTab>()),
+        reason: 'the map entry is gone from the history',
+      );
+    });
+
+    test('discardVirtualMindMap while the tab is Back on the map shows the entry after it', () async {
+      final c = await _launch();
+      final tabs = c.read(tabsProvider.notifier);
+      tabs.navigate(const NoteTab(_noteId));
+      tabs.navigate(VirtualMindMapTab(_virtualId()));
+      tabs.navigate(const NoteTab(_newId));
+      tabs.back();
+      await _settle();
+      expect(c.read(tabsProvider).activeTab, isA<VirtualMindMapTab>());
+      final arrivals = c.read(tabsProvider).arrivals;
+
+      tabs.discardVirtualMindMap(_virtualId());
+      await _settle();
+
+      final state = c.read(tabsProvider);
+      expect(state.arrivals, arrivals + 1);
+      expect(state.activeTab, const NoteTab(_noteId));
+      expect(state.canGoForward, isTrue, reason: 'the entry after it stays');
+      tabs.forward();
+      await _settle();
+      expect(c.read(tabsProvider).activeTab, const NoteTab(_newId));
+    });
+
+    test('discardVirtualMindMap on the first entry of a tab Back on it keeps the entry after it', () async {
+      final c = await _launch();
+      final tabs = c.read(tabsProvider.notifier);
+      final map = VirtualMindMapTab(_virtualId());
+      tabs.openOrFocus(map);
+      tabs.navigate(const NoteTab(_noteId));
+      tabs.back();
+      await _settle();
+      expect(c.read(tabsProvider).activeTab, map);
+      expect(c.read(tabsProvider).canGoBack, isFalse);
+
+      tabs.discardVirtualMindMap(_virtualId());
+      await _settle();
+
+      final state = c.read(tabsProvider);
+      expect(state.activeTab, const NoteTab(_noteId));
+      expect(state.canGoBack, isFalse);
+      expect(state.canGoForward, isFalse);
+      expect(state.tabs.whereType<VirtualMindMapTab>(), isEmpty);
+    });
+
+    test(
+      'discardVirtualMindMap of an id no history holds changes nothing',
+      () async {
+        final c = await _launch();
+        final tabs = c.read(tabsProvider.notifier);
+        tabs.navigate(const NoteTab(_noteId));
+        tabs.navigate(VirtualMindMapTab(_virtualId()));
+        final before = c.read(tabsProvider);
+
+        tabs.discardVirtualMindMap(_virtualId(9));
+
+        final state = c.read(tabsProvider);
+        expect(state.tabs, before.tabs);
+        expect(state.activeIndex, before.activeIndex);
+        expect(state.canGoBack, before.canGoBack);
+      },
+    );
   });
 }

@@ -33,6 +33,7 @@ import 'package:open_memex_app/src/state/vault_state.dart';
 import 'package:open_memex_app/src/vault_access/local/local_vault_access.dart';
 import 'package:open_memex_app/src/vault_access/search_access.dart';
 import 'package:open_memex_app/src/widgets/agents_sheet/agents_sheet.dart';
+import 'package:open_memex_app/src/widgets/atoms.dart' show PanelHeader;
 import 'package:open_memex_app/src/widgets/backups/backups_sheet.dart';
 import 'package:open_memex_app/src/widgets/command_palette/command_palette.dart';
 import 'package:open_memex_app/src/widgets/command_palette/palette_preview.dart';
@@ -704,7 +705,15 @@ void main() {
           (
             'Cmd+K is not handled while the new canvas prompt is the current route',
             (t, _) async {
-              await t.tap(find.text('+ NEW'));
+              await t.tap(
+                find.descendant(
+                  of: find.ancestor(
+                    of: find.text('CANVASES'),
+                    matching: find.byType(PanelHeader),
+                  ),
+                  matching: find.text('+ NEW'),
+                ),
+              );
             },
             find.descendant(
               of: find.byType(AlertDialog),
