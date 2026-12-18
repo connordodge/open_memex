@@ -987,12 +987,15 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
       ),
     );
     // #374: ⌘L is A8's link intent; the phone's Action opens Link… for the
-    // selected node (R68). Outermost, so a key map mounted around the map's
-    // focus (#373) answers the intent first.
+    // selected node (R68) and redoes ⌘⇧Z through the undo snackbar
+    // (L-C4-Q3). It sits between the map's focus and #373's key map, which
+    // gets every other key intent through it.
     return Shortcuts(
       shortcuts: mindMapLinkShortcuts,
       child: Actions(
-        actions: {MindMapKeyIntent: MobileMapLinkAction(_noteId)},
+        actions: {
+          MindMapKeyIntent: MobileMapKeyAction(_noteId, above: context),
+        },
         child: keys,
       ),
     );

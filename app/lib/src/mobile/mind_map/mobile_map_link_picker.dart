@@ -5,7 +5,8 @@
 // `[[T]]` when its text is T ignoring case, else `[[T|<node text>]]` (one
 // undo step). The node menu's `Link…` opens it, and so does ⌘L on an iPad's
 // hardware keyboard for the selected node: A8's link intent
-// (`mindMapLinkShortcuts`), whose phone Action is [MobileMapLinkAction].
+// (`mindMapLinkShortcuts`), whose phone Action is [MobileMapKeyAction]
+// (which also routes #373's ⌘⇧Z redo through the undo snackbar).
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -27,6 +28,7 @@ import '../editor/link_suggestions.dart';
 import '../editor/mobile_editor.dart' show mobileEditorReadOnlyProvider;
 import '../lists/list_parts.dart' show mobileNoteIcon;
 import 'mobile_map_move.dart' show mobileMapNodeAt, mobileMapRefind;
+import 'mobile_map_snackbar.dart' show mobileMapSnackbarProvider;
 
 /// The scrim behind the picker (as the map menu's, 35 %).
 const _scrim = Color(0x59000000);
@@ -63,30 +65,87 @@ void openMobileMapLinkPickerForSelection(BuildContext context, String noteId) {
   unawaited(showMobileMapLinkPicker(context, noteId, path));
 }
 
-/// The phone's Action for A8's link intent
-/// (`MindMapKeyIntent(MindMapKeyAction.link)`, which A8's
-/// `mindMapLinkShortcuts` binds to ⌘L): Link… on the selected node of map
-/// note [noteId]. Enabled only for that intent while [_linkTarget] gives a
-/// node, so otherwise the key goes on. The map view mounts it outside its
-/// focus; a key map mounted nearer the focus (#373's) answers A8's intent
-/// first, so one ⌘L opens at most one picker.
-class MobileMapLinkAction extends ContextAction<MindMapKeyIntent> {
-  MobileMapLinkAction(this.noteId);
+/// The phone map's Action for the map's key intents
+/// (`MindMapKeyIntent`), mounted by the map view between its focus and
+/// #373's key map (`MobileMapKeys`, A6's `MindMapKeyMap`) of map note
+/// [noteId]. Being nearer the focus, it answers every such intent (Flutter
+/// uses the nearest Action for an intent, enabled or not), so:
+///
+/// - A8's link intent (`mindMapLinkShortcuts`, ⌘L, R68) opens Link… on the
+///   selected node, enabled only while [_linkTarget] gives one; the key map
+///   never acts on it, so one ⌘L opens at most one picker.
+/// - The redo intent (⌘⇧Z) redoes through [MobileMapSnackbar.redo] (lead
+///   ruling L-C4-Q3), so a redo from the keyboard shows no step snackbar;
+///   enabled exactly when the key map's own Action is.
+/// - Every other intent goes to the key map's Action above [above] (the
+///   map view's own context, outside this Action), as if this one were not
+///   there.
+class MobileMapKeyAction extends ContextAction<MindMapKeyIntent> {
+  MobileMapKeyAction(this.noteId, {required this.above});
 
   final String noteId;
 
+  /// A context above this Action's `Actions`, where the key map's Action
+  /// is looked up.
+  final BuildContext above;
+
+  /// The key map's Action for [intent], or null with no key map above.
+  Action<Intent>? _next(MindMapKeyIntent intent) {
+    if (!above.mounted) return null;
+    final next = Actions.maybeFind<Intent>(above, intent: intent);
+    return identical(next, this) ? null : next;
+  }
+
+  static bool _enabled(
+    Action<Intent> action,
+    Intent intent,
+    BuildContext? context,
+  ) => action is ContextAction<Intent>
+      ? action.isEnabled(intent, context)
+      : action.isEnabled(intent);
+
   @override
-  bool isEnabled(MindMapKeyIntent intent, [BuildContext? context]) =>
-      intent.action == MindMapKeyAction.link &&
-      context != null &&
-      _linkTarget(ProviderScope.containerOf(context, listen: false), noteId) !=
-          null;
+  bool isEnabled(MindMapKeyIntent intent, [BuildContext? context]) {
+    if (intent.action == MindMapKeyAction.link) {
+      return context != null &&
+          _linkTarget(
+                ProviderScope.containerOf(context, listen: false),
+                noteId,
+              ) !=
+              null;
+    }
+    final next = _next(intent);
+    return next != null && _enabled(next, intent, context);
+  }
 
   @override
   Object? invoke(MindMapKeyIntent intent, [BuildContext? context]) {
-    if (context != null) openMobileMapLinkPickerForSelection(context, noteId);
-    return null;
+    switch (intent.action) {
+      case MindMapKeyAction.link:
+        if (context != null) {
+          openMobileMapLinkPickerForSelection(context, noteId);
+        }
+        return null;
+      case MindMapKeyAction.redo:
+        if (!above.mounted) return null;
+        ProviderScope.containerOf(above, listen: false)
+            .read(mobileMapSnackbarProvider(noteId).notifier)
+            .redo();
+        return null;
+      default:
+        final next = _next(intent);
+        if (next == null) return null;
+        return next is ContextAction<Intent>
+            ? next.invoke(intent, context)
+            : next.invoke(intent);
+    }
   }
+
+  @override
+  bool consumesKey(MindMapKeyIntent intent) =>
+      intent.action == MindMapKeyAction.link ||
+      intent.action == MindMapKeyAction.redo ||
+      (_next(intent)?.consumesKey(intent) ?? true);
 }
 
 /// Shows the Link… picker for node [path] of map note [noteId] over
