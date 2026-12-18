@@ -9,9 +9,9 @@
 // card's slot where the board puts it, the finger at the centre of the
 // board's 46x46 touch point. The whole screen under the status bar must
 // stay within pack 357's 3% (a pixel differs when a channel differs by more
-// than 24/255), with the ghost and the touch point masked at the board's
-// place and the app's (the ghost's text is the shipped font, not the
-// board's). The pill, the marks, the dimmed branch, the hidden chrome and
+// than 24/255), with the ghost, its `0 14 30` shadow and the touch point
+// masked at the board's place and the app's (the ghost's text is the shipped
+// font, not the board's; L-C5-Q3). The pill, the marks, the dimmed branch, the hidden chrome and
 // the P5c caption are compared. Each prints a `WI375 mismatch` line for the
 // PR body and pins the app's rendering with `matchesGoldenFile` (write them
 // with `flutter test --update-goldens
@@ -45,6 +45,10 @@ const _allFolded = MindMapViewState(
     ['Day trips'],
   ],
 );
+
+/// The rect the ghost's shadow (`0 14 30`, pack 375) covers around [r].
+Rect _ghostMask(Rect r) =>
+    Rect.fromLTRB(r.left - 30, r.top - 16, r.right + 30, r.bottom + 44);
 
 /// One board's scene: which card goes where, which card is dragged, and
 /// where the board draws the ghost and the touch point (screen points).
@@ -85,8 +89,7 @@ class _Scene {
 
 Offset _overWhereToStay(Wi375Phone phone) => phone.rig.rectOf('1').center;
 
-Offset _betweenTramAndTower(Wi375Phone phone) =>
-    phone.gapPoint('3.0', '3.1');
+Offset _betweenTramAndTower(Wi375Phone phone) => phone.gapPoint('3.0', '3.1');
 
 const _scenes = [
   _Scene(
@@ -211,9 +214,9 @@ void main() {
 
       final ghost = tester.getRect(phone.ghost).shift(-top);
       final masks = [
-        s.ghost.inflate(8),
+        _ghostMask(s.ghost),
         s.touchRect.inflate(4),
-        ghost.inflate(8),
+        _ghostMask(ghost),
         Rect.fromCenter(center: finger - top, width: 46, height: 46).inflate(4),
       ].map((r) => r.shift(-_screen.topLeft)).toList();
       final miss = await wi375Mismatch(

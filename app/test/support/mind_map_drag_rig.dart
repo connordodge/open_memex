@@ -18,6 +18,7 @@ import 'package:open_memex_app/src/mind_map/mind_map_document.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_drop.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_layout.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_paint.dart';
+import 'package:open_memex_app/src/widgets/mind_map/mind_map_view.dart';
 
 import 'mind_map_pump.dart';
 
@@ -118,15 +119,19 @@ extension Wi375Drag on MindMapHarness {
   /// The layout the map shows (A3 over the controller's document and view
   /// state, measured as the desktop view measures, at the window's text
   /// scale: the workspace pump sets 0.5).
-  MindMapLayout shownLayout() => layoutMindMap(
-    ms.doc,
-    ms.viewState.forDocument(ms.doc),
-    MindMapMetrics.desktop,
-    mindMapTextMeasurer(
+  MindMapLayout shownLayout() {
+    final scaler = MediaQuery.textScalerOf(tester.element(view));
+    // A test that lays the map out with board widths overrides the measurer.
+    final override = read(mindMapMeasurerOverrideProvider);
+    return layoutMindMap(
+      ms.doc,
+      ms.viewState.forDocument(ms.doc),
       MindMapMetrics.desktop,
-      textScaler: MediaQuery.textScalerOf(tester.element(view)),
-    ),
-  );
+      override != null
+          ? override(scaler)
+          : mindMapTextMeasurer(MindMapMetrics.desktop, textScaler: scaler),
+    );
+  }
 
   /// The map point under global point [p].
   Offset toMap(Offset p) => viewport!.toMap(p - canvasRect.topLeft);
