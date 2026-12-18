@@ -53,6 +53,7 @@ class Wi373Server {
   final MobileMapRig rig;
   late final Future<http.Response>? Function(http.Request) _inner;
   Completer<void>? _postGate;
+  Completer<void>? _patchGate;
 
   /// Keeps every later `POST /notes` unanswered until [releasePosts].
   void holdPosts() => _postGate ??= Completer<void>();
@@ -61,6 +62,16 @@ class Wi373Server {
   void releasePosts() {
     _postGate?.complete();
     _postGate = null;
+  }
+
+  /// Keeps every later `PATCH /notes/<id>` unanswered until
+  /// [releasePatches].
+  void holdPatches() => _patchGate ??= Completer<void>();
+
+  /// Answers the held `PATCH /notes/<id>`.
+  void releasePatches() {
+    _patchGate?.complete();
+    _patchGate = null;
   }
 
   Future<http.Response>? _handle(http.Request r) {
@@ -110,6 +121,10 @@ class Wi373Server {
     final gate = _postGate;
     if (isPost && gate != null) {
       return gate.future.then((_) => answer()!);
+    }
+    final patchGate = _patchGate;
+    if (isPatch && patchGate != null) {
+      return patchGate.future.then((_) => answer()!);
     }
     return answer();
   }

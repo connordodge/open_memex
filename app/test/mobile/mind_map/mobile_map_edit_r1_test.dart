@@ -124,6 +124,58 @@ void main() {
     );
 
     testWidgets(
+      'while the title PATCH is unanswered a second Done keeps the central node in edit mode and sends nothing more',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final rig = await pumpMobileMap(tester);
+        final server = Wi373Server(rig);
+        await rig.editNode('c');
+        await rig.type('Lisbon trip');
+        server.holdPatches();
+        final done = tester.getSemantics(rig.barKey('done'));
+
+        done.owner!.performAction(done.id, SemanticsAction.tap);
+        await rig.settle();
+        expect(
+          rig.patches().where((p) => p['title'] == 'Lisbon trip'),
+          hasLength(1),
+          reason: 'the rename is on its way',
+        );
+        expect(rig.editField, findsOneWidget, reason: 'not ended before it');
+
+        done.owner!.performAction(done.id, SemanticsAction.tap);
+        await rig.settle();
+
+        expect(
+          rig.editField,
+          findsOneWidget,
+          reason: 'the second Done does not end the edit',
+        );
+        expect(rig.fieldText, 'Lisbon trip');
+        expect(rig.editingKey, 'c');
+        expect(
+          rig.patches().where((p) => p['title'] == 'Lisbon trip'),
+          hasLength(1),
+          reason: 'one rename',
+        );
+        expect(rig.notes.notes[mobileMapId]!.title, isNot('Lisbon trip'));
+
+        server.releasePatches();
+        await rig.settle();
+
+        expect(rig.editField, findsNothing, reason: 'ends when it answers');
+        expect(rig.notes.notes[mobileMapId]!.title, 'Lisbon trip');
+        expect(rig.textOf('c'), 'Lisbon trip');
+        expect(
+          rig.patches().where((p) => p['title'] == 'Lisbon trip'),
+          hasLength(1),
+        );
+        semantics.dispose();
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
       'two semantics taps on Child in the same frame after a changed central title send one PATCH and add one branch',
       (tester) async {
         final semantics = tester.ensureSemantics();
