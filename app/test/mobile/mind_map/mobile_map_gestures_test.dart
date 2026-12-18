@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_document.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_layout.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_paint.dart';
+import 'package:open_memex_app/src/mobile/mind_map/mobile_map_slots.dart';
 import 'package:open_memex_app/src/mobile/mind_map/mobile_map_view.dart';
 import 'package:open_memex_app/src/state/mind_map_view_providers.dart'
     show MindMapViewport;
@@ -280,7 +281,11 @@ void main() {
     testWidgets(
       'with the edit slot null a tap on the selected node keeps it selected',
       (tester) async {
-        final rig = await pumpMobileMap(tester);
+        // #373 fills the edit slot by default: null it here (TEST-CHANGE).
+        final rig = await pumpMobileMap(
+          tester,
+          overrides: [mobileMapEditSlotProvider.overrideWithValue(null)],
+        );
         await rig.selectNode('2.0');
         await tester.pump(const Duration(milliseconds: 400));
         await tapMapNode(tester, '2.0');

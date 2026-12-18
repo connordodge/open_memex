@@ -109,14 +109,16 @@ void main() {
         final semantics = tester.ensureSemantics();
         final enabled = _data(tester, find.byKey(wi263NotesNewKey));
         expect(enabled.flagsCollection.isEnabled, Tristate.none);
-        expect(enabled.hint, isEmpty);
+        // #373 (TEST-CHANGE, pack 373): the "+" opens the New menu.
+        expect(enabled.hint, 'Opens a menu');
+        expect(enabled.label, 'New');
 
         await rig.goOffline(tester);
 
         final plus = shown(find.byKey(wi263NotesNewKey));
         final node = tester.getSemantics(plus);
         final data = node.getSemanticsData();
-        expect(data.label, 'New note');
+        expect(data.label, 'New');
         expect(data.flagsCollection.isButton, isTrue);
         expect(data.flagsCollection.isEnabled, Tristate.isFalse);
         expect(data.hint, wi263Offline);
@@ -272,6 +274,7 @@ void main() {
         final rig = await pumpNoteActions(tester);
         await rig.tapTab(tester, MobileTab.notes);
         await tapShown(tester, find.byKey(wi263NotesNewKey));
+        await tapShown(tester, find.byKey(const Key('mobile-notes-new-note')));
         final semantics = tester.ensureSemantics();
 
         _expectDisabled(_button(tester, 'Create'), '', 'Create empty');
@@ -539,6 +542,7 @@ void main() {
       final rig = await pumpNoteActions(tester);
       await rig.tapTab(tester, MobileTab.notes);
       await tapShown(tester, find.byKey(wi263NotesNewKey));
+      await tapShown(tester, find.byKey(const Key('mobile-notes-new-note')));
       final scroll = find
           .ancestor(
             of: shown(find.byKey(wi263NewNoteTitleKey)),

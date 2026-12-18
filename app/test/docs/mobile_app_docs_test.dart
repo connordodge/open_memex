@@ -358,7 +358,8 @@ void main() {
         r'a photo you add while the server cannot be reached waits with its note',
         'a photo added offline waits with its note',
       );
-      expect(_mobileFile('lists/notes_list.dart'), contains("'New note'"));
+      // #373 (TEST-CHANGE): New note is an item of the Notes "+" menu.
+      expect(_mobileFile('lists/new_menu.dart'), contains("'New note'"));
       expect(_mobileFile('editor/accessory_bar.dart'), contains("'Add photo'"));
     });
 
