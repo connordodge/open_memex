@@ -70,7 +70,7 @@ Future<void> _wi365Read(HostedHarness h) async {
 http.Response _wi365Info(http.Request request, List<String> features) =>
     fakeJsonResponse(request, 200, {
       'api_version': kApiVersion,
-      'server_version': '0.11.0',
+      'server_version': '0.12.0',
       'features': features,
     });
 
