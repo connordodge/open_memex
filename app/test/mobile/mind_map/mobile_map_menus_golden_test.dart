@@ -17,8 +17,8 @@
 // The map under the scrim (the screen outside the overlay) is laid out with
 // the boards' text widths and panned to the board's anchor card, as #372's
 // goldens do, and held to 3% (L-C4-Q1) on P7 and P8. On P3 and P3b it is
-// reported only: the boards place the other cards by hand, 2-3 px off A3's
-// layout, so it measures 5.64% and 4.44%, a question for the lead.
+// held to 6% (ruling L-C4-Q4): the boards place the other cards by hand,
+// 2-3 px off A3's layout, so it measures 5.64% and 4.44%.
 //
 // This file does not call holdFontFetches(): flutter_test_config.dart
 // preloads the bundled fonts.
@@ -180,6 +180,11 @@ const _overlayBound = 6.0;
 
 /// L-C4-Q1's bound for the map under the scrim (percent).
 const _mapBound = 3.0;
+
+/// Ruling L-C4-Q4's bound for the map under the P3 and P3b scrims (percent):
+/// the boards place the other cards by hand, 2-3 px off A3's layout, so the
+/// map there measures 5.64% (P3) and 4.44% (P3b).
+const _scrimMapBound = 6.0;
 
 /// L-C4-Q1's geometry guard: every box and label edge is within 2 px of the
 /// board.
@@ -365,8 +370,12 @@ void main() {
         matchesGoldenFile('goldens/mobile_map_menus_p3.png'),
       );
       await _mismatch(tester, rig, 'P3-node-menu', _screen);
-      // The map under the scrim is reported only: see the header.
-      await _mismatchOutside(tester, rig, 'P3-node-menu', _p3Sheet);
+      final map = await _mismatchOutside(tester, rig, 'P3-node-menu', _p3Sheet);
+      expect(
+        map,
+        lessThanOrEqualTo(_scrimMapBound),
+        reason: 'L-C4-Q4 map under the scrim',
+      );
       final sheet = await _mismatch(tester, rig, 'P3-node-menu', _p3Sheet);
       expect(sheet, lessThanOrEqualTo(_overlayBound), reason: 'L-C4-Q1');
       semantics.dispose();
@@ -404,8 +413,12 @@ void main() {
       );
       const board = 'P3b-move-no-drag-voiceover-path';
       await _mismatch(tester, rig, board, _screen);
-      // The map under the scrim is reported only: see the header.
-      await _mismatchOutside(tester, rig, board, _p3bSheet);
+      final map = await _mismatchOutside(tester, rig, board, _p3bSheet);
+      expect(
+        map,
+        lessThanOrEqualTo(_scrimMapBound),
+        reason: 'L-C4-Q4 map under the scrim',
+      );
       final sheet = await _mismatch(tester, rig, board, _p3bSheet);
       expect(sheet, lessThanOrEqualTo(_overlayBound), reason: 'L-C4-Q1');
       semantics.dispose();
