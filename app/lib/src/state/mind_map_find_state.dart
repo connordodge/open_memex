@@ -19,6 +19,7 @@ class MindMapFindState {
     this.index,
     this.focusRequest = 0,
     this.moves = 0,
+    this.doc,
   });
 
   /// Whether the Find bar shows.
@@ -42,6 +43,10 @@ class MindMapFindState {
   /// the map that keeps the current match raises nothing.
   final int moves;
 
+  /// The document [matches] were found in; null when unknown (then they
+  /// are taken to be the given document's). See [mindMapFindSynced].
+  final MindMapDocument? doc;
+
   /// The current match's index path, or null.
   List<int>? get current {
     final i = index;
@@ -55,6 +60,7 @@ class MindMapFindState {
     int? Function()? index,
     int? focusRequest,
     int? moves,
+    MindMapDocument? doc,
   }) => MindMapFindState(
     open: open ?? this.open,
     query: query ?? this.query,
@@ -62,6 +68,7 @@ class MindMapFindState {
     index: index == null ? this.index : index(),
     focusRequest: focusRequest ?? this.focusRequest,
     moves: moves ?? this.moves,
+    doc: doc ?? this.doc,
   );
 }
 
@@ -76,34 +83,13 @@ class MindMapFindNotifier
     ref.listen<MindMapDocument>(
       mindMapControllerProvider(noteId).select((s) => s.doc),
       (_, doc) {
-        if (state.open) state = _matched(state, doc, keep: true);
+        state = mindMapFindSynced(state, doc);
       },
     );
     return const MindMapFindState();
   }
 
   MindMapDocument get _doc => ref.read(mindMapControllerProvider(arg)).doc;
-
-  /// [s] with its matches found again in [doc]. [keep]: stay on the current
-  /// match's node when it still matches (else the nearest index); otherwise
-  /// the first match.
-  static MindMapFindState _matched(
-    MindMapFindState s,
-    MindMapDocument doc, {
-    required bool keep,
-  }) {
-    final matches = findMatches(doc, s.query);
-    int? index;
-    if (matches.isNotEmpty) {
-      index = 0;
-      final before = s.current;
-      if (keep && before != null) {
-        final i = matches.indexWhere((m) => _samePath(m, before));
-        index = i >= 0 ? i : (s.index ?? 0).clamp(0, matches.length - 1);
-      }
-    }
-    return s._copy(matches: matches, index: () => index);
-  }
 
   /// Opens the bar on the last query and focuses its field; on an open bar
   /// it focuses the field again.
@@ -112,7 +98,7 @@ class MindMapFindNotifier
       state = state._copy(focusRequest: state.focusRequest + 1);
       return;
     }
-    final opened = _matched(
+    final opened = _rematched(
       state._copy(open: true, focusRequest: state.focusRequest + 1),
       _doc,
       keep: true,
@@ -125,7 +111,7 @@ class MindMapFindNotifier
   /// Sets the query; the matches follow it and the first is current.
   void setQuery(String query) {
     if (query == state.query && state.open) return;
-    final next = _matched(state._copy(query: query), _doc, keep: false);
+    final next = _rematched(state._copy(query: query), _doc, keep: false);
     state = next.current == null ? next : next._copy(moves: next.moves + 1);
   }
 
@@ -164,6 +150,91 @@ final mindMapFindStateProvider = NotifierProvider.autoDispose
       MindMapFindNotifier.new,
     );
 
+/// [find] with its matches found again in [doc] when they were found in
+/// another document (an edit, here or elsewhere, while the bar is open; AC
+/// 11): the current match stays on the same node while it still matches,
+/// found by its node-text path and its place among the matches with that
+/// path, so an earlier sibling added, deleted or moved never moves it to
+/// another node. A node whose own text or an ancestor's changed is found
+/// by its index path, else the current index (clamped) stays. [find] itself
+/// while the bar is closed or its matches are already [doc]'s. Raises no
+/// move (nothing is centred). The hosts read Find through this, so a
+/// relayout that runs before Find's own listener never shows a stale match.
+MindMapFindState mindMapFindSynced(MindMapFindState find, MindMapDocument doc) {
+  final had = find.doc;
+  if (!find.open || had == null || identical(had, doc)) return find;
+  return _rematched(find, doc, keep: true);
+}
+
+/// [s] with its matches found in [doc]: [keep] stays on the current
+/// match's node (see [mindMapFindSynced]); otherwise the first match.
+MindMapFindState _rematched(
+  MindMapFindState s,
+  MindMapDocument doc, {
+  required bool keep,
+}) {
+  final matches = findMatches(doc, s.query);
+  int? index;
+  if (matches.isNotEmpty) {
+    index = 0;
+    final before = s.current;
+    if (keep && before != null) {
+      index =
+          _sameNode(s, before, doc, matches) ??
+          _indexOf(matches, before) ??
+          (s.index ?? 0).clamp(0, matches.length - 1);
+    }
+  }
+  return s._copy(matches: matches, index: () => index, doc: doc);
+}
+
+/// The index into [matches] (found in [doc]) of the node [s]'s current
+/// match [before] named in the document [s] was found in: the same
+/// node-text path, the same place among the matches with that path (else
+/// the last of them). Null when [s] has no document or no match has that
+/// path.
+int? _sameNode(
+  MindMapFindState s,
+  List<int> before,
+  MindMapDocument doc,
+  List<List<int>> matches,
+) {
+  final had = s.doc;
+  if (had == null) return null;
+  final node = findNodeAt(had, before);
+  if (node == null) return null;
+  final text = node.textPath;
+  var place = 0;
+  final current = s.index ?? 0;
+  for (var i = 0; i < current && i < s.matches.length; i++) {
+    final other = findNodeAt(had, s.matches[i]);
+    if (other != null && _sameText(other.textPath, text)) place++;
+  }
+  int? last;
+  var seen = 0;
+  for (var i = 0; i < matches.length; i++) {
+    final other = findNodeAt(doc, matches[i]);
+    if (other == null || !_sameText(other.textPath, text)) continue;
+    if (seen == place) return i;
+    seen++;
+    last = i;
+  }
+  return last;
+}
+
+int? _indexOf(List<List<int>> matches, List<int> path) {
+  final i = matches.indexWhere((m) => _samePath(m, path));
+  return i < 0 ? null : i;
+}
+
+bool _sameText(List<String> a, List<String> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
 bool _samePath(List<int> a, List<int> b) {
   if (a.length != b.length) return false;
   for (var i = 0; i < a.length; i++) {
@@ -179,8 +250,9 @@ MindMapNode? mindMapFindCurrentNode(
   MindMapFindState find,
   MindMapDocument doc,
 ) {
-  final path = find.current;
-  if (!find.open || path == null) return null;
+  final synced = mindMapFindSynced(find, doc);
+  final path = synced.current;
+  if (!synced.open || path == null) return null;
   return findNodeAt(doc, path);
 }
 
@@ -227,9 +299,10 @@ MindMapNode? mindMapFindOpenedFold(
 /// input is never touched.
 MindMapDecorations mindMapFindDecorations(
   MindMapDecorations base,
-  MindMapFindState find,
+  MindMapFindState given,
   MindMapDocument doc,
 ) {
+  final find = mindMapFindSynced(given, doc);
   if (!find.open || find.matches.isEmpty) return base;
   final current = find.current;
   final currentKey = current == null ? null : _keyOf(current);
@@ -245,6 +318,19 @@ MindMapDecorations mindMapFindDecorations(
     currentMatch: currentKey,
   );
 }
+
+/// [d] without its live-change glow: what a map painter draws under the
+/// fading glow layer. The selection, the edit, a drag's dim and Find's
+/// looks stay, so a glow fading out never fades Find's outlines with it.
+MindMapDecorations mindMapWithoutGlow(MindMapDecorations d) =>
+    MindMapDecorations(
+      selected: d.selected,
+      editing: d.editing,
+      findMatches: d.findMatches,
+      currentMatch: d.currentMatch,
+      matchRanges: d.matchRanges,
+      dimmed: d.dimmed,
+    );
 
 /// Whether [a] and [b] draw Find the same: a painter repaints otherwise.
 bool mindMapSameFindLooks(MindMapDecorations a, MindMapDecorations b) {

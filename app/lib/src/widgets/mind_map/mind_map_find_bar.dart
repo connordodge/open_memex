@@ -36,6 +36,7 @@ class _BarMetrics {
     required this.textGap,
     required this.textSize,
     required this.counterWidth,
+    required this.counterMax,
     required this.counterGap,
     required this.buttonGap,
     required this.button,
@@ -50,7 +51,8 @@ class _BarMetrics {
   final double padLeft;
   final double padRight;
 
-  /// The field's width; null: it takes the room the rest leaves.
+  /// The field's width in the pack (it gives way to a wide counter); null:
+  /// it takes the room the rest leaves.
   final double? fieldWidth;
   final double fieldHeight;
   final double fieldRadius;
@@ -60,7 +62,12 @@ class _BarMetrics {
   /// From the search glyph's right edge to the text.
   final double textGap;
   final double textSize;
+
+  /// The counter's width in the pack; it grows for a longer count (`12 of
+  /// 14`) or a larger text scale, the field giving way, up to
+  /// [counterMax].
   final double counterWidth;
+  final double counterMax;
 
   /// From the field to the counter.
   final double counterGap;
@@ -71,6 +78,24 @@ class _BarMetrics {
   final double buttonRadius;
   final double hitWidth;
   final double hitHeight;
+
+  /// The three buttons' hit areas and the gaps between them.
+  double get _buttons =>
+      3 * hitWidth + (hitWidth == button ? 2 * buttonGap : 0);
+
+  /// The counter's least width: on the desktop it takes the room between
+  /// the 170.59 field and the buttons (42 and the 7.41 the pack leaves
+  /// before the first button), so a count that fits keeps the field's width.
+  double get _counterMin {
+    final w = width;
+    final f = fieldWidth;
+    if (w == null || f == null) return counterWidth;
+    return w - padLeft - padRight - f - counterGap - _buttons;
+  }
+
+  /// From the counter to the first button's hit area, as laid out: the
+  /// desktop's room is inside [_counterMin].
+  double get _afterCounter => fieldWidth == null ? buttonGap : 0;
 
   /// Desktop, D3 cell 12: 330x42, field 170.59x32 at (7,5), counter 42
   /// wide 8 after the field, 24 px buttons 8 apart, the last 7 from the
@@ -89,6 +114,8 @@ class _BarMetrics {
     textGap: 7,
     textSize: 12.5,
     counterWidth: 42,
+    // The field keeps at least 96 of its 170.59.
+    counterMax: 42 + 7.41 + 170.59 - 96,
     counterGap: 8,
     buttonGap: 8,
     button: 24,
@@ -115,6 +142,7 @@ class _BarMetrics {
     textGap: 6,
     textSize: 13,
     counterWidth: 44,
+    counterMax: 96,
     counterGap: 8,
     buttonGap: 2,
     button: 32,
@@ -288,32 +316,43 @@ class _MindMapFindBarState extends ConsumerState<MindMapFindBar> {
                   padding: EdgeInsets.only(left: m.padLeft, right: m.padRight),
                   child: Row(
                     children: [
-                      if (m.fieldWidth case final w?)
-                        SizedBox(width: w, child: field)
-                      else
-                        Expanded(child: field),
+                      // The pack's width (desktop) whenever the count fits.
+                      Expanded(child: field),
                       SizedBox(width: m.counterGap),
-                      SizedBox(
+                      // A longer count or a larger text scale widens the
+                      // counter (the field gives way) and past its cap it
+                      // scales down: never a clipped, wrong number.
+                      ConstrainedBox(
                         key: const Key('mind-map-find-counter'),
-                        width: m.counterWidth,
-                        child: counter == null
-                            ? null
-                            : Text(
-                                counter,
-                                maxLines: 1,
-                                softWrap: false,
-                                overflow: TextOverflow.clip,
-                                style: OmType.mono(
-                                  size: 11.5,
-                                  height: 14 / 11.5,
-                                  color: stepping ? OmColors.fg1 : OmColors.fg2,
+                        constraints: BoxConstraints(
+                          minWidth: m._counterMin,
+                          maxWidth: m.counterMax,
+                        ),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          widthFactor: 1,
+                          heightFactor: 1,
+                          child: counter == null
+                              ? null
+                              : FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    counter,
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    style: OmType.mono(
+                                      size: 11.5,
+                                      height: 14 / 11.5,
+                                      color: stepping
+                                          ? OmColors.fg1
+                                          : OmColors.fg2,
+                                    ),
+                                  ),
                                 ),
-                              ),
+                        ),
                       ),
-                      if (m.fieldWidth != null)
-                        const Spacer()
-                      else
-                        SizedBox(width: m.buttonGap),
+                      SizedBox(width: m._afterCounter),
                       _FindButton(
                         boxKey: const Key('mind-map-find-previous'),
                         icon: LucideIcons.chevronUp,
@@ -560,7 +599,14 @@ class MindMapFindCentring {
   final AnimationController _controller;
   MindMapViewport? _from;
   MindMapViewport? _to;
+  MindMapViewport? _last;
   void Function(MindMapViewport viewport)? _set;
+
+  /// Whether the map still shows the last centring: it is running, or it
+  /// ended on [now] (the person has not panned or zoomed since). False
+  /// before the first centring.
+  bool holds(MindMapViewport now) =>
+      _last != null && (_controller.isAnimating || now == _last);
 
   /// Moves from [from] to [to] through [set] over [duration].
   void centre({
@@ -570,6 +616,7 @@ class MindMapFindCentring {
     required void Function(MindMapViewport viewport) set,
   }) {
     _controller.stop();
+    _last = to;
     if (duration <= Duration.zero || from == to) {
       _from = _to = null;
       set(to);

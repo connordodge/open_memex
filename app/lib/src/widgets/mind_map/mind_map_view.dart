@@ -949,10 +949,8 @@ class _MapPainter extends CustomPainter {
         canvas,
         layout,
         style,
-        decorations: MindMapDecorations(
-          selected: decorations.selected,
-          editing: decorations.editing,
-        ),
+        // #376: everything but the glow, Find's looks included.
+        decorations: mindMapWithoutGlow(decorations),
       );
       canvas.saveLayer(
         null,

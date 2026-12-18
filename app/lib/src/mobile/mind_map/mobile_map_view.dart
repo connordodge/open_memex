@@ -86,7 +86,7 @@ class MobileMapView extends ConsumerStatefulWidget {
 }
 
 class _MobileMapViewState extends ConsumerState<MobileMapView>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _reflow = AnimationController(vsync: this);
   late final AnimationController _fade = AnimationController(
     vsync: this,
@@ -99,6 +99,7 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
   final _findFocus = FocusNode(debugLabel: 'mobile-map-find');
   final _findBar = GlobalKey(debugLabel: 'mobile-map-find-bar');
   bool _findTyping = false;
+  bool _findRecentre = false;
   late final _findCentring = MindMapFindCentring(this);
 
   TextScaler? _scaler;
@@ -203,8 +204,10 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
     _findFocus.addListener(() {
       if (mounted && _findFocus.hasFocus != _findTyping) {
         setState(() => _findTyping = _findFocus.hasFocus);
+        _findRecentreSoon();
       }
     });
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final focus = FocusManager.instance.primaryFocus;
@@ -228,6 +231,7 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _glowTimer?.cancel();
     _findCentring.dispose();
     _mapFocus.dispose();
@@ -341,15 +345,48 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
     if (after.moves == before?.moves || card == null || visible == null) {
       return;
     }
+    _centreFind(card.rect, visible);
+  }
+
+  /// Centres map rect [card] in [visible], at once under Reduce Motion.
+  void _centreFind(Rect card, Rect visible) {
     final now = _now();
     _findCentring.centre(
       from: now,
-      to: mindMapFindCentred(now, card.rect, visible),
+      to: mindMapFindCentred(now, card, visible),
       duration: _reducedMotion
           ? Duration.zero
           : ref.read(mindMapAnimationConfigProvider).reflowDuration,
       set: _viewport.set,
     );
+  }
+
+  /// The soft keyboard rose, moved or fell (#376).
+  @override
+  void didChangeMetrics() => _findRecentreSoon();
+
+  /// Centres Find's current match again once the room it centres in has
+  /// changed (the field took or lost focus, so the sheet hid or showed; the
+  /// keyboard rose or fell), after the frame that lays the change out:
+  /// reopening Find on a kept query centres before the keyboard is up
+  /// (pack 376, AC 6). Nothing once the person panned or zoomed since.
+  void _findRecentreSoon() {
+    if (_findRecentre || !ref.read(mindMapFindStateProvider(_noteId)).open) {
+      return;
+    }
+    _findRecentre = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _findRecentre = false;
+      if (!mounted) return;
+      final path = ref.read(mindMapFindStateProvider(_noteId)).current;
+      final card = path == null ? null : _target?.nodes[_keyOf(path)];
+      final visible = _findVisible();
+      if (card == null || visible == null || !_findCentring.holds(_now())) {
+        return;
+      }
+      _centreFind(card.rect, visible);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   /// The map area Find centres in (map area coordinates): under the Find
@@ -1023,10 +1060,8 @@ class _PhoneMapPainter extends CustomPainter {
         canvas,
         layout,
         style,
-        decorations: MindMapDecorations(
-          selected: decorations.selected,
-          editing: decorations.editing,
-        ),
+        // #376: everything but the glow, Find's looks included.
+        decorations: mindMapWithoutGlow(decorations),
       );
       canvas.saveLayer(
         null,
