@@ -8,11 +8,13 @@ import '../../state/app_lifecycle.dart';
 import '../../state/editor_controller.dart';
 import '../../state/hosted_connection_state.dart';
 import '../../state/mobile/editor_focus.dart';
+import '../../state/mobile/mobile_map_chrome.dart';
 import '../../state/mobile/mobile_selection.dart';
 import '../../state/revision_poller.dart';
 import '../../state/tabs_state.dart' show VirtualTodayTab;
 import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
+import '../mind_map/mobile_map_screen.dart';
 import '../note/note_screen.dart';
 import 'mobile_banner.dart';
 import 'mobile_chrome.dart';
@@ -192,7 +194,9 @@ class _MobileShellState extends ConsumerState<MobileShell> {
             ],
           ),
         ),
-        if (!keyboardRow) const MobileTabBar(),
+        // It also hides while a map node is selected or dragged (#372, #375).
+        if (!keyboardRow && !ref.watch(mobileMapTabBarHiddenProvider))
+          const MobileTabBar(),
       ],
     );
   }
@@ -244,7 +248,7 @@ class _MobileShellState extends ConsumerState<MobileShell> {
                     icon: LucideIcons.chevronLeft,
                     label: 'Back',
                     color: OmColors.accent,
-                    onTap: () => unawaited(_selection.pop()),
+                    onTap: () => _topBarBack(top),
                   ),
                 const SizedBox(width: 8),
                 const Expanded(child: Center(child: MobileTabPill())),
@@ -308,12 +312,29 @@ class _MobileShellState extends ConsumerState<MobileShell> {
     );
   }
 
+  /// The top bar's Back: on a map note in Text view it returns to Map view
+  /// and leaves the stack as it is (#372, R67); otherwise it pops.
+  void _topBarBack(MobileStackEntry? top) {
+    if (top != null && ref.read(mobileNoteIsMapProvider(top.noteId))) {
+      final controller = _controller(top);
+      if (controller.mapText) {
+        controller.showMap();
+        return;
+      }
+    }
+    unawaited(_selection.pop());
+  }
+
   /// The top bar's right side: the note's search, "Edit" and "…" when the
   /// note column shows a note, else the root's actions and search.
   List<Widget> _topBarActions(MobileSelectionState selection) {
     final top = selection.top;
     if (top != null) {
       final controller = _controller(top);
+      // A map note: `Map | Text` and the map's `⋯` (#372).
+      if (ref.watch(mobileNoteIsMapProvider(top.noteId))) {
+        return mobileMapNavActions(top.noteId, controller);
+      }
       return [
         const MobileSearchButton(),
         NoteEditButton(controller: controller),
