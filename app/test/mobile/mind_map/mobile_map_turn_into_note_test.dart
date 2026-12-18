@@ -202,7 +202,7 @@ void main() {
         final (rig, routes) = await _pump(tester);
         routes
           ..rejectTitle = 'Time Out Market'
-          ..rejectMessage = 'add failed: title must not end with Market';
+          ..rejectMessage = 'title must not end with Market';
         await wi374OpenNodeMenu(rig, '1.0');
         await rig.tapKey('mobile-map-node-turn');
         await rig.fireDebounce();

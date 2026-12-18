@@ -221,14 +221,14 @@ void main() {
         await rig.fireDebounce();
         expect(rig.patches(), hasLength(2), reason: '1 PATCH for the undo');
         expect(mapNode('3.0'), findsOneWidget, reason: 'See unfolded');
-        expect(rig.ms().viewState.collapsed, isNot(contains(['See'])));
+        expect(rig.ms().viewState.collapsed, isNot(contains(equals(['See']))));
 
         await wi374ReopenNodeMenu(rig);
         expect(wi374Enabled(tester, 'mobile-map-node-redo'), isTrue);
         await rig.tapKey('mobile-map-node-redo');
         await rig.fireDebounce();
         expect(rig.patches(), hasLength(3));
-        expect(rig.ms().viewState.collapsed, contains(['See']));
+        expect(rig.ms().viewState.collapsed, contains(equals(['See'])));
         expect(rig.ms().undoLabel, 'Fold “See”');
         semantics.dispose();
       },
@@ -327,6 +327,9 @@ void main() {
       tester,
     ) async {
       final rig = await pumpMobileMap(tester);
+      // The pump has no safe area: the board's y102 holds for the golden pump
+      // (54 top inset); here the first card starts 4 below the nav bar ⋯.
+      final more = tester.getRect(rig.byKey('mobile-map-more'));
       await wi374OpenMapMenu(rig);
       for (final key in wi374MapRows) {
         final r = tester.getRect(rig.byKey(key));
@@ -334,7 +337,11 @@ void main() {
         expect(r.width, closeTo(259, 2), reason: '$key width');
         expect(r.height, closeTo(46, 1), reason: '$key height');
       }
-      expect(wi374Top(tester, 'mobile-map-menu-undo'), closeTo(102, 2));
+      expect(
+        wi374Top(tester, 'mobile-map-menu-undo'),
+        closeTo(more.bottom + 4 + 1, 1),
+        reason: 'the first card sits 4 below the ⋯ (1 px border)',
+      );
     }, variant: _ios);
 
     testWidgets(
@@ -350,14 +357,14 @@ void main() {
 
         await rig.tapKey('mobile-map-menu-undo');
         await rig.fireDebounce();
-        expect(rig.ms().viewState.collapsed, isNot(contains(['See'])));
+        expect(rig.ms().viewState.collapsed, isNot(contains(equals(['See']))));
         expect(rig.patches(), hasLength(2));
 
         await wi374OpenMapMenu(rig);
         expect(wi374Enabled(tester, 'mobile-map-menu-redo'), isTrue);
         await rig.tapKey('mobile-map-menu-redo');
         await rig.fireDebounce();
-        expect(rig.ms().viewState.collapsed, contains(['See']));
+        expect(rig.ms().viewState.collapsed, contains(equals(['See'])));
         expect(rig.patches(), hasLength(3));
         semantics.dispose();
       },

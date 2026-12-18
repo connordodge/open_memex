@@ -121,7 +121,7 @@ void main() {
         ]);
         expect(rig.ms().selection, [2], reason: 'the selection restored');
         expect(rig.ms().undoLabel, 'Fold “See”', reason: 'one step undone');
-        expect(rig.ms().viewState.collapsed, contains(['See']));
+        expect(rig.ms().viewState.collapsed, contains(equals(['See'])));
         expect(rig.notes.notes[mobileMapId]!.body, lisbonBody(ginjinha: false));
         semantics.dispose();
       },

@@ -167,7 +167,11 @@ void main() {
       'with both slots null Child Sibling and More are disabled and call nothing',
       (tester) async {
         final semantics = tester.ensureSemantics();
-        final rig = await pumpMobileMap(tester);
+        // #374 fills the menu slot by default: pin it null here.
+        final rig = await pumpMobileMap(
+          tester,
+          overrides: MobileMapSlotLog().overrides(edit: false, menu: false),
+        );
         await rig.selectNode('2.0');
         final body = rig.editorState.contentMd;
         for (final key in [

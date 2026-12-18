@@ -159,7 +159,11 @@ void main() {
       'the map nav bar shows back and the Map Text toggle with Map selected and no search Edit or more',
       (tester) async {
         final semantics = tester.ensureSemantics();
-        final rig = await pumpMobileMap(tester);
+        // #374 fills the menu slot by default: pin it null here.
+        final rig = await pumpMobileMap(
+          tester,
+          overrides: MobileMapSlotLog().overrides(edit: false, menu: false),
+        );
         _expectMapView(rig);
 
         expect(

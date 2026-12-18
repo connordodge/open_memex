@@ -11,8 +11,10 @@
 // mismatch` line for the PR body: the percentage of pixels whose channels
 // differ from the board PNG by more than 24/255 (pack 357's rule). The
 // overlay each board adds (the menu sheet, the Move… sheet, the snackbar,
-// the menu cards) must stay within pack 357's 3% (ruling L-C2-Q2); the
-// whole screen, whose map the boards place by hand, is reported only.
+// the menu cards) is held to 6% (ruling L-C4-Q1: no measurer injects widths
+// for these real-font labels), guarded against a hidden layout bug by exact
+// geometry and colour checks (within 2 px: `_expectBoxes`, `_expectLabel`);
+// the whole screen, whose map the boards place by hand, is reported only.
 //
 // This file does not call holdFontFetches(): flutter_test_config.dart
 // preloads the bundled fonts.
@@ -22,6 +24,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/theme/colors.dart';
 
 import '../../support/mobile_map_pump.dart';
 import '../../support/wi374_map_menus.dart';
@@ -122,6 +125,77 @@ const _p7Snackbar = Rect.fromLTWH(12, 692, 366, 48);
 /// 6 gaps).
 const _p8Cards = Rect.fromLTRB(120, 102, 380, 542);
 
+/// L-C4-Q1's overlay bound (percent): the overlays' real-font labels are not
+/// measured, so their region may differ from the board by up to 6%.
+const _overlayBound = 6.0;
+
+/// L-C4-Q1's geometry guard: every box and label edge is within 2 px of the
+/// board.
+const _guard = 2.0;
+
+/// Fails unless each widget with a Key of [boxes] is within [_guard] of its
+/// board rect (sketch-spec of the board).
+void _expectBoxes(
+  WidgetTester tester,
+  MobileMapRig rig,
+  Map<String, Rect> boxes,
+) {
+  boxes.forEach((key, board) {
+    final at = rig.byKey(key);
+    expect(at, findsOneWidget, reason: '$key is shown');
+    final r = tester.getRect(at);
+    expect(r.left, closeTo(board.left, _guard), reason: '$key left');
+    expect(r.top, closeTo(board.top, _guard), reason: '$key top');
+    expect(r.right, closeTo(board.right, _guard), reason: '$key right');
+    expect(r.bottom, closeTo(board.bottom, _guard), reason: '$key bottom');
+  });
+}
+
+/// Fails unless the first text under [key] starts [left] from the screen's
+/// left edge (within [_guard]) in [color].
+void _expectLabel(
+  WidgetTester tester,
+  MobileMapRig rig,
+  String key, {
+  required double left,
+  required Color color,
+}) {
+  final label = find
+      .descendant(of: rig.byKey(key), matching: find.byType(Text))
+      .first;
+  expect(tester.getRect(label).left, closeTo(left, _guard), reason: key);
+  expect(
+    tester.widget<Text>(label).style?.color,
+    color,
+    reason: '$key label colour',
+  );
+}
+
+/// Fails unless the last text under [key] (the row's detail) is `fg2`.
+void _expectDetail(WidgetTester tester, MobileMapRig rig, String key) {
+  final detail = find
+      .descendant(of: rig.byKey(key), matching: find.byType(Text))
+      .last;
+  expect(
+    tester.widget<Text>(detail).style?.color,
+    OmColors.fg2,
+    reason: '$key detail colour',
+  );
+}
+
+/// Board rects of a column of [keys] at [x1]..[x2], [height] high, from
+/// [tops].
+Map<String, Rect> _rows(
+  List<String> keys,
+  List<double> tops,
+  double x1,
+  double x2,
+  double height,
+) => {
+  for (var i = 0; i < keys.length; i++)
+    keys[i]: Rect.fromLTRB(x1, tops[i], x2, tops[i] + height),
+};
+
 Future<MobileMapRig> _pump(WidgetTester tester) async {
   final rig = await pumpMobileMap(
     tester,
@@ -160,12 +234,37 @@ void main() {
   tearDownAll(() => goldenFileComparator = previous!);
 
   testWidgets(
-    'the P3 node menu matches its golden and board P3 within tolerance',
+    'the P3 node menu matches its golden and board P3 within 6 percent',
     (tester) async {
+      final semantics = tester.ensureSemantics();
       final rig = await _pump(tester);
       await _foldSee(rig);
       await wi374OpenNodeMenu(rig, '2.0');
       expect(tester.getRect(rig.byKey(wi374NodeMenu)).top, closeTo(390, 1));
+      _expectBoxes(tester, rig, {
+        wi374NodeMenu: const Rect.fromLTRB(0, 390, 390, 844),
+        ..._rows(
+          wi374NodeRows,
+          [453, 501, 549, 597, 655, 703, 761],
+          13,
+          377,
+          48,
+        ),
+      });
+      for (final key in wi374NodeRows) {
+        _expectLabel(
+          tester,
+          rig,
+          key,
+          left: 57,
+          color: key == 'mobile-map-node-delete'
+              ? OmColors.danger
+              : wi374Enabled(tester, key)
+              ? OmColors.fg0
+              : OmColors.fg3,
+        );
+      }
+      _expectDetail(tester, rig, 'mobile-map-node-delete');
 
       await expectLater(
         find.byType(MaterialApp),
@@ -173,16 +272,33 @@ void main() {
       );
       await _mismatch(tester, rig, 'P3-node-menu', _screen);
       final sheet = await _mismatch(tester, rig, 'P3-node-menu', _p3Sheet);
-      expect(sheet, lessThanOrEqualTo(3.0), reason: 'pack 357 tolerance');
+      expect(sheet, lessThanOrEqualTo(_overlayBound), reason: 'L-C4-Q1');
+      semantics.dispose();
     },
     variant: _ios,
   );
 
   testWidgets(
-    'the P3b Move sheet matches its golden and board P3b within tolerance',
+    'the P3b Move sheet matches its golden and board P3b within 6 percent',
     (tester) async {
+      final semantics = tester.ensureSemantics();
       final rig = await _pump(tester);
       await wi374OpenMove(rig, '2.1');
+      _expectBoxes(
+        tester,
+        rig,
+        _rows(wi374MoveRows, [569, 617, 665, 713, 761], 13, 377, 48),
+      );
+      for (final key in wi374MoveRows) {
+        _expectLabel(
+          tester,
+          rig,
+          key,
+          left: 57,
+          color: wi374Enabled(tester, key) ? OmColors.fg0 : OmColors.fg3,
+        );
+        _expectDetail(tester, rig, key);
+      }
 
       await expectLater(
         find.byType(MaterialApp),
@@ -191,14 +307,16 @@ void main() {
       const board = 'P3b-move-no-drag-voiceover-path';
       await _mismatch(tester, rig, board, _screen);
       final sheet = await _mismatch(tester, rig, board, _p3bSheet);
-      expect(sheet, lessThanOrEqualTo(3.0), reason: 'pack 357 tolerance');
+      expect(sheet, lessThanOrEqualTo(_overlayBound), reason: 'L-C4-Q1');
+      semantics.dispose();
     },
     variant: _ios,
   );
 
   testWidgets(
-    'the P7 delete snackbar matches its golden and board P7 within tolerance',
+    'the P7 delete snackbar matches its golden and board P7 within 6 percent',
     (tester) async {
+      final semantics = tester.ensureSemantics();
       final rig = await _pump(tester);
       await wi374OpenNodeMenu(rig, '2');
       await rig.tapKey('mobile-map-node-delete');
@@ -207,6 +325,9 @@ void main() {
       expect(bar.top, closeTo(_p7Snackbar.top, 1));
       expect(bar.width, closeTo(_p7Snackbar.width, 0.5));
       expect(bar.height, closeTo(_p7Snackbar.height, 0.5));
+      _expectBoxes(tester, rig, {
+        wi374SnackbarUndo: const Rect.fromLTRB(302, 692, 378, 740),
+      });
 
       await expectLater(
         find.byType(MaterialApp),
@@ -215,19 +336,44 @@ void main() {
       const board = 'P7-undo-snackbar-after-delete';
       await _mismatch(tester, rig, board, _screen);
       final snack = await _mismatch(tester, rig, board, _p7Snackbar);
-      expect(snack, lessThanOrEqualTo(3.0), reason: 'pack 357 tolerance');
+      expect(snack, lessThanOrEqualTo(_overlayBound), reason: 'L-C4-Q1');
+      semantics.dispose();
     },
     variant: _ios,
   );
 
   testWidgets(
-    'the P8 map menu matches its golden and board P8 within tolerance',
+    'the P8 map menu matches its golden and board P8 within 6 percent',
     (tester) async {
+      final semantics = tester.ensureSemantics();
       final rig = await _pump(tester);
       await _foldSee(rig);
       rig.map().clearSelection();
       await rig.settle();
       await wi374OpenMapMenu(rig);
+      _expectBoxes(tester, rig, {
+        wi374MapMenu: const Rect.fromLTRB(120, 102, 380, 542),
+        ..._rows(
+          wi374MapRows,
+          [103, 149, 203, 249, 295, 341, 395, 441, 495],
+          121,
+          379,
+          46,
+        ),
+      });
+      for (final key in wi374MapRows) {
+        _expectLabel(
+          tester,
+          rig,
+          key,
+          left: 165,
+          color: key == 'mobile-map-menu-delete'
+              ? OmColors.danger
+              : wi374Enabled(tester, key)
+              ? OmColors.fg0
+              : OmColors.fg3,
+        );
+      }
 
       await expectLater(
         find.byType(MaterialApp),
@@ -236,7 +382,8 @@ void main() {
       const board = 'P8-map-menu-undo-export';
       await _mismatch(tester, rig, board, _screen);
       final cards = await _mismatch(tester, rig, board, _p8Cards);
-      expect(cards, lessThanOrEqualTo(3.0), reason: 'pack 357 tolerance');
+      expect(cards, lessThanOrEqualTo(_overlayBound), reason: 'L-C4-Q1');
+      semantics.dispose();
     },
     variant: _ios,
   );

@@ -723,8 +723,11 @@ class MobileMapSlotLog {
   final List<String> menus = [];
 
   /// Overrides filling the edit slot (unless [edit] is false) and the menu
-  /// slot (unless [menu] is false) with recorders.
+  /// slot (unless [menu] is false) with recorders. A slot left out stays
+  /// null: #374 fills the menu slot by default, so [menu] false pins it
+  /// null explicitly.
   List<Override> overrides({bool edit = true, bool menu = true}) => [
+    if (!menu) mobileMapMenuSlotProvider.overrideWithValue(null),
     if (edit)
       mobileMapEditSlotProvider.overrideWithValue(
         (context, noteId, path, action) =>

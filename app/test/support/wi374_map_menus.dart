@@ -79,7 +79,7 @@ class Wi374Routes {
   /// A `POST /notes` with this title answers the server's title error
   /// (400 `invalid_title`, [rejectMessage]).
   String? rejectTitle;
-  String rejectMessage = 'add failed: title must not start with a hash';
+  String rejectMessage = 'title must not start with a hash';
 
   /// The decoded bodies of every `POST /notes`, refused ones included.
   List<Map<String, Object?>> get posts => [
