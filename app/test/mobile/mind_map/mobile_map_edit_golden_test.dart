@@ -139,11 +139,14 @@ void _expectRect(
   double? height,
   double? centreX,
   double tolerance = 2,
+  double? topTolerance,
 }) {
   expect(finder, findsOneWidget, reason: what);
   final r = tester.getRect(finder);
   if (left != null) expect(r.left, closeTo(left, tolerance), reason: what);
-  if (top != null) expect(r.top, closeTo(top, tolerance), reason: what);
+  if (top != null) {
+    expect(r.top, closeTo(top, topTolerance ?? tolerance), reason: what);
+  }
   if (width != null) expect(r.width, closeTo(width, tolerance), reason: what);
   if (height != null) {
     expect(r.height, closeTo(height, tolerance), reason: what);
@@ -342,10 +345,12 @@ void main() {
         width: 180.8,
         height: 54,
         tolerance: 3,
+        // The board draws the card 3.5 px above the canvas centre (L-C3-Q1).
+        topTolerance: 4,
       );
       final hint = tester.getRect(rig.newHint);
       expect(hint.center.dx, closeTo(195, 2), reason: 'hint centred');
-      expect(hint.top, closeTo(440, 3), reason: 'hint at y440');
+      expect(hint.top, closeTo(440, 4), reason: 'hint at y440 (L-C3-Q1)');
       _expectBarGeometry(tester, rig);
 
       await expectLater(
