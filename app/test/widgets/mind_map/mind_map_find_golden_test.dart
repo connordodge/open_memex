@@ -63,16 +63,18 @@ const _boardArea = Rect.fromLTWH(1, 25, 598, 254);
 /// The app's map area size for both cells.
 const _area = Size(600, 255);
 
-/// The bound (%) for the shipped-font checks (the map alone measured 6.1% on
-/// cell 12 and 4.7% on cell 13 with Find open; see the header).
-const _realFontBound = 7.5;
+/// The bound (%) for the shipped-font checks (lead ruling L-C6-Q3: 9%;
+/// the map alone measured 6.1% on cell 12 and 4.7% on cell 13 with Find
+/// open; see the header).
+const _realFontBound = 9.0;
 
 /// The bound (%) for the board-width checks over the whole map area, bar
 /// included. The board's map alone, with the bar's rect left out, already
 /// measures 3.50% (cell 12) and 3.96% (cell 13): A3's painter draws the find
 /// outline about 1 px closer than the board does, and board cell 13 keeps
 /// Miradouros at its folded card width. Find itself is held to
-/// [_findShareBound] on top of that.
+/// [_findShareBound] on top of that. Pack 357 asked for 3%; lead ruling
+/// L-C6-Q3 set 5% (3.82% on cell 12 and 4.25% on cell 13 measured).
 const _boardBound = 5.0;
 
 /// The most (percentage points) that opening Find may add to the board
@@ -491,7 +493,7 @@ void main() {
   tearDownAll(() => goldenFileComparator = previous!);
 
   testWidgets(
-    'the D3 cell 12 Find in map matches its golden and the board within 3 percent',
+    'the D3 cell 12 Find in map matches its golden and the board within 5 percent',
     (tester) async {
       final h = await _cell12(tester, widths: _cell12Widths);
 
@@ -562,7 +564,7 @@ void main() {
   );
 
   testWidgets(
-    'the D3 cell 13 folded match matches its golden and the board within 3 percent',
+    'the D3 cell 13 folded match matches its golden and the board within 5 percent',
     (tester) async {
       final h = await _cell13(tester, widths: _cell13Widths);
 
