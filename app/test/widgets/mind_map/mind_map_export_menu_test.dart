@@ -25,11 +25,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_edits.dart';
+import 'package:open_memex_app/src/mind_map/mind_map_find.dart' show revealFor;
 import 'package:open_memex_app/src/mind_map/mind_map_export.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_layout.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_paint.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_view_state.dart';
 import 'package:open_memex_app/src/state/file_revealer.dart';
+import 'package:open_memex_app/src/state/find_in_note_state.dart';
 import 'package:open_memex_app/src/state/mind_map_export.dart';
 import 'package:open_memex_app/src/state/mind_map_export_sink.dart';
 import 'package:open_memex_app/src/state/mind_map_view_providers.dart';
@@ -45,6 +47,22 @@ const _menu = Key('mind-map-export-menu');
 const _png = Key('mind-map-export-png');
 const _pdf = Key('mind-map-export-pdf');
 
+/// Graça market sits outside the folded Miradouros; Graça inside it (the
+/// fold #376's find tests use). The second `graça` match is the folded one.
+const _findFoldBody =
+    '- Eat & drink\n'
+    '  - Graça market\n'
+    '- See\n'
+    '  - Miradouros\n'
+    '    - Graça\n'
+    '    - Senhora do Monte\n';
+
+final _findFoldState = MindMapViewState(
+  collapsed: const [
+    ['See', 'Miradouros'],
+  ],
+);
+
 class _Rig {
   _Rig(this.h, this.sink, this.revealer);
 
@@ -55,12 +73,19 @@ class _Rig {
   WidgetTester get tester => h.tester;
 }
 
-Future<_Rig> _pump(WidgetTester tester, {String title = lisbonTitle}) async {
+Future<_Rig> _pump(
+  WidgetTester tester, {
+  String title = lisbonTitle,
+  String? body,
+  MindMapViewState? viewState,
+}) async {
   final sink = Wi377FakeSink();
   final revealer = FakeFileRevealer();
   final h = await pumpMindMap(
     tester,
     title: title,
+    body: body,
+    viewState: viewState,
     overrides: [
       mapExportSinkProvider.overrideWithValue(sink),
       fileRevealerProvider.overrideWithValue(revealer),
@@ -587,6 +612,71 @@ void main() {
       _expectPixels(pngIhdrSize(folded), _expectedPixels(r.h));
       expect(folded, await _reference(r));
     });
+
+    testWidgets('the open find bar and its reveals are not exported', (
+      tester,
+    ) async {
+      final r = await _pump(
+        tester,
+        body: _findFoldBody,
+        viewState: _findFoldState,
+      );
+      final h = r.h;
+      expect(h.node('1.0.0'), findsNothing, reason: 'Graça starts folded');
+      // Find opens on a query whose second match sits in the folded branch.
+      h.read(findMenuActionsProvider.notifier).dispatch(FindMenuAction.show);
+      await h.settle();
+      final bar = find.byKey(const Key('mind-map-find-bar'));
+      expect(bar, findsOneWidget, reason: 'the Find bar is open');
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(const Key('mind-map-find-field')),
+          matching: find.byType(EditableText),
+          matchRoot: true,
+        ),
+        'graça',
+      );
+      await h.settle();
+      h.read(findMenuActionsProvider.notifier).dispatch(FindMenuAction.next);
+      await h.settle();
+      expect(
+        h.node('1.0.0'),
+        findsOneWidget,
+        reason: 'Find unfolded Miradouros to show its current match',
+      );
+
+      final ms = h.ms;
+      final saved = await _reference(r);
+      final revealedView = revealFor(ms.viewState, const [
+        'See',
+        'Miradouros',
+        'Graça',
+      ]);
+      final revealed = await tester.runAsync(
+        () => composeMindMapPng(doc: ms.doc, viewState: revealedView),
+      );
+      expect(
+        revealed!.bytes,
+        isNot(saved),
+        reason: 'precondition: the revealed map would export differently',
+      );
+      final collapsed = ms.viewState.collapsed;
+
+      await _choose(r, _png);
+      await _finish(r);
+
+      expect(r.sink.requests, hasLength(1));
+      final bytes = r.sink.requests.single.bytes;
+      expect(bytes, saved, reason: 'the saved folds, the Find reveal not in it');
+      expect(bytes, isNot(revealed.bytes));
+      _expectPixels(pngIhdrSize(bytes), _expectedPixels(h));
+      expect(ms.viewState.collapsed, collapsed, reason: 'still folded');
+      expect(
+        find.byKey(const Key('mind-map-find-bar')),
+        findsOneWidget,
+        reason: 'the export leaves the bar open',
+      );
+    });
   });
 
   group('the export leaves the map alone (AC 20)', () {
@@ -904,34 +994,6 @@ void main() {
       await r.h.settle();
       expect(FocusManager.instance.primaryFocus, before);
     });
-  });
-
-  // Deferred halves of AC 4, AC 5 and AC 20 (lead ruling L-C7-3). They are
-  // skipped, not mapped: whichever of #376 / #396 merges second un-skips its
-  // test and fills in the body.
-  group('pending other work items', () {
-    test(
-      'the open find bar and its reveals are not exported',
-      () => fail(
-        'With the Find bar open on a match (and a folded branch revealed by '
-        'it), the export bytes equal the reference export of the controller '
-        'map: Find reveals come from the host\'s find view state, never the '
-        'saved one exportMindMap reads (AC 4, AC 5).',
-      ),
-      skip: 'pending #376 (map Find): its reveal state is not on this branch',
-    );
-
-    test(
-      'the desktop journey ends with Export as PNG',
-      () => fail(
-        'Append to test/journeys/mind_map_desktop_journey_test.dart, after '
-        'the undo: Export, Export as PNG; one PNG named after the title and '
-        'the fake server\'s body and mind_map unchanged (AC 20).',
-      ),
-      skip:
-          'pending #396 (#361 journey test): the journey file is not on '
-          'this branch',
-    );
   });
 
   group('failure text (AC 13)', () {
