@@ -46,6 +46,7 @@ import '../editor/mobile_editor.dart' show mobileEditorReadOnlyProvider;
 import '../markdown/link_actions.dart';
 import '../note/note_actions.dart' show mobileCreateNote, showMobileWriteError;
 import 'mobile_map_banner.dart';
+import 'mobile_map_edit.dart';
 import 'mobile_map_link_picker.dart';
 import 'mobile_map_move.dart' show mobileMapMoveActions;
 import 'mobile_map_sheet.dart';
@@ -817,8 +818,10 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
     final editSlot = ref.watch(mobileMapEditSlotProvider);
     final menuSlot = ref.watch(mobileMapMenuSlotProvider);
     final find = ref.watch(mindMapFindStateProvider(_noteId));
-    // #376 (L-C6-2): the selection sheet hides while Find's field has focus.
-    final sheetShown = selection != null && !_findTyping;
+    // #376 (L-C6-2): the selection sheet hides while Find's field has focus;
+    // #373: and while a node is edited (the accessory bar shows).
+    final editing = ms.editing != null;
+    final sheetShown = selection != null && !_findTyping && !editing;
     final opened = mindMapFindOpenedFold(find, ms.doc, ms.viewState);
     // The sheet counts itself in after its first frame, and the shell hides
     // its tab bar then: the map area above the sheet is final from there.
@@ -831,7 +834,9 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
       child: LayoutBuilder(
         builder: (context, constraints) {
           final full = constraints.biggest;
-          final sheetHeight = !sheetShown ? 0.0 : mobileMapSheetHeight(context);
+          final sheetHeight = editing
+              ? mobileMapEditReserve(context)
+              : (!sheetShown ? 0.0 : mobileMapSheetHeight(context));
           final area = Size(
             full.width,
             math.max(0.0, full.height - sheetHeight),
@@ -877,6 +882,13 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
                 onDragChanged: (key) => setState(() => _dragged = key),
               ),
               // MOUNT #373 (edit field): the node edit field.
+              MobileMapEditLayer(
+                noteId: _noteId,
+                layout: target,
+                viewport: vp,
+                area: area,
+                measurer: _measurer,
+              ),
               // MOUNT #376 (Find bar): the Find bar over the map's top, under
               // the conflict banner when it shows, and the folded-match hint
               // 8 under the bar (pack 376).

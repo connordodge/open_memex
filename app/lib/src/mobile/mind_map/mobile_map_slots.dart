@@ -6,6 +6,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'mobile_map_edit.dart' show mobileMapEdit;
 import 'mobile_map_menus.dart' show showMobileMapMenus;
 
 /// What the map asks its edit slot to do with a node.
@@ -29,8 +30,10 @@ typedef MobileMapEditSlot = void Function(
   MobileMapEditAction action,
 );
 
-/// The map's edit slot (#373 fills it). Null: unwired.
-final mobileMapEditSlotProvider = Provider<MobileMapEditSlot?>((ref) => null);
+/// The map's edit slot (#373 fills it: `mobileMapEdit`). Null: unwired.
+final mobileMapEditSlotProvider = Provider<MobileMapEditSlot?>(
+  (ref) => mobileMapEdit,
+);
 
 /// The menu slot: the node `⋯` menu of the node at index path [path], or the
 /// map `⋯` menu when [path] is null, of map note [noteId].

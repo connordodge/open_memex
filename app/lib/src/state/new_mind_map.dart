@@ -77,12 +77,16 @@ enum NewMindMapOutcome {
 /// selected when [selectCentral], and every tab entry of the virtual map
 /// becomes the note. A commit while another is in flight sends nothing
 /// (the busy guard). [messenger] shows the unreachable server's snackbar.
+/// [show] shows the created note in place of the desktop's tabs (the
+/// phone's new-map screen, #373): it says whether something will show the
+/// note soon, to take the handoff over.
 Future<NewMindMapOutcome> commitNewMindMap(
   ProviderContainer container,
   String virtualId,
   String title, {
   ScaffoldMessengerState? messenger,
   bool selectCentral = false,
+  bool Function(String noteId)? show,
 }) async {
   final draft = newMindMapDraft(container, virtualId);
   if (draft.busy) return NewMindMapOutcome.busy;
@@ -114,9 +118,11 @@ Future<NewMindMapOutcome> commitNewMindMap(
     final handoffs = container.read(mindMapHandoffsProvider);
     if (handoff != null) handoffs[id] = handoff;
     container.read(_draftsProvider).remove(virtualId);
-    final shown = container
-        .read(tabsProvider.notifier)
-        .resolveVirtualMindMap(virtualId: virtualId, noteId: id);
+    final shown =
+        show?.call(id) ??
+        container
+            .read(tabsProvider.notifier)
+            .resolveVirtualMindMap(virtualId: virtualId, noteId: id);
     // No tab holds the map any more (its tab closed): nothing will show the
     // note soon, so nothing waits to take the handoff over.
     if (!shown) handoffs.remove(id);

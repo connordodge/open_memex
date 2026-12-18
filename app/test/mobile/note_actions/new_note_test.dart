@@ -32,7 +32,10 @@ Future<NoteActionsRig> _wi263NewNote(
 }) async {
   final rig = await pumpNoteActions(tester, textScale: textScale, setup: setup);
   await rig.tapTab(tester, MobileTab.notes);
+  // #373 (TEST-CHANGE): the "+" opens the New menu; New note is its first
+  // item.
   await tapShown(tester, find.byKey(wi263NotesNewKey));
+  await tapShown(tester, find.byKey(const Key('mobile-notes-new-note')));
   return rig;
 }
 
@@ -334,6 +337,7 @@ void main() {
       await rig.goOnline(tester);
 
       await tapShown(tester, find.byKey(wi263NotesNewKey));
+      await tapShown(tester, find.byKey(const Key('mobile-notes-new-note')));
 
       expect(shown(find.byKey(wi263NewNoteTitleKey)), findsOneWidget);
     }, variant: _ios);

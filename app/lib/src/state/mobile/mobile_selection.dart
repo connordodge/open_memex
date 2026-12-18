@@ -192,6 +192,26 @@ class MobileSelection extends Notifier<MobileSelectionState> {
   Future<void> showTabRoot(MobileTab tab) =>
       _show(state._with(tab: tab, stacks: {...state.stacks, tab: const []}));
 
+  /// Note [noteId] was renamed to [title] (the phone map's central node,
+  /// #373): every stack entry of it takes the new title, which the screen
+  /// above it shows as its back label.
+  void retitle(String noteId, String title) {
+    if (title.isEmpty) return;
+    final stale = state.stacks.values.any(
+      (stack) => stack.any((x) => x.noteId == noteId && x.title != title),
+    );
+    if (!stale) return;
+    state = state._with(
+      stacks: {
+        for (final e in state.stacks.entries)
+          e.key: [
+            for (final x in e.value)
+              x.noteId == noteId && x.title != title ? x.withTitle(title) : x,
+          ],
+      },
+    );
+  }
+
   /// The copy of note [noteId] this selection last read from the open
   /// vault, or null when it has read none (the read view's meta line and
   /// role, WI #260: no second read of the note).

@@ -12,6 +12,7 @@ import 'dart:ui' show Tristate;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/mobile/editor/mobile_editor.dart';
+import 'package:open_memex_app/src/mobile/mind_map/mobile_map_slots.dart';
 import 'package:open_memex_app/src/mobile/shell/mobile_tab_bar.dart';
 import 'package:open_memex_app/src/state/mind_map_support.dart';
 import 'package:open_memex_app/src/state/mobile/mobile_map_chrome.dart';
@@ -167,7 +168,8 @@ void main() {
       'with both slots null Child Sibling and More are disabled and call nothing',
       (tester) async {
         final semantics = tester.ensureSemantics();
-        // #374 fills the menu slot by default: pin it null here.
+        // #373 and #374 fill the edit and menu slots by default: pin both
+        // null here (TEST-CHANGE).
         final rig = await pumpMobileMap(
           tester,
           overrides: MobileMapSlotLog().overrides(edit: false, menu: false),
@@ -371,7 +373,13 @@ void main() {
     testWidgets(
       'on the central node Fold reads Unfold once every main branch is folded and Unfold shows them again',
       (tester) async {
-        final rig = await pumpMobileMap(tester);
+        // #373 fills the edit slot by default, and a tap on the selected
+        // central node would then rename it: keep the slot empty here
+        // (TEST-CHANGE).
+        final rig = await pumpMobileMap(
+          tester,
+          overrides: [mobileMapEditSlotProvider.overrideWithValue(null)],
+        );
         final foldButton = find.byKey(const Key('mobile-map-sheet-fold'));
         // The central node stays selected through each Fold; selecting it
         // again before a read only taps it (the edit slot is empty).

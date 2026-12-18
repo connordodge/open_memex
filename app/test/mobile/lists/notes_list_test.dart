@@ -337,7 +337,7 @@ void main() {
     );
 
     testWidgets(
-      'the wired plus is 44 by 44 with the VoiceOver label New note',
+      'the wired plus is 44 by 44 with the VoiceOver label New and the hint Opens a menu',
       (tester) async {
         final semantics = tester.ensureSemantics();
         await _wi259Notes(tester, onNewNote: (_) {});
@@ -346,8 +346,10 @@ void main() {
         final size = tester.getSize(shown(find.byKey(listsNotesNewKey)));
         expect(size.width, greaterThanOrEqualTo(44 - 0.5));
         expect(size.height, greaterThanOrEqualTo(44 - 0.5));
-        final node = listsSemanticsNode('New note');
+        // #373 (TEST-CHANGE, pack 373): the "+" opens the New menu.
+        final node = listsSemanticsNode('New');
         expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+        expect(node.getSemanticsData().hint, 'Opens a menu');
         semantics.dispose();
       },
       variant: _ios,

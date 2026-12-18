@@ -939,16 +939,22 @@ void main() {
   });
 
   group('AC11 unwired slot', () {
-    test('the new map slot defaults to null', () {
+    // #373 wires the slot in place (TEST-CHANGE): the unwired cases below
+    // null it explicitly.
+    test('the new map slot is wired by default', () {
       final c = ProviderContainer();
       addTearDown(c.dispose);
-      expect(c.read(mobileNewMindMapSlotProvider), isNull);
+      expect(c.read(mobileNewMindMapSlotProvider), isNotNull);
     });
 
     testWidgets(
       'with the new map slot unwired the Maps nav bar has no plus and the empty state has no New mind map button',
       (tester) async {
-        await pumpMapsShell(tester, maps: const []);
+        await pumpMapsShell(
+          tester,
+          maps: const [],
+          overrides: [mobileNewMindMapSlotProvider.overrideWithValue(null)],
+        );
 
         expect(shown(find.byKey(mapsEmptyKey)), findsOneWidget);
         expect(find.byKey(mapsNewKey), findsNothing);
@@ -968,7 +974,10 @@ void main() {
     testWidgets(
       'with the new map slot unwired a Maps list with maps has no plus',
       (tester) async {
-        await pumpMapsShell(tester);
+        await pumpMapsShell(
+          tester,
+          overrides: [mobileNewMindMapSlotProvider.overrideWithValue(null)],
+        );
 
         expect(mapsShownRow(mapsLisbon), findsOneWidget);
         expect(find.byKey(mapsNewKey), findsNothing);
