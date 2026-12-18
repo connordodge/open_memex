@@ -80,6 +80,7 @@ class MindMapEditField extends StatefulWidget {
     this.radius = 8,
     this.central = false,
     this.error = false,
+    this.placeholder,
   });
 
   /// The text the session starts with (the caret goes after it).
@@ -102,6 +103,10 @@ class MindMapEditField extends StatefulWidget {
   /// A rename refusal shows: a 2 px danger border (D3-02).
   final bool error;
 
+  /// Shown, faint, while the field is empty: a new map's `Central idea`
+  /// (D3-01, #361).
+  final String? placeholder;
+
   @override
   State<MindMapEditField> createState() => _MindMapEditFieldState();
 }
@@ -123,12 +128,17 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
 
   bool get _listOpen => _autocomplete.currentState?.isOpen ?? false;
 
+  /// Whether the field is empty (the placeholder shows).
+  late bool _empty = _controller.text.isEmpty;
+  final _fieldKey = GlobalKey();
+
   @override
   void initState() {
     super.initState();
     _focus.addListener(_onFocus);
-    // The `[[` list writes the controller itself: report that too.
-    _controller.addListener(() => _changed(_controller.text));
+    // The `[[` list writes the controller itself: `_onText` reports that
+    // too.
+    _controller.addListener(_onText);
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focus.requestFocus();
     });
@@ -137,9 +147,18 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
   @override
   void dispose() {
     _focus.removeListener(_onFocus);
+    _controller.removeListener(_onText);
     _focus.dispose();
     _controller.dispose();
     super.dispose();
+  }
+
+  void _onText() {
+    _changed(_controller.text);
+    final empty = _controller.text.isEmpty;
+    if (empty == _empty) return;
+    _empty = empty;
+    if (widget.placeholder != null) setState(() {});
   }
 
   void _onFocus() {
@@ -221,6 +240,9 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
       // Not `maxLines: 1`: EditableText then drops a pasted line break
       // before [mindMapSingleLine] can make it a space (R7). The formatter
       // keeps the text one line, and the overflow box below never wraps it.
+      // `minLines: 1` keeps the field one line tall (it defaults to
+      // [maxLines]), so the line is centred in the card.
+      minLines: 1,
       maxLines: 2,
       autocorrect: false,
       enableSuggestions: false,
@@ -230,6 +252,26 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
       onChanged: _changed,
       onSubmitted: (_) => widget.onEnd(MindMapEditEnd.returned),
     );
+    final placeholder = widget.placeholder;
+    // The field keeps its place in the tree as the placeholder comes and
+    // goes (its key keeps its state).
+    final Widget text = placeholder == null
+        ? field
+        : Stack(
+            alignment: AlignmentDirectional.centerStart,
+            children: [
+              if (_empty)
+                Text(
+                  placeholder,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: style.copyWith(
+                    color: MindMapPaintStyle.standard.editingPlaceholder,
+                  ),
+                ),
+              KeyedSubtree(key: _fieldKey, child: field),
+            ],
+          );
     final Widget body;
     if (widget.central) {
       body = DecoratedBox(
@@ -243,7 +285,7 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
         ),
         child: Padding(
           padding: EdgeInsets.symmetric(horizontal: roleMetrics.padX),
-          child: _unwrapped(field),
+          child: _unwrapped(text),
         ),
       );
     } else {
@@ -259,7 +301,7 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
               right: Radius.circular(widget.radius - border),
             ),
           ),
-          child: _unwrapped(field),
+          child: _unwrapped(text),
         ),
       );
     }
@@ -329,7 +371,7 @@ const _slack = 4000.0;
 
 /// The refusal under the central node (D3-02): an alert chip with the
 /// refusal (Key `mind-map-rename-error`) and, 14 below, `esc puts back
-/// “<title>”`.
+/// “<title>”` (none for a new map, which has no title to put back, #361).
 class MindMapRenameError extends StatelessWidget {
   const MindMapRenameError({
     super.key,
@@ -338,7 +380,9 @@ class MindMapRenameError extends StatelessWidget {
   });
 
   final String message;
-  final String previousTitle;
+
+  /// The title Esc puts back; null for none.
+  final String? previousTitle;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -375,11 +419,13 @@ class MindMapRenameError extends StatelessWidget {
           ],
         ),
       ),
-      const SizedBox(height: 14),
-      Text(
-        'esc puts back “$previousTitle”',
-        style: OmType.mono(size: 11, height: 1.2, color: OmColors.fg2),
-      ),
+      if (previousTitle case final title?) ...[
+        const SizedBox(height: 14),
+        Text(
+          'esc puts back “$title”',
+          style: OmType.mono(size: 11, height: 1.2, color: OmColors.fg2),
+        ),
+      ],
     ],
   );
 }

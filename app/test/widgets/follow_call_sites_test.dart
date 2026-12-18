@@ -15,6 +15,7 @@ import 'package:open_memex_app/src/state/tabs_state.dart';
 import 'package:open_memex_app/src/state/topics_state.dart';
 import 'package:open_memex_app/src/state/vault_state.dart';
 import 'package:open_memex_app/src/theme/app_theme.dart';
+import 'package:open_memex_app/src/widgets/atoms.dart' show PanelHeader;
 import 'package:open_memex_app/src/widgets/sidebar.dart';
 import 'package:open_memex_app/src/widgets/sidebar/notes_pane.dart';
 
@@ -311,11 +312,14 @@ void main() {
           overrides: [tabs.override],
         );
 
-        // The only "+ NEW" in the sidebar: the vaults header shows MANAGE
-        // since #363.
+        // The canvases "+ NEW": the vaults header shows MANAGE since #363,
+        // and the mind maps header has its own "+ NEW" since #361.
         await tester.tap(
           find.descendant(
-            of: find.byType(Sidebar),
+            of: find.ancestor(
+              of: find.text('CANVASES'),
+              matching: find.byType(PanelHeader),
+            ),
             matching: find.text('+ NEW'),
           ),
         );
@@ -773,9 +777,16 @@ FakeMemexCli _n3NewCanvasCli(FakeVaultDb db) => FakeMemexCli()
   });
 
 Future<void> _n3NewCanvas(WidgetTester tester) async {
-  // The only "+ NEW": the vaults header shows MANAGE since #363.
+  // The canvases "+ NEW": the vaults header shows MANAGE since #363, and
+  // the mind maps header has its own "+ NEW" since #361.
   await tester.tap(
-    find.descendant(of: find.byType(Sidebar), matching: find.text('+ NEW')),
+    find.descendant(
+      of: find.ancestor(
+        of: find.text('CANVASES'),
+        matching: find.byType(PanelHeader),
+      ),
+      matching: find.text('+ NEW'),
+    ),
   );
   await pumpFrames(tester);
   await tester.enterText(

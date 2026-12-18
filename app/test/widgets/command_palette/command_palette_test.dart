@@ -33,6 +33,7 @@ import 'package:open_memex_app/src/state/vault_state.dart';
 import 'package:open_memex_app/src/vault_access/local/local_vault_access.dart';
 import 'package:open_memex_app/src/vault_access/search_access.dart';
 import 'package:open_memex_app/src/widgets/agents_sheet/agents_sheet.dart';
+import 'package:open_memex_app/src/widgets/atoms.dart' show PanelHeader;
 import 'package:open_memex_app/src/widgets/backups/backups_sheet.dart';
 import 'package:open_memex_app/src/widgets/command_palette/command_palette.dart';
 import 'package:open_memex_app/src/widgets/command_palette/palette_preview.dart';
@@ -103,6 +104,7 @@ ModalRoute<Object?> _paletteRoute(WidgetTester tester) =>
 
 const _requirement19 = [
   PaletteCommand.newNote,
+  PaletteCommand.newMindMap,
   PaletteCommand.newCanvas,
   PaletteCommand.openToday,
   PaletteCommand.openVaultGraph,
@@ -432,7 +434,10 @@ void main() {
         [for (final r in rows) r.command],
         [
           for (final c in _requirement19)
-            if (c != PaletteCommand.newNote && c != PaletteCommand.newCanvas) c,
+            if (c != PaletteCommand.newNote &&
+                c != PaletteCommand.newMindMap &&
+                c != PaletteCommand.newCanvas)
+              c,
         ],
         reason: 'the app root fills #76 empty default, no vault can be written',
       );
@@ -700,7 +705,15 @@ void main() {
           (
             'Cmd+K is not handled while the new canvas prompt is the current route',
             (t, _) async {
-              await t.tap(find.text('+ NEW'));
+              await t.tap(
+                find.descendant(
+                  of: find.ancestor(
+                    of: find.text('CANVASES'),
+                    matching: find.byType(PanelHeader),
+                  ),
+                  matching: find.text('+ NEW'),
+                ),
+              );
             },
             find.descendant(
               of: find.byType(AlertDialog),
@@ -800,12 +813,12 @@ void main() {
 
   group('the groups', () {
     testWidgets(
-      'empty input shows COMMANDS 12 in requirement 19 order then RECENT 8 then the type to search note text footer',
+      'empty input shows COMMANDS 13 in requirement 19 order then RECENT 8 then the type to search note text footer',
       (tester) async {
         await _host(tester, db: _dbWithArchive());
         await _open(tester);
 
-        expect(find.text('COMMANDS · 12', skipOffstage: false), findsOneWidget);
+        expect(find.text('COMMANDS · 13', skipOffstage: false), findsOneWidget);
         expect(find.text('RECENT · 8', skipOffstage: false), findsOneWidget);
         expect(_rowIds(), [
           for (final c in _requirement19) _cmd(c),
@@ -864,9 +877,10 @@ void main() {
           for (final id in _rowIds())
             if (id.kind == PaletteItemKind.command) id,
         ];
-        expect(commands, [for (final c in _requirement19.skip(2)) _cmd(c)]);
+        expect(commands, [for (final c in _requirement19.skip(3)) _cmd(c)]);
         expect(_selected(), [_cmd(PaletteCommand.openToday)]);
         expect(_row(_cmd(PaletteCommand.newNote)), findsNothing);
+        expect(_row(_cmd(PaletteCommand.newMindMap)), findsNothing);
         expect(_row(_cmd(PaletteCommand.newCanvas)), findsNothing);
         expect(find.text('RECENT · 5', skipOffstage: false), findsOneWidget);
         expect(
@@ -932,7 +946,7 @@ void main() {
         h.db.db.execute('ALTER TABLE notes RENAME TO notes_77_gone');
         await _open(tester);
 
-        expect(find.text('COMMANDS · 12', skipOffstage: false), findsOneWidget);
+        expect(find.text('COMMANDS · 13', skipOffstage: false), findsOneWidget);
         expect(
           find.byKey(
             PaletteKeys.group(PaletteGroupKind.recent),
@@ -1084,10 +1098,10 @@ void main() {
       await _host(tester);
       await _open(tester);
       final ids = _rowIds();
-      expect(ids, hasLength(17), reason: '12 commands, 5 recent');
+      expect(ids, hasLength(18), reason: '13 commands, 5 recent');
 
       await _key(tester, LogicalKeyboardKey.arrowDown);
-      expect(_selected(), [_cmd(PaletteCommand.newCanvas)]);
+      expect(_selected(), [_cmd(PaletteCommand.newMindMap)]);
       await _key(tester, LogicalKeyboardKey.arrowUp);
       await _key(tester, LogicalKeyboardKey.arrowUp);
       expect(_selected(), [_cmd(PaletteCommand.newNote)], reason: 'top');
@@ -1105,7 +1119,7 @@ void main() {
       await _open(tester);
       await _key(tester, LogicalKeyboardKey.arrowDown);
       await _key(tester, LogicalKeyboardKey.arrowDown);
-      expect(_selected(), [_cmd(PaletteCommand.openToday)]);
+      expect(_selected(), [_cmd(PaletteCommand.newCanvas)]);
 
       await _type(tester, 'ba');
 
@@ -1133,7 +1147,7 @@ void main() {
       await _host(tester, size: paletteNarrowSize, db: _dbWithArchive());
       await _open(tester);
       final ids = _rowIds();
-      expect(ids, hasLength(20));
+      expect(ids, hasLength(21));
 
       for (var i = 0; i < ids.length - 1; i++) {
         await _key(tester, LogicalKeyboardKey.arrowDown);
@@ -1665,7 +1679,7 @@ void main() {
     );
 
     testWidgets(
-      'at text scale 1.5 in a 900x640 window the palette with 12 commands and 8 notes reports no overflow',
+      'at text scale 1.5 in a 900x640 window the palette with 13 commands and 8 notes reports no overflow',
       (tester) async {
         final db = _dbWithArchive();
         for (var i = 1; i <= 3; i++) {
@@ -1678,7 +1692,7 @@ void main() {
         await _host(tester, size: paletteNarrowSize, textScale: 1.5, db: db);
         await _open(tester);
 
-        expect(find.text('COMMANDS · 12', skipOffstage: false), findsOneWidget);
+        expect(find.text('COMMANDS · 13', skipOffstage: false), findsOneWidget);
         expect(find.text('RECENT · 8', skipOffstage: false), findsOneWidget);
         expect(tester.takeException(), isNull);
 
@@ -1919,7 +1933,7 @@ void main() {
       ),
       (
         'a mouse click on a group header keeps the keyboard in the palette',
-        () => find.text('COMMANDS · 12'),
+        () => find.text('COMMANDS · 13'),
       ),
     ]) {
       testWidgets(name, (tester) async {
@@ -1932,7 +1946,7 @@ void main() {
         expect(_palette, findsOneWidget);
         expect(_field(tester).focusNode.hasFocus, isTrue);
         await _key(tester, LogicalKeyboardKey.arrowDown);
-        expect(_selected(), [_cmd(PaletteCommand.newCanvas)]);
+        expect(_selected(), [_cmd(PaletteCommand.newMindMap)]);
         await _key(tester, LogicalKeyboardKey.escape);
         await pumpFrames(tester, frames: 8);
         expect(_palette, findsNothing);
@@ -2061,7 +2075,7 @@ void main() {
         isTrue,
       );
       await tester.pump();
-      expect(_selected(), [_cmd(PaletteCommand.newCanvas)]);
+      expect(_selected(), [_cmd(PaletteCommand.newMindMap)]);
       expect(
         await tester.sendKeyRepeatEvent(
           LogicalKeyboardKey.arrowUp,
@@ -2078,6 +2092,7 @@ void main() {
     ) async {
       final h = await _host(tester);
       await _open(tester);
+      await _key(tester, LogicalKeyboardKey.arrowDown);
       await _key(tester, LogicalKeyboardKey.arrowDown);
       await _key(tester, LogicalKeyboardKey.arrowDown);
       await _key(tester, LogicalKeyboardKey.arrowDown);
@@ -2121,6 +2136,7 @@ void main() {
     testWidgets('the numpad Enter chooses the selected row', (tester) async {
       final h = await _host(tester);
       await _open(tester);
+      await _key(tester, LogicalKeyboardKey.arrowDown);
       await _key(tester, LogicalKeyboardKey.arrowDown);
       await _key(tester, LogicalKeyboardKey.arrowDown);
       await _key(tester, LogicalKeyboardKey.arrowDown);

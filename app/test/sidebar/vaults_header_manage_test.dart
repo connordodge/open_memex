@@ -116,7 +116,11 @@ void main() {
           findsOneWidget,
           reason: 'CANVASES keeps + NEW',
         );
-        expect(wi363InSidebar(find.text('+ NEW')), findsOneWidget);
+        expect(
+          wi363InSidebar(find.text('+ NEW')),
+          findsNWidgets(2),
+          reason: 'canvases and mind maps each keep + NEW',
+        );
         // CANVASES is unchanged: its + NEW still ends 16 from the content
         // edge (the sidebar is 267 wide inside its 1px right border).
         final sidebar = tester.getRect(find.byType(Sidebar));
