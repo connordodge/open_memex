@@ -92,6 +92,12 @@ class MobileMapSnackbar
   /// True while [redo] runs A4's redo: the change it makes is no new step.
   bool _redoing = false;
 
+  /// The map's fingerprint right after the shown snackbar's step, or null
+  /// with no Undo. Labels repeat (two moves of one node are both
+  /// `Move “X”`), so [undo] takes the step back only while the map is
+  /// still exactly as that step left it.
+  String? _stepPrint;
+
   @override
   MobileMapSnack? build(String noteId) {
     ref.onDispose(() => _timer?.cancel());
@@ -108,6 +114,7 @@ class MobileMapSnackbar
   void show(String message, {String? undoLabel}) {
     _timer?.cancel();
     _timer = null;
+    _stepPrint = null;
     final duration = ref.read(mindMapAnimationConfigProvider).snackbarDuration;
     if (duration <= Duration.zero) {
       state = null;
@@ -116,21 +123,28 @@ class MobileMapSnackbar
     state = MobileMapSnack(message: message, undoLabel: undoLabel, seq: ++_seq);
     _timer = ref.read(clockProvider).after(duration, () {
       _timer = null;
+      _stepPrint = null;
       state = null;
     });
   }
 
   /// The snackbar's Undo: hides it and undoes its step once, if that step
-  /// is still the one Undo takes back. A second press does nothing.
+  /// is still the one Undo takes back: the top undo step has its label and
+  /// the map is as the step left it. After that step was undone some other
+  /// way (a menu's Undo, ⌘Z), or after a later step, it undoes nothing,
+  /// also when an earlier step has the same label. A second press does
+  /// nothing.
   void undo() {
     final snack = state;
     final label = snack?.undoLabel;
+    final stepPrint = _stepPrint;
+    _stepPrint = null;
     if (snack == null || label == null) return;
     _timer?.cancel();
     _timer = null;
     state = null;
     final map = ref.read(mindMapControllerProvider(arg));
-    if (map.undoLabel != label) return;
+    if (map.undoLabel != label || stepPrint != _fingerprint(map)) return;
     ref.read(mindMapControllerProvider(arg).notifier).undo();
   }
 
@@ -162,7 +176,9 @@ class MobileMapSnackbar
     final label = after.undoLabel;
     if (label == null || after.canRedo) return;
     final message = _messageFor(label, before.doc, after.doc);
-    if (message != null) show(message, undoLabel: label);
+    if (message == null) return;
+    show(message, undoLabel: label);
+    if (state != null) _stepPrint = _fingerprint(after);
   }
 
   /// The snackbar text of step [label] (pack 374 P7), or null for a step
