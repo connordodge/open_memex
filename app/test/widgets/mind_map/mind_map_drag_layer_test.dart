@@ -942,11 +942,14 @@ void main() {
         await h.press(LogicalKeyboardKey.keyZ, wi360Meta);
         await h.fireDebounce();
         expect(h.storedBody, twoBranches);
+        // Either shape A4's snapshot can leave (absent or an empty map),
+        // and in both no side of the drag is left behind.
         expect(
-          h.storedMindMap ?? const <String, Object?>{},
-          isEmpty,
-          reason: 'no side is left behind: the mind_map is as it was',
+          h.storedMindMap,
+          anyOf(isNull, isEmpty),
+          reason: 'the mind_map is as it was: absent or empty, nothing else',
         );
+        expect(h.storedMindMap?['sides'], isNull);
       },
     );
   });
