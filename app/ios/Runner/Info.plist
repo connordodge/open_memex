@@ -58,6 +58,8 @@
 	<string>Open Memex doesn't use your location.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Open Memex adds the photos you choose to your notes.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Open Memex saves the mind map images you export to your photos.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

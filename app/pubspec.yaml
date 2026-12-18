@@ -39,6 +39,8 @@ dependencies:
   image_picker_platform_interface: ^2.11.1
   # Grapheme counting for table padding (#328, Spec #327 TD1, ruling D4).
   characters: ^1.4.0
+  pdf: ^3.13.1
+  share_plus: ^12.0.2
 
 dev_dependencies:
   flutter_test:
