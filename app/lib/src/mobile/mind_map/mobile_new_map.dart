@@ -95,9 +95,16 @@ class MobileNewMap extends ChangeNotifier {
 
   /// Creates the map titled [title] (R21): one `commitNewMindMap`. With
   /// [open] the created map then is the screen, on [tab]; else the screen
-  /// shows nothing more. While writes are blocked it sends nothing and
-  /// shows their hint (R54); a refusal shows under the central card.
-  Future<NewMindMapOutcome> commit(String title, {required bool open}) async {
+  /// shows nothing more, its central node selected when [selectCentral]
+  /// (else the selection and an open edit carry over as they are, e.g. the
+  /// first branch `Child` started). While writes are blocked it sends
+  /// nothing and shows their hint (R54); a refusal shows under the central
+  /// card.
+  Future<NewMindMapOutcome> commit(
+    String title, {
+    required bool open,
+    bool selectCentral = true,
+  }) async {
     final blocked = _container.read(mobileWritesBlockedProvider);
     if (blocked != null) {
       _error = blocked;
@@ -110,7 +117,7 @@ class MobileNewMap extends ChangeNotifier {
       _container,
       virtualId,
       title,
-      selectCentral: open,
+      selectCentral: open && selectCentral,
       show: open ? _show : (_) => false,
     );
     switch (outcome) {

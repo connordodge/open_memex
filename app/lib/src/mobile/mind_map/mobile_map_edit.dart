@@ -23,6 +23,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../db.dart' show NoteTitle;
+import '../../memex_cli.dart' show MemexException;
 import '../../mind_map/mind_map_document.dart';
 import '../../mind_map/mind_map_edits.dart';
 import '../../mind_map/mind_map_layout.dart';
@@ -36,6 +37,7 @@ import '../../state/note_rename.dart';
 import '../../state/note_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
+import '../../vault_access/errors.dart' show VaultUnreachableException;
 import '../../widgets/mind_map/mind_map_edit_field.dart';
 import '../../widgets/mind_map/mind_map_glyph.dart';
 import '../../widgets/mind_map/mind_map_key_map.dart';
@@ -58,6 +60,13 @@ const _hintGap = 113.0;
 
 /// The widest the title error chip grows (pack 373: the screen less 32).
 const _chipMaxWidth = 358.0;
+
+/// The accessory bar's largest text scale: its height stays 44.
+const _barMaxTextScale = 1.5;
+
+/// The least space between the task key and `Done` before the bar's keys
+/// scale down to fit a narrow window.
+const _barMinGap = 8.0;
 
 /// Where the accessory bar's bottom sits above the map host's bottom in
 /// [context]: on the soft keyboard, else on the home-indicator safe area.
@@ -501,6 +510,7 @@ class _MobileMapEditLayerState extends ConsumerState<MobileMapEditLayer> {
         lastRead: container
             .read(mobileSelectionProvider.notifier)
             .lastRead(_noteId),
+        describeError: _describeRenameError,
       );
       if (!mounted) return false;
       setState(() => _renaming = false);
@@ -518,6 +528,17 @@ class _MobileMapEditLayerState extends ConsumerState<MobileMapEditLayer> {
     }
     return true;
   }
+
+  /// The text a refused rename [error] shows under the central card: the
+  /// phone's words for it, as the note screen's Rename (e.g. `Needs a
+  /// connection to nas` when the server drops during the request).
+  static String _describeRenameError(Object error) => switch (error) {
+    MemexException(:final message) => mobileServerText(message),
+    VaultUnreachableException(:final serverName) => mobileNeedsConnection(
+      serverName,
+    ),
+    _ => '$error',
+  };
 
   /// Shows [error] under the central card, back in edit mode with the
   /// field focused and the central node selected.
@@ -559,7 +580,14 @@ class _MobileMapEditLayerState extends ConsumerState<MobileMapEditLayer> {
       // central node.
       _map.clearSelection();
     }
-    final outcome = await newMap.commit(title, open: true);
+    // `Child`: the first branch stays selected and in edit mode once the
+    // map is created (its edit goes on); Return / `Done` select the
+    // central node.
+    final outcome = await newMap.commit(
+      title,
+      open: true,
+      selectCentral: !child,
+    );
     if (!mounted) return outcome == NewMindMapOutcome.created;
     if (outcome == NewMindMapOutcome.refused ||
         outcome == NewMindMapOutcome.kept) {
@@ -824,90 +852,124 @@ class _MobileMapAccessoryBarState extends ConsumerState<MobileMapAccessoryBar> {
   Widget build(BuildContext context) {
     final central = widget.central;
     // The keys sit where the board puts them (pack 373), `Done` on the
-    // right edge.
+    // right edge. A key grows to fit its label at a larger text size (the
+    // bar's text grows to [_barMaxTextScale] at most, its height fixed);
+    // when the keys no longer fit the width (a narrow window, large text)
+    // the whole row scales down, so no two keys overlap.
+    final done = _Key(
+      keyName: 'done',
+      label: 'Done',
+      onTap: widget.onDone,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          minWidth: 64,
+          minHeight: kMobileMapBarHeight,
+          maxHeight: kMobileMapBarHeight,
+        ),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          widthFactor: 1,
+          // The label at x335.9 (9.9 into the target), its line centred 1
+          // below the bar's middle as the board draws it.
+          child: Padding(
+            padding: const EdgeInsets.only(left: 9.9, right: 9.9, top: 2),
+            child: Text(
+              'Done',
+              maxLines: 1,
+              softWrap: false,
+              style: OmType.sans(
+                size: 16,
+                height: 1.2,
+                weight: FontWeight.w600,
+                color: OmColors.accent,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final keys = Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(width: 8),
+        Padding(
+          padding: const EdgeInsets.only(top: 4.5),
+          child: _TextKey(
+            keyName: 'child',
+            label: 'Child',
+            icon: LucideIcons.cornerDownRight,
+            width: 79.64,
+            onTap: widget.onChild,
+          ),
+        ),
+        // Sibling at x93.6.
+        const SizedBox(width: 93.6 - 8 - 79.64),
+        Padding(
+          padding: const EdgeInsets.only(top: 4.5),
+          child: _TextKey(
+            keyName: 'sibling',
+            label: 'Sibling',
+            icon: LucideIcons.arrowDown,
+            width: 89.92,
+            onTap: central ? null : widget.onSibling,
+          ),
+        ),
+        // The divider at x191.6, the link key at x200.6, the task key at
+        // x250.6.
+        const SizedBox(width: 191.6 - 93.6 - 89.92),
+        Padding(
+          padding: const EdgeInsets.only(top: 11.5),
+          child: SizedBox(
+            width: 1,
+            height: 22,
+            child: ColoredBox(color: OmColors.line2),
+          ),
+        ),
+        const SizedBox(width: 200.6 - 191.6 - 1),
+        _IconKey(
+          keyName: 'link',
+          label: 'Link to note',
+          icon: LucideIcons.link,
+          size: 19,
+          onTap: central ? null : widget.onLink,
+        ),
+        const SizedBox(width: 250.6 - 200.6 - 44),
+        _IconKey(
+          keyName: 'task',
+          label: 'Task',
+          icon: LucideIcons.squareCheck,
+          size: 18,
+          onTap: central ? null : widget.onTask,
+        ),
+      ],
+    );
     return TextFieldTapRegion(
       child: ColoredBox(
         color: OmColors.surface1,
         child: Stack(
           children: [
-            Positioned(
-              left: 8,
-              top: 4.5,
-              child: _TextKey(
-                keyName: 'child',
-                label: 'Child',
-                icon: LucideIcons.cornerDownRight,
-                width: 79.64,
-                onTap: widget.onChild,
-              ),
-            ),
-            Positioned(
-              left: 93.6,
-              top: 4.5,
-              child: _TextKey(
-                keyName: 'sibling',
-                label: 'Sibling',
-                icon: LucideIcons.arrowDown,
-                width: 89.92,
-                onTap: central ? null : widget.onSibling,
-              ),
-            ),
-            Positioned(
-              left: 191.6,
-              top: 11.5,
-              width: 1,
-              height: 22,
-              child: ColoredBox(color: OmColors.line2),
-            ),
-            Positioned(
-              left: 200.6,
-              top: 0,
-              child: _IconKey(
-                keyName: 'link',
-                label: 'Link to note',
-                icon: LucideIcons.link,
-                size: 19,
-                onTap: central ? null : widget.onLink,
-              ),
-            ),
-            Positioned(
-              left: 250.6,
-              top: 0,
-              child: _IconKey(
-                keyName: 'task',
-                label: 'Task',
-                icon: LucideIcons.squareCheck,
-                size: 18,
-                onTap: central ? null : widget.onTask,
-              ),
-            ),
-            Positioned(
-              right: 0,
-              top: 0,
-              child: _Key(
-                keyName: 'done',
-                label: 'Done',
-                onTap: widget.onDone,
-                child: SizedBox(
-                  width: 64,
-                  height: kMobileMapBarHeight,
-                  child: Align(
+            Positioned.fill(
+              child: MediaQuery.withClampedTextScaling(
+                maxScaleFactor: _barMaxTextScale,
+                child: LayoutBuilder(
+                  builder: (context, constraints) => FittedBox(
+                    fit: BoxFit.scaleDown,
                     alignment: Alignment.centerLeft,
-                    // The label at x335.9 (9.9 into the target), its line
-                    // centred 1 below the bar's middle as the board draws it.
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 9.9, top: 2),
-                      child: Text(
-                        'Done',
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.visible,
-                        style: OmType.sans(
-                          size: 16,
-                          height: 1.2,
-                          weight: FontWeight.w600,
-                          color: OmColors.accent,
-                        ),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minWidth: constraints.maxWidth,
+                        minHeight: kMobileMapBarHeight,
+                        maxHeight: kMobileMapBarHeight,
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          keys,
+                          const SizedBox(width: _barMinGap),
+                          done,
+                        ],
                       ),
                     ),
                   ),
@@ -964,9 +1026,9 @@ class _Key extends StatelessWidget {
   }
 }
 
-/// `Child` / `Sibling` (pack 373): [width] by 36, `surface4` with a 1 `line2`
-/// border, r8, the 16 glyph at x12 and the label (Inter Tight 15) at x34;
-/// disabled, no fill and `fg3` ink.
+/// `Child` / `Sibling` (pack 373): [width] by 36 (wider when its label
+/// needs it), `surface4` with a 1 `line2` border, r8, the 16 glyph at x12
+/// and the label (Inter Tight 15) at x34; disabled, no fill and `fg3` ink.
 class _TextKey extends StatelessWidget {
   const _TextKey({
     required this.keyName,
@@ -991,26 +1053,27 @@ class _TextKey extends StatelessWidget {
       label: label,
       onTap: onTap,
       child: Container(
-        width: width,
-        height: 36,
-        padding: const EdgeInsets.only(left: 11, right: 4),
+        constraints: BoxConstraints(
+          minWidth: width,
+          minHeight: 36,
+          maxHeight: 36,
+        ),
+        padding: const EdgeInsets.only(left: 11, right: 11),
         decoration: BoxDecoration(
           color: enabled ? OmColors.surface4 : null,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(color: OmColors.line2),
         ),
         child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 16, color: ink),
             const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                softWrap: false,
-                overflow: TextOverflow.clip,
-                style: OmType.sans(size: 15, height: 1.2, color: ink),
-              ),
+            Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              style: OmType.sans(size: 15, height: 1.2, color: ink),
             ),
           ],
         ),
@@ -1059,14 +1122,17 @@ class _IconKey extends StatelessWidget {
 /// 13 `triangle-alert` glyph and [message] (Inter Tight 12.5 `danger`),
 /// padded 12/9, hugging its text up to the chip's widest and wrapping
 /// there. The duplicate title, a server's title error and the offline hint
-/// (R54) all show here.
+/// (R54) all show here, announced as a live region when it shows.
 class MobileMapTitleError extends StatelessWidget {
   const MobileMapTitleError({super.key, required this.message});
 
   final String message;
 
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) =>
+      Semantics(container: true, liveRegion: true, child: _chip());
+
+  Widget _chip() => Container(
     key: const Key('mobile-map-title-error'),
     constraints: const BoxConstraints(maxWidth: _chipMaxWidth),
     padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
