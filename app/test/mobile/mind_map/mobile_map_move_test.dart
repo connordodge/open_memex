@@ -173,6 +173,27 @@ void main() {
       variant: _ios,
     );
 
+    testWidgets(
+      'two semantics taps on a Move row in one frame move once and keep the map',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final rig = await pumpMobileMap(tester, animation: wi374Animation);
+        await wi374OpenMove(rig, '2.1');
+        wi374DoubleSemanticsTap(tester, 'mobile-map-move-up');
+        await rig.settle();
+        expect(rig.view, findsOneWidget, reason: 'one pop, not two');
+        expect(rig.byKey('mobile-map-move-up'), findsNothing, reason: 'closed');
+        await rig.fireDebounce();
+        expect(rig.patches(), hasLength(1));
+        expect(rig.ms().undoLabel, 'Move “Time Out Market”');
+        rig.map().undo();
+        await rig.settle();
+        expect(rig.ms().canUndo, isFalse, reason: 'one undo step in all');
+        semantics.dispose();
+      },
+      variant: _ios,
+    );
+
     testWidgets('Move up swaps with the sibling above and closes the sheet', (
       tester,
     ) async {

@@ -86,13 +86,12 @@ void main() {
         await _rotate(tester, rig);
         await wi374OpenMove(rig, '2.0');
         expect(tester.takeException(), isNull);
-        final sheet = find.byKey(const Key('mobile-map-move-sheet'));
-        if (sheet.evaluate().isNotEmpty) {
-          expect(
-            tester.getRect(sheet).bottom,
-            lessThanOrEqualTo(_landscape.height),
-          );
-        }
+        final sheet = find.byKey(const Key('mobile-map-move'));
+        expect(sheet, findsOneWidget);
+        expect(
+          tester.getRect(sheet).bottom,
+          lessThanOrEqualTo(_landscape.height),
+        );
         await _reach(tester, rig, 'mobile-map-move-side');
         expect(tester.takeException(), isNull);
       },

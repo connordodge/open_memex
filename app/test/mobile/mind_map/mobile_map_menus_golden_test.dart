@@ -13,20 +13,32 @@
 // overlay each board adds (the menu sheet, the Move… sheet, the snackbar,
 // the menu cards) is held to 6% (ruling L-C4-Q1: no measurer injects widths
 // for these real-font labels), guarded against a hidden layout bug by exact
-// geometry and colour checks (within 2 px: `_expectBoxes`, `_expectLabel`);
-// the whole screen, whose map the boards place by hand, is reported only.
+// geometry and colour checks (within 2 px: `_expectBoxes`, `_expectLabel`).
+// The map under the scrim (the screen outside the overlay) is laid out with
+// the boards' text widths and panned to the board's anchor card, as #372's
+// goldens do, and held to 3% (L-C4-Q1) on P7 and P8. On P3 and P3b it is
+// reported only: the boards place the other cards by hand, 2-3 px off A3's
+// layout, so it measures 5.64% and 4.44%, a question for the lead.
 //
 // This file does not call holdFontFetches(): flutter_test_config.dart
 // preloads the bundled fonts.
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/mind_map/mind_map_layout.dart';
+import 'package:open_memex_app/src/mind_map/mind_map_paint.dart';
+import 'package:open_memex_app/src/mobile/mind_map/mobile_map_view.dart';
+import 'package:open_memex_app/src/state/mind_map_view_providers.dart';
+import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 
+import '../../mind_map/mind_map_layout_fixtures.dart';
 import '../../support/mobile_map_pump.dart';
+import '../../support/wi373_map_edit.dart';
 import '../../support/wi374_map_menus.dart';
 
 final _ios = TargetPlatformVariant.only(TargetPlatform.iOS);
@@ -109,6 +121,43 @@ Future<double> _mismatch(
   return percent;
 }
 
+/// The percentage of the pixels of [_screen] outside [overlay] that differ
+/// from board [board] by more than 24/255 in a channel: the map under the
+/// scrim, which ruling L-C4-Q1 holds to 3%.
+Future<double> _mismatchOutside(
+  WidgetTester tester,
+  MobileMapRig rig,
+  String board,
+  Rect overlay,
+) async {
+  final mine = await rig.pixels(_screen);
+  final theirs = await _boardPixels(tester, board, _screen);
+  expect(mine.length, theirs.length, reason: '$board region sizes');
+  final width = _screen.width.round();
+  var differing = 0;
+  var counted = 0;
+  for (var i = 0; i < mine.length; i += 4) {
+    final at = Offset(
+      (i ~/ 4) % width + _screen.left + 0.5,
+      (i ~/ 4) ~/ width + _screen.top + 0.5,
+    );
+    if (overlay.contains(at)) continue;
+    counted++;
+    for (var k = 0; k < 3; k++) {
+      if ((mine[i + k] - theirs[i + k]).abs() > 24) {
+        differing++;
+        break;
+      }
+    }
+  }
+  final percent = 100 * differing / counted;
+  // ignore: avoid_print
+  print(
+    'WI374 mismatch outside $overlay of $board: ${percent.toStringAsFixed(2)}%',
+  );
+  return percent;
+}
+
 /// The whole screen under the status bar.
 const _screen = Rect.fromLTWH(0, 54, 390, 790);
 
@@ -128,6 +177,9 @@ const _p8Cards = Rect.fromLTRB(120, 102, 380, 542);
 /// L-C4-Q1's overlay bound (percent): the overlays' real-font labels are not
 /// measured, so their region may differ from the board by up to 6%.
 const _overlayBound = 6.0;
+
+/// L-C4-Q1's bound for the map under the scrim (percent).
+const _mapBound = 3.0;
 
 /// L-C4-Q1's geometry guard: every box and label edge is within 2 px of the
 /// board.
@@ -196,14 +248,54 @@ Map<String, Rect> _rows(
     keys[i]: Rect.fromLTRB(x1, tops[i], x2, tops[i] + height),
 };
 
+/// The app on the Maps tab with the map note opened (the boards come from
+/// there: the nav bar's back reads `Maps`) in the real fonts. The cards take
+/// the boards' text widths (the design was drawn in a font a test machine
+/// does not have) and the real measurer's heights, as #372's goldens do
+/// (L-C2-Q2), so the map under the scrim is laid out as on the boards.
 Future<MobileMapRig> _pump(WidgetTester tester) async {
+  final widths = boardTextWidths();
   final rig = await pumpMobileMap(
     tester,
     realFonts: true,
     animation: wi374Animation,
+    open: false,
+    overrides: [
+      mobileMapMeasurerOverrideProvider.overrideWithValue((scaler) {
+        final real = mindMapTextMeasurer(
+          MindMapMetrics.phone,
+          textScaler: scaler,
+        );
+        return MindMapMeasurer((text, role) {
+          final size = real.measure(text, role);
+          return Size(widths[text] ?? size.width, size.height);
+        });
+      }),
+    ],
   );
+  await rig.showTab(MobileTab.maps);
+  unawaited(rig.selection.openFromList(mobileMapId));
+  await rig.settle();
   expect(rig.view, findsOneWidget);
   return rig;
+}
+
+/// Pans the map at [zoom] so card [path] has its top left at [topLeft], as
+/// the board draws it.
+Future<void> _place(
+  MobileMapRig rig,
+  String path,
+  Offset topLeft, {
+  double zoom = 1,
+}) async {
+  final api = rig.viewportApi();
+  api.set(MindMapViewport(offset: rig.viewport()!.offset, zoom: zoom));
+  await rig.settle();
+  final shift = topLeft - rig.rectOf(path).topLeft;
+  api.set(MindMapViewport(offset: rig.viewport()!.offset + shift, zoom: zoom));
+  await rig.settle();
+  expect(rig.rectOf(path).left, closeTo(topLeft.dx, 0.5), reason: 'board x');
+  expect(rig.rectOf(path).top, closeTo(topLeft.dy, 0.5), reason: 'board y');
 }
 
 /// Folds See from the sheet, as boards P3 and P8 show (`Fold “See”`).
@@ -239,6 +331,8 @@ void main() {
       final semantics = tester.ensureSemantics();
       final rig = await _pump(tester);
       await _foldSee(rig);
+      await rig.selectNode('2.0');
+      await _place(rig, '2.0', const Offset(168, 189));
       await wi374OpenNodeMenu(rig, '2.0');
       expect(tester.getRect(rig.byKey(wi374NodeMenu)).top, closeTo(390, 1));
       _expectBoxes(tester, rig, {
@@ -271,6 +365,8 @@ void main() {
         matchesGoldenFile('goldens/mobile_map_menus_p3.png'),
       );
       await _mismatch(tester, rig, 'P3-node-menu', _screen);
+      // The map under the scrim is reported only: see the header.
+      await _mismatchOutside(tester, rig, 'P3-node-menu', _p3Sheet);
       final sheet = await _mismatch(tester, rig, 'P3-node-menu', _p3Sheet);
       expect(sheet, lessThanOrEqualTo(_overlayBound), reason: 'L-C4-Q1');
       semantics.dispose();
@@ -283,6 +379,8 @@ void main() {
     (tester) async {
       final semantics = tester.ensureSemantics();
       final rig = await _pump(tester);
+      await rig.selectNode('2.1');
+      await _place(rig, '2.1', const Offset(168, 255));
       await wi374OpenMove(rig, '2.1');
       _expectBoxes(
         tester,
@@ -306,6 +404,8 @@ void main() {
       );
       const board = 'P3b-move-no-drag-voiceover-path';
       await _mismatch(tester, rig, board, _screen);
+      // The map under the scrim is reported only: see the header.
+      await _mismatchOutside(tester, rig, board, _p3bSheet);
       final sheet = await _mismatch(tester, rig, board, _p3bSheet);
       expect(sheet, lessThanOrEqualTo(_overlayBound), reason: 'L-C4-Q1');
       semantics.dispose();
@@ -320,6 +420,7 @@ void main() {
       final rig = await _pump(tester);
       await wi374OpenNodeMenu(rig, '2');
       await rig.tapKey('mobile-map-node-delete');
+      await _place(rig, 'c', const Offset(96.73, 309.7), zoom: 0.7);
       final bar = tester.getRect(rig.byKey(wi374Snackbar));
       expect(bar.left, closeTo(_p7Snackbar.left, 0.5));
       expect(bar.top, closeTo(_p7Snackbar.top, 1));
@@ -335,6 +436,12 @@ void main() {
       );
       const board = 'P7-undo-snackbar-after-delete';
       await _mismatch(tester, rig, board, _screen);
+      final map = await _mismatchOutside(tester, rig, board, _p7Snackbar);
+      expect(
+        map,
+        lessThanOrEqualTo(_mapBound),
+        reason: 'L-C4-Q1 map under the scrim',
+      );
       final snack = await _mismatch(tester, rig, board, _p7Snackbar);
       expect(snack, lessThanOrEqualTo(_overlayBound), reason: 'L-C4-Q1');
       semantics.dispose();
@@ -348,6 +455,8 @@ void main() {
       final semantics = tester.ensureSemantics();
       final rig = await _pump(tester);
       await _foldSee(rig);
+      await rig.selectNode('2.0');
+      await _place(rig, '2.0', const Offset(168, 321));
       rig.map().clearSelection();
       await rig.settle();
       await wi374OpenMapMenu(rig);
@@ -381,6 +490,12 @@ void main() {
       );
       const board = 'P8-map-menu-undo-export';
       await _mismatch(tester, rig, board, _screen);
+      final map = await _mismatchOutside(tester, rig, board, _p8Cards);
+      expect(
+        map,
+        lessThanOrEqualTo(_mapBound),
+        reason: 'L-C4-Q1 map under the scrim',
+      );
       final cards = await _mismatch(tester, rig, board, _p8Cards);
       expect(cards, lessThanOrEqualTo(_overlayBound), reason: 'L-C4-Q1');
       semantics.dispose();

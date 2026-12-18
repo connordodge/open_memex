@@ -367,6 +367,46 @@ void main() {
       variant: _ios,
     );
 
+    testWidgets(
+      'the snackbar Undo after its step was undone from the menu leaves an earlier step with the same label',
+      (tester) async {
+        final rig = await pumpMobileMap(tester, animation: wi374Animation);
+        rig.map().run(const MoveUp([2, 1]));
+        await rig.settle();
+        rig.map().run(const MoveDown([2, 0]));
+        await rig.settle();
+        expect(wi374SnackbarMessage(rig), 'Moved “Time Out Market”');
+        expect(rig.ms().undoLabel, 'Move “Time Out Market”');
+
+        // The map menu's Undo takes back the move down; the snackbar stays
+        // and both steps are named `Move “Time Out Market”`.
+        await wi374OpenMapMenu(rig);
+        await rig.tapKey('mobile-map-menu-undo');
+        await rig.settle();
+        final eat = rig.ms().doc.central.children[2];
+        expect(eat.children.map((n) => n.text), [
+          'Time Out Market',
+          'Pastéis de nata',
+        ]);
+        expect(rig.ms().undoLabel, 'Move “Time Out Market”');
+        expect(rig.byKey(wi374Snackbar), findsOneWidget, reason: 'it stays');
+
+        await rig.tapKey(wi374SnackbarUndo);
+        expect(rig.byKey(wi374Snackbar), findsNothing, reason: 'hidden');
+        final after = rig.ms().doc.central.children[2];
+        expect(after.children.map((n) => n.text), [
+          'Time Out Market',
+          'Pastéis de nata',
+        ], reason: 'the earlier move stays: the snackbar never showed it');
+        expect(rig.ms().undoLabel, 'Move “Time Out Market”');
+        expect(rig.ms().redoLabel, 'Move “Time Out Market”');
+        rig.map().undo();
+        await rig.settle();
+        expect(rig.ms().canUndo, isFalse, reason: 'two steps in all');
+      },
+      variant: _ios,
+    );
+
     testWidgets('the snackbar message is a live region', (tester) async {
       final semantics = tester.ensureSemantics();
       final rig = await pumpMobileMap(tester, animation: wi374Animation);
