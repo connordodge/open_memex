@@ -507,11 +507,8 @@ void main() {
       (tester) async {
         final h = await pumpMindMap(tester);
         await h.select('3.1');
-        for (final k in [
-          LogicalKeyboardKey.keyL,
-          LogicalKeyboardKey.keyF,
-          LogicalKeyboardKey.keyG,
-        ]) {
+        // ⌘L is #362's link picker (mind_map_links_test.dart).
+        for (final k in [LogicalKeyboardKey.keyF, LogicalKeyboardKey.keyG]) {
           await h.press(k, wi360Meta);
         }
         await h.press(LogicalKeyboardKey.keyG, wi360MetaShift);
