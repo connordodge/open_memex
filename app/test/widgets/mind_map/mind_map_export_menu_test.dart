@@ -244,6 +244,121 @@ void main() {
       expect(r.sink.requests, isEmpty);
     });
 
+    testWidgets('enter in the open export menu exports the first row', (
+      tester,
+    ) async {
+      final r = await _pump(tester);
+      await _openMenu(r);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await _finish(r);
+      expect(r.sink.requests, hasLength(1));
+      expect(r.sink.requests.single.format, MapExportFormat.png);
+      expect(find.byKey(_menu), findsNothing, reason: 'the menu closed');
+    });
+
+    testWidgets('numpad enter and space also choose the highlighted row', (
+      tester,
+    ) async {
+      final r = await _pump(tester);
+      await _openMenu(r);
+      await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter);
+      await tester.pump();
+      await _finish(r);
+      await _openMenu(r);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      await _finish(r, answers: 2);
+      expect(r.sink.requests.map((q) => q.format), [
+        MapExportFormat.png,
+        MapExportFormat.pdf,
+      ]);
+    });
+
+    testWidgets('arrow down then enter exports the pdf row', (tester) async {
+      final r = await _pump(tester);
+      await _openMenu(r);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await _finish(r);
+      expect(r.sink.requests.single.format, MapExportFormat.pdf);
+    });
+
+    testWidgets('arrow up wraps from the first row to the last', (
+      tester,
+    ) async {
+      final r = await _pump(tester);
+      await _openMenu(r);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      await _finish(r);
+      expect(r.sink.requests.single.format, MapExportFormat.pdf);
+    });
+
+    testWidgets('arrow down wraps from the last row to the first', (
+      tester,
+    ) async {
+      final r = await _pump(tester);
+      await _openMenu(r);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await _finish(r);
+      expect(r.sink.requests.single.format, MapExportFormat.png);
+    });
+
+    testWidgets('the arrow keys move the highlighted row', (tester) async {
+      final r = await _pump(tester);
+      await _openMenu(r);
+      Future<Color> fill(Key row) async {
+        final rect = tester.getRect(find.byKey(row));
+        return r.h.pixel(Offset(rect.left + 3, rect.center.dy));
+      }
+
+      expect(await fill(_png), OmColors.surface4);
+      expect(await fill(_pdf), OmColors.surface3);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(await fill(_png), OmColors.surface3);
+      expect(await fill(_pdf), OmColors.surface4);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(await fill(_png), OmColors.surface4);
+      expect(await fill(_pdf), OmColors.surface3);
+      expect(r.sink.requests, isEmpty, reason: 'arrows only move');
+      expect(find.byKey(_menu), findsOneWidget, reason: 'the menu stays');
+    });
+
+    testWidgets('a held arrow key keeps moving the highlight', (tester) async {
+      final r = await _pump(tester);
+      await _openMenu(r);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      // Down (png -> pdf) then a repeat (pdf -> png).
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await _finish(r);
+      expect(r.sink.requests.single.format, MapExportFormat.png);
+    });
+
+    testWidgets('other keys in the export menu do nothing', (tester) async {
+      final r = await _pump(tester);
+      await _openMenu(r);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(find.byKey(_menu), findsOneWidget);
+      await _finish(r, answers: 0);
+      expect(r.sink.requests, isEmpty);
+    });
+
     testWidgets('a click outside closes the export menu without exporting', (
       tester,
     ) async {
@@ -789,6 +904,34 @@ void main() {
       await r.h.settle();
       expect(FocusManager.instance.primaryFocus, before);
     });
+  });
+
+  // Deferred halves of AC 4, AC 5 and AC 20 (lead ruling L-C7-3). They are
+  // skipped, not mapped: whichever of #376 / #396 merges second un-skips its
+  // test and fills in the body.
+  group('pending other work items', () {
+    test(
+      'the open find bar and its reveals are not exported',
+      () => fail(
+        'With the Find bar open on a match (and a folded branch revealed by '
+        'it), the export bytes equal the reference export of the controller '
+        'map: Find reveals come from the host\'s find view state, never the '
+        'saved one exportMindMap reads (AC 4, AC 5).',
+      ),
+      skip: 'pending #376 (map Find): its reveal state is not on this branch',
+    );
+
+    test(
+      'the desktop journey ends with Export as PNG',
+      () => fail(
+        'Append to test/journeys/mind_map_desktop_journey_test.dart, after '
+        'the undo: Export, Export as PNG; one PNG named after the title and '
+        'the fake server\'s body and mind_map unchanged (AC 20).',
+      ),
+      skip:
+          'pending #396 (#361 journey test): the journey file is not on '
+          'this branch',
+    );
   });
 
   group('failure text (AC 13)', () {

@@ -229,6 +229,36 @@ class Wi377Pdf {
     );
   }
 
+  /// The pixel data of every image XObject in [bytes]: the stream bytes,
+  /// inflated when the dictionary says `/FlateDecode`, in file order.
+  static List<Uint8List> imageStreams(Uint8List bytes) {
+    final raw = latin1.decode(bytes);
+    final streamStart = RegExp(r'stream\r?\n');
+    final out = <Uint8List>[];
+    var from = 0;
+    while (true) {
+      final m = streamStart.firstMatch(raw.substring(from));
+      if (m == null) break;
+      final start = from + m.end;
+      final end = raw.indexOf('endstream', start);
+      if (end < 0) break;
+      final dict = raw.substring(
+        math.max(0, from + m.start - 400),
+        from + m.start,
+      );
+      final own = dict.substring(math.max(0, dict.lastIndexOf('<<')));
+      if (RegExp(r'/Subtype\s*/Image(?![A-Za-z])').hasMatch(own)) {
+        var data = bytes.sublist(start, end);
+        if (own.contains('/FlateDecode')) {
+          data = Uint8List.fromList(zlib.decode(data));
+        }
+        out.add(data);
+      }
+      from = end + 'endstream'.length;
+    }
+    return out;
+  }
+
   /// The first bytes (`%PDF-1.x`).
   final String header;
 

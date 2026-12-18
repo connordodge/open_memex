@@ -326,6 +326,17 @@ void main() {
         expect(box.height, closeTo(3600, 0.5));
       }
       expect(pdf.drawnObjects, 1);
+      // The image fills the page: drawn 14400 x 3600 pt, not at the unscaled
+      // 20000 x 5000 (which would crop the map).
+      expect(
+        pdf.scaleMatrices.any(
+          (m) => (m.$1 - 14400).abs() < 0.5 && (m.$2 - 3600).abs() < 0.5,
+        ),
+        isTrue,
+        reason: 'the image is drawn 14400 x 3600 pt',
+      );
+      // 20000 x 5000 logical -> ratio 16384 / 20000.
+      expect(pdf.imageSizes, contains((16384, 4096)));
     }, timeout: _slow);
 
     test('a map exactly 14400 pt wide is not scaled', () async {
@@ -345,6 +356,44 @@ void main() {
       final out = await _pdf(const ui.Size(3000, 18000));
       expect(out.pageSize.width, closeTo(2400, 0.01));
       expect(out.pageSize.height, closeTo(14400, 0.01));
+      final pdf = Wi377Pdf.parse(out.bytes);
+      expect(
+        pdf.scaleMatrices.any(
+          (m) => (m.$1 - 2400).abs() < 0.5 && (m.$2 - 14400).abs() < 0.5,
+        ),
+        isTrue,
+        reason: 'the image is drawn 2400 x 14400 pt',
+      );
+    }, timeout: _slow);
+
+    test('the pdf image holds the same pixels as the png export', () async {
+      final doc = lisbonDoc(ginjinha: false);
+      final view = lisbonViewState(MindMapLayoutStyle.balanced);
+      final png = await composeMindMapPng(doc: doc, viewState: view);
+      final pdf = await composeMindMapPdf(doc: doc, viewState: view);
+      final px = await decodeWi377Png(png.bytes);
+      final streams = Wi377Pdf.imageStreams(pdf.bytes);
+      expect(streams, hasLength(1), reason: 'one image XObject');
+      expect(Wi377Pdf.parse(pdf.bytes).imageSizes, [(px.width, px.height)]);
+      // Opaque paper: packed RGB, 3 bytes a pixel, the png's pixels.
+      final rgb = streams.single;
+      expect(rgb.length, px.width * px.height * 3);
+      var differing = 0;
+      for (var i = 0; i < px.width * px.height; i++) {
+        if (rgb[3 * i] != px.rgba[4 * i] ||
+            rgb[3 * i + 1] != px.rgba[4 * i + 1] ||
+            rgb[3 * i + 2] != px.rgba[4 * i + 2]) {
+          differing++;
+        }
+      }
+      expect(differing, 0, reason: 'pixels that differ from the png export');
+      // A probe in the paper margin and one in a card are not the same colour.
+      expect(px.at(10, 10), 0x07090B);
+      expect(
+        (rgb[0] << 16) | (rgb[1] << 8) | rgb[2],
+        0x07090B,
+        reason: 'the first pixel is the paper colour',
+      );
     }, timeout: _slow);
   });
 
