@@ -6,6 +6,8 @@
 // viewport lives for the session and the first open fits at most 100%; the
 // task box and the link chip take their own press.
 
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +15,8 @@ import 'package:open_memex_app/src/mind_map/mind_map_document.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_layout.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_paint.dart';
 import 'package:open_memex_app/src/mobile/mind_map/mobile_map_view.dart';
+import 'package:open_memex_app/src/state/mind_map_view_providers.dart'
+    show MindMapViewport;
 import 'package:open_memex_app/src/state/mobile/mobile_selection.dart';
 
 import '../../support/font_fetch_hold.dart';
@@ -409,6 +413,104 @@ void main() {
       final small = rig.viewport(mobileMapSmallId);
       expect(small, isNotNull, reason: 'the first open set a viewport');
       expect(small!.zoom, 1.0);
+    }, variant: _ios);
+  });
+
+  group('AC9 AC22 a new selection stays above the sheet (R37)', () {
+    /// Shows [path] at 100% with its card centred [fromBottom] above the
+    /// bottom edge of the map host, where the selection sheet will cover it.
+    Future<void> showNearBottom(
+      MobileMapRig rig,
+      String path, {
+      double fromBottom = 18,
+    }) async {
+      await rig.actualSizeOn(path);
+      final shift =
+          (rig.viewRect.bottom - fromBottom) - rig.rectOf(path).center.dy;
+      final now = rig.viewport()!;
+      rig.viewportApi().set(
+        MindMapViewport(offset: now.offset + Offset(0, shift), zoom: 1),
+      );
+      await rig.settle();
+    }
+
+    testWidgets(
+      'a card tapped in the band the sheet covers is panned above the sheet',
+      (tester) async {
+        final rig = await pumpMobileMap(tester);
+        await showNearBottom(rig, '2.0');
+        final before = rig.rectOf('2.0');
+        expect(before.bottom, lessThan(rig.viewRect.bottom));
+        expect(rig.sheet, findsNothing);
+
+        await tapMapNode(tester, '2.0');
+
+        expect(rig.ms().selection, [2, 0]);
+        final sheetTop = tester.getRect(rig.sheet).top;
+        expect(
+          before.bottom,
+          greaterThan(sheetTop),
+          reason: 'the sheet would have covered the card',
+        );
+        final after = rig.rectOf('2.0');
+        expect(after.bottom, lessThanOrEqualTo(sheetTop - 24 + 0.5));
+        expect(after.top, greaterThanOrEqualTo(rig.viewRect.top));
+        expect(after.left, closeTo(before.left, 0.5), reason: 'only vertical');
+        expect(rig.viewport()!.zoom, 1.0, reason: 'it never zooms');
+        expect(
+          after.bottom,
+          greaterThan(sheetTop - 24 - 1),
+          reason: 'the least pan: it ends at the margin',
+        );
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a card already above the sheet is not panned by selecting it',
+      (tester) async {
+        final rig = await pumpMobileMap(tester);
+        await rig.actualSizeOn('2.0');
+        final offset = rig.viewport()!.offset;
+        final before = rig.rectOf('2.0');
+
+        await tapMapNode(tester, '2.0');
+
+        expect(rig.ms().selection, [2, 0]);
+        expect(rig.viewport()!.offset, offset);
+        expect(rig.rectOf('2.0'), before);
+      },
+      variant: _ios,
+    );
+
+    testWidgets('a map reopened with a selection keeps the viewport it had', (
+      tester,
+    ) async {
+      final rig = await pumpMobileMap(tester);
+      await showNearBottom(rig, '2.0');
+      await tapMapNode(tester, '2.0');
+      final sheetTop = tester.getRect(rig.sheet).top;
+      // The person pans the card back under the sheet.
+      final now = rig.viewport()!;
+      rig.viewportApi().set(
+        MindMapViewport(offset: now.offset + const Offset(0, 60), zoom: 1),
+      );
+      await rig.settle();
+      expect(rig.rectOf('2.0').bottom, greaterThan(sheetTop));
+      final kept = rig.viewport()!;
+      final rect = rig.rectOf('2.0');
+
+      unawaited(rig.selection.selectTab(MobileTab.today));
+      await rig.settle();
+      expect(rig.view, findsNothing, reason: 'Today shows');
+      unawaited(rig.selection.selectTab(MobileTab.notes));
+      await rig.settle();
+
+      expect(rig.view.hitTestable(), findsOneWidget);
+      expect(rig.ms().selection, [2, 0], reason: 'the selection is kept');
+      expect(rig.sheet, findsOneWidget);
+      expect(rig.viewport(), kept, reason: 'the viewport did not move');
+      expect(rig.rectOf('2.0').topLeft, rect.topLeft);
     }, variant: _ios);
   });
 

@@ -339,6 +339,66 @@ void main() {
     );
   });
 
+  group('AC14 back in Text view on iPad', () {
+    testWidgets(
+      'on iPad in Text view the top bar back returns to Map view without popping and in Map view it pops once',
+      (tester) async {
+        final rig = await pumpMobileMap(
+          tester,
+          size: MobileSize.iPad,
+          open: false,
+          overrides: [_wi372EditorSlot([], [])],
+        );
+        await rig.openMap(mobileMapPackingId);
+        unawaited(rig.selection.open(mobileMapId));
+        await rig.settle();
+        expect(rig.stackLength, 2);
+        _expectMapView(rig);
+        await rig.tapKey('mobile-map-mode-text');
+        expect(rig.view.hitTestable(), findsNothing, reason: 'Text view');
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('mobile-top-bar')),
+            matching: find.byKey(const Key('mobile-nav-back')),
+          ),
+          findsOneWidget,
+          reason: 'the top bar holds the back control',
+        );
+
+        await rig.tapKey('mobile-nav-back');
+
+        expect(rig.stackLength, 2, reason: 'not popped');
+        _expectMapView(rig);
+
+        await rig.tapKey('mobile-nav-back');
+
+        expect(rig.stackLength, 1, reason: 'popped once');
+        expect(rig.state.top?.noteId, mobileMapPackingId);
+        expect(rig.view, findsNothing);
+      },
+      variant: _ios,
+    );
+
+    testWidgets('on iPad back on a note that is not a map pops it', (
+      tester,
+    ) async {
+      final rig = await pumpMobileMap(
+        tester,
+        size: MobileSize.iPad,
+        open: false,
+      );
+      await rig.openMap(mobileMapPackingId);
+      unawaited(rig.selection.open(mobileMapStaysId));
+      await rig.settle();
+      expect(rig.stackLength, 2);
+
+      await rig.tapKey('mobile-nav-back');
+
+      expect(rig.stackLength, 1);
+      expect(rig.state.top?.noteId, mobileMapPackingId);
+    }, variant: _ios);
+  });
+
   group('AC23 undo history lives with the stack entry', () {
     testWidgets(
       'switching to another tab and back keeps the map undo history',

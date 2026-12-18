@@ -598,7 +598,8 @@ double rectDistance(Rect r, Offset p) {
 /// opens the map from the Notes tab unless [open] is false.
 ///
 /// [features]: the server's `/api/v1/info` features (null: none listed).
-/// [reduceMotion] fakes iOS Reduce Motion (D18). [animation] defaults to
+/// [reduceMotion] fakes iOS Reduce Motion and [disableAnimations] the
+/// platform's animations-off flag (D18). [animation] defaults to
 /// `MindMapAnimationConfig.instant`. [realFonts] (goldens): the bundled
 /// fonts instead of held font fetches, and the board's safe area (54 top,
 /// 34 bottom). [overrides] come after the pump's own.
@@ -611,6 +612,7 @@ Future<MobileMapRig> pumpMobileMap(
   List<String>? features = mobileMapFeatures,
   double? textScale,
   bool reduceMotion = true,
+  bool disableAnimations = false,
   MindMapAnimationConfig animation = MindMapAnimationConfig.instant,
   bool open = true,
   bool realFonts = false,
@@ -650,9 +652,12 @@ Future<MobileMapRig> pumpMobileMap(
       version: 3,
     );
   fixture.server.onRequest = notes.handle;
-  if (reduceMotion) {
+  if (reduceMotion || disableAnimations) {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
-        const FakeAccessibilityFeatures(reduceMotion: true);
+        FakeAccessibilityFeatures(
+          reduceMotion: reduceMotion,
+          disableAnimations: disableAnimations,
+        );
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
   }
   final allOverrides = <Override>[
