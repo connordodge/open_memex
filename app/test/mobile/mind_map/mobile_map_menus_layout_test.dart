@@ -143,6 +143,40 @@ void main() {
       },
       variant: _ios,
     );
+
+    testWidgets(
+      'a long node name in the node menu header keeps the gap before the in parent text',
+      (tester) async {
+        final rig = await pumpMobileMap(
+          tester,
+          body:
+              '- Where to stay\n'
+              '  - A name long enough to fill the whole header line of the menu\n'
+              '  - Hotel\n',
+        );
+        await wi374OpenNodeMenu(rig, '0.0');
+        final name = tester.getRect(
+          find.descendant(
+            of: find.byKey(const Key(wi374NodeMenu)),
+            matching: find.textContaining('A name long enough'),
+          ),
+        );
+        final detail = tester.getRect(
+          find.descendant(
+            of: find.byKey(const Key(wi374NodeMenu)),
+            matching: find.text('in Where to stay'),
+          ),
+        );
+        expect(
+          name.right,
+          lessThanOrEqualTo(detail.left - 10 + 0.01),
+          reason: 'the name never takes the 10 px gap before the detail',
+        );
+        expect(name.width, greaterThan(100), reason: 'the name keeps room');
+        expect(tester.takeException(), isNull);
+      },
+      variant: _ios,
+    );
   });
 
   group('AC1 menus at a large text size', () {
