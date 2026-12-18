@@ -41,10 +41,11 @@ Future<MobileMapRig> _pumpLink(
   WidgetTester tester, {
   MobileSize size = MobileSize.iPhone,
   List<Override> overrides = const [],
+  String body = _linkBody,
 }) async {
   final rig = await pumpMobileMap(
     tester,
-    body: _linkBody,
+    body: body,
     size: size,
     open: false,
     overrides: overrides,
@@ -259,11 +260,75 @@ void main() {
       await rig.advance(const Duration(seconds: 6));
       rig.map().undo();
       await rig.settle();
-      rig.map().redo();
+      // The phone redoes through its Redo rows (L-C4-Q3): the snackbar
+      // cannot tell a redo from a repeat of the step by A4's state alone.
+      await wi374OpenMapMenu(rig);
+      await rig.tapKey('mobile-map-menu-redo');
       await rig.settle();
       expect(rig.ms().undoLabel, 'Move “Time Out Market”');
       expect(rig.byKey(wi374Snackbar), findsNothing, reason: 'a redo');
     }, variant: _ios);
+
+    testWidgets('a redo from the node menu shows no snackbar', (tester) async {
+      final rig = await pumpMobileMap(tester, animation: wi374Animation);
+      rig.map().run(const MoveUp([2, 1]));
+      await rig.settle();
+      await rig.advance(const Duration(seconds: 6));
+      rig.map().undo();
+      await rig.settle();
+      await rig.selectNode('2.0');
+      await wi374ReopenNodeMenu(rig);
+      await rig.tapKey('mobile-map-node-redo');
+      await rig.settle();
+      expect(rig.ms().undoLabel, 'Move “Time Out Market”');
+      expect(rig.byKey(wi374Snackbar), findsNothing, reason: 'a redo');
+    }, variant: _ios);
+
+    testWidgets(
+      'the same delete made again after the snackbar Undo shows the snackbar again',
+      (tester) async {
+        final rig = await pumpMobileMap(tester, animation: wi374Animation);
+        await wi374OpenNodeMenu(rig, '3.0');
+        await rig.tapKey('mobile-map-node-delete');
+        expect(wi374SnackbarMessage(rig), 'Deleted “Tram 28”');
+        await rig.tapKey(wi374SnackbarUndo);
+        expect(rig.byKey(wi374Snackbar), findsNothing, reason: 'undone');
+        expect(rig.ms().canRedo, isTrue, reason: 'a redo is pending');
+
+        await wi374OpenNodeMenu(rig, '3.0');
+        await rig.tapKey('mobile-map-node-delete');
+        expect(rig.ms().canRedo, isFalse, reason: 'a new step');
+        expect(
+          wi374SnackbarMessage(rig),
+          'Deleted “Tram 28”',
+          reason: 'a repeat of the undone step is a new step, not a redo',
+        );
+        expect(rig.byKey(wi374SnackbarUndo), findsOneWidget);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'the same fold made again after an Undo from the menu shows the Folded snackbar again',
+      (tester) async {
+        final rig = await pumpMobileMap(tester, animation: wi374Animation);
+        await rig.selectNode('3');
+        await rig.tapKey('mobile-map-sheet-fold');
+        expect(wi374SnackbarMessage(rig), 'Folded “See”');
+        await rig.advance(const Duration(seconds: 6));
+        expect(rig.byKey(wi374Snackbar), findsNothing);
+
+        await wi374ReopenNodeMenu(rig);
+        await rig.tapKey('mobile-map-node-undo');
+        expect(rig.ms().canRedo, isTrue);
+        expect(rig.byKey(wi374Snackbar), findsNothing, reason: 'an undo');
+
+        await rig.tapKey('mobile-map-sheet-fold');
+        expect(rig.ms().canRedo, isFalse, reason: 'a new step');
+        expect(wi374SnackbarMessage(rig), 'Folded “See”');
+      },
+      variant: _ios,
+    );
 
     testWidgets('a new move after an undo shows its snackbar again', (
       tester,
@@ -378,6 +443,28 @@ void main() {
       expect(kids[0].text, 'Book by Friday', reason: 'the other is as it was');
     }, variant: _ios);
 
+    testWidgets(
+      'Link on the second of two siblings with the same text links that sibling',
+      (tester) async {
+        final rig = await _pumpLink(
+          tester,
+          body:
+              '- Where to stay\n'
+              '  - lisbon stays\n'
+              '  - lisbon stays\n'
+              '  - Book by Friday\n',
+        );
+        await wi374OpenNodeMenu(rig, '0.1');
+        await rig.tapKey('mobile-map-node-link');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await rig.settle();
+        final kids = rig.ms().doc.central.children[0].children;
+        expect(kids[1].text, '[[Lisbon stays]]', reason: 'the chosen sibling');
+        expect(kids[0].text, 'lisbon stays', reason: 'the first is as it was');
+      },
+      variant: _ios,
+    );
+
     testWidgets('a node deleted while the picker showed links nothing', (
       tester,
     ) async {
@@ -421,6 +508,33 @@ void main() {
       expect(rig.ms().editing, isNotNull, reason: 'precondition');
       await _cmdL(tester, rig);
       expect(_pickerField, findsNothing);
+    }, variant: _ios);
+
+    testWidgets('Cmd L on text holding brackets opens no picker', (
+      tester,
+    ) async {
+      final rig = await _pumpLink(tester, size: MobileSize.iPad);
+      // A tap on a link chip opens the linked note (D14): select through
+      // the controller.
+      rig.map().select(const [0, 2]);
+      await rig.settle();
+      expect(rig.ms().selection, [0, 2], reason: 'precondition');
+      await _cmdL(tester, rig);
+      expect(_pickerField, findsNothing, reason: 'Link… refuses the text too');
+    }, variant: _ios);
+
+    testWidgets('Cmd L opens exactly one picker for the selected node', (
+      tester,
+    ) async {
+      final rig = await _pumpLink(tester, size: MobileSize.iPad);
+      await rig.selectNode('0.0');
+      await _cmdL(tester, rig);
+      expect(_pickerField, findsOneWidget);
+      await _cmdL(tester, rig);
+      expect(_pickerField, findsOneWidget, reason: 'a second Cmd L adds none');
+      await tester.tapAt(const Offset(20, 60));
+      await rig.settle();
+      expect(_pickerField, findsNothing, reason: 'one picker, now closed');
     }, variant: _ios);
 
     testWidgets('Cmd L on a read only note opens no picker', (tester) async {

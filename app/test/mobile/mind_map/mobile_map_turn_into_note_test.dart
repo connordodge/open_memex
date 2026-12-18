@@ -170,6 +170,68 @@ void main() {
     );
   });
 
+  group('AC15 Turn into note on sibling twins and a busy create', () {
+    testWidgets(
+      'Turn into note on the second of two siblings with the same text turns that sibling',
+      (tester) async {
+        final rig = await pumpMobileMap(
+          tester,
+          body:
+              '- Where to stay\n'
+              '  - Book by Friday\n'
+              '  - Book by Friday\n'
+              '    Ask for the top floor.\n',
+        );
+        final routes = wi374Routes(rig);
+        await wi374OpenNodeMenu(rig, '0.1');
+        await rig.tapKey('mobile-map-node-turn');
+        await rig.fireDebounce();
+
+        expect(routes.posts, hasLength(1));
+        expect(
+          routes.posts.single['content_md'],
+          contains('Ask for the top floor.'),
+          reason: 'the note holds the second sibling continuation line',
+        );
+        expect(_nodeText(rig, [0, 1]), '[[Book by Friday]]');
+        expect(_nodeText(rig, [0, 0]), 'Book by Friday', reason: 'the first');
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a second Turn into note while the first create is on its way sends no second POST',
+      (tester) async {
+        final (rig, routes) = await _pump(tester);
+        await wi374OpenNodeMenu(rig, '1.0');
+        rig.server.hold();
+        await rig.tapKey('mobile-map-node-turn');
+        expect(routes.posts, hasLength(1), reason: 'the first POST is out');
+
+        // The create has not answered: the menu opens again and its Turn
+        // into note row takes a tap.
+        await wi374ReopenNodeMenu(rig);
+        await rig.tapKey('mobile-map-node-turn');
+        rig.server.release();
+        await rig.settle();
+        await rig.fireDebounce();
+
+        expect(routes.posts, hasLength(1), reason: 'the busy guard');
+        expect(
+          find.byKey(const Key('mobile-write-error')),
+          findsNothing,
+          reason: 'no 409 for a second create',
+        );
+        expect(_nodeText(rig, [1, 0]), '[[Time Out Market]]');
+        expect(rig.ms().undoLabel, 'Turn “Time Out Market” into a note');
+        rig.map().undo();
+        await rig.settle();
+        expect(rig.ms().canUndo, isFalse, reason: 'one TurnIntoNote step');
+      },
+      variant: _ios,
+    );
+  });
+
   group('AC16 Turn into note refusals', () {
     testWidgets(
       'Turn into note on a title that exists shows the duplicate error and changes nothing',
