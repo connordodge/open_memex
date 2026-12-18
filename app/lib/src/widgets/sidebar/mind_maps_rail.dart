@@ -1,8 +1,6 @@
 // The sidebar's Mind maps rail (Spec #349 R74, R76, L36; boards D1, D3-18;
 // pack 361 "Sidebar section"; WI #361), under the `mind maps` header.
 
-import 'dart:math' show max, min;
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,9 +11,6 @@ import '../../state/tabs_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../editor/note_header.dart' show formatRelativeAgo;
-
-/// The rail's height at most: six 26 px rows (pack 361).
-const kMindMapsRailMaxHeight = 156.0;
 
 /// The empty state's line (D3-18).
 const kMindMapsEmptyLine = 'A central idea with branches, kept as a note.';
@@ -32,14 +27,9 @@ class MindMapsRail extends ConsumerWidget {
     required this.maps,
     required this.onNew,
     this.activeNoteId,
-    this.maxHeight = kMindMapsRailMaxHeight,
   });
 
   final List<NoteListItem> maps;
-
-  /// The tallest the rail grows before it scrolls: six rows, less in a
-  /// short window (never under one row).
-  final double maxHeight;
 
   /// The map whose row is highlighted, if any.
   final String? activeNoteId;
@@ -53,10 +43,9 @@ class MindMapsRail extends ConsumerWidget {
     final now = ref.watch(clockProvider).now();
     return SizedBox(
       key: const Key('mind-maps-rail'),
-      height: (maps.length * 26.0).clamp(
-        26.0,
-        max(26.0, min(maxHeight, kMindMapsRailMaxHeight)),
-      ),
+      // Under a lower height bound (the sidebar's budget in a short window)
+      // the box takes that bound and the list scrolls.
+      height: (maps.length * 26.0).clamp(26.0, 156.0),
       child: ListView.builder(
         // Rows x7 to x262 of the sidebar (pack 361), its right border
         // inside.

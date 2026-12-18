@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:math' show max, min;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -123,34 +125,29 @@ class Sidebar extends ConsumerWidget {
             padding: _mindMapsHeaderPadding,
           ),
           // In a short window the rail gives up rows (down to one) so the
-          // list under it keeps three.
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, box) => Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  VaultAsyncView<List<NoteListItem>>(
-                    value: mapsRead,
-                    empty: const <NoteListItem>[],
-                    builder: (_, maps) => MindMapsRail(
-                      maps: maps,
-                      activeNoteId: activeTab is NoteTab ? activeTab.id : null,
-                      onNew: () => newMindMap(context),
-                      maxHeight: box.maxHeight - _belowMindMapsRail,
-                    ),
-                  ),
-                  const OmHairline(),
-                  const _SidebarModeSwitch(),
-                  Expanded(
-                    child: switch (mode) {
-                      SidebarMode.days => const DaysPane(),
-                      SidebarMode.topics => const TopicsPane(),
-                      SidebarMode.tags => const TagsPane(),
-                    },
-                  ),
-                ],
+          // pane under it keeps its room; it stays a non-flex child so the
+          // agent footer's budget counts it.
+          _MindMapsRailBudget(
+            below: _belowMindMapsRail(MediaQuery.textScalerOf(context)),
+            floor: maps.isEmpty ? double.infinity : 26,
+            child: VaultAsyncView<List<NoteListItem>>(
+              value: mapsRead,
+              empty: const <NoteListItem>[],
+              builder: (_, maps) => MindMapsRail(
+                maps: maps,
+                activeNoteId: activeTab is NoteTab ? activeTab.id : null,
+                onNew: () => newMindMap(context),
               ),
             ),
+          ),
+          const OmHairline(),
+          const _SidebarModeSwitch(),
+          Expanded(
+            child: switch (mode) {
+              SidebarMode.days => const DaysPane(),
+              SidebarMode.topics => const TopicsPane(),
+              SidebarMode.tags => const TagsPane(),
+            },
           ),
           const OmHairline(),
           const AgentFooter(),
@@ -167,9 +164,94 @@ class Sidebar extends ConsumerWidget {
 const _vaultsHeaderPadding = EdgeInsets.fromLTRB(16, 11.25, 8.5, 7.25);
 
 /// What the Mind maps rail leaves under it at least, in a short window: its
-/// hairline (1), the Days/Topics/Tags switch (48) and three 26 px rows of
-/// the list under that (78).
-const _belowMindMapsRail = 1.0 + 48 + 78;
+/// hairline (1), the Days/Topics/Tags switch (48), the pane's
+/// [AgentFooter.minPaneHeight], the footer's hairline (1) and the footer's
+/// floor, its header alone (22 of padding and one line of the 11 px eyebrow
+/// or the 10.5 px text at 1.5, as `AgentFooter` measures it).
+double _belowMindMapsRail(TextScaler scaler) =>
+    1 +
+    48 +
+    AgentFooter.minPaneHeight +
+    1 +
+    22 +
+    max(scaler.scale(11), scaler.scale(10.5)) * 1.5;
+
+/// Caps the Mind maps rail (its child) when its parent is the sidebar's
+/// vertical `Column` with a bounded height: the rail gets at most what is
+/// left once every earlier non-flex sibling has its height and [below] is
+/// kept under it, but never under [floor] (one 26 px row; infinity, no cap,
+/// for the empty state, which does not scroll). A `Column` hands a non-flex
+/// child unbounded height, so this reads the siblings, as `AgentFooter`'s
+/// budget does.
+class _MindMapsRailBudget extends SingleChildRenderObjectWidget {
+  const _MindMapsRailBudget({
+    required this.below,
+    required this.floor,
+    required super.child,
+  });
+
+  final double below;
+  final double floor;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderMindMapsRailBudget(below, floor);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderMindMapsRailBudget renderObject,
+  ) {
+    renderObject
+      ..below = below
+      ..floor = floor;
+  }
+}
+
+class _RenderMindMapsRailBudget extends RenderProxyBox {
+  _RenderMindMapsRailBudget(this._below, this._floor);
+
+  double _below;
+  double _floor;
+
+  set below(double value) {
+    if (value == _below) return;
+    _below = value;
+    markNeedsLayout();
+  }
+
+  set floor(double value) {
+    if (value == _floor) return;
+    _floor = value;
+    markNeedsLayout();
+  }
+
+  /// The cap travels in the constraints, so the column's own relayout (a
+  /// window resize, a longer vault list) lays the rail out again. It is
+  /// read here, before this box's own layout starts, where the column is the
+  /// active layout and may read the earlier siblings' sizes.
+  @override
+  void layout(Constraints constraints, {bool parentUsesSize = false}) {
+    var incoming = constraints as BoxConstraints;
+    final p = parent;
+    if (p is RenderFlex &&
+        p.direction == Axis.vertical &&
+        p.constraints.hasBoundedHeight) {
+      var used = 0.0;
+      RenderBox? c = p.firstChild;
+      while (c != null && c != this) {
+        final data = c.parentData! as FlexParentData;
+        if ((data.flex ?? 0) == 0) used += c.size.height;
+        c = data.nextSibling;
+      }
+      final room = max(_floor, p.constraints.maxHeight - used - _below);
+      incoming = incoming.copyWith(
+        maxHeight: max(incoming.minHeight, min(incoming.maxHeight, room)),
+      );
+    }
+    super.layout(incoming, parentUsesSize: parentUsesSize);
+  }
+}
 
 /// The MIND MAPS header's padding (pack 361): the header starts 15 under
 /// its rule, `+ NEW` ends at x252, and the body starts 7 under it (D3-18).
