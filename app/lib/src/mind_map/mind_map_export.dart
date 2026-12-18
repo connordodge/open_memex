@@ -122,14 +122,16 @@ Future<MindMapPdfExport> composeMindMapPdf({
   MindMapMeasurer? measurer,
 }) async {
   final raster = await _render(doc, viewState, metrics, style, measurer);
-  final Uint8List rgba;
+  final Uint8List rgb;
   final int width;
   final int height;
   try {
     final data = await raster.image.toByteData(
       format: ui.ImageByteFormat.rawRgba,
     );
-    rgba = data!.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    rgb = _packedRgb(
+      data!.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+    );
     width = raster.image.width;
     height = raster.image.height;
   } finally {
@@ -142,10 +144,11 @@ Future<MindMapPdfExport> composeMindMapPdf({
   );
   final page = Size(logical.width * scale, logical.height * scale);
   final pdf = PdfDocument();
-  // The paper is opaque: no soft mask, one image XObject.
+  // The paper is opaque: no soft mask, one image XObject. `alpha: false`
+  // reads the buffer as packed RGB, 3 bytes a pixel.
   final image = PdfImage(
     pdf,
-    image: rgba,
+    image: rgb,
     width: width,
     height: height,
     alpha: false,
@@ -155,6 +158,19 @@ Future<MindMapPdfExport> composeMindMapPdf({
     pageFormat: PdfPageFormat(page.width, page.height),
   ).getGraphics().drawImage(image, 0, 0, page.width, page.height);
   return MindMapPdfExport(bytes: await pdf.save(), pageSize: page);
+}
+
+/// [rgba] (4 bytes a pixel) with the alpha bytes dropped: 3 bytes a pixel.
+/// The export paints opaque paper first, so no alpha is lost.
+Uint8List _packedRgb(Uint8List rgba) {
+  final pixels = rgba.length ~/ 4;
+  final rgb = Uint8List(pixels * 3);
+  for (var i = 0, o = 0; i < pixels * 4; i += 4, o += 3) {
+    rgb[o] = rgba[i];
+    rgb[o + 1] = rgba[i + 1];
+    rgb[o + 2] = rgba[i + 2];
+  }
+  return rgb;
 }
 
 /// The whole map rasterised at the export pixel ratio.

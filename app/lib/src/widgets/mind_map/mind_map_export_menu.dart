@@ -161,17 +161,12 @@ class _MindMapExportButtonState extends ConsumerState<MindMapExportButton> {
         targetAnchor: Alignment.bottomRight,
         followerAnchor: Alignment.topRight,
         offset: _menuOffset,
-        child: Focus(
-          focusNode: _menuFocus,
-          onKeyEvent: (_, event) {
-            if (event is KeyDownEvent &&
-                event.logicalKey == LogicalKeyboardKey.escape) {
-              _close();
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
-          },
-          child: RepaintBoundary(child: MindMapExportMenu(onChoose: _export)),
+        child: RepaintBoundary(
+          child: MindMapExportMenu(
+            focusNode: _menuFocus,
+            onChoose: _export,
+            onDismiss: _close,
+          ),
         ),
       ),
     ],
@@ -181,10 +176,26 @@ class _MindMapExportButtonState extends ConsumerState<MindMapExportButton> {
 /// The Export menu (D3-20): surface3, 1 line3, r9, shadow
 /// `0 16 36 #00000099`, pad 6; two rows 47 high. The hovered row (the first
 /// while none is) fills surface4.
+///
+/// While [focusNode] has focus, ArrowDown and ArrowUp move the highlight,
+/// Enter, numpad Enter or Space chooses the highlighted row, and Escape
+/// calls [onDismiss] (Spec #349 R89: every Map view control works from the
+/// keyboard).
 class MindMapExportMenu extends StatefulWidget {
-  const MindMapExportMenu({super.key, required this.onChoose});
+  const MindMapExportMenu({
+    super.key,
+    required this.onChoose,
+    this.focusNode,
+    this.onDismiss,
+  });
 
   final ValueChanged<MapExportFormat> onChoose;
+
+  /// The menu's keyboard focus (the caller requests it when the menu opens).
+  final FocusNode? focusNode;
+
+  /// Escape: close the menu without choosing.
+  final VoidCallback? onDismiss;
 
   @override
   State<MindMapExportMenu> createState() => _MindMapExportMenuState();
@@ -210,8 +221,39 @@ class _MindMapExportMenuState extends State<MindMapExportMenu> {
     ),
   ];
 
+  KeyEventResult _onKey(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    final current = _hovered ?? 0;
+    if (key == LogicalKeyboardKey.arrowDown) {
+      setState(() => _hovered = (current + 1) % _rows.length);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      setState(() => _hovered = (current - 1 + _rows.length) % _rows.length);
+      return KeyEventResult.handled;
+    }
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter ||
+        key == LogicalKeyboardKey.space) {
+      widget.onChoose(_rows[current].format);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.escape && widget.onDismiss != null) {
+      widget.onDismiss!();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) =>
+      Focus(focusNode: widget.focusNode, onKeyEvent: _onKey, child: _menu());
+
+  Widget _menu() => Container(
     key: const Key('mind-map-export-menu'),
     width: kMindMapExportMenuSize.width,
     height: kMindMapExportMenuSize.height,
