@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../db.dart' show CanvasRow, NoteTitle;
 import '../editor/fuzzy_score.dart';
+import '../mind_map/mind_map_document.dart' show mindMapRole;
 import '../vault_access/vault_scoped.dart';
 import 'canvas_state.dart';
 import 'clock.dart';
@@ -95,6 +96,8 @@ PaletteTitlesSource _titlesSource(Ref ref, {required bool canvases}) {
         updatedAt: t.updatedAt,
         kind: dailies.containsKey(t.id)
             ? PaletteNoteKind.daily
+            : t.role == mindMapRole
+            ? PaletteNoteKind.mindMap
             : PaletteNoteKind.note,
         today: dailies[t.id] == today,
       ),
@@ -160,10 +163,15 @@ class _Entry {
     title: title,
     meta: today
         ? 'daily · today'
-        : '${kind.name} · ${_age(max(0, now - updatedAt))} ago',
+        : '${_kindWord(kind)} · ${_age(max(0, now - updatedAt))} ago',
     matched: matched,
   );
 }
+
+/// The kind as a row's meta names it: `mind map` for a map (as the Map
+/// view's status bar says it), else the kind's name.
+String _kindWord(PaletteNoteKind kind) =>
+    kind == PaletteNoteKind.mindMap ? 'mind map' : kind.name;
 
 /// [ms] as whole hours under a day, whole days under a week, else whole
 /// weeks (`2 h`, `4 d`, `3 w`), floored.

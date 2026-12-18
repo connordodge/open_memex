@@ -519,6 +519,8 @@ void main() {
     ) async {
       final icons = {
         PaletteCommand.newNote: LucideIcons.filePlus,
+        // WI #361 (Spec #349 R75, D3-19): the map glyph.
+        PaletteCommand.newMindMap: LucideIcons.network,
         PaletteCommand.newCanvas: LucideIcons.grid2x2Plus,
         PaletteCommand.attachFile: LucideIcons.paperclip,
         // WI #331 (Spec #327 R11): read by name so this file compiles
@@ -548,12 +550,18 @@ void main() {
         'Backend migration',
         kind: PaletteNoteKind.canvas,
       );
+      final map = _note(
+        'm1',
+        'Trip to Lisbon',
+        kind: PaletteNoteKind.mindMap,
+      );
       final passage = _passage('ch-1');
       await _pumpRows(tester, size: const Size(1280, 1200), [
         for (final c in commands) PaletteRow(item: c, selected: false),
         PaletteRow(item: note, selected: false),
         PaletteRow(item: daily, selected: false),
         PaletteRow(item: canvas, selected: false),
+        PaletteRow(item: map, selected: false),
         PaletteRow(item: passage, selected: false),
       ]);
       final expected = <(PaletteItem, IconData)>[
@@ -561,6 +569,7 @@ void main() {
         (note, LucideIcons.fileText),
         (daily, LucideIcons.calendar),
         (canvas, LucideIcons.layoutDashboard),
+        (map, LucideIcons.network),
         (passage, LucideIcons.textQuote),
       ];
       for (final (item, icon) in expected) {

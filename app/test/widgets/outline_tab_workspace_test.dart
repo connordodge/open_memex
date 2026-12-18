@@ -197,7 +197,11 @@ void main() {
           (w) => w is Text && RegExp(r'^· \d+$').hasMatch(w.data ?? ''),
         ),
       );
-      expect(counts.evaluate().length, 2, reason: 'vaults and canvases');
+      expect(
+        counts.evaluate().length,
+        3,
+        reason: 'vaults, canvases and mind maps',
+      );
       for (final e in counts.evaluate()) {
         final para = e.renderObject! as RenderParagraph;
         expect(

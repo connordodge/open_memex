@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../db.dart';
 import '../editor/wikilink_suggestions.dart';
 import '../memex_cli.dart';
+import '../mind_map/mind_map_document.dart' show mindMapRole;
 import '../state/topic_actions.dart';
 import '../state/vault_access_state.dart';
 import '../state/vault_state.dart';
@@ -222,7 +223,10 @@ class WikilinkAutocompleteState extends ConsumerState<WikilinkAutocomplete> {
                   final n = _matches[i];
                   return AutocompleteRow(
                     key: Key('wikilink-popover-item-${n.title}'),
-                    icon: LucideIcons.fileText,
+                    // A mind map shows the map glyph (R76).
+                    icon: n.role == mindMapRole
+                        ? LucideIcons.network
+                        : LucideIcons.fileText,
                     label: n.title,
                     selected: i == _selectedIndex,
                     onTap: () => _acceptExisting(n),

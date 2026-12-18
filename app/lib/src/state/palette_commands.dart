@@ -37,9 +37,11 @@ final Override paletteCommandsOverride = paletteCommandsSourceProvider
       return (query) => _match(all, query);
     });
 
-/// New note, New canvas, Attach file… and Insert table… write to the vault.
+/// New note, New mind map, New canvas, Attach file… and Insert table…
+/// write to the vault.
 bool _writes(PaletteCommand command) =>
     command == PaletteCommand.newNote ||
+    command == PaletteCommand.newMindMap ||
     command == PaletteCommand.newCanvas ||
     _needsNote(command);
 
