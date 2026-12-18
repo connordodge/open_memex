@@ -81,6 +81,9 @@ class MindMapEditField extends StatefulWidget {
     this.central = false,
     this.error = false,
     this.placeholder,
+    this.controller,
+    this.metrics = MindMapMetrics.desktop,
+    this.wikilinks = true,
   });
 
   /// The text the session starts with (the caret goes after it).
@@ -107,14 +110,28 @@ class MindMapEditField extends StatefulWidget {
   /// (D3-01, #361).
   final String? placeholder;
 
+  /// The field's text, when its host edits it too (the phone's accessory
+  /// keys and LINK TO NOTE panel, #373): the host owns it, sets its
+  /// selection and disposes it; [text] is then not read. Null: the field's
+  /// own, holding [text] with the caret after it.
+  final TextEditingController? controller;
+
+  /// The card metrics the field draws with (the phone map's, #373).
+  final MindMapMetrics metrics;
+
+  /// On a node, typing `[[` opens the editor's own `[[` list (R44). False:
+  /// none (the phone shows its own panel, #373).
+  final bool wikilinks;
+
   @override
   State<MindMapEditField> createState() => _MindMapEditFieldState();
 }
 
 class _MindMapEditFieldState extends State<MindMapEditField> {
-  late final TextEditingController _controller = TextEditingController(
-    text: widget.text,
-  )..selection = TextSelection.collapsed(offset: widget.text.length);
+  late final TextEditingController _controller =
+      widget.controller ??
+      (TextEditingController(text: widget.text)
+        ..selection = TextSelection.collapsed(offset: widget.text.length));
   late final FocusNode _focus = FocusNode(
     debugLabel: 'mind-map-edit-field',
     onKeyEvent: _onKey,
@@ -123,8 +140,9 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
   final _editable = GlobalKey<EditableTextState>();
   final _autocomplete = GlobalKey<WikilinkAutocompleteState>();
 
-  /// The text last reported through `onChanged`.
-  late String _reported = widget.text;
+  /// The text last reported through `onChanged` (set in [initState], before
+  /// any edit: a lazy start would read the edited text).
+  late String _reported;
 
   bool get _listOpen => _autocomplete.currentState?.isOpen ?? false;
 
@@ -135,6 +153,7 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
   @override
   void initState() {
     super.initState();
+    _reported = _controller.text;
     _focus.addListener(_onFocus);
     // The `[[` list writes the controller itself: `_onText` reports that
     // too.
@@ -149,7 +168,7 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
     _focus.removeListener(_onFocus);
     _controller.removeListener(_onText);
     _focus.dispose();
-    _controller.dispose();
+    if (widget.controller == null) _controller.dispose();
     super.dispose();
   }
 
@@ -223,7 +242,7 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
 
   @override
   Widget build(BuildContext context) {
-    final metrics = MindMapMetrics.desktop;
+    final metrics = widget.metrics;
     final roleMetrics = metrics.of(widget.role);
     final style = mindMapTextStyle(metrics, widget.role, OmColors.fg0);
     final lineHeight = (style.fontSize ?? 14) * (style.height ?? 1.2);
@@ -320,7 +339,7 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
         ),
       ),
     );
-    if (widget.central) return fitted;
+    if (widget.central || !widget.wikilinks) return fitted;
     return Stack(
       fit: StackFit.expand,
       children: [

@@ -350,7 +350,10 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
   void run(MindMapCommand command) {
     final session = _session;
     var cmd = command;
-    if (session != null) {
+    if (session != null && session.path.isEmpty) {
+      // A title session (#373) moves no node: the paths stand.
+      endEdit();
+    } else if (session != null) {
       final remap = _remapAcross(session);
       endEdit();
       final carried = _carryCommand(command, remap);
@@ -428,6 +431,26 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
     if (replaceWith != null) updateEditText(replaceWith);
   }
 
+  /// Starts the central node's title session (the phone's rename and new
+  /// map title, #373): the map shows the central node edited and selected,
+  /// [updateEditText] keeps the typed text without writing it (the title
+  /// changes through `renameOpenNote` or a new map's create), and [endEdit]
+  /// ends it with no write and no undo step. Nothing while a session is
+  /// open or the map cannot be written.
+  void startTitleEdit() {
+    if (_session != null || !_mayWrite()) return;
+    _selection = const [];
+    _session = _Session(
+      before: _snapshot(),
+      path: const [],
+      text: _doc.central.text,
+      isNew: false,
+      newParent: false,
+      liveDoc: _doc,
+    );
+    _emit();
+  }
+
   /// The edited node's text changed (R26): runs SetText, so the editor's
   /// debounce saves it as Text view does. No undo step until [endEdit].
   /// While a change from elsewhere is pending the text goes into the
@@ -435,7 +458,14 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
   /// moves of the node and its ancestors.
   void updateEditText(String text) {
     final session = _session;
-    if (session == null || text == session.text || !_mayWrite()) return;
+    if (session == null || text == session.text) return;
+    if (session.path.isEmpty) {
+      // A title session writes nothing ([startTitleEdit]).
+      session.text = text;
+      _emit();
+      return;
+    }
+    if (!_mayWrite()) return;
     final command = SetText(session.path, text);
     if (_pendingExternal) {
       // The editor holds a change from elsewhere the map shows only when
@@ -479,6 +509,17 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
     final session = _session;
     if (session == null) return;
     _session = null;
+    if (session.path.isEmpty) {
+      // A title session ([startTitleEdit]): no write, no undo step; a
+      // change from elsewhere that arrived meanwhile applies now (R53).
+      if (_pendingExternal && _shown) {
+        _applyExternal(_editorState, path: const []);
+      } else {
+        _selection = _validPath(const []);
+        _emit();
+      }
+      return;
+    }
     if (!_shown) {
       // Nothing reaches this note while the editor shows another one.
       if (session.removesNode) {

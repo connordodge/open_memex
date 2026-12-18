@@ -114,6 +114,9 @@ class OmColors {
   /// The vault menu's shadow (black at 55%).
   static const menuShadow = Color(0x8C000000);
 
+  /// The scrim under a phone popover menu (pack 373 P1c: black at 35%).
+  static const menuScrim = Color(0x59000000);
+
   /// The Find in map bar's shadow (pack 376: black at 50%).
   static const findBarShadow = Color(0x80000000);
 

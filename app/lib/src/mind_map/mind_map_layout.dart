@@ -463,8 +463,11 @@ class _Builder {
     }
     // An empty central node (a new map, before its title) is the new-map
     // card at least (#361, D3-01).
+    // On the phone its padding is narrower by the same amount (pack 373:
+    // 180.8).
     if (role == MindMapRole.central && mindMapIsEmpty(node)) {
-      return max(width + trailing, mindMapNewCardWidth);
+      final narrower = 2 * (MindMapMetrics.desktop.central.padX - pad);
+      return max(width + trailing, mindMapNewCardWidth - narrower);
     }
     return width + trailing;
   }
