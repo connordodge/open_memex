@@ -93,6 +93,11 @@ Future<NewMindMapOutcome> commitNewMindMap(
     ..busy = true
     ..title = title
     ..error = null;
+  // What the map holds meanwhile (TD7) outlives a tab that navigates off
+  // the map before the create lands.
+  final release = container
+      .read(mindMapRetainsProvider.notifier)
+      .retainMindMap(virtualId);
   try {
     final id = await guardVaultWriteTo(
       messenger,
@@ -106,11 +111,15 @@ Future<NewMindMapOutcome> commitNewMindMap(
     final map = container.read(mindMapControllerProvider(virtualId).notifier);
     if (selectCentral) map.select(const []);
     final handoff = map.handOff();
-    if (handoff != null) container.read(mindMapHandoffsProvider)[id] = handoff;
+    final handoffs = container.read(mindMapHandoffsProvider);
+    if (handoff != null) handoffs[id] = handoff;
     container.read(_draftsProvider).remove(virtualId);
-    container
+    final shown = container
         .read(tabsProvider.notifier)
         .resolveVirtualMindMap(virtualId: virtualId, noteId: id);
+    // No tab holds the map any more (its tab closed): nothing will show the
+    // note soon, so nothing waits to take the handoff over.
+    if (!shown) handoffs.remove(id);
     return NewMindMapOutcome.created;
   } on MemexException catch (e) {
     draft.error = _refusal(e, title);
@@ -120,6 +129,7 @@ Future<NewMindMapOutcome> commitNewMindMap(
     return NewMindMapOutcome.refused;
   } finally {
     draft.busy = false;
+    release();
   }
 }
 

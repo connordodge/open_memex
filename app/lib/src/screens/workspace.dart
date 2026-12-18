@@ -225,15 +225,17 @@ class _TabChip extends ConsumerWidget {
     // A hosted save of this note waits for the vault server (#102).
     final pending =
         tab is NoteTab && ref.watch(notePendingSaveProvider(tab.id));
-    // A mind map's chip shows the map glyph (R76), a new map's too.
+    // A mind map's chip shows the map glyph (R76), a new map's too: a map
+    // the sidebar lists, or the map the editor shows (past the list's cap).
     final map =
         tab is VirtualMindMapTab ||
         (tab is NoteTab &&
-            watchVaultValue(
-              ref,
-              mindMapsAsyncProvider,
-              const <NoteListItem>[],
-            ).any((m) => m.id == tab.id));
+            (watchVaultValue(
+                  ref,
+                  mindMapsAsyncProvider,
+                  const <NoteListItem>[],
+                ).any((m) => m.id == tab.id) ||
+                _mindMapShown(ref, tab.id)));
     return Padding(
       padding: const EdgeInsets.only(right: 4),
       child: MouseRegion(

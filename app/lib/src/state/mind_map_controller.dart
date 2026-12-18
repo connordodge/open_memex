@@ -307,9 +307,16 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
   /// Takes over [handoff], the map this note was before it existed (#361,
   /// TD7): the held body and view state go to the editor in one write (one
   /// save), and its selection, open edit and undo history carry on here.
-  /// Nothing unless the editor shows this note.
+  /// Nothing unless the editor shows this note as the create made it (an
+  /// empty body, no stored view state): a note written since, by an agent
+  /// or another device, keeps what it holds and the handoff is dropped.
   void takeOver(MindMapHandoff handoff) {
     if (_held != null || _editor.activeNoteId != noteId) return;
+    final shown = _editorState;
+    final asCreated =
+        shown.contentMd.trim().isEmpty &&
+        (shown.mindMap == null || shown.mindMap!.isEmpty);
+    if (!asCreated) return;
     _write(handoff._body, handoff._mindMap ?? const {});
     _adopt(_editorState);
     final session = handoff._session;

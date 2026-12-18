@@ -29,8 +29,9 @@ Future<void> createNote(BuildContext context) async {
     container.read(tabsProvider.notifier).navigate(NoteTab(id));
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Could not create note: $e')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not create note: $e')));
     }
   }
 }
@@ -71,8 +72,9 @@ Future<void> newCanvas(BuildContext context) async {
     container.read(tabsProvider.notifier).navigate(CanvasTab(c.canvasId));
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Could not create canvas: $e')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not create canvas: $e')));
     }
   }
 }

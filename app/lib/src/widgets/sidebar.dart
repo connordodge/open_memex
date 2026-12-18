@@ -67,6 +67,7 @@ class Sidebar extends ConsumerWidget {
 
     final activeCanvasId = activeTab is CanvasTab ? activeTab.id : null;
     final mapsRead = ref.watch(mindMapsAsyncProvider);
+    final mode = ref.watch(sidebarModeProvider);
     final maps = watchVaultValue(
       ref,
       mindMapsAsyncProvider,
@@ -121,23 +122,35 @@ class Sidebar extends ConsumerWidget {
             onAction: () => newMindMap(context),
             padding: _mindMapsHeaderPadding,
           ),
-          VaultAsyncView<List<NoteListItem>>(
-            value: mapsRead,
-            empty: const <NoteListItem>[],
-            builder: (_, maps) => MindMapsRail(
-              maps: maps,
-              activeNoteId: activeTab is NoteTab ? activeTab.id : null,
-              onNew: () => newMindMap(context),
-            ),
-          ),
-          const OmHairline(),
-          const _SidebarModeSwitch(),
+          // In a short window the rail gives up rows (down to one) so the
+          // list under it keeps three.
           Expanded(
-            child: switch (ref.watch(sidebarModeProvider)) {
-              SidebarMode.days => const DaysPane(),
-              SidebarMode.topics => const TopicsPane(),
-              SidebarMode.tags => const TagsPane(),
-            },
+            child: LayoutBuilder(
+              builder: (context, box) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  VaultAsyncView<List<NoteListItem>>(
+                    value: mapsRead,
+                    empty: const <NoteListItem>[],
+                    builder: (_, maps) => MindMapsRail(
+                      maps: maps,
+                      activeNoteId: activeTab is NoteTab ? activeTab.id : null,
+                      onNew: () => newMindMap(context),
+                      maxHeight: box.maxHeight - _belowMindMapsRail,
+                    ),
+                  ),
+                  const OmHairline(),
+                  const _SidebarModeSwitch(),
+                  Expanded(
+                    child: switch (mode) {
+                      SidebarMode.days => const DaysPane(),
+                      SidebarMode.topics => const TopicsPane(),
+                      SidebarMode.tags => const TagsPane(),
+                    },
+                  ),
+                ],
+              ),
+            ),
           ),
           const OmHairline(),
           const AgentFooter(),
@@ -152,6 +165,11 @@ class Sidebar extends ConsumerWidget {
 /// the 22-high button adds over the 16.5-high eyebrow, so the header stays
 /// 41 high with the eyebrow where it was.
 const _vaultsHeaderPadding = EdgeInsets.fromLTRB(16, 11.25, 8.5, 7.25);
+
+/// What the Mind maps rail leaves under it at least, in a short window: its
+/// hairline (1), the Days/Topics/Tags switch (48) and three 26 px rows of
+/// the list under that (78).
+const _belowMindMapsRail = 1.0 + 48 + 78;
 
 /// The MIND MAPS header's padding (pack 361): the header starts 15 under
 /// its rule, `+ NEW` ends at x252, and the body starts 7 under it (D3-18).

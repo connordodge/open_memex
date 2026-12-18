@@ -465,13 +465,16 @@ class TabsNotifier extends StateNotifier<TabsState> {
   /// The virtual mind map [virtualId] became the note [noteId] (its first
   /// committed title created it, #361): every history entry of it becomes
   /// `NoteTab(noteId)`, as [resolveVirtualToday] does.
-  /// A no-op when no history holds it. The active tab stays active.
-  void resolveVirtualMindMap({
+  /// A no-op returning false when no history holds it; true otherwise.
+  /// The active tab stays active.
+  bool resolveVirtualMindMap({
     required String virtualId,
     required String noteId,
   }) {
     final virtual = VirtualMindMapTab(virtualId);
-    if (!_records.any((r) => r.history.entries.contains(virtual))) return;
+    if (!_records.any((r) => r.history.entries.contains(virtual))) {
+      return false;
+    }
     final real = NoteTab(noteId);
     for (final r in _records) {
       r.history = r.history.rewrite(virtual, real);
@@ -479,6 +482,7 @@ class TabsNotifier extends StateNotifier<TabsState> {
     _write(_records, state.activeIndex);
     _persist();
     _emitSelection();
+    return true;
   }
 
   /// Discards the virtual mind map [virtualId] (Esc after its first title
