@@ -37,6 +37,9 @@ import '../../theme/colors.dart';
 import '../../vault_access/vault_scoped.dart';
 import '../../widgets/mind_map/mind_map_cards.dart' show MindMapLiveLabel;
 import '../../widgets/mind_map/mind_map_find_bar.dart';
+import '../../widgets/mind_map/mind_map_key_map.dart' show MindMapKeyIntent;
+import '../../widgets/mind_map/mind_map_node_chips.dart'
+    show mindMapLinkShortcuts;
 import '../../widgets/mind_map/mind_map_reveal.dart' show mindMapConflictName;
 import '../editor/mobile_editor.dart' show mobileEditorReadOnlyProvider;
 import '../markdown/link_actions.dart';
@@ -928,7 +931,7 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
     // #376: an iPad's hardware keyboard finds through the map's own focus,
     // once per key down (iOS has no native Find menu).
     final findKeys = ref.read(mindMapFindStateProvider(_noteId).notifier);
-    return CallbackShortcuts(
+    final keys = CallbackShortcuts(
       bindings: {
         const SingleActivator(
           LogicalKeyboardKey.keyF,
@@ -946,15 +949,22 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
           shift: true,
           includeRepeats: false,
         ): findKeys.previous,
-        // #374: ⌘L opens Link… for the selected node (R68).
-        mobileMapLinkActivator: () =>
-            openMobileMapLinkPickerForSelection(context, _noteId),
       },
       child: Focus(
         focusNode: _mapFocus,
         autofocus: true,
         includeSemantics: false,
         child: map,
+      ),
+    );
+    // #374: ⌘L is A8's link intent; the phone's Action opens Link… for the
+    // selected node (R68). Outermost, so a key map mounted around the map's
+    // focus (#373) answers the intent first.
+    return Shortcuts(
+      shortcuts: mindMapLinkShortcuts,
+      child: Actions(
+        actions: {MindMapKeyIntent: MobileMapLinkAction(_noteId)},
+        child: keys,
       ),
     );
   }

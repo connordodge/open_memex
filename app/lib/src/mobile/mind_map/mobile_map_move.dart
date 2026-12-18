@@ -10,6 +10,7 @@
 // computed here).
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -55,6 +56,20 @@ MindMapNode? mobileMapNodeAt(MindMapDocument doc, List<int> path) {
     node = node.children[i];
   }
   return node;
+}
+
+/// Node [path] of [doc] again after an await: [path] itself while the node
+/// there still has [textPath] (siblings may share a text, so the first
+/// match would be the wrong one), else the first node with [textPath] (the
+/// node moved), or null when it is gone.
+List<int>? mobileMapRefind(
+  MindMapDocument doc,
+  List<int> path,
+  List<String> textPath,
+) {
+  final at = mobileMapNodeAt(doc, path);
+  if (at != null && listEquals(at.textPath, textPath)) return path;
+  return doc.nodeAtTextPath(textPath)?.indexPath;
 }
 
 /// The role a node at [depth] lays out in.

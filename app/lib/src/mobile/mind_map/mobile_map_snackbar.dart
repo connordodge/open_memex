@@ -10,8 +10,17 @@
 // snackbar replaces the shown one; an undo, a redo and the other steps
 // (task, link, layout, edit) leave it as it is. The map ⋯ menu's failed
 // export shows its error here too, with no Undo.
+//
+// A4's state says when a step was undone (something is left to redo) but
+// not whether a step that leaves nothing to redo is new or a redo of the
+// last undone one: both look the same. So the phone's Redo rows redo
+// through [MobileMapSnackbar.redo], which marks the change as a redo; any
+// other change that adds a delete, move or fold step and leaves nothing to
+// redo is new and shows its snackbar, also when it repeats the step just
+// undone.
 import 'dart:async';
 import 'dart:convert' show jsonEncode;
+import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -80,9 +89,8 @@ class MobileMapSnackbar
   Timer? _timer;
   int _seq = 0;
 
-  /// The document and view state each undo left behind, newest last: a
-  /// later change back to the top one is its redo, not a new step.
-  final List<String> _redoable = [];
+  /// True while [redo] runs A4's redo: the change it makes is no new step.
+  bool _redoing = false;
 
   @override
   MobileMapSnack? build(String noteId) {
@@ -126,40 +134,32 @@ class MobileMapSnackbar
     ref.read(mindMapControllerProvider(arg).notifier).undo();
   }
 
+  /// Redo through the phone (the node and map menus' `Redo`): A4's redo of
+  /// map note [arg], whose change shows no snackbar and leaves a shown one
+  /// as it is.
+  void redo() {
+    _redoing = true;
+    try {
+      ref.read(mindMapControllerProvider(arg).notifier).redo();
+    } finally {
+      _redoing = false;
+    }
+  }
+
   static String _fingerprint(MindMapControllerState s) =>
       '${s.doc.title}\u0000${s.doc.lines.join('\n')}\u0000'
       '${jsonEncode(s.viewState.toJson())}';
 
   /// A4's state changed: a new delete, move or fold step shows its
-  /// snackbar. A step is new when the history grew with nothing left to
-  /// redo; an undo leaves a step to redo, and a redo returns to what an
-  /// undo left.
+  /// snackbar. A step is new when the document or view state changed with
+  /// nothing left to redo and the change is not [redo]'s; an undo always
+  /// leaves a step to redo.
   void _onMap(MindMapControllerState? before, MindMapControllerState after) {
-    if (before == null) return;
+    if (before == null || _redoing) return;
     // An edit session adds no step until it ends with an add or an edit.
-    if (before.editing != null || after.editing != null) {
-      if (!after.canRedo) _redoable.clear();
-      return;
-    }
-    final from = _fingerprint(before);
-    final to = _fingerprint(after);
-    if (from == to) return;
+    if (before.editing != null || after.editing != null) return;
+    if (_fingerprint(before) == _fingerprint(after)) return;
     final label = after.undoLabel;
-    if (before.canRedo &&
-        label != null &&
-        label == before.redoLabel &&
-        _redoable.isNotEmpty &&
-        _redoable.last == to) {
-      _redoable.removeLast();
-      return;
-    }
-    if (after.canRedo &&
-        after.redoLabel != null &&
-        after.redoLabel == before.undoLabel) {
-      _redoable.add(from);
-      return;
-    }
-    _redoable.clear();
     if (label == null || after.canRedo) return;
     final message = _messageFor(label, before.doc, after.doc);
     if (message != null) show(message, undoLabel: label);
@@ -228,7 +228,9 @@ class MobileMapSnackbarLayer extends ConsumerWidget {
 }
 
 /// The snackbar itself (pack 374 P7): `surface5`, r10, the message (Inter
-/// Tight 14 `fg0`, one line) and, with [onUndo], `Undo` in `accent`.
+/// Tight 14 `fg0`, one line, cut with an ellipsis) and, with
+/// [onUndo], `Undo` in `accent`. 48 high with a 76 wide Undo at the
+/// standard text size; both grow with a larger one.
 class MobileMapSnackbarBar extends StatelessWidget {
   const MobileMapSnackbarBar({super.key, required this.message, this.onUndo});
 
@@ -238,9 +240,22 @@ class MobileMapSnackbarBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final undo = onUndo;
+    final scaler = MediaQuery.textScalerOf(context);
+    final messageStyle = OmType.sans(size: 14, height: 1.2);
+    final undoStyle = OmType.sans(
+      size: 15,
+      height: 1.2,
+      weight: FontWeight.w600,
+      color: OmColors.accent,
+    );
+    final height = math.max(
+      kMobileMapSnackbarHeight,
+      scaler.scale(15 * 1.2) + 28,
+    );
+    final undoWidth = math.max(_undoWidth, scaler.scale(_undoWidth));
     return Container(
       key: const Key('mobile-map-snackbar'),
-      height: kMobileMapSnackbarHeight,
+      height: height,
       decoration: BoxDecoration(
         color: OmColors.surface5,
         borderRadius: BorderRadius.circular(10),
@@ -256,7 +271,7 @@ class MobileMapSnackbarBar extends StatelessWidget {
         children: [
           Positioned(
             left: 14,
-            right: undo == null ? 14 : _undoWidth + 8,
+            right: undo == null ? 14 : undoWidth + 8,
             top: 2, // Sketch sets text 1 lower than Flutter.
             bottom: 0,
             child: Semantics(
@@ -269,7 +284,7 @@ class MobileMapSnackbarBar extends StatelessWidget {
                   maxLines: 1,
                   softWrap: false,
                   overflow: TextOverflow.ellipsis,
-                  style: OmType.sans(size: 14, height: 1.2),
+                  style: messageStyle,
                 ),
               ),
             ),
@@ -279,7 +294,7 @@ class MobileMapSnackbarBar extends StatelessWidget {
               right: 0,
               top: 0,
               bottom: 0,
-              width: _undoWidth,
+              width: undoWidth,
               child: Semantics(
                 key: const Key('mobile-map-snackbar-undo'),
                 container: true,
@@ -292,10 +307,10 @@ class MobileMapSnackbarBar extends StatelessWidget {
                   onTap: undo,
                   child: Stack(
                     children: [
-                      const Positioned(
+                      Positioned(
                         left: 0,
-                        top: 16,
-                        child: MindMapGlyph(
+                        top: (height - 16) / 2,
+                        child: const MindMapGlyph(
                           LucideIcons.undo2,
                           size: 16,
                           color: OmColors.accent,
@@ -312,12 +327,7 @@ class MobileMapSnackbarBar extends StatelessWidget {
                             'Undo',
                             maxLines: 1,
                             softWrap: false,
-                            style: OmType.sans(
-                              size: 15,
-                              height: 1.2,
-                              weight: FontWeight.w600,
-                              color: OmColors.accent,
-                            ),
+                            style: undoStyle,
                           ),
                         ),
                       ),

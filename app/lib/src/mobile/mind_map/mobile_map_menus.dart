@@ -139,7 +139,7 @@ Future<void> showMobileNodeMenu(
     case _NodeChoice.undo:
       map.undo();
     case _NodeChoice.redo:
-      map.redo();
+      container.read(mobileMapSnackbarProvider(noteId).notifier).redo();
     case _NodeChoice.delete:
       // The node and its descendants go (R66); the parent is selected.
       final before = container.read(mindMapControllerProvider(noteId)).doc;
@@ -259,8 +259,7 @@ class _NodeMenuState extends ConsumerState<_NodeMenu> {
             rowKey: const Key('mobile-map-node-link'),
             icon: LucideIcons.link,
             label: 'Link…',
-            // A2's Link leaves text holding `[` or `]` as it is.
-            enabled: edits && !text.contains('[') && !text.contains(']'),
+            enabled: edits && mobileMapCanLink(node),
             onTap: () => _choose(_NodeChoice.link),
           ),
           MobileMapMenuRow(
@@ -356,11 +355,11 @@ Future<void> mobileMapTurnIntoNote(
     container.read(vaultRevisionProvider.notifier).state++;
     if (!map.mounted) return;
     // The node may have moved while the note was made.
-    final now = container
-        .read(mindMapControllerProvider(noteId))
-        .doc
-        .nodeAtTextPath(node.textPath)
-        ?.indexPath;
+    final now = mobileMapRefind(
+      container.read(mindMapControllerProvider(noteId)).doc,
+      path,
+      node.textPath,
+    );
     if (now == null || now.isEmpty) return;
     map.run(TurnIntoNote(now, title));
   } on MemexException catch (e) {
@@ -435,7 +434,7 @@ Future<void> showMobileMapMenu(BuildContext context, String noteId) async {
     case _MapChoice.undo:
       map.undo();
     case _MapChoice.redo:
-      map.redo();
+      container.read(mobileMapSnackbarProvider(noteId).notifier).redo();
     case _MapChoice.find:
       container.read(mindMapFindStateProvider(noteId).notifier).open();
     case _MapChoice.text:
@@ -484,6 +483,17 @@ class _MapMenuState extends ConsumerState<_MapMenu> {
   /// Set by the first choice: a second one in the same frame does nothing.
   bool _chosen = false;
 
+  /// Whether the cards are taller than the room under the `⋯` (landscape,
+  /// large text): they then scroll, clipped to that room. Unclipped while
+  /// they fit, so the cards' shadows show whole.
+  bool _scrolls = false;
+
+  bool _onMetrics(ScrollMetricsNotification n) {
+    final scrolls = n.metrics.maxScrollExtent > 0;
+    if (scrolls != _scrolls) setState(() => _scrolls = scrolls);
+    return false;
+  }
+
   void _choose(_MapChoice choice) {
     if (_chosen) return;
     _chosen = true;
@@ -515,105 +525,121 @@ class _MapMenuState extends ConsumerState<_MapMenu> {
     final readOnly = ref.watch(mobileEditorReadOnlyProvider(widget.noteId));
     final blocked = ref.watch(mobileWritesBlockedProvider);
     const gap = SizedBox(height: 6);
+    final media = MediaQuery.of(context);
+    final top = widget.anchor.bottom + 4;
     return Stack(
       children: [
         Positioned(
           key: const Key('mobile-map-menu'),
-          top: widget.anchor.bottom + 4,
+          top: top,
           right: 10,
           width: 260,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              MobileMapMenuCard(
-                shadow: true,
-                children: [
-                  _row(
-                    'mobile-map-menu-undo',
-                    LucideIcons.undo2,
-                    'Undo',
-                    _MapChoice.undo,
-                    detail: ms.undoLabel,
-                    enabled: ms.canUndo && !readOnly,
-                  ),
-                  _row(
-                    'mobile-map-menu-redo',
-                    LucideIcons.redo2,
-                    'Redo',
-                    _MapChoice.redo,
-                    detail: ms.redoLabel,
-                    enabled: ms.canRedo && !readOnly,
-                  ),
-                ],
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: math.max(
+                0.0,
+                media.size.height - top - media.padding.bottom - 10,
               ),
-              gap,
-              MobileMapMenuCard(
-                shadow: true,
-                children: [
-                  _row(
-                    'mobile-map-menu-find',
-                    LucideIcons.search,
-                    'Find in map',
-                    _MapChoice.find,
-                  ),
-                  _row(
-                    'mobile-map-menu-text',
-                    LucideIcons.alignLeft,
-                    'Edit as text',
-                    _MapChoice.text,
-                  ),
-                  _row(
-                    'mobile-map-menu-fit',
-                    LucideIcons.fullscreen,
-                    'Zoom to fit',
-                    _MapChoice.fit,
-                  ),
-                  _row(
-                    'mobile-map-menu-centre',
-                    LucideIcons.square,
-                    'Centre on selection',
-                    _MapChoice.centre,
-                    enabled: ms.selection != null,
-                  ),
-                ],
+            ),
+            child: NotificationListener<ScrollMetricsNotification>(
+              onNotification: _onMetrics,
+              child: SingleChildScrollView(
+                clipBehavior: _scrolls ? Clip.hardEdge : Clip.none,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    MobileMapMenuCard(
+                      shadow: true,
+                      children: [
+                        _row(
+                          'mobile-map-menu-undo',
+                          LucideIcons.undo2,
+                          'Undo',
+                          _MapChoice.undo,
+                          detail: ms.undoLabel,
+                          enabled: ms.canUndo && !readOnly,
+                        ),
+                        _row(
+                          'mobile-map-menu-redo',
+                          LucideIcons.redo2,
+                          'Redo',
+                          _MapChoice.redo,
+                          detail: ms.redoLabel,
+                          enabled: ms.canRedo && !readOnly,
+                        ),
+                      ],
+                    ),
+                    gap,
+                    MobileMapMenuCard(
+                      shadow: true,
+                      children: [
+                        _row(
+                          'mobile-map-menu-find',
+                          LucideIcons.search,
+                          'Find in map',
+                          _MapChoice.find,
+                        ),
+                        _row(
+                          'mobile-map-menu-text',
+                          LucideIcons.alignLeft,
+                          'Edit as text',
+                          _MapChoice.text,
+                        ),
+                        _row(
+                          'mobile-map-menu-fit',
+                          LucideIcons.fullscreen,
+                          'Zoom to fit',
+                          _MapChoice.fit,
+                        ),
+                        _row(
+                          'mobile-map-menu-centre',
+                          LucideIcons.square,
+                          'Centre on selection',
+                          _MapChoice.centre,
+                          enabled: ms.selection != null,
+                        ),
+                      ],
+                    ),
+                    gap,
+                    MobileMapMenuCard(
+                      shadow: true,
+                      children: [
+                        _row(
+                          'mobile-map-menu-png',
+                          LucideIcons.image,
+                          'Export as PNG',
+                          _MapChoice.png,
+                          detail: '2×',
+                        ),
+                        _row(
+                          'mobile-map-menu-pdf',
+                          LucideIcons.fileText,
+                          'Export as PDF',
+                          _MapChoice.pdf,
+                          detail: '1 page',
+                        ),
+                      ],
+                    ),
+                    gap,
+                    MobileMapMenuCard(
+                      shadow: true,
+                      children: [
+                        _row(
+                          'mobile-map-menu-delete',
+                          LucideIcons.trash,
+                          'Delete…',
+                          _MapChoice.delete,
+                          detail: blocked,
+                          enabled: blocked == null && !readOnly,
+                          destructive: true,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
-              gap,
-              MobileMapMenuCard(
-                shadow: true,
-                children: [
-                  _row(
-                    'mobile-map-menu-png',
-                    LucideIcons.image,
-                    'Export as PNG',
-                    _MapChoice.png,
-                    detail: '2×',
-                  ),
-                  _row(
-                    'mobile-map-menu-pdf',
-                    LucideIcons.fileText,
-                    'Export as PDF',
-                    _MapChoice.pdf,
-                    detail: '1 page',
-                  ),
-                ],
-              ),
-              gap,
-              MobileMapMenuCard(
-                shadow: true,
-                children: [
-                  _row(
-                    'mobile-map-menu-delete',
-                    LucideIcons.trash,
-                    'Delete…',
-                    _MapChoice.delete,
-                    detail: blocked,
-                    enabled: blocked == null && !readOnly,
-                    destructive: true,
-                  ),
-                ],
-              ),
-            ],
+            ),
           ),
         ),
       ],
@@ -642,7 +668,10 @@ class MobileMapMenuSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bottom = MediaQuery.paddingOf(context).bottom;
+    final media = MediaQuery.of(context);
+    final bottom = media.padding.bottom;
+    // The header's 15 px line (18 high) grows with the text scale.
+    final grow = math.max(0.0, media.textScaler.scale(18) - 18);
     return Stack(
       children: [
         Positioned.fill(
@@ -665,42 +694,51 @@ class MobileMapMenuSheet extends StatelessWidget {
             ),
           ),
         ),
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(
-              height: headerHeight,
-              child: Stack(
-                children: [
-                  Positioned(
-                    top: 9,
-                    left: 0,
-                    right: 0,
-                    child: Center(
-                      child: Container(
-                        width: 36,
-                        height: 5,
-                        decoration: BoxDecoration(
-                          color: OmColors.surface5,
-                          borderRadius: BorderRadius.circular(2.5),
+        // Never taller than the screen below its safe area (landscape, large
+        // text): the rows then scroll.
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: math.max(0.0, media.size.height - media.padding.top),
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: headerHeight + grow,
+                  child: Stack(
+                    children: [
+                      Positioned(
+                        top: 9,
+                        left: 0,
+                        right: 0,
+                        child: Center(
+                          child: Container(
+                            width: 36,
+                            height: 5,
+                            decoration: BoxDecoration(
+                              color: OmColors.surface5,
+                              borderRadius: BorderRadius.circular(2.5),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
+                      Positioned.fill(child: header),
+                    ],
                   ),
-                  Positioned.fill(child: header),
+                ),
+                for (final (i, rows) in groups.indexed) ...[
+                  if (i > 0) const SizedBox(height: 8),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: MobileMapMenuCard(children: rows),
+                  ),
                 ],
-              ),
+                SizedBox(height: bottom),
+              ],
             ),
-            for (final (i, rows) in groups.indexed) ...[
-              if (i > 0) const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: MobileMapMenuCard(children: rows),
-              ),
-            ],
-            SizedBox(height: bottom),
-          ],
+          ),
         ),
       ],
     );
@@ -817,10 +855,11 @@ class MobileMapMenuRow extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: tap,
-        child: SizedBox(
-          height: height,
+        // At least [height]; taller when the text scale needs it.
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: height),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             child: Row(
               children: [
                 MindMapGlyph(icon, size: 18, color: glyph),
@@ -883,6 +922,10 @@ class MobileMapTextPair extends StatelessWidget {
   /// The two texts share a baseline, else their centres.
   final bool baseline;
 
+  /// The least width a trailing [second] keeps on the line before it goes
+  /// on a line of its own.
+  static const _minDetail = 96.0;
+
   @override
   Widget build(BuildContext context) {
     final scaler = MediaQuery.textScalerOf(context);
@@ -901,9 +944,39 @@ class MobileMapTextPair extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final line = constraints.maxWidth;
-        final firstWidth = math.min(natural(first, firstStyle), line);
+        final firstNatural = natural(first, firstStyle);
+        final firstWidth = math.min(firstNatural, line);
         final second = this.second;
         final rest = math.max(0.0, line - firstWidth - gap);
+        // With text larger than standard, a row's detail (a reason, a
+        // step's name) goes under its label when the line would leave it
+        // less than [_minDetail]; at the standard size it stays on the
+        // label's line (pack 374).
+        if (trailing &&
+            second != null &&
+            scaler.scale(firstStyle.fontSize ?? 16) >
+                (firstStyle.fontSize ?? 16) &&
+            rest < math.min(natural(second, secondStyle), _minDetail)) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                first,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: firstStyle,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                second,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: secondStyle,
+              ),
+            ],
+          );
+        }
         return Row(
           crossAxisAlignment: baseline
               ? CrossAxisAlignment.baseline
