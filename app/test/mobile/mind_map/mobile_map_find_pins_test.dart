@@ -6,6 +6,7 @@
 // Invented note text only.
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -415,6 +416,20 @@ void main() {
           ),
         );
         final bar = tester.getRect(_bar);
+        // A paragraph in a box narrower than its text reports the box's width
+        // and clips the glyphs, so the rects cannot tell: the paragraph must
+        // be laid out at its own intrinsic width (a clipped count fails).
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: _key('mind-map-find-counter'),
+            matching: find.byType(RichText),
+          ),
+        );
+        expect(
+          paragraph.size.width,
+          greaterThanOrEqualTo(paragraph.getMaxIntrinsicWidth(double.infinity)),
+          reason: 'the count is laid out whole, not clipped by its box',
+        );
         expect(text.left, greaterThanOrEqualTo(box.left - 0.5));
         expect(text.right, lessThanOrEqualTo(box.right + 0.5), reason: 'whole');
         expect(box.right, lessThanOrEqualTo(bar.right));
