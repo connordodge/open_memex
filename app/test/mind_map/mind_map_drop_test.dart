@@ -305,6 +305,29 @@ void main() {
       },
     );
 
+    test(
+      'a main branch released exactly on the centre line in Balanced cancels',
+      () {
+        final central = _rect(lisbonTitle);
+        // Empty canvas straight above the map, on the centre line itself.
+        final onLine = Offset(central.center.dx, _balanced.bounds.top - 100);
+        final right = _at(onLine, 'Getting there');
+        expect(right, isA<DropCancel>());
+        expect(right.label, 'Release to cancel');
+        final left = _at(onLine, 'Day trips');
+        expect(left, isA<DropCancel>());
+        expect(left.label, 'Release to cancel');
+
+        // One pixel across the line switches side, either way.
+        final pastLeft = Offset(onLine.dx - 1, onLine.dy);
+        final pastRight = Offset(onLine.dx + 1, onLine.dy);
+        expect(_at(pastLeft, 'Getting there'), isA<DropToSide>());
+        expect(_at(pastRight, 'Day trips'), isA<DropToSide>());
+        expect(_at(pastRight, 'Getting there'), isA<DropCancel>());
+        expect(_at(pastLeft, 'Day trips'), isA<DropCancel>());
+      },
+    );
+
     test('Right layout never gives DropToSide', () {
       final central = cardOf(_right, _doc, lisbonTitle).rect;
       expect(_right.nodes, isNotEmpty);
