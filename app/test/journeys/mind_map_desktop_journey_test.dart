@@ -1,22 +1,46 @@
 // WI #361 (A7, Spec #349 Testing Strategy, R19-R21, R26-R28, TD7, TD10;
 // boards FA1, FA2): the desktop mind map journey on fake vault access, from
-// New mind map to undo. #375 (C5) adds the drag step and #377 (C7) the
-// export step (each a recorded TEST-CHANGE here).
+// New mind map to undo. #375 (C5) adds the drag step (AC19) and #377 (C7) the
+// export step (AC20); each is a recorded TEST-CHANGE here.
 //
 // New mind map (`+ new`) → `Trip to Lisbon` → Tab (creates the note, first
 // branch in edit mode) → `Getting there` → Return (ends the edit) → Return
-// (a sibling, in edit mode) → `Where to stay` → Return → ⌘Z (undoes the last
-// add, `Add node`). It checks the created note, the body saved after each
-// step, and the body after undo.
+// (a sibling, in edit mode) → `Where to stay` → Return → drag `Where to
+// stay` to the other side of the central node (#375) → ⌘Z (undoes the drag)
+// → ⌘Z (undoes the last add, `Add node`) → Export, Export as PNG (#377). It
+// checks the created note, the body saved after each step, the body after
+// each undo, and that the export is one PNG named after the map that writes
+// nothing to the vault.
 //
 // Seams: `mind_map_entry_rig.dart` over A5's pump (recording notes domain,
-// fake `memex add` / `memex update`, FakeClock). Invented note text only.
+// fake `memex add` / `memex update`, FakeClock); a fake export sink (never a
+// real save panel). Invented note text only.
+import 'dart:convert';
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/mind_map/mind_map_export.dart';
+import 'package:open_memex_app/src/state/file_revealer.dart';
+import 'package:open_memex_app/src/state/mind_map_export_sink.dart';
 import 'package:open_memex_app/src/state/tabs_state.dart';
 
+import '../support/fake_file_revealer.dart';
 import '../support/font_fetch_hold.dart';
+import '../support/mind_map_drag_rig.dart';
 import '../support/mind_map_entry_rig.dart';
+import '../support/wi377_export_fakes.dart';
+
+/// Alternates real async (`Picture.toImage`) with a frame until [done].
+Future<void> _until(WidgetTester tester, bool Function() done) async {
+  for (var i = 0; i < 400 && !done(); i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 5)),
+    );
+    await tester.pump();
+  }
+}
 
 void main() {
   holdFontFetches();
@@ -24,7 +48,14 @@ void main() {
   testWidgets('desktop mind map journey new type tab return undo', (
     tester,
   ) async {
-    final (h, _) = await pumpWi361(tester);
+    final sink = Wi377FakeSink();
+    final (h, _) = await pumpWi361(
+      tester,
+      overrides: [
+        mapExportSinkProvider.overrideWithValue(sink),
+        fileRevealerProvider.overrideWithValue(FakeFileRevealer()),
+      ],
+    );
     await h.openTab(const NoteTab(mindMapPumpTextId));
 
     // New mind map: the central node edits, nothing created.
@@ -71,6 +102,31 @@ void main() {
     );
     expect(map.ms.undoLabel, 'Add node');
 
+    // #375 AC19: dragging `Where to stay` to the other side of the central
+    // node saves its side; ⌘Z restores the body and the mind map. (The
+    // second branch starts on the left of the central node.)
+    const twoBranches = '- Getting there\n- Where to stay\n';
+    expect(map.rectOf('1').right, lessThan(map.rectOf('c').left));
+    expect(map.storedMindMap?['sides'], isNull, reason: 'no side stored yet');
+    final target = map.belowAll(40);
+    map.expectA3('1', target, wi375ToRight);
+    await map.dropAt('1', target);
+    await h.fireDebounce();
+    expect(map.storedMindMap?['sides'], {'Where to stay': 'right'});
+    expect(map.storedBody, twoBranches, reason: 'a move across sides keeps it');
+    expect(map.rectOf('1').left, greaterThan(map.rectOf('c').right));
+
+    await h.press(LogicalKeyboardKey.keyZ, wi360Meta);
+    await h.fireDebounce();
+    expect(map.storedBody, twoBranches);
+    expect(
+      map.storedMindMap,
+      anyOf(isNull, isEmpty),
+      reason: 'the mind_map is as it was: absent or empty, nothing else',
+    );
+    expect(map.storedMindMap?['sides'], isNull);
+    expect(map.nodeCount, 2, reason: 'both branches are still there');
+
     // ⌘Z undoes the last add.
     await h.press(LogicalKeyboardKey.keyZ, wi360Meta);
     await h.fireDebounce();
@@ -78,6 +134,57 @@ void main() {
     expect(map.textOf('0'), 'Getting there');
     expect(h.db.getNote(wi361NewId)!.contentMd, '- Getting there\n');
     expect(h.updateBodiesOf(wi361NewId).last, '- Getting there\n');
+
+    // #377 AC20: Export, Export as PNG. One PNG named after the map; the
+    // vault's body and mind_map are as they were.
+    final noteBefore = h.db.getNote(wi361NewId)!;
+    final updatesBefore = h.updateBodiesOf(wi361NewId).length;
+    final cliUpdatesBefore = h.cliUpdates.length;
+    expect(sink.requests, isEmpty, reason: 'nothing exported before');
+    await tester.tap(
+      find.byKey(const Key('mind-map-export-button')),
+      kind: PointerDeviceKind.mouse,
+    );
+    await h.settle();
+    expect(find.byKey(const Key('mind-map-export-menu')), findsOneWidget);
+    await tester.tap(
+      find.byKey(const Key('mind-map-export-png')),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    await _until(tester, () => sink.answered >= 1);
+    for (var i = 0; i < 6; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump();
+    }
+    await tester.pump(const Duration(milliseconds: 750));
+    await h.fireDebounce();
+
+    expect(sink.requests, hasLength(1), reason: 'one export');
+    final export = sink.requests.single;
+    expect(export.format, MapExportFormat.png);
+    expect(export.fileName, '$wi361Title.png');
+    expect(
+      String.fromCharCodes(export.bytes.sublist(1, 4)),
+      'PNG',
+      reason: 'a PNG',
+    );
+    final reference = await tester.runAsync(
+      () => composeMindMapPng(doc: map.ms.doc, viewState: map.ms.viewState),
+    );
+    expect(export.bytes, reference!.bytes, reason: 'the map as it is saved');
+    expect(find.text('Exported $wi361Title.png'), findsOneWidget);
+    final noteAfter = h.db.getNote(wi361NewId)!;
+    expect(noteAfter.contentMd, noteBefore.contentMd, reason: 'body unchanged');
+    expect(
+      jsonDecode(noteAfter.frontmatter)['mind_map'],
+      jsonDecode(noteBefore.frontmatter)['mind_map'],
+      reason: 'mind_map unchanged',
+    );
+    expect(h.updateBodiesOf(wi361NewId), hasLength(updatesBefore));
+    expect(h.cliUpdates, hasLength(cliUpdatesBefore), reason: 'no write');
 
     // One note created over the whole journey, titled as typed.
     expect(h.adds, hasLength(1));
