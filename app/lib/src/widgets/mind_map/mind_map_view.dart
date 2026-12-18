@@ -38,6 +38,7 @@ import '../inline_error.dart';
 import 'mind_map_cards.dart';
 import 'mind_map_cluster.dart';
 import 'mind_map_conflict_banner.dart';
+import 'mind_map_drag_layer.dart';
 import 'mind_map_editing_layer.dart';
 import 'mind_map_find_bar.dart';
 import 'mind_map_find_host.dart';
@@ -143,6 +144,9 @@ class _MindMapViewState extends ConsumerState<MindMapView>
   String? _noteHover;
   bool _badgeHover = false;
   bool _tipHover = false;
+
+  /// The root of the branch #375's drag layer drags, dimmed in place.
+  String? _dragged;
 
   /// The viewport and the focal point a pan or pinch started at.
   MindMapViewport? _gestureStart;
@@ -678,6 +682,7 @@ class _MindMapViewState extends ConsumerState<MindMapView>
       MindMapDecorations(
         selected: selected == null ? null : _keyOf(selected),
         editing: ms.editing == null ? null : _keyOf(ms.editing!.path),
+        dimmed: _dragged,
         glow: glow,
       ),
       ref.read(mindMapFindStateProvider(_noteId)),
@@ -752,6 +757,15 @@ class _MindMapViewState extends ConsumerState<MindMapView>
           focusNode: _focus,
         ),
         // MOUNT #375 (drag): the drag layer over the node boxes.
+        MindMapDragLayer(
+          trigger: MindMapDragTrigger.pressAfterSlop,
+          noteId: _noteId,
+          layout: layout,
+          viewport: vp,
+          measurer: _measurer,
+          enabled: canWrite,
+          onDragChanged: (key) => setState(() => _dragged = key),
+        ),
         // MOUNT #376 (Find in map): the Find menu items and the folded-match hint.
         MindMapFindLayer(
           key: const ValueKey('mind-map-find-layer'),
@@ -969,6 +983,7 @@ class _MapPainter extends CustomPainter {
       old.fade != fade ||
       old.decorations.selected != decorations.selected ||
       old.decorations.editing != decorations.editing ||
+      old.decorations.dimmed != decorations.dimmed ||
       !_sameSet(old.decorations.glow, decorations.glow) ||
       !mindMapSameFindLooks(old.decorations, decorations) ||
       old.style.textScaler != style.textScaler;
