@@ -9,6 +9,8 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/mobile/mind_map/mobile_map_edit.dart'
+    show MobileMapAccessoryBar;
 import 'package:open_memex_app/src/mobile/shell/mobile_tab_bar.dart'
     show mobileTabKey;
 import 'package:open_memex_app/src/state/mobile/mobile_map_chrome.dart';
@@ -202,10 +204,11 @@ void main() {
         final bar = tester.getRect(rig.barKey('child'));
         expect(bar.bottom, lessThanOrEqualTo(844 - 34 + 0.5));
         expect(bar.bottom, greaterThan(844 - 34 - 44), reason: 'right on it');
-        expect(
-          tester.getRect(rig.barKey('done')).bottom,
-          closeTo(844 - 34, 0.5),
-        );
+        // The bar itself, not its Done key: the test font is wider than the
+        // board's, so the row scales down to fit and its keys sit inside.
+        final whole = tester.getRect(find.byType(MobileMapAccessoryBar));
+        expect(whole.bottom, closeTo(844 - 34, 0.5));
+        expect(whole.height, closeTo(44, 0.5));
       },
       variant: _ios,
     );
