@@ -11,6 +11,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -25,6 +26,7 @@ import '../../state/clock.dart';
 import '../../state/editor_controller.dart';
 import '../../state/mind_map_animation_config.dart';
 import '../../state/mind_map_controller.dart';
+import '../../state/mind_map_find_state.dart';
 import '../../state/mind_map_view_providers.dart';
 import '../../state/mobile/mobile_map_chrome.dart';
 import '../../state/mobile/note_actions_state.dart';
@@ -33,6 +35,7 @@ import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
 import '../../vault_access/vault_scoped.dart';
 import '../../widgets/mind_map/mind_map_cards.dart' show MindMapLiveLabel;
+import '../../widgets/mind_map/mind_map_find_bar.dart';
 import '../../widgets/mind_map/mind_map_reveal.dart' show mindMapConflictName;
 import '../editor/mobile_editor.dart' show mobileEditorReadOnlyProvider;
 import '../markdown/link_actions.dart';
@@ -79,12 +82,21 @@ class MobileMapView extends ConsumerStatefulWidget {
 }
 
 class _MobileMapViewState extends ConsumerState<MobileMapView>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _reflow = AnimationController(vsync: this);
   late final AnimationController _fade = AnimationController(
     vsync: this,
     duration: kMobileMapGlowFade,
   );
+
+  /// #376: the map's own focus (an iPad's ⌘F, ⌘G and ⇧⌘G act through it),
+  /// the Find field's, and the centring of Find's current match.
+  final _mapFocus = FocusNode(debugLabel: 'mobile-map');
+  final _findFocus = FocusNode(debugLabel: 'mobile-map-find');
+  final _findBar = GlobalKey(debugLabel: 'mobile-map-find-bar');
+  bool _findTyping = false;
+  bool _findRecentre = false;
+  late final _findCentring = MindMapFindCentring(this);
 
   TextScaler? _scaler;
   MindMapMeasurer? _measurer;
@@ -92,6 +104,10 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
   /// The document and view state [_target] was laid out from.
   MindMapDocument? _laidDoc;
   MindMapViewState? _laidView;
+
+  /// The view state [_target] was laid out with: [_laidView], with a fold
+  /// Find opened for its current match unfolded (#376, D11).
+  MindMapViewState? _laidShown;
 
   /// The layout of what the controller shows.
   MindMapLayout? _target;
@@ -181,6 +197,25 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
         }
       }),
     );
+    // #376: Find's reveal and centring; the sheet hides while its field
+    // has focus (L-C6-2); the map takes the keyboard focus when nothing
+    // has it, so an iPad's ⌘F works.
+    ref.listenManual<MindMapFindState>(
+      mindMapFindStateProvider(_noteId),
+      _onFind,
+    );
+    _findFocus.addListener(() {
+      if (mounted && _findFocus.hasFocus != _findTyping) {
+        setState(() => _findTyping = _findFocus.hasFocus);
+        _findRecentreSoon();
+      }
+    });
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final focus = FocusManager.instance.primaryFocus;
+      if (focus == null || focus is FocusScopeNode) _mapFocus.requestFocus();
+    });
   }
 
   @override
@@ -199,7 +234,11 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _glowTimer?.cancel();
+    _findCentring.dispose();
+    _mapFocus.dispose();
+    _findFocus.dispose();
     _reflow.dispose();
     _fade.dispose();
     super.dispose();
@@ -226,14 +265,16 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
   void _relayout(MindMapControllerState ms, {required bool animate}) {
     final measurer = _measurer;
     if (measurer == null) return;
+    final view = _findView(ms);
     final layout = layoutMindMap(
       ms.doc,
-      ms.viewState.forDocument(ms.doc),
+      view.forDocument(ms.doc),
       MindMapMetrics.phone,
       measurer,
     );
     _laidDoc = ms.doc;
     _laidView = ms.viewState;
+    _laidShown = view;
     final previous = _target;
     final shown = previous == null ? null : _shown;
     _target = layout;
@@ -280,6 +321,102 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
       final message = next.refusal;
       if (message != null) unawaited(showMobileWriteError(context, message));
     }
+  }
+
+  // ------------------------------------------------------- find (#376)
+
+  /// The view state to lay out [ms] with: a fold Find opened for its
+  /// current match shows unfolded (R41), never in the controller (D11).
+  MindMapViewState _findView(MindMapControllerState ms) => mindMapFindViewState(
+    ref.read(mindMapFindStateProvider(_noteId)),
+    ms.doc,
+    ms.viewState,
+  );
+
+  /// Find moved: lay out again when the folds it opens changed, and centre
+  /// the current match between the bar and the keyboard (R40, pack 376; at
+  /// once under Reduce Motion, D18).
+  void _onFind(MindMapFindState? before, MindMapFindState after) {
+    final ms = ref.read(mindMapControllerProvider(_noteId));
+    if (!mindMapSameFolds(_findView(ms), _laidShown)) {
+      _relayout(ms, animate: true);
+    }
+    final path = after.current;
+    final card = path == null ? null : _target?.nodes[_keyOf(path)];
+    final visible = _findVisible();
+    if (after.moves == before?.moves || card == null || visible == null) {
+      return;
+    }
+    _centreFind(card.rect, visible);
+  }
+
+  /// Centres map rect [card] in [visible], at once under Reduce Motion.
+  void _centreFind(Rect card, Rect visible) {
+    final now = _now();
+    _findCentring.centre(
+      from: now,
+      to: mindMapFindCentred(now, card, visible),
+      duration: _reducedMotion
+          ? Duration.zero
+          : ref.read(mindMapAnimationConfigProvider).reflowDuration,
+      set: _viewport.set,
+    );
+  }
+
+  /// The soft keyboard rose, moved or fell (#376).
+  @override
+  void didChangeMetrics() => _findRecentreSoon();
+
+  /// Centres Find's current match again once the room it centres in has
+  /// changed (the field took or lost focus, so the sheet hid or showed; the
+  /// keyboard rose or fell), after the frame that lays the change out:
+  /// reopening Find on a kept query centres before the keyboard is up
+  /// (pack 376, AC 6). Nothing once the person panned or zoomed since.
+  void _findRecentreSoon() {
+    if (_findRecentre || !ref.read(mindMapFindStateProvider(_noteId)).open) {
+      return;
+    }
+    _findRecentre = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _findRecentre = false;
+      if (!mounted) return;
+      final path = ref.read(mindMapFindStateProvider(_noteId)).current;
+      final card = path == null ? null : _target?.nodes[_keyOf(path)];
+      final visible = _findVisible();
+      if (card == null || visible == null || !_findCentring.holds(_now())) {
+        return;
+      }
+      _centreFind(card.rect, visible);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// The map area Find centres in (map area coordinates): under the Find
+  /// bar, above the keyboard and the selection sheet.
+  Rect? _findVisible() {
+    final area = _area;
+    final host = context.findRenderObject();
+    if (area == null || host is! RenderBox || !host.hasSize) return null;
+    final bar = _findBar.currentContext?.findRenderObject();
+    // Before the bar is laid out (an iPad ⌘G on a closed bar): where it
+    // opens, 8 under the nav bar and 44 high.
+    var top = 8.0 + 44;
+    if (bar is RenderBox && bar.hasSize && bar.size.height > 0) {
+      top = bar.localToGlobal(Offset(0, bar.size.height), ancestor: host).dy;
+    }
+    final view = View.of(context);
+    final keyboard = view.viewInsets.bottom / view.devicePixelRatio;
+    final screen = view.physicalSize.height / view.devicePixelRatio;
+    final hostTop = host.localToGlobal(Offset.zero).dy;
+    final bottom = math.min(area.height, screen - keyboard - hostTop);
+    if (bottom <= top) return Offset.zero & area;
+    return Rect.fromLTRB(0, top, area.width, bottom);
+  }
+
+  /// Closes Find and gives the map its keyboard focus back.
+  void _closeFind() {
+    ref.read(mindMapFindStateProvider(_noteId).notifier).close();
+    _mapFocus.requestFocus();
   }
 
   /// A new selection (R37): once its sheet is up, so the map area is the
@@ -395,6 +532,8 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
   /// selection clears.
   void _tapAt(Offset p) {
     if (_target == null) return;
+    // #376: a tap on the map closes Find (pack 376) and does nothing else.
+    if (ref.read(mindMapFindStateProvider(_noteId)).open) return _closeFind();
     final layout = _shown;
     final vp = _now();
     for (final card in layout.nodes.values) {
@@ -666,19 +805,21 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
     final readOnly = ref.watch(mobileEditorReadOnlyProvider(_noteId));
     final editSlot = ref.watch(mobileMapEditSlotProvider);
     final menuSlot = ref.watch(mobileMapMenuSlotProvider);
+    final find = ref.watch(mindMapFindStateProvider(_noteId));
+    // #376 (L-C6-2): the selection sheet hides while Find's field has focus.
+    final sheetShown = selection != null && !_findTyping;
+    final opened = mindMapFindOpenedFold(find, ms.doc, ms.viewState);
     // The sheet counts itself in after its first frame, and the shell hides
     // its tab bar then: the map area above the sheet is final from there.
     final sheetUp = ref.watch(mobileMapSheetsUpProvider) > 0;
 
-    return Container(
+    final map = Container(
       key: const Key('mind-map-view'),
       color: OmColors.surface0,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final full = constraints.biggest;
-          final sheetHeight = selection == null
-              ? 0.0
-              : mobileMapSheetHeight(context);
+          final sheetHeight = !sheetShown ? 0.0 : mobileMapSheetHeight(context);
           final area = Size(
             full.width,
             math.max(0.0, full.height - sheetHeight),
@@ -713,23 +854,53 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
               ),
               // MOUNT #375 (drag): the drag layer over the node boxes.
               // MOUNT #373 (edit field): the node edit field.
-              if (hunk != null)
+              // MOUNT #376 (Find bar): the Find bar over the map's top, under
+              // the conflict banner when it shows, and the folded-match hint
+              // 8 under the bar (pack 376).
+              if (hunk != null || find.open)
                 Positioned(
+                  key: const ValueKey('mobile-map-top'),
                   left: 12,
                   right: 12,
                   top: 8,
-                  child: MobileMapBanner(
-                    name: mindMapConflictName(
-                      MindMapDocument.parse(editor.title, editor.content),
-                      hunk,
-                    ),
-                    onResolve: widget.onShowText,
-                    onReload: () => unawaited(_reload()),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (hunk != null)
+                        MobileMapBanner(
+                          name: mindMapConflictName(
+                            MindMapDocument.parse(editor.title, editor.content),
+                            hunk,
+                          ),
+                          onResolve: widget.onShowText,
+                          onReload: () => unawaited(_reload()),
+                        ),
+                      if (hunk != null && find.open) const SizedBox(height: 8),
+                      KeyedSubtree(
+                        key: _findBar,
+                        child: MindMapFindBar(
+                          noteId: _noteId,
+                          phone: true,
+                          focusNode: _findFocus,
+                          onClosed: _mapFocus.requestFocus,
+                        ),
+                      ),
+                      if (opened != null)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 2, top: 8),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: MindMapFindHint(
+                              name: mindMapFindName(opened),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-              // MOUNT #376 (Find bar): the Find bar over the map's top.
               // MOUNT #374 (snackbar): the undo snackbar above the sheet.
-              if (selection != null)
+              if (selection != null && sheetShown)
                 Positioned(
                   left: 0,
                   right: 0,
@@ -747,16 +918,50 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
         },
       ),
     );
+    // #376: an iPad's hardware keyboard finds through the map's own focus,
+    // once per key down (iOS has no native Find menu).
+    final findKeys = ref.read(mindMapFindStateProvider(_noteId).notifier);
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(
+          LogicalKeyboardKey.keyF,
+          meta: true,
+          includeRepeats: false,
+        ): findKeys.open,
+        const SingleActivator(
+          LogicalKeyboardKey.keyG,
+          meta: true,
+          includeRepeats: false,
+        ): findKeys.next,
+        const SingleActivator(
+          LogicalKeyboardKey.keyG,
+          meta: true,
+          shift: true,
+          includeRepeats: false,
+        ): findKeys.previous,
+      },
+      child: Focus(
+        focusNode: _mapFocus,
+        autofocus: true,
+        includeSemantics: false,
+        child: map,
+      ),
+    );
   }
 
   Widget _mapArea(MindMapControllerState ms, MindMapViewport vp, Size size) {
     final layout = _shown;
     final glow = _glowKeys(layout);
     final selected = ms.selection;
-    final decorations = MindMapDecorations(
-      selected: selected == null ? null : _keyOf(selected),
-      editing: ms.editing == null ? null : _keyOf(ms.editing!.path),
-      glow: glow,
+    // #376: Find's match looks on top of the selection's (R42).
+    final decorations = mindMapFindDecorations(
+      MindMapDecorations(
+        selected: selected == null ? null : _keyOf(selected),
+        editing: ms.editing == null ? null : _keyOf(ms.editing!.path),
+        glow: glow,
+      ),
+      ref.read(mindMapFindStateProvider(_noteId)),
+      ms.doc,
     );
     final style = MindMapPaintStyle.standard.withTextScaler(
       _scaler ?? TextScaler.noScaling,
@@ -885,10 +1090,8 @@ class _PhoneMapPainter extends CustomPainter {
         canvas,
         layout,
         style,
-        decorations: MindMapDecorations(
-          selected: decorations.selected,
-          editing: decorations.editing,
-        ),
+        // #376: everything but the glow, Find's looks included.
+        decorations: mindMapWithoutGlow(decorations),
       );
       canvas.saveLayer(
         null,
@@ -908,6 +1111,7 @@ class _PhoneMapPainter extends CustomPainter {
       old.decorations.selected != decorations.selected ||
       old.decorations.editing != decorations.editing ||
       !_sameSet(old.decorations.glow, decorations.glow) ||
+      !mindMapSameFindLooks(old.decorations, decorations) ||
       old.style.textScaler != style.textScaler;
 
   static bool _sameSet(Set<String> a, Set<String> b) =>
