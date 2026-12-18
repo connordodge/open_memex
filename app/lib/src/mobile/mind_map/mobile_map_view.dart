@@ -28,6 +28,7 @@ import '../../state/mind_map_animation_config.dart';
 import '../../state/mind_map_controller.dart';
 import '../../state/mind_map_find_state.dart';
 import '../../state/mind_map_view_providers.dart';
+import '../../state/mobile/mobile_map_chrome.dart';
 import '../../state/mobile/note_actions_state.dart';
 import '../../state/note_title_lookup.dart';
 import '../../state/vault_state.dart';
@@ -42,11 +43,6 @@ import '../note/note_actions.dart' show mobileCreateNote, showMobileWriteError;
 import 'mobile_map_banner.dart';
 import 'mobile_map_sheet.dart';
 import 'mobile_map_slots.dart';
-
-/// Test-only work counter: how many times the phone map laid out
-/// (`layoutMindMap`). A plain top-level int, never read by production code
-/// (TD9: pan and zoom never lay out).
-int debugMobileMapLayoutRuns = 0;
 
 /// Builds the phone map's text measurer for a text scale (A3 AC23
 /// precedent). Tests override it to lay out with board text widths; null
@@ -124,6 +120,11 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
   Size? _area;
   bool _firstShowScheduled = false;
 
+  /// The node key of the selection last kept in view above the selection
+  /// sheet; a selection the map opened with counts as kept, so a restored
+  /// viewport stays as it was.
+  String? _keptKey;
+
   /// The editor's `externalRevision` the view has accounted for.
   int _seenRevision = 0;
 
@@ -176,13 +177,15 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
     _fade.addStatusListener((status) {
       if (status == AnimationStatus.completed) _endGlow();
     });
-    _seenRefusals = ref
+    final opened = ref
         .listenManual<MindMapControllerState>(
           mindMapControllerProvider(_noteId),
           _onMap,
         )
-        .read()
-        .refusalSeq;
+        .read();
+    _seenRefusals = opened.refusalSeq;
+    final openedSelection = opened.selection;
+    _keptKey = openedSelection == null ? null : _keyOf(openedSelection);
     // A change from elsewhere that moved nothing on the map: account for
     // it after this notification, so the map listener above still sees it
     // whichever of the two runs first.
@@ -269,7 +272,6 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
       MindMapMetrics.phone,
       measurer,
     );
-    debugMobileMapLayoutRuns++;
     _laidDoc = ms.doc;
     _laidView = ms.viewState;
     _laidShown = view;
@@ -415,6 +417,26 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
   void _closeFind() {
     ref.read(mindMapFindStateProvider(_noteId).notifier).close();
     _mapFocus.requestFocus();
+  }
+
+  /// A new selection (R37): once its sheet is up, so the map area is the
+  /// part above it, pans the least to bring the selected node into that
+  /// area. Runs after the frame, never inside the tree's work.
+  void _keepSelectionAboveSheet(String key, {required bool sheetUp}) {
+    if (key == _keptKey || !sheetUp) return;
+    _keptKey = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final selection = ref.read(mindMapControllerProvider(_noteId)).selection;
+      final layout = _target;
+      final area = _area;
+      if (selection == null || _keyOf(selection) != key) return;
+      if (layout == null || area == null) return;
+      final card = layout.nodes[key];
+      if (card == null) return;
+      _viewport.attach(size: area, layout: layout);
+      _viewport.keepInView(card.rect);
+    });
   }
 
   // ------------------------------------------------------------ live glow
@@ -787,6 +809,9 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
     // #376 (L-C6-2): the selection sheet hides while Find's field has focus.
     final sheetShown = selection != null && !_findTyping;
     final opened = mindMapFindOpenedFold(find, ms.doc, ms.viewState);
+    // The sheet counts itself in after its first frame, and the shell hides
+    // its tab bar then: the map area above the sheet is final from there.
+    final sheetUp = ref.watch(mobileMapSheetsUpProvider) > 0;
 
     final map = Container(
       key: const Key('mind-map-view'),
@@ -803,6 +828,11 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
           final target = _target;
           if (target == null) return const SizedBox.expand();
           _viewport.attach(size: area, layout: target);
+          if (selection == null) {
+            _keptKey = null;
+          } else {
+            _keepSelectionAboveSheet(_keyOf(selection), sheetUp: sheetUp);
+          }
           if (stored == null && holds && !_firstShowScheduled) {
             // The first show in this session zooms to fit, at most 100%.
             _firstShowScheduled = true;
