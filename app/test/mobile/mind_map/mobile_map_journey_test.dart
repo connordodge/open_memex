@@ -7,8 +7,7 @@
 // first child (its branch) → the snackbar's Undo. It ends with the deleted
 // branch back in the map and in the server's body.
 //
-// Needs #373 (C3: the new-map screen and the node edit field) on the
-// branch; the lead sequences this WI's verify after C3 merges. Invented
+// Runs against #373's real new-map slot and node edit flow (merged). Invented
 // note text only.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -18,10 +17,6 @@ import '../../support/mobile_map_pump.dart';
 import '../../support/wi374_map_menus.dart';
 
 final _ios = TargetPlatformVariant.only(TargetPlatform.iOS);
-
-// Skip reason: pending #373 (C3 new-map slot and edit flow), lead ruling
-// L-C4-Q2. testWidgets takes a bool, so the reason lives in this comment.
-const _pending373 = true;
 
 /// The node edit field's EditableText (D14 Key `mind-map-edit-field`).
 Finder get _editField => find.descendant(
@@ -44,9 +39,6 @@ Future<void> _typeAndReturn(MobileMapRig rig, String text) async {
 void main() {
   holdFontFetches();
 
-  // Pending #373 (C3: mobileNewMindMapSlotProvider, mind-map-edit-field and
-  // the child/sibling edit flow). The lead's tests-only round after #398 and
-  // #373 merge removes this skip.
   testWidgets('phone mind map journey from Maps tab to undo after delete', (
     tester,
   ) async {
@@ -101,5 +93,5 @@ void main() {
       contains('- Ribeira\n  - Livraria Lello\n'),
       reason: 'the server body holds the restored branch',
     );
-  }, variant: _ios, skip: _pending373);
+  }, variant: _ios);
 }

@@ -162,8 +162,22 @@ Future<void> wi374GoOffline(MobileMapRig rig) async {
 }
 
 /// Selects node [path] and opens its node menu from the sheet's `⋯`.
+///
+/// A tap on the already selected node starts editing since #373, so a node
+/// that is selected with its sheet showing is not tapped again.
 Future<void> wi374OpenNodeMenu(MobileMapRig rig, String path) async {
-  await rig.selectNode(path);
+  final want = path == 'c'
+      ? const <int>[]
+      : [for (final s in path.split('.')) int.parse(s)];
+  final have = rig.ms().selection;
+  final selected =
+      have != null &&
+      have.length == want.length &&
+      [for (var i = 0; i < have.length; i++) have[i] == want[i]]
+          .every((e) => e);
+  if (!(selected && rig.sheet.evaluate().isNotEmpty)) {
+    await rig.selectNode(path);
+  }
   await wi374ReopenNodeMenu(rig);
 }
 
