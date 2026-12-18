@@ -526,4 +526,73 @@ void main() {
       },
     );
   });
+
+  group('the menu hover highlight', () {
+    Future<void> pumpMenu(WidgetTester tester) => tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: MindMapNodeMenu(
+              groups: mindMapNodeMenuGroups(
+                onAddChild: () {},
+                onAddSibling: () {},
+                onEdit: () {},
+                onFold: () {},
+                onTask: () {},
+                onLink: () {},
+                onTurnIntoNote: () {},
+                onDelete: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    /// The fill behind the row [label] (null when it has none).
+    Color? fillOf(WidgetTester tester, String label) {
+      final box = find
+          .ancestor(
+            of: find.text(label, findRichText: true),
+            matching: find.byType(DecoratedBox),
+          )
+          .first;
+      return ((tester.widget<DecoratedBox>(box)).decoration as BoxDecoration)
+          .color;
+    }
+
+    testWidgets(
+      'the hovered row fills and the first row takes the fill back when the pointer leaves',
+      (tester) async {
+        await pumpMenu(tester);
+        // Nothing hovered: the first row is the highlighted one.
+        expect(fillOf(tester, 'Add child'), OmColors.surface4);
+        expect(fillOf(tester, 'Edit'), isNull);
+
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        addTearDown(mouse.removePointer);
+        await mouse.addPointer(location: const Offset(-50, -50));
+        await tester.pump();
+
+        await mouse.moveTo(tester.getCenter(find.text('Edit')));
+        await tester.pump();
+        expect(fillOf(tester, 'Edit'), OmColors.surface4);
+        expect(fillOf(tester, 'Add child'), isNull);
+
+        // Straight on to another row: only that row is filled.
+        await mouse.moveTo(tester.getCenter(find.text('Fold')));
+        await tester.pump();
+        expect(fillOf(tester, 'Fold'), OmColors.surface4);
+        expect(fillOf(tester, 'Edit'), isNull);
+        expect(fillOf(tester, 'Add child'), isNull);
+
+        // Out of the menu: the hover is gone, so the first row fills again.
+        await mouse.moveTo(const Offset(700, 500));
+        await tester.pump();
+        expect(fillOf(tester, 'Fold'), isNull);
+        expect(fillOf(tester, 'Add child'), OmColors.surface4);
+      },
+    );
+  });
 }

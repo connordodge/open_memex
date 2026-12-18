@@ -6,6 +6,8 @@
 // ending it, the accessory bar counting in for the tab bar, the bar on the
 // home indicator, and the new map's Esc, lost focus and offline commit.
 // Invented note text only.
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -47,6 +49,30 @@ String _tappable(MobileMapRig rig, String not) {
     }
   }
   fail('no node is clear of the bar');
+}
+
+/// The most microtasks a tap-away may schedule before it counts as a
+/// livelock (a normal one needs under a hundred).
+const _microtaskBudget = 2000;
+
+/// Runs [body] in a zone that throws once it has scheduled
+/// [_microtaskBudget] microtasks, so a round that starts itself again for
+/// ever fails the test at once instead of hanging the run. Returns how many
+/// it scheduled.
+Future<int> _countMicrotasks(Future<void> Function() body) async {
+  var count = 0;
+  await runZoned(
+    body,
+    zoneSpecification: ZoneSpecification(
+      scheduleMicrotask: (self, parent, zone, task) {
+        if (++count > _microtaskBudget) {
+          throw StateError('over $_microtaskBudget microtasks: a livelock');
+        }
+        parent.scheduleMicrotask(zone, task);
+      },
+    ),
+  );
+  return count;
 }
 
 void main() {
@@ -296,6 +322,36 @@ void main() {
         expect(rig.notes.notes[mobileMapId]!.title, 'Lisbon trip');
         expect(rig.textOf('c'), 'Lisbon trip');
         expect(rig.selectedKey, isNull);
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
+      'a tap on the canvas while a refused central title is typed keeps the title edited and selected',
+      (tester) async {
+        final rig = await pumpMobileMap(tester);
+        Wi373Server(rig);
+        await rig.editNode('c');
+        await rig.type(mobileMapPackingTitle);
+
+        // A tap-away that thought the refused title had ended would start
+        // another round at once, for ever: count the microtasks, not time.
+        final microtasks = await _countMicrotasks(() async {
+          await tester.tapAt(rig.visibleMapRect.topLeft + const Offset(6, 6));
+          await rig.settle();
+        });
+        expect(microtasks, lessThan(_microtaskBudget));
+
+        expect(rig.titleError, findsOneWidget, reason: 'the refusal shows');
+        expect(
+          rig.shows(wi373Taken(mobileMapPackingTitle), under: rig.titleError),
+          isTrue,
+        );
+        expect(rig.editField, findsOneWidget, reason: 'still in edit mode');
+        expect(rig.editingKey, 'c');
+        expect(rig.fieldText, mobileMapPackingTitle);
+        expect(rig.selectedKey, 'c', reason: 'the central node stays selected');
+        expect(rig.notes.notes[mobileMapId]!.title, lisbonTitle);
       },
       variant: _ios,
     );
