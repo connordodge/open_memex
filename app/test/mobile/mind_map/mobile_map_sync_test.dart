@@ -460,6 +460,33 @@ void main() {
     );
 
     testWidgets(
+      'with animations disabled by the platform the reflow after a fold is complete after one frame',
+      (tester) async {
+        final rig = await pumpMobileMap(
+          tester,
+          reduceMotion: false,
+          disableAnimations: true,
+          animation: const MindMapAnimationConfig(
+            reflowDuration: Duration(milliseconds: 200),
+          ),
+        );
+        await rig.selectNode('2.0');
+        final old = rig.rectOf('2.1');
+
+        await tester.tap(find.byKey(const Key('mobile-map-sheet-fold')));
+        await tester.pump();
+        final next = rig.rectOf('2.1');
+        await tester.pump(const Duration(milliseconds: 500));
+        final end = rig.rectOf('2.1');
+
+        expect((end.top - old.top).abs(), greaterThan(10), reason: 'it moves');
+        expect(next.top, closeTo(end.top, 0.5), reason: 'done in one frame');
+        expect(next.left, closeTo(end.left, 0.5));
+      },
+      variant: _ios,
+    );
+
+    testWidgets(
       'without Reduce Motion the reflow runs over the config duration and the selected node ends in view',
       (tester) async {
         final rig = await pumpMobileMap(
