@@ -11,20 +11,21 @@ import '../../state/mobile/mobile_selection.dart';
 import '../../state/mobile/note_actions_state.dart';
 import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
-import '../note/new_note_screen.dart';
 import '../shell/mobile_chrome.dart';
+import 'new_menu.dart';
 import 'list_parts.dart';
 
 export 'list_parts.dart' show MobileNotesSort;
 
-/// What the Notes tab's "+" does (ruling Q1): B6 wires it to New note
-/// (A2.6), one line. [context] is the "+" button's.
+/// What the Notes tab's "+" does (ruling Q1): #373 wires it to the New
+/// menu (P1c: New note, New mind map), one line. [context] is the "+"
+/// button's.
 typedef MobileNewNote = void Function(BuildContext context);
 
 /// The Notes list's `onNewNote` slot (ruling Q1). Null (unwired): the Notes
 /// nav bar has no "+".
 final mobileNewNoteSlotProvider = Provider<MobileNewNote?>(
-  (ref) => openMobileNewNote,
+  (ref) => openMobileNotesNewMenu,
 );
 
 /// The Notes tab's nav bar actions (`mobileRootNavActionsSlotProvider`):
@@ -37,7 +38,8 @@ WidgetBuilder? mobileNotesNavActions(Ref ref) =>
       );
 
 /// The Notes nav bar's "+" (Key `mobile-notes-new`): `plus` 22 `accent`,
-/// 44x44, VoiceOver "New note". One tap calls the `onNewNote` slot once.
+/// 44x44, VoiceOver "New" with the hint "Opens a menu" (pack 373). One tap
+/// calls the `onNewNote` slot once.
 /// With [disabledHint] (D22) it is disabled: `plus` in `fg2`, a tap does
 /// nothing, and VoiceOver reads the hint ("Needs a connection to nas").
 class MobileNewNoteButton extends ConsumerWidget {
@@ -59,7 +61,7 @@ class MobileNewNoteButton extends ConsumerWidget {
         container: true,
         button: true,
         enabled: false,
-        label: 'New note',
+        label: 'New',
         hint: hint,
         excludeSemantics: true,
         child: SizedBox(
@@ -75,12 +77,23 @@ class MobileNewNoteButton extends ConsumerWidget {
         ),
       );
     }
-    return MobileIconButton(
+    void open() => onNewNote(context);
+    return Semantics(
       key: const Key('mobile-notes-new'),
-      icon: LucideIcons.plus,
-      label: 'New note',
-      color: OmColors.accent,
-      onTap: () => onNewNote(context),
+      container: true,
+      button: true,
+      label: 'New',
+      hint: 'Opens a menu',
+      excludeSemantics: true,
+      onTap: open,
+      child: ExcludeSemantics(
+        child: MobileIconButton(
+          icon: LucideIcons.plus,
+          label: 'New',
+          color: OmColors.accent,
+          onTap: open,
+        ),
+      ),
     );
   }
 }

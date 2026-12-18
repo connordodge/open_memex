@@ -14,6 +14,7 @@ import '../../theme/typography.dart';
 import '../editor/mobile_editor.dart';
 import '../note/note_screen.dart';
 import '../shell/mobile_chrome.dart';
+import 'mobile_map_keys.dart';
 import 'mobile_map_slots.dart';
 import 'mobile_map_view.dart';
 
@@ -54,28 +55,32 @@ class _MobileMapScreenState extends ConsumerState<MobileMapScreen> {
   @override
   Widget build(BuildContext context) {
     final editor = ref.watch(mobileEditorSlotProvider);
-    return ListenableBuilder(
-      listenable: widget.controller,
-      builder: (context, _) {
-        if (!widget.controller.mapText) {
-          return MobileMapView(
-            noteId: widget.noteId,
-            onShowText: widget.controller.showMapText,
-          );
-        }
-        // Text view: the editor slot on the same note; Done saves at once
-        // and stays here (R67).
-        return Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640),
-            child: DefaultTextStyle(
-              style: mobileBodyStyle(),
-              child: editor(widget.noteId, () => mobileSaveNow(ref)),
+    // #373: an iPad's keys (the map's key map, ⌘1 / ⌘2).
+    return MobileMapKeys(
+      controller: widget.controller,
+      child: ListenableBuilder(
+        listenable: widget.controller,
+        builder: (context, _) {
+          if (!widget.controller.mapText) {
+            return MobileMapView(
+              noteId: widget.noteId,
+              onShowText: widget.controller.showMapText,
+            );
+          }
+          // Text view: the editor slot on the same note; Done saves at once
+          // and stays here (R67).
+          return Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
+              child: DefaultTextStyle(
+                style: mobileBodyStyle(),
+                child: editor(widget.noteId, () => mobileSaveNow(ref)),
+              ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }

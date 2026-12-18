@@ -16,14 +16,17 @@ import '../../state/mobile/note_actions_state.dart';
 import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
+import '../mind_map/mobile_new_map.dart';
 import '../shell/mobile_chrome.dart';
 import 'list_parts.dart';
 import 'notes_list.dart';
 
-/// The Maps list's new-map slot (#373 wires it, one line, in place). Null
-/// (unwired): no "+" in the Maps nav bar and no `New mind map` button in the
-/// empty state.
-final mobileNewMindMapSlotProvider = Provider<MobileNewNote?>((ref) => null);
+/// The Maps list's new-map slot (#373 wires it to the new-map screen, one
+/// line, in place). Null (unwired): no "+" in the Maps nav bar and no `New
+/// mind map` button in the empty state.
+final mobileNewMindMapSlotProvider = Provider<MobileNewNote?>(
+  (ref) => openMobileNewMindMap,
+);
 
 /// The Maps list's sort, per open vault (in memory): `Recently edited` or
 /// `A–Z`, ordered by `mobileSortNotes`. A vault switch resets it.
