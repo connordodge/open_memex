@@ -1,5 +1,6 @@
 // The Map view's status bar (Spec #349 R26, R52; boards D1, D2; pack 359;
-// WI #359), Key `mind-map-status-bar`: `<status> · mind map · <n> nodes`.
+// WI #359), Key `mind-map-status-bar`: `<status> · mind map · <n> nodes`
+// (`1 node` for one, pack 360).
 
 import 'package:material_ui/material_ui.dart';
 
@@ -22,6 +23,10 @@ import '../../theme/typography.dart';
   SaveStatus.saving => ('saving…', OmColors.fg2),
   SaveStatus.clean => ('saved', OmColors.accent),
 };
+
+/// `1 node` for one, `<n> nodes` otherwise (pack 360).
+String mindMapNodeCountLabel(int count) =>
+    count == 1 ? '1 node' : '$count nodes';
 
 /// The bar under the map (pack 359: 26 high, surface1, 1 line1 top border;
 /// 6 px dot at x16, the status word at x30, then the rest in fg2).
@@ -64,7 +69,10 @@ class MindMapStatusBar extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Text(label, style: mono.copyWith(color: color)),
-          Text(' · mind map · $nodeCount nodes', style: mono),
+          Text(
+            ' · mind map · ${mindMapNodeCountLabel(nodeCount)}',
+            style: mono,
+          ),
           const Spacer(),
           ?trailing,
         ],

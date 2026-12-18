@@ -7,6 +7,7 @@ import '../../state/editor_controller.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../atoms.dart';
+import '../mind_map/map_back_chip.dart';
 import 'note_menu.dart';
 
 /// The note editor's top bar (Key `editor-toolbar`): the back-to-canvas pill,
@@ -58,6 +59,7 @@ class EditorToolbar extends StatelessWidget {
           if (status == SaveStatus.error)
             const OmChip(label: 'save failed', tone: ChipTone.danger),
           const SizedBox(width: 8),
+          MapBackChip(noteId: note?.id),
           if (trailing case final trailing?) ...[
             trailing,
             const SizedBox(width: 8),
