@@ -37,6 +37,7 @@ import '../inline_error.dart';
 import 'mind_map_cards.dart';
 import 'mind_map_cluster.dart';
 import 'mind_map_conflict_banner.dart';
+import 'mind_map_drag_layer.dart';
 import 'mind_map_editing_layer.dart';
 import 'mind_map_key_hints.dart' show MindMapEditingHint;
 import 'mind_map_key_map.dart';
@@ -125,6 +126,9 @@ class _MindMapViewState extends ConsumerState<MindMapView>
   String? _noteHover;
   bool _badgeHover = false;
   bool _tipHover = false;
+
+  /// The root of the branch #375's drag layer drags, dimmed in place.
+  String? _dragged;
 
   /// The viewport and the focal point a pan or pinch started at.
   MindMapViewport? _gestureStart;
@@ -610,6 +614,7 @@ class _MindMapViewState extends ConsumerState<MindMapView>
     final decorations = MindMapDecorations(
       selected: selected == null ? null : _keyOf(selected),
       editing: ms.editing == null ? null : _keyOf(ms.editing!.path),
+      dimmed: _dragged,
       glow: glow,
     );
     final style = MindMapPaintStyle.standard.withTextScaler(
@@ -681,6 +686,14 @@ class _MindMapViewState extends ConsumerState<MindMapView>
           focusNode: _focus,
         ),
         // MOUNT #375 (drag): the drag layer over the node boxes.
+        MindMapDragLayer(
+          trigger: MindMapDragTrigger.pressAfterSlop,
+          noteId: _noteId,
+          layout: layout,
+          viewport: vp,
+          enabled: canWrite,
+          onDragChanged: (key) => setState(() => _dragged = key),
+        ),
         if (firstGlow != null)
           _liveLabel(vp.toView(firstGlow.rect), firstGlow.side, size),
         if (hovered != null && hovered.node.hasNote)
@@ -868,6 +881,7 @@ class _MapPainter extends CustomPainter {
         decorations: MindMapDecorations(
           selected: decorations.selected,
           editing: decorations.editing,
+          dimmed: decorations.dimmed,
         ),
       );
       canvas.saveLayer(
@@ -887,6 +901,7 @@ class _MapPainter extends CustomPainter {
       old.fade != fade ||
       old.decorations.selected != decorations.selected ||
       old.decorations.editing != decorations.editing ||
+      old.decorations.dimmed != decorations.dimmed ||
       !_sameSet(old.decorations.glow, decorations.glow) ||
       old.style.textScaler != style.textScaler;
 

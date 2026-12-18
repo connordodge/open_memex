@@ -33,6 +33,7 @@ import '../../state/vault_state.dart';
 import '../../theme/colors.dart';
 import '../../vault_access/vault_scoped.dart';
 import '../../widgets/mind_map/mind_map_cards.dart' show MindMapLiveLabel;
+import '../../widgets/mind_map/mind_map_drag_layer.dart';
 import '../../widgets/mind_map/mind_map_reveal.dart' show mindMapConflictName;
 import '../editor/mobile_editor.dart' show mobileEditorReadOnlyProvider;
 import '../markdown/link_actions.dart';
@@ -118,6 +119,9 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
   /// Node-text paths of the nodes a live change added (R53), glowing.
   Set<String> _glow = const {};
   Timer? _glowTimer;
+
+  /// The root of the branch #375's drag layer drags, dimmed in place.
+  String? _dragged;
 
   /// The viewport and the focal point a pan or pinch started at.
   MindMapViewport? _gestureStart;
@@ -669,6 +673,7 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
     // The sheet counts itself in after its first frame, and the shell hides
     // its tab bar then: the map area above the sheet is final from there.
     final sheetUp = ref.watch(mobileMapSheetsUpProvider) > 0;
+    final chromeHidden = ref.watch(mobileMapChromeHiddenProvider);
 
     return Container(
       key: const Key('mind-map-view'),
@@ -712,6 +717,14 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
                 ),
               ),
               // MOUNT #375 (drag): the drag layer over the node boxes.
+              MindMapDragLayer(
+                trigger: MindMapDragTrigger.longPress,
+                noteId: _noteId,
+                layout: _shown,
+                viewport: vp,
+                enabled: !readOnly,
+                onDragChanged: (key) => setState(() => _dragged = key),
+              ),
               // MOUNT #373 (edit field): the node edit field.
               if (hunk != null)
                 Positioned(
@@ -729,7 +742,8 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
                 ),
               // MOUNT #376 (Find bar): the Find bar over the map's top.
               // MOUNT #374 (snackbar): the undo snackbar above the sheet.
-              if (selection != null)
+              // The sheet hides while a node is dragged (R61, #375).
+              if (selection != null && !chromeHidden)
                 Positioned(
                   left: 0,
                   right: 0,
@@ -756,6 +770,7 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
     final decorations = MindMapDecorations(
       selected: selected == null ? null : _keyOf(selected),
       editing: ms.editing == null ? null : _keyOf(ms.editing!.path),
+      dimmed: _dragged,
       glow: glow,
     );
     final style = MindMapPaintStyle.standard.withTextScaler(
@@ -888,6 +903,7 @@ class _PhoneMapPainter extends CustomPainter {
         decorations: MindMapDecorations(
           selected: decorations.selected,
           editing: decorations.editing,
+          dimmed: decorations.dimmed,
         ),
       );
       canvas.saveLayer(
@@ -907,6 +923,7 @@ class _PhoneMapPainter extends CustomPainter {
       old.fade != fade ||
       old.decorations.selected != decorations.selected ||
       old.decorations.editing != decorations.editing ||
+      old.decorations.dimmed != decorations.dimmed ||
       !_sameSet(old.decorations.glow, decorations.glow) ||
       old.style.textScaler != style.textScaler;
 
