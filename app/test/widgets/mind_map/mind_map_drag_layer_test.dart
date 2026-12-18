@@ -924,7 +924,12 @@ void main() {
         const twoBranches = '- Getting there\n- Where to stay\n';
         final h = await pumpMindMap(tester, body: twoBranches);
         expect(h.rectOf('1').right, lessThan(h.rectOf('c').left));
-        final before = h.storedMindMap ?? const <String, Object?>{};
+        // The stored value as it is, not defaulted: none before the drag.
+        // A4's undo restores its snapshot, an empty `mind_map: {}`: the same
+        // value (no settings), so the check is that nothing of the drag is
+        // left in it (review r1 F8).
+        final before = h.storedMindMap;
+        expect(before, isNull, reason: 'precondition: no mind_map stored');
         final target = h.belowAll(40);
         h.expectA3('1', target, wi375ToRight);
 
@@ -937,7 +942,11 @@ void main() {
         await h.press(LogicalKeyboardKey.keyZ, wi360Meta);
         await h.fireDebounce();
         expect(h.storedBody, twoBranches);
-        expect(h.storedMindMap ?? const <String, Object?>{}, before);
+        expect(
+          h.storedMindMap ?? const <String, Object?>{},
+          isEmpty,
+          reason: 'no side is left behind: the mind_map is as it was',
+        );
       },
     );
   });

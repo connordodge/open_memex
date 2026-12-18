@@ -5,10 +5,14 @@
 // (its box is a text field), a vault that can't be written (R65 is a write),
 // a non-primary mouse button (the context menu's press) and a second pointer
 // before the pickup (a pinch). The control in each test is the same press
-// and move on a card where nothing guards, which starts the drag.
+// and move where nothing guards, which starts the drag (a drag of another
+// card while one is edited; the same card with the primary button; the same
+// press without the second pointer; a vault that can be written), so a pump
+// that stopped mounting the layer fails them too (review r1 F6).
 //
 // Invented note text only.
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/font_fetch_hold.dart';
@@ -55,6 +59,18 @@ void main() {
         await h.settle();
         expect(h.ms.editing, isNotNull, reason: 'precondition: editing 2.1');
 
+        // Control: another card drags while 2.1 is edited.
+        final control = await h.pickUp('2.0');
+        expect(h.ghost, findsOneWidget, reason: 'control: 2.0 drags');
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await control.up();
+        await h.settle();
+        // Pressing another card ends the edit: edit 2.1 again.
+        h.map.select([2, 1]);
+        h.map.startEdit();
+        await h.settle();
+        expect(h.ms.editing, isNotNull, reason: 'editing 2.1 again');
+
         final p = await h.pressAt(h.rectOf('2.1').center);
         await p.moveBy(const Offset(5, 0));
         await p.moveBy(const Offset(5, 0));
@@ -62,6 +78,21 @@ void main() {
         await p.up();
         await h.settle();
         expect(h.ms.editing, isNotNull, reason: 'the edit stays open');
+      },
+    );
+
+    testWidgets(
+      'desktop the same press and move in a vault that can be written starts a drag',
+      (tester) async {
+        // The control of the read-only test below.
+        final h = await pumpMindMap(tester);
+        final p = await h.pressAt(h.rectOf('2.1').center);
+        await p.moveBy(const Offset(5, 0));
+        await p.moveBy(const Offset(5, 0));
+        expect(h.dragShown, isTrue, reason: 'a writable map drags');
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await p.up();
+        await h.settle();
       },
     );
 
@@ -85,6 +116,13 @@ void main() {
       tester,
     ) async {
       final h = await pumpMindMap(tester);
+      // Control: the primary button on the same card drags.
+      final control = await h.pickUp('2.1');
+      expect(h.ghost, findsOneWidget, reason: 'control: primary drags');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await control.up();
+      await h.settle();
+
       final g = await tester.startGesture(
         h.rectOf('2.1').center,
         kind: PointerDeviceKind.mouse,
@@ -105,6 +143,13 @@ void main() {
       'desktop a second pointer before the pickup abandons the press',
       (tester) async {
         final h = await pumpMindMap(tester);
+        // Control: the same press and move without the second pointer.
+        final control = await h.pickUp('2.1');
+        expect(h.ghost, findsOneWidget, reason: 'control: one pointer drags');
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await control.up();
+        await h.settle();
+
         final p = await h.pressAt(h.rectOf('2.1').center);
         final second = await tester.startGesture(h.emptyPoint(), pointer: 9007);
         await tester.pump();
