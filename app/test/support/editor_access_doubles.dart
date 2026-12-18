@@ -68,6 +68,14 @@ class EditorNotesAccess extends LocalNotesAccess {
   /// When set, every write records itself and then throws this.
   Object? writeError;
 
+  /// When set, `listNotes` answers every note whatever its `role` filter, as
+  /// an older server does that ignores `?role=` (#361, TD8).
+  bool listIgnoresRole = false;
+
+  @override
+  Future<List<NoteListItem>> listNotes({int limit = 200, String? role}) =>
+      super.listNotes(limit: limit, role: listIgnoresRole ? null : role);
+
   /// The bodies sent with each `updateNote`, in order.
   final updateBodies = <String>[];
 

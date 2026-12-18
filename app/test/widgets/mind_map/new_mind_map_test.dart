@@ -20,10 +20,14 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:open_memex_app/src/mind_map/mind_map_view_state.dart'
+    show MindMapLayoutStyle;
 import 'package:open_memex_app/src/state/mind_map_support.dart';
+import 'package:open_memex_app/src/state/new_mind_map.dart';
 import 'package:open_memex_app/src/state/tabs_state.dart';
 
 import '../../support/editor_access_doubles.dart';
+import '../../support/editor_mind_map_rig.dart' show wi366ForeignWrite;
 import '../../support/font_fetch_hold.dart';
 import '../../support/mind_map_entry_rig.dart';
 
@@ -612,4 +616,220 @@ void main() {
       },
     );
   });
+
+  group('AC15 the busy guard itself (review r1 F2)', () {
+    testWidgets(
+      'a second commit of the same new map while the first is in flight is busy and sends no addNote',
+      (tester) async {
+        final (h, add) = await pumpWi361(tester);
+        await h.tapNew();
+        final virtualId = h.tabState.activeTab!.id;
+        add.holdAll();
+
+        // Two commits with nothing awaited in between (the editing layer's
+        // own renaming flag stops a second Return before it gets here).
+        final first = commitNewMindMap(h.container, virtualId, wi361Title);
+        NewMindMapOutcome? secondOutcome;
+        unawaited(
+          commitNewMindMap(
+            h.container,
+            virtualId,
+            wi361Title,
+          ).then((o) => secondOutcome = o),
+        );
+        await h.settle();
+
+        expect(secondOutcome, NewMindMapOutcome.busy);
+        expect(h.adds, hasLength(1), reason: 'the second sent nothing');
+
+        add.release();
+        await h.settle();
+
+        expect(await first, NewMindMapOutcome.created);
+        expect(h.adds, hasLength(1));
+        expect(h.addNotes, [_created]);
+        expect(h.tabState.activeTab, _newTab);
+
+        // The guard lets go once the create ended: a later commit of
+        // another map goes through.
+        final again = await commitNewMindMap(
+          h.container,
+          'virtual-mind-map:other',
+          'Weekend reading',
+        );
+        expect(again, isNot(NewMindMapOutcome.busy));
+      },
+    );
+
+    testWidgets(
+      'the central node reopened while the Tab create is in flight and ended again sends no second addNote',
+      (tester) async {
+        final (h, add) = await pumpWi361(tester);
+        await h.tapNew();
+        await h.typeTitle(wi361Title);
+        add.holdAll();
+        await h.press(_tab);
+        expect(h.adds, hasLength(1));
+        await h.press(_escape);
+
+        // Edit the central node again (double-click) and end it.
+        await h.doubleClick('c');
+        expect(h.editField, findsOneWidget, reason: 'the central reopened');
+        await h.type('Trip to Porto');
+        await h.press(_enter);
+
+        expect(h.adds, hasLength(1), reason: 'busy: nothing more is sent');
+        expect(h.addNotes, [_created]);
+        expect(h.db.getNote(wi361NewId), isNull, reason: 'still in flight');
+      },
+    );
+  });
+
+  group(
+    'AC8 a tab that leaves the map while the create is in flight (TD7)',
+    () {
+      testWidgets(
+        'the first branch typed during a Tab create is saved on the new note when the tab goes Back before the create lands',
+        (tester) async {
+          final (h, add) = await pumpWi361(tester);
+          await h.openTab(_textTab);
+          await h.tapNew();
+          await h.typeTitle(wi361Title);
+          add.holdAll();
+          await h.press(_tab);
+          await h.type('Beach');
+
+          // Back, in the same tab: the virtual map is no tab's current entry
+          // while its create is still in flight.
+          h.tabs.back();
+          await h.settle();
+          expect(h.tabState.activeTab, _textTab);
+          expect(h.adds, hasLength(1));
+
+          add.release();
+          await h.settle();
+          await h.fireDebounce();
+          h.tabs.forward();
+          await h.settle();
+          await h.fireDebounce();
+
+          expect(h.tabState.activeTab, _newTab);
+          expect(h.adds, hasLength(1), reason: 'still one create');
+          expect(h.updateBodiesOf(wi361NewId), [
+            '- Beach\n',
+          ], reason: 'one save');
+          expect(h.db.getNote(wi361NewId)!.contentMd, '- Beach\n');
+          expect(h.of(wi361NewId).textOf('0'), 'Beach');
+        },
+      );
+    },
+  );
+
+  group(
+    'a handoff never overwrites a note written since (review r1 F1, F4)',
+    () {
+      testWidgets(
+        'a map created by leaving its tab keeps what another device wrote before the tab is opened again',
+        (tester) async {
+          final (h, _) = await pumpWi361(tester);
+          await h.openTab(_textTab);
+          await h.openTab(const NoteTab(mindMapPumpOtherMapId));
+          await h.tapNew();
+          await h.typeTitle(wi361Title);
+          await tester.tap(h.byKey('tab-${_textTab.tabId}'));
+          await h.settle();
+          expect(h.addNotes, [_created]);
+          expect(h.tabState.tabs[1], _newTab, reason: 'the left tab holds it');
+
+          // An agent fills the map while its tab is in the background.
+          wi366ForeignWrite(
+            h.db,
+            wi361NewId,
+            version: h.db.getNote(wi361NewId)!.version + 1,
+            body: '- Hotels\n- Beach\n',
+          );
+
+          await tester.tap(h.byKey('tab-${_newTab.tabId}'));
+          await h.settle();
+          await h.fireDebounce();
+
+          expect(h.tabState.activeTab, _newTab);
+          expect(h.view, findsOneWidget);
+          final map = h.of(wi361NewId);
+          expect(map.textOf('0'), 'Hotels', reason: 'what the agent wrote');
+          expect(map.textOf('1'), 'Beach');
+          expect(h.updates, isEmpty, reason: 'the handoff saved nothing');
+          expect(h.db.getNote(wi361NewId)!.contentMd, '- Hotels\n- Beach\n');
+        },
+      );
+
+      testWidgets(
+        'a map created by leaving its tab keeps a layout another device chose before the tab is opened again',
+        (tester) async {
+          final (h, _) = await pumpWi361(tester);
+          await h.openTab(_textTab);
+          await h.openTab(const NoteTab(mindMapPumpOtherMapId));
+          await h.tapNew();
+          await h.typeTitle(wi361Title);
+          await tester.tap(h.byKey('tab-${_textTab.tabId}'));
+          await h.settle();
+          expect(h.addNotes, [_created]);
+
+          // Another device only picked the Right layout: the body is still
+          // the empty one the create made.
+          wi366ForeignWrite(
+            h.db,
+            wi361NewId,
+            version: h.db.getNote(wi361NewId)!.version + 1,
+            mindMapJson: '{"layout":"right"}',
+          );
+
+          await tester.tap(h.byKey('tab-${_newTab.tabId}'));
+          await h.settle();
+          await h.fireDebounce();
+
+          expect(h.tabState.activeTab, _newTab);
+          expect(
+            h.of(wi361NewId).ms.viewState.layout,
+            MindMapLayoutStyle.right,
+            reason: 'the handoff did not reset the layout',
+          );
+          expect(h.updates, isEmpty, reason: 'the handoff saved nothing');
+        },
+      );
+
+      testWidgets(
+        'a map created as its only tab closes keeps no handoff waiting and is not overwritten when opened later',
+        (tester) async {
+          final (h, _) = await pumpWi361(tester);
+          await h.tapNew();
+          await h.typeTitle(wi361Title);
+          h.tabs.close(h.tabState.activeTab!);
+          await h.settle();
+          await h.fireDebounce();
+
+          expect(h.addNotes, [_created]);
+          expect(h.tabState.tabs, isEmpty);
+          expect(
+            h.container.read(mindMapHandoffsProvider),
+            isEmpty,
+            reason: 'no tab holds the map, so nothing waits to take it over',
+          );
+
+          wi366ForeignWrite(
+            h.db,
+            wi361NewId,
+            version: h.db.getNote(wi361NewId)!.version + 1,
+            body: '- Hotels\n',
+          );
+          await h.openTab(_newTab);
+          await h.fireDebounce();
+
+          expect(h.of(wi361NewId).textOf('0'), 'Hotels');
+          expect(h.updates, isEmpty);
+          expect(h.db.getNote(wi361NewId)!.contentMd, '- Hotels\n');
+        },
+      );
+    },
+  );
 }

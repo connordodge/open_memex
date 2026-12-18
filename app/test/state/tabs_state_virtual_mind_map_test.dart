@@ -122,7 +122,11 @@ void main() {
     tabs.navigate(map);
     expect(c.read(tabsProvider).activeTab, map);
 
-    tabs.resolveVirtualMindMap(virtualId: _virtualId(), noteId: _newId);
+    expect(
+      tabs.resolveVirtualMindMap(virtualId: _virtualId(), noteId: _newId),
+      isTrue,
+      reason: 'a history held the map',
+    );
 
     var state = c.read(tabsProvider);
     expect(state.activeTab, const NoteTab(_newId));
@@ -157,11 +161,18 @@ void main() {
     final before = c.read(tabsProvider);
 
     // An id no history holds changes nothing.
-    tabs.resolveVirtualMindMap(virtualId: _virtualId(9), noteId: _newId);
+    expect(
+      tabs.resolveVirtualMindMap(virtualId: _virtualId(9), noteId: _newId),
+      isFalse,
+      reason: 'no history holds it',
+    );
     expect(c.read(tabsProvider).tabs, before.tabs);
     expect(c.read(tabsProvider).activeIndex, before.activeIndex);
 
-    tabs.resolveVirtualMindMap(virtualId: _virtualId(), noteId: _newId);
+    expect(
+      tabs.resolveVirtualMindMap(virtualId: _virtualId(), noteId: _newId),
+      isTrue,
+    );
 
     final state = c.read(tabsProvider);
     expect(state.activeIndex, 1);

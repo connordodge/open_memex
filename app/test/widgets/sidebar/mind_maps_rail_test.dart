@@ -18,6 +18,8 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_memex_app/src/state/mind_map_view_providers.dart';
 import 'package:open_memex_app/src/state/tabs_state.dart';
+import 'package:open_memex_app/src/state/vault_state.dart';
+import 'package:open_memex_app/src/widgets/sidebar/days_pane.dart';
 import 'package:open_memex_app/src/theme/colors.dart';
 import 'package:open_memex_app/src/widgets/atoms.dart';
 
@@ -30,6 +32,7 @@ import '../../support/recording_tabs.dart';
 final _threeHoursAgo = DateTime(2026, 12, 5, 6).millisecondsSinceEpoch;
 
 const _launchId = '01J9MAP00000000000000002361';
+const _topicId = '01J9TOPIC000000000000000361';
 
 /// A vault holding the map "Q1 product launch" (edited three hours before
 /// the pump's clock) and [extra] more maps; the pump adds its own two maps
@@ -56,7 +59,7 @@ FakeVaultDb _vault({int extra = 0}) {
   }
   // A topic note is never a map.
   db.seedNote(
-    id: '01J9TOPIC000000000000000361',
+    id: _topicId,
     title: 'Travel',
     content: 'Places to go.\n',
     role: 'topic',
@@ -261,7 +264,12 @@ void main() {
       'a mind map row is one selected-when-active button leaf with its title and edited time',
       (tester) async {
         final handle = tester.ensureSemantics();
-        final (h, _) = await pumpWi361(tester, vault: _vault());
+        final recorder = TabsRecorder();
+        final (h, _) = await pumpWi361(
+          tester,
+          vault: _vault(),
+          overrides: [recorder.override],
+        );
         await h.openTab(const NoteTab(mindMapPumpId));
         SemanticsNode node(String id) => tester.getSemantics(
           find
@@ -296,6 +304,22 @@ void main() {
         expect(idle.label, 'Q1 product launch, edited 3 hours ago');
         expect(idle.childrenCount, 0, reason: 'a leaf: children excluded');
         expect(active.childrenCount, 0);
+
+        // A screen reader can activate it (review r1 F6): the leaf keeps the
+        // tap action and it follows the map.
+        for (final n in [active, idle]) {
+          expect(
+            n.getSemanticsData().hasAction(SemanticsAction.tap),
+            isTrue,
+            reason: 'a button with a tap action',
+          );
+        }
+        recorder.followed.clear();
+        tester.semantics.tap(
+          find.semantics.byLabel('Q1 product launch, edited 3 hours ago'),
+        );
+        await h.settle();
+        expect(recorder.followed, [const NoteTab(_launchId)]);
         handle.dispose();
       },
     );
@@ -383,6 +407,90 @@ void main() {
       expect(h.view, findsOneWidget, reason: 'the Map view, not the editor');
       expect(h.modeOf(const NoteTab(_launchId)), MindMapViewMode.map);
       expect(h.of(_launchId).node('0'), findsOneWidget);
+    });
+  });
+
+  group('AC3 the rail keeps only maps (R74, TD8, review r1 F7)', () {
+    testWidgets(
+      'the rail lists only role mind-map rows when the server ignores the role filter',
+      (tester) async {
+        final (h, _) = await pumpWi361(tester, vault: _vault());
+        // An older server ignores `?role=` and answers every note: the
+        // topic note "Travel", the plain notes and the maps.
+        h.notes.listIgnoresRole = true;
+        h.container.read(vaultRevisionProvider.notifier).state++;
+        await h.settle();
+
+        expect(
+          tester.widget<PanelHeader>(h.mindMapsHeader).count,
+          3,
+          reason: 'only the three maps count',
+        );
+        for (final id in [_launchId, mindMapPumpId, mindMapPumpOtherMapId]) {
+          expect(h.row(id), findsOneWidget, reason: 'a map row: $id');
+        }
+        expect(h.row(mindMapPumpTextId), findsNothing, reason: 'no role');
+        expect(h.row(_topicId), findsNothing, reason: 'a topic is no map');
+        expect(h.shows('Packing list', under: h.rail), isFalse);
+        expect(h.shows('Travel', under: h.rail), isFalse);
+      },
+    );
+  });
+
+  group('AC1 a short window (R74, review r1 F5)', () {
+    for (final (name, height) in <(String, double)>[
+      (
+        'with ten maps in a 560 px window the rail gives up rows without overflow and the list keeps three',
+        560,
+      ),
+      (
+        'with ten maps in a 620 px window the rail gives up rows without overflow and the list keeps three',
+        620,
+      ),
+      (
+        'with ten maps in a 700 px window the rail gives up rows without overflow and the list keeps three',
+        700,
+      ),
+      (
+        'with ten maps in a 760 px window the rail gives up rows without overflow and the list keeps three',
+        760,
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        final (h, _) = await pumpWi361(
+          tester,
+          vault: _vault(extra: 7),
+          surfaceSize: Size(1440, height),
+        );
+
+        expect(tester.takeException(), isNull, reason: 'no overflow');
+        expect(tester.widget<PanelHeader>(h.mindMapsHeader).count, 10);
+        final rail = tester.getSize(h.rail).height;
+        expect(rail, greaterThanOrEqualTo(26 - 0.5), reason: 'one row');
+        expect(rail, lessThanOrEqualTo(156 + 0.5));
+        expect(
+          tester.getSize(find.byType(DaysPane)).height,
+          greaterThanOrEqualTo(78 - 0.5),
+          reason: 'the list under the rail keeps three 26 px rows',
+        );
+        expect(
+          tester.getRect(find.byType(DaysPane)).bottom,
+          lessThanOrEqualTo(height + 0.5),
+        );
+      });
+    }
+
+    testWidgets('with ten maps in a tall window the rail keeps six rows', (
+      tester,
+    ) async {
+      final (h, _) = await pumpWi361(
+        tester,
+        vault: _vault(extra: 7),
+        surfaceSize: const Size(1440, 1200),
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(h.rail).height, closeTo(156, 0.5));
     });
   });
 }

@@ -22,6 +22,7 @@ import 'package:open_memex_app/src/widgets/command_palette/palette_row.dart';
 import 'package:open_memex_app/src/widgets/wikilink_autocomplete.dart';
 
 import '../../support/editor_scope.dart';
+import '../../support/fake_vault_db.dart';
 import '../../support/font_fetch_hold.dart';
 import '../../support/mind_map_entry_rig.dart';
 import '../../support/palette_pump.dart';
@@ -69,6 +70,41 @@ void main() {
         expect(_icon(textChip, LucideIcons.fileText), findsOneWidget);
         expect(_icon(textChip, LucideIcons.network), findsNothing);
         expect(h.shows(wi361SeededTitle, under: mapChip), isTrue);
+      },
+    );
+
+    testWidgets(
+      'a map note tab chip shows the network glyph although the sidebar list does not hold the map',
+      (tester) async {
+        final vault = FakeVaultDb.v5();
+        // 200 maps edited later than the pump's: the sidebar list (the
+        // newest 200) no longer holds the pump's map.
+        for (var i = 0; i < 200; i++) {
+          vault.seedNote(
+            id: '01J9MAPBULK0000000000${1000 + i}',
+            title: 'Reading list $i',
+            content: '- Books\n',
+            role: 'mind-map',
+            createdAt: 1790000000000 + i,
+            updatedAt: 1790000000000 + i,
+          );
+        }
+        final (h, _) = await pumpWi361(tester, vault: vault);
+        await h.openTab(const NoteTab(mindMapPumpTextId));
+        await h.openTab(const NoteTab(mindMapPumpId));
+        expect(
+          h.row(mindMapPumpId),
+          findsNothing,
+          reason: 'the sidebar list has no row for the map',
+        );
+
+        final mapChip = h.byKey('tab-${const NoteTab(mindMapPumpId).tabId}');
+        expect(_icon(mapChip, LucideIcons.network), findsOneWidget);
+        expect(_icon(mapChip, LucideIcons.fileText), findsNothing);
+        final textChip = h.byKey(
+          'tab-${const NoteTab(mindMapPumpTextId).tabId}',
+        );
+        expect(_icon(textChip, LucideIcons.fileText), findsOneWidget);
       },
     );
 
