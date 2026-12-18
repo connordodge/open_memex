@@ -168,10 +168,11 @@ void main() {
       'with both slots null Child Sibling and More are disabled and call nothing',
       (tester) async {
         final semantics = tester.ensureSemantics();
-        // #373 fills the edit slot by default: null it here (TEST-CHANGE).
+        // #373 and #374 fill the edit and menu slots by default: pin both
+        // null here (TEST-CHANGE).
         final rig = await pumpMobileMap(
           tester,
-          overrides: [mobileMapEditSlotProvider.overrideWithValue(null)],
+          overrides: MobileMapSlotLog().overrides(edit: false, menu: false),
         );
         await rig.selectNode('2.0');
         final body = rig.editorState.contentMd;
