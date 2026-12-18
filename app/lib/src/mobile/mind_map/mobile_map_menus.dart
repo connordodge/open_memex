@@ -945,8 +945,13 @@ class MobileMapTextPair extends StatelessWidget {
       builder: (context, constraints) {
         final line = constraints.maxWidth;
         final firstNatural = natural(first, firstStyle);
-        final firstWidth = math.min(firstNatural, line);
         final second = this.second;
+        // A second text after a fixed gap (the header's `in <parent>`)
+        // keeps that gap on the line, so the first text never takes it.
+        final firstWidth = math.min(
+          firstNatural,
+          second != null && !trailing ? math.max(0.0, line - gap) : line,
+        );
         final rest = math.max(0.0, line - firstWidth - gap);
         // With text larger than standard, a row's detail (a reason, a
         // step's name) goes under its label when the line would leave it
