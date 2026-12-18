@@ -206,7 +206,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('PaletteCommand', () {
-    test('PaletteCommand values list the 14 commands in requirement 19 order with labels and C5 descriptions', () {
+    test('PaletteCommand values list the 15 commands in requirement 19 order with labels and C5 descriptions', () {
       const vault = 'field-notes';
       const today = '2026-11-18';
       final expected = <(PaletteCommand, String, String)>[
@@ -215,6 +215,13 @@ void main() {
           'New note',
           'Makes an untitled note in field-notes and shows it in this tab, '
               'ready to type.',
+        ),
+        // WI #361 (Spec #349 R75): right after New note.
+        (
+          PaletteCommand.newMindMap,
+          'New mind map',
+          'Creates a mind map and opens it with the central idea ready to '
+              'type.',
         ),
         (
           PaletteCommand.newCanvas,

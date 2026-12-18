@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../vault_access/errors.dart';
+import 'mind_map_support.dart';
 import 'tabs_state.dart';
 import 'vault_access_state.dart';
 import 'vault_state.dart';
@@ -33,6 +34,22 @@ Future<void> createNote(BuildContext context) async {
       ).showSnackBar(SnackBar(content: Text('Could not create note: $e')));
     }
   }
+}
+
+/// New mind map (Spec #349 R19-R22, R55, TD7; WI #361): shows a new
+/// virtual mind map in the active tab, its central node in edit mode. Does
+/// nothing on a vault that can't be written; on a vault whose server keeps
+/// no mind maps it shows `Update memex to use mind maps` and opens nothing.
+Future<void> newMindMap(BuildContext context) async {
+  final container = ProviderScope.containerOf(context, listen: false);
+  final access = container.read(vaultAccessProvider);
+  if (access == null || !access.canWrite) return;
+  if (!container.read(mindMapSupportProvider)) {
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(const SnackBar(content: Text(kUpdateMemexForMindMaps)));
+    return;
+  }
+  container.read(tabsProvider.notifier).navigate(VirtualMindMapTab.next());
 }
 
 /// Asks for a title (the `New canvas` prompt over [context]), makes a

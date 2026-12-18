@@ -1620,6 +1620,22 @@ void main() {
     );
   });
 
+  /// WI #361 TEST-CHANGE: the sidebar gained a Mind maps section (rule, 15 px
+  /// gap, header, empty state). The footer tests pick windows that leave the
+  /// pane its 120 px beside the old chrome, so the window grows by this
+  /// section's measured height and the footer plans against the same room.
+  double wi361MindMapsSection(WidgetTester tester) {
+    final header = find.ancestor(
+      of: find.text('MIND MAPS'),
+      matching: find.byType(PanelHeader),
+    );
+    final top = tester.getRect(header).top - 16;
+    final bottom =
+        tester.getRect(find.byKey(const Key('mind-maps-empty-new'))).bottom +
+        12;
+    return bottom - top;
+  }
+
   group('in the sidebar (AC14, AC15, AC17)', () {
     /// Pumps the whole app with the real Sidebar over a fixed agents view
     /// and the window [height] tall at text scale [scale], collecting
@@ -1645,7 +1661,13 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = scale;
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump(const Duration(milliseconds: 50));
-      // Every layout that can report ran inside the two pumps above.
+      // The window the test names plus the Mind maps section (#361).
+      final section = wi361MindMapsSection(tester);
+      errors.clear();
+      tester.view.physicalSize = Size(1600, height + section);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 50));
+      // Every layout that can report ran inside the pumps above.
       FlutterError.onError = old;
       return errors;
     }
@@ -2082,14 +2104,19 @@ void main() {
           );
           tester.platformDispatcher.textScaleFactorTestValue = 0.5;
           await pumps();
+          // The windows the test names plus the Mind maps section (#361).
+          final section = wi361MindMapsSection(tester);
+          errors.clear();
+          tester.view.physicalSize = Size(1600, 700 + section);
+          await pumps();
           tall = shape();
 
-          tester.view.physicalSize = const Size(1600, 500);
+          tester.view.physicalSize = Size(1600, 500 + section);
           await pumps();
           short = shape();
           headerStays = find.text('AGENTS · LIVE').evaluate().length;
 
-          tester.view.physicalSize = const Size(1600, 700);
+          tester.view.physicalSize = Size(1600, 700 + section);
           await pumps();
           tallAgain = shape();
         } finally {

@@ -18,6 +18,8 @@ String workspaceTabTitle(WidgetRef ref, WorkspaceTab tab) {
     // The virtual Today note has no row yet: its chip reads its ISO date,
     // like a real daily note's title.
     if (VirtualTodayTab.dateOf(tab.id) case final date?) return date;
+    // A new map has no note yet (#361): its chip says what it is.
+    if (tab is VirtualMindMapTab) return 'New mind map';
     // Read through VaultAccess; `note` until it loads or when it's gone.
     final read = ref.watch(noteTitleProvider(tab.id));
     if (read.valueOrNull case final title?) return title;
