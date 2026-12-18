@@ -27,6 +27,8 @@ import 'package:open_memex_app/src/state/mind_map_animation_config.dart';
 import 'package:open_memex_app/src/state/mind_map_view_providers.dart';
 import 'package:open_memex_app/src/state/tabs_state.dart';
 import 'package:open_memex_app/src/state/vault_state.dart' show SaveStatus;
+import 'package:open_memex_app/src/widgets/mind_map/mind_map_view.dart'
+    show kMindMapGlowDuration, kMindMapGlowFade;
 
 import '../../support/font_fetch_hold.dart';
 import '../../support/mind_map_pump.dart';
@@ -245,6 +247,46 @@ void main() {
 
         await _dispatch(h, FindMenuAction.show);
         expect(_bar, findsOneWidget);
+      },
+      variant: _mac,
+    );
+  });
+
+  group('AC3 the menu listener\'s tab and mode guard', () {
+    // The layer is unmounted a frame after its tab goes inactive or its
+    // mode leaves Map view, so a dispatch that reaches it in that frame is
+    // the only one its guard can refuse: no pump between the change and the
+    // dispatch.
+    testWidgets(
+      'a show and a next dispatched as the view leaves Map view open nothing',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        h.read(mindMapViewModeProvider(_mapTab).notifier).state =
+            MindMapViewMode.text;
+        h.read(findMenuActionsProvider.notifier).dispatch(FindMenuAction.show);
+        h.read(findMenuActionsProvider.notifier).dispatch(FindMenuAction.next);
+        h.read(mindMapViewModeProvider(_mapTab).notifier).state =
+            MindMapViewMode.map;
+        await h.settle();
+
+        expect(h.view, findsOneWidget);
+        expect(_bar, findsNothing, reason: 'Text view took the dispatches');
+      },
+      variant: _mac,
+    );
+
+    testWidgets(
+      'a show and a next dispatched as another tab becomes active open nothing',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        h.tabs.openOrFocus(const NoteTab(mindMapPumpTextId));
+        h.read(findMenuActionsProvider.notifier).dispatch(FindMenuAction.show);
+        h.read(findMenuActionsProvider.notifier).dispatch(FindMenuAction.next);
+        h.tabs.openOrFocus(const NoteTab(mindMapPumpId));
+        await h.settle();
+
+        expect(h.view, findsOneWidget);
+        expect(_bar, findsNothing, reason: 'the map tab was not active');
       },
       variant: _mac,
     );
@@ -641,28 +683,26 @@ void main() {
       variant: _mac,
     );
 
-    testWidgets(
-      'after Esc the next Tab adds a child through the map key map',
-      (tester) async {
-        final h = await pumpMindMap(tester);
-        await h.tapNode('2');
-        final children = h.ms.doc
-            .nodeAtTextPath(['Eat & drink'])!
-            .children
-            .length;
-        await _find(tester, h, 'belém');
-        await _press(tester, h, LogicalKeyboardKey.escape);
-        expect(_bar, findsNothing);
+    testWidgets('after Esc the next Tab adds a child through the map key map', (
+      tester,
+    ) async {
+      final h = await pumpMindMap(tester);
+      await h.tapNode('2');
+      final children = h.ms.doc
+          .nodeAtTextPath(['Eat & drink'])!
+          .children
+          .length;
+      await _find(tester, h, 'belém');
+      await _press(tester, h, LogicalKeyboardKey.escape);
+      expect(_bar, findsNothing);
 
-        await _press(tester, h, LogicalKeyboardKey.tab);
-        expect(
-          h.ms.doc.nodeAtTextPath(['Eat & drink'])!.children.length,
-          children + 1,
-          reason: '#360 key map: Tab adds a child of the selected node',
-        );
-      },
-      variant: _mac,
-    );
+      await _press(tester, h, LogicalKeyboardKey.tab);
+      expect(
+        h.ms.doc.nodeAtTextPath(['Eat & drink'])!.children.length,
+        children + 1,
+        reason: '#360 key map: Tab adds a child of the selected node',
+      );
+    }, variant: _mac);
 
     testWidgets(
       'while the field has focus typing a and Tab change only the field',
@@ -687,6 +727,10 @@ void main() {
         expect(h.ms.editing, isNull, reason: 'no node edit started');
         expect(h.ms.selection, [2]);
         expect(_bar, findsOneWidget);
+        // Tab does nothing in the field: it neither leaves it (focus
+        // traversal) nor changes its text.
+        expect(_fieldFocused(tester), isTrue, reason: 'Tab keeps the focus');
+        expect(_fieldText(tester), 'bela');
         await h.fireDebounce();
         expect(h.updates, isEmpty);
       },
@@ -719,6 +763,59 @@ void main() {
 
         expect(_bar, findsOneWidget, reason: 'the bar stays open');
         expect(_counter(), endsWith(' of 3'));
+      },
+      variant: _mac,
+    );
+  });
+
+  group('AC11 Find keeps its outlines while a live change glows', () {
+    /// The brightest pixel (r + g + b) of the 1 px column over the top edge
+    /// of node [key]'s card, 12 px tall: Find's outline sits 4 px outside the
+    /// card and the card's own border is below it.
+    Future<int> outlineLevel(MindMapHarness h, String key) async {
+      final card = h.rectOf(key);
+      final px = await h.pixels(
+        Rect.fromLTWH(card.center.dx.floorToDouble(), card.top - 12, 1, 10),
+      );
+      var best = 0;
+      for (var i = 0; i + 2 < px.length; i += 4) {
+        final level = px[i] + px[i + 1] + px[i + 2];
+        if (level > best) best = level;
+      }
+      return best;
+    }
+
+    testWidgets(
+      'the current match outline stays at full strength while a glow fades',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        await _find(tester, h, 'belém');
+        expect(_decorations(h).currentMatch, '2.0.1', reason: 'Belém bakery');
+        final steady = await outlineLevel(h, '2.0.1');
+        expect(steady, greaterThan(300), reason: 'the outline is drawn');
+
+        // A matching node arrives from elsewhere: it glows.
+        await h.externalChange(
+          body: lisbonBody(ginjinha: false).replaceFirst(
+            '    - Belém bakery\n',
+            '    - Belém bakery\n    - Belém pier kiosk\n',
+          ),
+        );
+        expect(_decorations(h).currentMatch, '2.0.1');
+        expect(_decorations(h).glow, isNotEmpty, reason: 'the new node glows');
+        expect(await outlineLevel(h, '2.0.1'), steady);
+
+        // The glow's duration passes and its fade is half way.
+        h.clock.advance(kMindMapGlowDuration);
+        await tester.pump();
+        await tester.pump(kMindMapGlowFade ~/ 2);
+        expect(_decorations(h).glow, isNotEmpty, reason: 'still fading');
+
+        expect(
+          await outlineLevel(h, '2.0.1'),
+          steady,
+          reason: 'the fading glow takes none of Find\'s outline with it',
+        );
       },
       variant: _mac,
     );

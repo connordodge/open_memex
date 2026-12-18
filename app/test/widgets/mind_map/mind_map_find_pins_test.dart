@@ -412,6 +412,88 @@ void main() {
     );
   });
 
+  group('AC4 the counter shows the whole count', () {
+    // Twelve matches: `12 of 12` is 8 characters, more than the pack's 42 px
+    // slot holds at 11.5 px Mono.
+    final body = [for (var i = 1; i <= 12; i++) '- Tram $i\n'].join();
+
+    /// Pumps [body], types `tram` and steps back to the last match.
+    Future<MindMapHarness> pumpTwelve(
+      WidgetTester tester, {
+      bool workspace = true,
+    }) async {
+      final h = await pumpMindMap(tester, body: body, workspace: workspace);
+      await _show(tester, h, 'tram');
+      expect(_counter(tester), '1 of 12');
+      await _dispatch(h, FindMenuAction.previous);
+      expect(_counter(tester), '12 of 12', reason: 'wraps to the last');
+      return h;
+    }
+
+    void expectWhole(WidgetTester tester) {
+      final box = tester.getRect(_key('mind-map-find-counter'));
+      final text = tester.getRect(
+        find.descendant(
+          of: _key('mind-map-find-counter'),
+          matching: find.byType(Text),
+        ),
+      );
+      final bar = tester.getRect(_key('mind-map-find-bar'));
+      expect(text.left, greaterThanOrEqualTo(box.left - 0.5));
+      expect(text.right, lessThanOrEqualTo(box.right + 0.5), reason: 'whole');
+      expect(box.right, lessThanOrEqualTo(bar.right));
+      expect(bar.width, closeTo(330, 0.5), reason: 'the bar keeps its size');
+      expect(bar.height, closeTo(42, 0.5));
+      // The buttons keep their 24 px boxes and the field keeps room.
+      expect(tester.getSize(_key('mind-map-find-next')), const Size(24, 24));
+      expect(
+        tester.getRect(_key('mind-map-find-field')).right,
+        lessThanOrEqualTo(box.left),
+      );
+      expect(
+        tester.getSize(_key('mind-map-find-field')).width,
+        greaterThan(40),
+      );
+    }
+
+    testWidgets(
+      'a count of two digits shows in full and the field keeps its width',
+      (tester) async {
+        await pumpTwelve(tester);
+
+        expect(_counter(tester), '12 of 12');
+        expectWhole(tester);
+        expect(
+          tester.getSize(_key('mind-map-find-field')).width,
+          closeTo(170.59, 0.5),
+          reason: 'the pack\'s field width while the whole count fits',
+        );
+      },
+      variant: _mac,
+    );
+
+    for (final (scale, name) in [
+      (1.5, 'at text scale 1.5 the counter stays whole inside the bar'),
+      (3.0, 'at text scale 3 the counter stays whole inside the bar'),
+    ]) {
+      testWidgets(name, (tester) async {
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        // The Map view alone: the workspace's own chrome overflows at a
+        // large text scale, which is not this bar's.
+        await pumpTwelve(tester, workspace: false);
+
+        expect(_counter(tester), '12 of 12');
+        expectWhole(tester);
+        // The counter never grows past its cap; past it the text scales.
+        expect(
+          tester.getSize(_key('mind-map-find-counter')).width,
+          lessThanOrEqualTo(124.5),
+        );
+      }, variant: _mac);
+    }
+  });
+
   group('AC12 the top bar Find button', () {
     testWidgets('the top bar Find button is one leaf button with its label', (
       tester,
