@@ -493,4 +493,82 @@ void main() {
       expect(tester.getSize(h.rail).height, closeTo(156, 0.5));
     });
   });
+
+  group('AC1 the rail keeps the pane its room (R74, verify r2)', () {
+    Future<(double, double)> railAndPane(WidgetTester tester, double h) async {
+      final (hh, _) = await pumpWi361(
+        tester,
+        vault: _vault(extra: 7),
+        surfaceSize: Size(1440, h),
+      );
+      expect(tester.takeException(), isNull, reason: 'no overflow at $h');
+      return (
+        tester.getSize(hh.rail).height,
+        tester.getSize(find.byType(DaysPane)).height,
+      );
+    }
+
+    // At 560 and 620 px the cap is what holds the pane at AgentFooter's 120
+    // px: the rail gives up rows (58.25 and 118.25 px, partial rows scroll).
+    for (final (name, height, rail) in <(String, double, double)>[
+      (
+        'with ten maps in a 560 px window the rail is capped so the pane keeps 120 px',
+        560,
+        58.25,
+      ),
+      (
+        'with ten maps in a 620 px window the rail is capped so the pane keeps 120 px',
+        620,
+        118.25,
+      ),
+    ]) {
+      testWidgets(name, (tester) async {
+        final (r, pane) = await railAndPane(tester, height);
+
+        expect(r, closeTo(rail, 1), reason: 'the rail gave up rows');
+        expect(r, lessThan(156 - 1), reason: 'below its own cap');
+        expect(pane, greaterThanOrEqualTo(120 - 0.5), reason: 'the pane');
+        expect(pane, lessThan(120 + 1), reason: 'the rail took the rest');
+      });
+    }
+
+    testWidgets(
+      'with ten maps in a 500 px window the rail never goes under one 26 px row',
+      (tester) async {
+        final (r, _) = await railAndPane(tester, 500);
+
+        expect(r, closeTo(26, 0.5));
+      },
+    );
+
+    testWidgets(
+      'with ten maps in a 700 px window the cap does not bind and the rail keeps its 156 px',
+      (tester) async {
+        final (r, pane) = await railAndPane(tester, 700);
+
+        expect(r, closeTo(156, 0.5));
+        expect(pane, greaterThanOrEqualTo(120 - 0.5));
+      },
+    );
+
+    testWidgets(
+      'the empty state keeps its full height in a short window and the cap never squeezes it',
+      (tester) async {
+        final (tall, _) = await pumpWi361(tester);
+        await tall.dropMaps();
+        final full = tester.getRect(tall.emptyNew).height;
+        final line = find.textContaining('A central idea with branches');
+        final fullLine = tester.getRect(line).height;
+
+        // The window shrinks under the same pump: the empty state is not
+        // capped (it does not scroll), so its box keeps its height.
+        tester.view.physicalSize = const Size(1440, 520);
+        await tall.settle();
+
+        expect(tester.takeException(), isNull);
+        expect(tester.getRect(tall.emptyNew).height, closeTo(full, 0.5));
+        expect(tester.getRect(line).height, closeTo(fullLine, 0.5));
+      },
+    );
+  });
 }
