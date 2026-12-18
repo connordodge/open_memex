@@ -861,8 +861,11 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
               MindMapDragLayer(
                 trigger: MindMapDragTrigger.longPress,
                 noteId: _noteId,
-                layout: _shown,
+                // The target, not the reflow: its index paths are the
+                // controller's document's.
+                layout: target,
                 viewport: vp,
+                measurer: _measurer,
                 enabled: !readOnly,
                 onDragChanged: (key) => setState(() => _dragged = key),
               ),

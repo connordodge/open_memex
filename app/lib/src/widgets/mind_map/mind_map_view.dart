@@ -762,6 +762,7 @@ class _MindMapViewState extends ConsumerState<MindMapView>
           noteId: _noteId,
           layout: layout,
           viewport: vp,
+          measurer: _measurer,
           enabled: canWrite,
           onDragChanged: (key) => setState(() => _dragged = key),
         ),

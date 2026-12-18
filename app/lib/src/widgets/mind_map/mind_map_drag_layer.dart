@@ -64,10 +64,16 @@ const kMindMapScrollSpeedPhone = 450.0;
 const _phonePressSlop = 4.0;
 
 /// The drag layer over a host's node boxes: [layout] as drawn under
-/// [viewport] in the map area of note [noteId]'s map. [enabled] is false
-/// when the map can't be written. [onDragChanged] reports the dragged
-/// branch's root key while a drag runs and null once it ends, for the host's
+/// [viewport] in the map area of note [noteId]'s map, laid out of the
+/// controller's document with [measurer] (the host's own, so the layer
+/// measures nothing the host can't count, TD9). [enabled] is false when the
+/// map can't be written. [onDragChanged] reports the dragged branch's root
+/// key while a drag runs and null once it ends, for the host's
 /// `MindMapDecorations.dimmed` (D3: the host's painter dims it).
+///
+/// A change to the map's body while a press or a drag runs (another device,
+/// an agent, Text view, a map shortcut) cancels it as Esc does: the dragged
+/// index path may name another node now, so the release commits nothing.
 class MindMapDragLayer extends ConsumerStatefulWidget {
   const MindMapDragLayer({
     super.key,
@@ -75,6 +81,7 @@ class MindMapDragLayer extends ConsumerStatefulWidget {
     required this.noteId,
     required this.layout,
     required this.viewport,
+    required this.measurer,
     this.enabled = true,
     this.onDragChanged,
   });
@@ -83,6 +90,10 @@ class MindMapDragLayer extends ConsumerStatefulWidget {
   final String noteId;
   final MindMapLayout layout;
   final MindMapViewport viewport;
+
+  /// The host's text measurer, which [layout] was laid out with; null
+  /// before the host has one (no link chip is then found).
+  final MindMapMeasurer? measurer;
   final bool enabled;
   final ValueChanged<String?>? onDragChanged;
 
@@ -120,9 +131,12 @@ class _MindMapDragLayerState extends ConsumerState<MindMapDragLayer>
   late final Ticker _scroll = createTicker(_tick);
 
   TextScaler? _scaler;
-  MindMapMeasurer? _measurer;
 
   _Press? _press;
+
+  /// The map's body when the press went down: a different body later means
+  /// the press's index paths are out of date.
+  String? _pressBody;
   MindMapDragSession? _session;
 
   /// Esc ended the drag, or a long-press holds a task box or link chip:
@@ -144,10 +158,7 @@ class _MindMapDragLayerState extends ConsumerState<MindMapDragLayer>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final scaler = MediaQuery.textScalerOf(context);
-    if (scaler == _scaler && _measurer != null) return;
-    _scaler = scaler;
-    _measurer = mindMapTextMeasurer(widget.layout.metrics, textScaler: scaler);
+    _scaler = MediaQuery.textScalerOf(context);
   }
 
   @override
@@ -169,7 +180,9 @@ class _MindMapDragLayerState extends ConsumerState<MindMapDragLayer>
   // -------------------------------------------------------------- pointer
 
   /// The topmost card at map-area point [p] that a drag may start from: not
-  /// the central node, not the node being edited.
+  /// the central node, not the node being edited, and not a card of a
+  /// layout older than the controller's document (its index path may name
+  /// another node now).
   MindMapNodeLayout? _cardAt(Offset p) {
     final vp = _vp;
     MindMapNodeLayout? hit;
@@ -177,9 +190,21 @@ class _MindMapDragLayerState extends ConsumerState<MindMapDragLayer>
       if (vp.toView(card.rect).contains(p)) hit = card;
     }
     if (hit == null || hit.node.indexPath.isEmpty) return null;
-    final editing = ref.read(mindMapControllerProvider(widget.noteId)).editing;
+    final ms = ref.read(mindMapControllerProvider(widget.noteId));
+    if (!identical(_nodeAt(ms.doc, hit.node.indexPath), hit.node)) return null;
+    final editing = ms.editing;
     if (editing != null && hit.key == _keyOf(editing.path)) return null;
     return hit;
+  }
+
+  /// The node at index path [path] in [doc], or null when there is none.
+  static MindMapNode? _nodeAt(MindMapDocument doc, List<int> path) {
+    var node = doc.central;
+    for (final i in path) {
+      if (i < 0 || i >= node.children.length) return null;
+      node = node.children[i];
+    }
+    return node;
   }
 
   /// Whether map point [point] is on [card]'s task box or link chip, which
@@ -188,7 +213,7 @@ class _MindMapDragLayerState extends ConsumerState<MindMapDragLayer>
     final slop = _phone ? _phonePressSlop / zoom : 0.0;
     final box = mindMapTaskBoxRect(card);
     if (box != null && box.inflate(slop).contains(point)) return true;
-    final measurer = _measurer;
+    final measurer = widget.measurer;
     if (measurer == null) return false;
     final chip = mindMapLinkChipRect(card, widget.layout.metrics, measurer);
     return chip != null && chip.inflate(slop).contains(point);
@@ -216,6 +241,10 @@ class _MindMapDragLayerState extends ConsumerState<MindMapDragLayer>
       grab: (event.localPosition - vp.toView(card.rect).topLeft) / vp.zoom,
       owned: owned,
     );
+    _pressBody = ref
+        .read(mindMapControllerProvider(widget.noteId))
+        .doc
+        .toBody();
     _at = event.localPosition;
     _claim.addPointer(event);
     if (_phone) {
@@ -244,7 +273,7 @@ class _MindMapDragLayerState extends ConsumerState<MindMapDragLayer>
   void _onUp(PointerUpEvent event) {
     final press = _press;
     if (press == null || event.pointer != press.pointer) return;
-    final command = _cancelled ? null : _session?.commit();
+    final command = _cancelled || _bodyChanged ? null : _session?.commit();
     _finish();
     if (command != null) {
       ref.read(mindMapControllerProvider(widget.noteId).notifier).run(command);
@@ -258,6 +287,26 @@ class _MindMapDragLayerState extends ConsumerState<MindMapDragLayer>
     _finish();
   }
 
+  /// Whether the map's body differs from the one the press went down on.
+  bool get _bodyChanged =>
+      ref.read(mindMapControllerProvider(widget.noteId)).doc.toBody() !=
+      _pressBody;
+
+  /// The controller's state changed: a new body while a press or a drag
+  /// runs cancels it (Esc's way for a drag; a press before the pickup goes
+  /// back to the map's gestures). Fold, selection and view changes keep it.
+  void _onMap(MindMapControllerState? previous, MindMapControllerState next) {
+    if (_press == null || _cancelled) return;
+    if (previous != null && identical(previous.doc, next.doc)) return;
+    if (next.doc.toBody() == _pressBody) return;
+    if (_session != null) {
+      _cancelled = true;
+      _endDrag();
+    } else {
+      _abandon();
+    }
+  }
+
   /// The gesture arena gave the press to another gesture (the map's pan).
   void _onClaimRejected() {
     if (_press != null && _session == null && !_cancelled) _abandon();
@@ -268,6 +317,7 @@ class _MindMapDragLayerState extends ConsumerState<MindMapDragLayer>
     _longPress?.cancel();
     _longPress = null;
     _press = null;
+    _pressBody = null;
     _claim.reject();
   }
 
@@ -336,6 +386,7 @@ class _MindMapDragLayerState extends ConsumerState<MindMapDragLayer>
     _cancelled = false;
     if (dragged) {
       _press = null;
+      _pressBody = null;
     } else {
       _abandon();
     }
@@ -419,6 +470,10 @@ class _MindMapDragLayerState extends ConsumerState<MindMapDragLayer>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<MindMapControllerState>(
+      mindMapControllerProvider(widget.noteId),
+      _onMap,
+    );
     final session = _session;
     final press = _press;
     final children = <Widget>[];
