@@ -6,6 +6,8 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'mobile_map_menus.dart' show showMobileMapMenus;
+
 /// What the map asks its edit slot to do with a node.
 enum MobileMapEditAction {
   /// Edit the node's text (a tap on the selected node).
@@ -39,4 +41,6 @@ typedef MobileMapMenuSlot = void Function(
 );
 
 /// The map's menu slot (#374 fills it). Null: unwired.
-final mobileMapMenuSlotProvider = Provider<MobileMapMenuSlot?>((ref) => null);
+final mobileMapMenuSlotProvider = Provider<MobileMapMenuSlot?>(
+  (ref) => showMobileMapMenus, // #374
+);

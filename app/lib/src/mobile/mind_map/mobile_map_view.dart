@@ -11,6 +11,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -41,8 +42,11 @@ import '../editor/mobile_editor.dart' show mobileEditorReadOnlyProvider;
 import '../markdown/link_actions.dart';
 import '../note/note_actions.dart' show mobileCreateNote, showMobileWriteError;
 import 'mobile_map_banner.dart';
+import 'mobile_map_link_picker.dart';
+import 'mobile_map_move.dart' show mobileMapMoveActions;
 import 'mobile_map_sheet.dart';
 import 'mobile_map_slots.dart';
+import 'mobile_map_snackbar.dart';
 
 /// Builds the phone map's text measurer for a text scale (A3 AC23
 /// precedent). Tests override it to lay out with board text widths; null
@@ -899,7 +903,6 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
                     ],
                   ),
                 ),
-              // MOUNT #374 (snackbar): the undo snackbar above the sheet.
               if (selection != null && sheetShown)
                 Positioned(
                   left: 0,
@@ -913,6 +916,10 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
                     menu: menuSlot,
                   ),
                 ),
+              // MOUNT #374 (snackbar): the undo snackbar above the sheet
+              // (drawn over its shadow), or above the tab bar with no sheet
+              // (lead ruling L-C4-1).
+              MobileMapSnackbarLayer(noteId: _noteId, bottom: sheetHeight),
             ],
           );
         },
@@ -939,6 +946,9 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
           shift: true,
           includeRepeats: false,
         ): findKeys.previous,
+        // #374: ⌘L opens Link… for the selected node (R68).
+        mobileMapLinkActivator: () =>
+            openMobileMapLinkPickerForSelection(context, _noteId),
       },
       child: Focus(
         focusNode: _mapFocus,
@@ -1006,6 +1016,16 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
               label: mindMapNodeLabel(card),
               selected: decorations.selected == card.key,
               onTap: () => _tapNode(card.node.indexPath),
+              // #374: the node's enabled Move… rows (R64, R89).
+              actions: _readOnly
+                  ? const {}
+                  : mobileMapMoveActions(
+                      ms.doc,
+                      ms.viewState,
+                      card.node.indexPath,
+                      side: card.side,
+                      run: (command) => _map.run(command),
+                    ),
             ),
           ),
         if (firstGlow != null) _liveLabel(vp.toView(firstGlow.rect), size),
@@ -1034,19 +1054,22 @@ class _MobileMapViewState extends ConsumerState<MobileMapView>
 
 /// One laid-out node's semantics box at its card rect (D14, R89): one leaf
 /// node reading the node's label, selected while the node is, whose tap
-/// does what a touch tap does. It takes no touch itself: the map area's
-/// gestures pick the nearest card.
+/// does what a touch tap does, offering [actions] as custom actions (#374:
+/// its Move… rows). It takes no touch itself: the map area's gestures pick
+/// the nearest card.
 class _NodeBox extends StatelessWidget {
   const _NodeBox({
     super.key,
     required this.label,
     required this.selected,
     required this.onTap,
+    this.actions = const {},
   });
 
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final Map<CustomSemanticsAction, VoidCallback> actions;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -1056,6 +1079,7 @@ class _NodeBox extends StatelessWidget {
     label: label,
     excludeSemantics: true,
     onTap: onTap,
+    customSemanticsActions: actions,
     child: const SizedBox.expand(),
   );
 }

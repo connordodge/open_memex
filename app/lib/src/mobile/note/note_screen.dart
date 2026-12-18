@@ -198,6 +198,12 @@ class MobileNoteController extends ChangeNotifier {
   /// State can read it from `initState` (the editor takes its caret there).
   static MobileNoteController? readOf(BuildContext context) =>
       context.getInheritedWidgetOfExactType<_MobileNoteScope>()?.controller;
+
+  /// The controller of the note screen last built for note [noteId], or
+  /// null: the map ⋯ menu's `Edit as text` (#374), whose button sits in
+  /// the nav bar, outside the screen's scope.
+  static MobileNoteController? liveOf(String noteId) =>
+      _liveControllers[noteId];
 }
 
 /// A caret offset in the person section and the global y the top of its
