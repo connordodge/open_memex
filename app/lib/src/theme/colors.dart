@@ -114,6 +114,9 @@ class OmColors {
   /// The vault menu's shadow (black at 55%).
   static const menuShadow = Color(0x8C000000);
 
+  /// The Find in map bar's shadow (pack 376: black at 50%).
+  static const findBarShadow = Color(0x80000000);
+
   /// The canvas undo toast's shadow (pack 369: black at 45%).
   static const toastShadow = Color(0x73000000);
 
