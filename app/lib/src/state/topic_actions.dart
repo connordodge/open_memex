@@ -87,10 +87,10 @@ Future<({String topicId, FooterAddResult footer})> createLinkedTopic(
 /// [TopicNotLinkedException], or any other failure such as
 /// `VaultUnreachableException`).
 Future<String> createTopicFromSidebar(WidgetRef ref, String title) async {
-  final cli = ref.read(memexCliProvider);
-  final vaultPath = ref.read(currentVaultProvider).localPath;
+  // Every write goes through the vault access, local or hosted: a hosted
+  // vault has no local CLI or vault path.
   final access = ref.read(vaultAccessProvider);
-  if (cli == null || vaultPath == null || access == null || !access.canWrite) {
+  if (access == null || !access.canWrite) {
     throw MemexException('The memex CLI is not available.');
   }
   var createdDaily = false;
