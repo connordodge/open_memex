@@ -7,6 +7,9 @@
 // it draws the whole card, with a 2 px danger border while a refusal shows
 // under it (Key `mind-map-rename-error`).
 //
+// A double-click selects the word under the pointer, a triple-click the
+// whole text (a node's text is one line), as in any text field.
+//
 // Return, Esc and Tab are taken at the key-event level, before the text
 // input, and a held key's repeats are swallowed: a held Return that added a
 // node must not end that node's edit (D13).
@@ -16,6 +19,7 @@
 // shows, the keys go to it first, and a click in it keeps the field
 // focused.
 
+import 'package:flutter/gestures.dart' show TapDragDownDetails;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -127,7 +131,8 @@ class MindMapEditField extends StatefulWidget {
   State<MindMapEditField> createState() => _MindMapEditFieldState();
 }
 
-class _MindMapEditFieldState extends State<MindMapEditField> {
+class _MindMapEditFieldState extends State<MindMapEditField>
+    implements TextSelectionGestureDetectorBuilderDelegate {
   late final TextEditingController _controller =
       widget.controller ??
       (TextEditingController(text: widget.text)
@@ -138,11 +143,21 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
   );
   bool _hadFocus = false;
   final _editable = GlobalKey<EditableTextState>();
+  late final _gestures = _MindMapFieldGestures(delegate: this);
   final _autocomplete = GlobalKey<WikilinkAutocompleteState>();
 
   /// The text last reported through `onChanged` (set in [initState], before
   /// any edit: a lazy start would read the edited text).
   late String _reported;
+
+  @override
+  GlobalKey<EditableTextState> get editableTextKey => _editable;
+
+  @override
+  bool get forcePressEnabled => false;
+
+  @override
+  bool get selectionEnabled => true;
 
   bool get _listOpen => _autocomplete.currentState?.isOpen ?? false;
 
@@ -240,36 +255,44 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
     return KeyEventResult.handled;
   }
 
+  /// The text input itself; [_gestures] handles its pointer.
+  Widget _editableText(TextStyle style, double lineHeight) => EditableText(
+    key: _editable,
+    controller: _controller,
+    focusNode: _focus,
+    style: style,
+    cursorColor: OmColors.accent,
+    backgroundCursorColor: OmColors.fg3,
+    cursorWidth: 1.5,
+    cursorHeight: lineHeight,
+    selectionColor: OmColors.selection,
+    // Not `maxLines: 1`: EditableText then drops a pasted line break
+    // before [mindMapSingleLine] can make it a space (R7). The formatter
+    // keeps the text one line, and the overflow box below never wraps it.
+    // `minLines: 1` keeps the field one line tall (it defaults to
+    // [maxLines]), so the line is centred in the card.
+    minLines: 1,
+    maxLines: 2,
+    autocorrect: false,
+    enableSuggestions: false,
+    keyboardType: TextInputType.text,
+    textInputAction: TextInputAction.done,
+    inputFormatters: [mindMapSingleLine],
+    onChanged: _changed,
+    onSubmitted: (_) => widget.onEnd(MindMapEditEnd.returned),
+    // [_gestures] takes the pointer: double- and triple-click select.
+    rendererIgnoresPointer: true,
+  );
+
   @override
   Widget build(BuildContext context) {
     final metrics = widget.metrics;
     final roleMetrics = metrics.of(widget.role);
     final style = mindMapTextStyle(metrics, widget.role, OmColors.fg0);
     final lineHeight = (style.fontSize ?? 14) * (style.height ?? 1.2);
-    final field = EditableText(
-      key: _editable,
-      controller: _controller,
-      focusNode: _focus,
-      style: style,
-      cursorColor: OmColors.accent,
-      backgroundCursorColor: OmColors.fg3,
-      cursorWidth: 1.5,
-      cursorHeight: lineHeight,
-      selectionColor: OmColors.selection,
-      // Not `maxLines: 1`: EditableText then drops a pasted line break
-      // before [mindMapSingleLine] can make it a space (R7). The formatter
-      // keeps the text one line, and the overflow box below never wraps it.
-      // `minLines: 1` keeps the field one line tall (it defaults to
-      // [maxLines]), so the line is centred in the card.
-      minLines: 1,
-      maxLines: 2,
-      autocorrect: false,
-      enableSuggestions: false,
-      keyboardType: TextInputType.text,
-      textInputAction: TextInputAction.done,
-      inputFormatters: [mindMapSingleLine],
-      onChanged: _changed,
-      onSubmitted: (_) => widget.onEnd(MindMapEditEnd.returned),
+    final field = _gestures.buildGestureDetector(
+      behavior: HitTestBehavior.translucent,
+      child: _editableText(style, lineHeight),
     );
     final placeholder = widget.placeholder;
     // The field keeps its place in the tree as the placeholder comes and
@@ -353,6 +376,18 @@ class _MindMapEditFieldState extends State<MindMapEditField> {
         ),
       ],
     );
+  }
+}
+
+/// The field's pointer gestures: a text field's, with a triple-click that
+/// selects the whole text (one line, whatever wraps it).
+class _MindMapFieldGestures extends TextSelectionGestureDetectorBuilder {
+  _MindMapFieldGestures({required super.delegate});
+
+  @override
+  void onTripleTapDown(TapDragDownDetails details) {
+    if (!delegate.selectionEnabled) return;
+    editableText.selectAll(SelectionChangedCause.tap);
   }
 }
 

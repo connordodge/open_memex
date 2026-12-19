@@ -352,6 +352,12 @@ class _MindMapEditingLayerState extends ConsumerState<MindMapEditingLayer>
   /// Runs key [action] on the selected node at [path].
   void _perform(MindMapKeyAction action, List<int> path) {
     final central = path.isEmpty;
+    // Delete on a multi-selection deletes every selected node, one step.
+    final many = _ms.multiSelection;
+    if (action == MindMapKeyAction.delete && many.length > 1) {
+      _map.deleteMany(many);
+      return;
+    }
     switch (action) {
       case MindMapKeyAction.addSiblingBelow:
         if (!central) _add(AddSiblingBelow(path), returned: true);

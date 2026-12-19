@@ -263,7 +263,7 @@ void main() {
         expect(h.view, findsOneWidget);
         final fitted = h.rectOf('c');
         await tester.dragFrom(
-          h.emptyPoint(),
+          h.rectOf('c').center,
           const Offset(120, 80),
           kind: PointerDeviceKind.mouse,
         );
@@ -288,7 +288,7 @@ void main() {
       expect(first.view, findsOneWidget);
       final fitted = first.rectOf('c');
       await tester.dragFrom(
-        first.emptyPoint(),
+        first.rectOf('c').center,
         const Offset(-140, 60),
         kind: PointerDeviceKind.mouse,
       );
@@ -354,9 +354,9 @@ void main() {
       final runs = debugMindMapLayoutRuns;
       var before = h.viewport!;
 
-      // Drag on empty space pans.
+      // A drag on the central node pans.
       await tester.dragFrom(
-        h.emptyPoint(),
+        h.rectOf('c').center,
         const Offset(90, -40),
         kind: PointerDeviceKind.mouse,
       );
@@ -656,7 +656,7 @@ void main() {
         await h.settle();
       }
       await tester.dragFrom(
-        h.emptyPoint(),
+        h.rectOf('c').center,
         const Offset(200, 120),
         kind: PointerDeviceKind.mouse,
       );
@@ -757,7 +757,7 @@ void main() {
         final area = h.canvasRect;
         final dy = (area.top + 70) - h.rectOf('1').top;
         await tester.dragFrom(
-          h.emptyPoint(),
+          h.rectOf('c').center,
           Offset(0, dy),
           kind: PointerDeviceKind.mouse,
         );

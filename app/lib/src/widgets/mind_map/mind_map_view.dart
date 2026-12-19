@@ -70,6 +70,10 @@ const kMindMapGlowDuration = Duration(seconds: 3);
 /// How long the glow then takes to fade out (pack 359).
 const kMindMapGlowFade = Duration(milliseconds: 300);
 
+/// How far a mouse press on empty space moves before it draws a selection
+/// box; below it the press is a click that clears the selection.
+const kMindMapBoxSlop = 4.0;
+
 /// A ⌘-scroll of this many pixels doubles (or halves) the zoom.
 const _wheelPixelsPerDoubling = 200.0;
 
@@ -152,6 +156,13 @@ class _MindMapViewState extends ConsumerState<MindMapView>
   /// The viewport and the focal point a pan or pinch started at.
   MindMapViewport? _gestureStart;
   Offset? _gestureFocal;
+
+  /// A mouse press on empty space: where it went down, the selection a ⇧
+  /// press adds to, and the box once it moved past [kMindMapBoxSlop].
+  int? _boxPointer;
+  Offset? _boxDown;
+  List<List<int>> _boxBase = const [];
+  Rect? _box;
 
   String get _noteId => widget.noteId;
   String get _tabId => widget.tabId ?? NoteTab(_noteId).tabId;
@@ -393,8 +404,14 @@ class _MindMapViewState extends ConsumerState<MindMapView>
 
   static String _keyOf(List<int> path) => path.isEmpty ? 'c' : path.join('.');
 
+  /// A click on a node selects it; with ⇧ it is added to the selection or
+  /// taken out of it.
   void _select(List<int> path) {
-    _map.select(path);
+    if (HardwareKeyboard.instance.isShiftPressed) {
+      _map.toggleSelected(path);
+    } else {
+      _map.select(path);
+    }
     _focus.requestFocus();
   }
 
@@ -422,12 +439,93 @@ class _MindMapViewState extends ConsumerState<MindMapView>
       _viewport.fitted ??
       const MindMapViewport();
 
+  // A mouse drag on empty space draws a selection box; a mouse drag on the
+  // central node pans. Touch keeps panning and pinching on empty space.
+
+  void _onBoxDown(PointerDownEvent event) {
+    if (event.kind != PointerDeviceKind.mouse ||
+        event.buttons != kPrimaryButton) {
+      return;
+    }
+    final ms = ref.read(mindMapControllerProvider(_noteId));
+    _boxPointer = event.pointer;
+    _boxDown = event.localPosition;
+    _boxBase = !HardwareKeyboard.instance.isShiftPressed
+        ? const []
+        : ms.multiSelection.isNotEmpty
+        ? ms.multiSelection
+        : [?ms.selection];
+    _box = null;
+  }
+
+  void _onBoxMove(PointerMoveEvent event) {
+    final down = _boxDown;
+    if (event.pointer != _boxPointer || down == null) return;
+    if (_box == null &&
+        (event.localPosition - down).distance < kMindMapBoxSlop) {
+      return;
+    }
+    final box = Rect.fromPoints(down, event.localPosition);
+    setState(() => _box = box);
+    final vp = _now();
+    final hit = [
+      for (final card in _shown.nodes.values)
+        if (card.opacity > 0 && vp.toView(card.rect).overlaps(box))
+          card.node.indexPath,
+    ];
+    final ms = ref.read(mindMapControllerProvider(_noteId));
+    if (_boxBase.isEmpty && hit.isEmpty) {
+      if (ms.selection != null) _map.clearSelection();
+      return;
+    }
+    _map.selectMany([..._boxBase, ...hit]);
+  }
+
+  void _onBoxUp(PointerUpEvent event) {
+    if (event.pointer != _boxPointer) return;
+    final drew = _box != null;
+    _endBox();
+    // A click (no box) clears the selection.
+    if (!drew) _map.clearSelection();
+    _focus.requestFocus();
+  }
+
+  void _endBox() {
+    _boxPointer = null;
+    _boxDown = null;
+    _boxBase = const [];
+    if (_box != null) setState(() => _box = null);
+  }
+
+  void _onCentralPanStart(DragStartDetails details) {
+    _gestureStart = _now();
+    _gestureFocal = details.globalPosition;
+  }
+
+  /// A drag on the central node pans the map (TD9: no layout).
+  void _onCentralPanUpdate(DragUpdateDetails details) {
+    final start = _gestureStart;
+    final focal = _gestureFocal;
+    if (start == null || focal == null) return;
+    _viewport.set(
+      MindMapViewport(
+        offset: start.offset + details.globalPosition - focal,
+        zoom: start.zoom,
+      ),
+    );
+  }
+
+  void _onCentralPanEnd(DragEndDetails details) {
+    _gestureStart = null;
+    _gestureFocal = null;
+  }
+
   void _onScaleStart(ScaleStartDetails details) {
     _gestureStart = _now();
     _gestureFocal = details.localFocalPoint;
   }
 
-  /// A drag on empty space pans; a pinch zooms about its focal point
+  /// A touch drag on empty space pans; a pinch zooms about its focal point
   /// (TD9: no layout).
   void _onScaleUpdate(ScaleUpdateDetails details) {
     final start = _gestureStart;
@@ -686,6 +784,11 @@ class _MindMapViewState extends ConsumerState<MindMapView>
     final decorations = mindMapFindDecorations(
       MindMapDecorations(
         selected: selected == null ? null : _keyOf(selected),
+        alsoSelected: {
+          for (final path in ms.multiSelection)
+            if (selected == null || _keyOf(path) != _keyOf(selected))
+              _keyOf(path),
+        },
         editing: ms.editing == null ? null : _keyOf(ms.editing!.path),
         dimmed: _dragged,
         glow: glow,
@@ -703,29 +806,37 @@ class _MindMapViewState extends ConsumerState<MindMapView>
     return Stack(
       children: [
         Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            dragStartBehavior: DragStartBehavior.down,
-            // The trackpad goes through the map area's Listener.
-            supportedDevices: const {
-              PointerDeviceKind.mouse,
-              PointerDeviceKind.touch,
-              PointerDeviceKind.stylus,
-              PointerDeviceKind.invertedStylus,
-              PointerDeviceKind.unknown,
+          child: Listener(
+            onPointerDown: _onBoxDown,
+            onPointerMove: _onBoxMove,
+            onPointerUp: _onBoxUp,
+            onPointerCancel: (event) {
+              if (event.pointer == _boxPointer) _endBox();
             },
-            onTap: _clearSelection,
-            onScaleStart: _onScaleStart,
-            onScaleUpdate: _onScaleUpdate,
-            onScaleEnd: _onScaleEnd,
-            child: RepaintBoundary(
-              child: CustomPaint(
-                painter: _MapPainter(
-                  layout: layout,
-                  style: style,
-                  decorations: decorations,
-                  viewport: vp,
-                  fade: _fade.value,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              dragStartBehavior: DragStartBehavior.down,
+              // The trackpad goes through the map area's Listener; the mouse
+              // through the Listener above (selection box, click).
+              supportedDevices: const {
+                PointerDeviceKind.touch,
+                PointerDeviceKind.stylus,
+                PointerDeviceKind.invertedStylus,
+                PointerDeviceKind.unknown,
+              },
+              onTap: _clearSelection,
+              onScaleStart: _onScaleStart,
+              onScaleUpdate: _onScaleUpdate,
+              onScaleEnd: _onScaleEnd,
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: _MapPainter(
+                    layout: layout,
+                    style: style,
+                    decorations: decorations,
+                    viewport: vp,
+                    fade: _fade.value,
+                  ),
                 ),
               ),
             ),
@@ -738,12 +849,32 @@ class _MindMapViewState extends ConsumerState<MindMapView>
               key: Key('mind-map-node-${card.key}'),
               card: card,
               zoom: vp.zoom,
-              selected: decorations.selected == card.key,
+              selected: decorations.isSelected(card.key),
               onSelect: () => _select(card.node.indexPath),
+              onPanStart: card.node.indexPath.isEmpty
+                  ? _onCentralPanStart
+                  : null,
+              onPanUpdate: _onCentralPanUpdate,
+              onPanEnd: _onCentralPanEnd,
               onNoteHover: (on) => setState(
                 () => _noteHover = on
                     ? card.key
                     : (_noteHover == card.key ? null : _noteHover),
+              ),
+            ),
+          ),
+        if (_box case final box?)
+          Positioned.fromRect(
+            rect: box,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                key: const Key('mind-map-selection-box'),
+                decoration: BoxDecoration(
+                  color: OmColors.accent.withValues(alpha: 0.10),
+                  border: Border.all(
+                    color: OmColors.accent.withValues(alpha: 0.7),
+                  ),
+                ),
               ),
             ),
           ),
@@ -861,7 +992,8 @@ class _MindMapViewState extends ConsumerState<MindMapView>
 
 /// One visible node's transparent box at its card rect (D14): a press
 /// selects (R25); the note marker shows the note card on hover. Its
-/// semantics read the node and whether it is selected (R89).
+/// semantics read the node and whether it is selected (R89). With
+/// [onPanStart] (the central node) a drag on it pans the map.
 class _NodeBox extends StatelessWidget {
   const _NodeBox({
     super.key,
@@ -870,6 +1002,9 @@ class _NodeBox extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     required this.onNoteHover,
+    this.onPanStart,
+    this.onPanUpdate,
+    this.onPanEnd,
   });
 
   final MindMapNodeLayout card;
@@ -879,6 +1014,9 @@ class _NodeBox extends StatelessWidget {
   final bool selected;
   final VoidCallback onSelect;
   final ValueChanged<bool> onNoteHover;
+  final GestureDragStartCallback? onPanStart;
+  final GestureDragUpdateCallback? onPanUpdate;
+  final GestureDragEndCallback? onPanEnd;
 
   @override
   Widget build(BuildContext context) {
@@ -893,17 +1031,27 @@ class _NodeBox extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         excludeFromSemantics: true,
         onTap: onSelect,
-        child: Stack(
-          children: [
-            if (marker != null)
-              Positioned.fromRect(
-                rect: marker,
-                child: MouseRegion(
-                  onEnter: (_) => onNoteHover(true),
-                  onExit: (_) => onNoteHover(false),
+        // The map follows the pointer from where it went down.
+        dragStartBehavior: DragStartBehavior.down,
+        onPanStart: onPanStart,
+        onPanUpdate: onPanStart == null ? null : onPanUpdate,
+        onPanEnd: onPanStart == null ? null : onPanEnd,
+        child: MouseRegion(
+          cursor: onPanStart == null
+              ? MouseCursor.defer
+              : SystemMouseCursors.grab,
+          child: Stack(
+            children: [
+              if (marker != null)
+                Positioned.fromRect(
+                  rect: marker,
+                  child: MouseRegion(
+                    onEnter: (_) => onNoteHover(true),
+                    onExit: (_) => onNoteHover(false),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
