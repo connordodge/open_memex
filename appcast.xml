@@ -3,6 +3,48 @@
   <channel>
     <title>Open Memex</title>
     <item>
+      <title>Open Memex 0.12.0</title>
+      <sparkle:version>14</sparkle:version>
+      <sparkle:shortVersionString>0.12.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[## Highlights
+
+Open Memex 0.12.0 adds mind maps. A mind map is a note shown as a radiating map: its title is the central node and the nested bullet list in its body holds every other node. It stays a plain markdown note, so Text view, search, links and agents all see the same bullets.
+
+- **New mind map.** Make one from the sidebar's new Mind maps section, the command palette (New mind map) or, on iPhone and iPad, the new Maps tab. A new map opens with the central node ready to type; leaving it without a title creates nothing.
+- **Keyboard editing (desktop).** Tab adds a child, Return adds a sibling, and arrow keys move the selection. Nodes can be folded, deleted and moved, each as one undo step: ⌘Z and ⇧⌘Z undo and redo map edits. Key hints sit along the bottom, and the status bar shows the node count.
+- **Map and Text.** ⌘1 and ⌘2 (or the switch in the top bar) flip between the map and the plain bullet text without losing an unsaved edit. When an agent or another device changes the map, it updates in place.
+- **Drag and drop.** Drag a node onto another to make it a child, or between siblings to reorder; the map shows where it will land. Esc cancels a drag.
+- **Links and tasks.** ⌘L links a node to a note; click the chip to open the note (⌘-click for a new tab). A node can be a task with a checkbox, and Turn into note makes a node its own note.
+- **Find in map.** ⌘F finds nodes by text, and ⌘G and ⇧⌘G step through the matches. On the phone, the find bar has previous and next buttons.
+- **Export.** Export a map as PNG or PDF: a save panel on the Mac, the share sheet on iPhone and iPad.
+- **iPhone and iPad.** The Maps tab lists your maps. Pan and pinch the map, tap to select, and use the node sheet and the keyboard's accessory bar to add, edit, fold and move nodes; ⋯ menus hold the rest, with an undo snackbar. VoiceOver actions cover the same edits. On iPad, a hardware keyboard gets map shortcuts, including ⌘L and ⇧⌘Z.
+- **Canvases.** Click to select a card on a canvas, and Delete removes it from the canvas (the note stays), with undo and redo. Rename and Delete a canvas from the sidebar. Hosted vaults can now rename, delete and remove cards on canvases too.
+- **Vault server.** The server stores mind maps (the `mind-map` note role and the map's view state in the note's frontmatter), reports `mind_maps` and `canvas_edits` in `/api/v1/info`, and adds the canvas rename, delete and remove routes.
+
+Known issues:
+
+- A few map elements sit 1 to 3 px off the design (the find highlight and the phone layout under menus).
+- On the phone, the new map's "Central idea" placeholder is left-aligned.
+
+## Upgrade
+
+No vault changes. Vaults at schema V9 open as they are.
+
+Self-update offers 0.12.0 to 0.11.0 installs. Update the vault server too to use mind maps and canvas editing on a hosted vault: against an older server the app shows "Update memex to use mind maps" or "Update memex to rename or delete canvases" and writes nothing. The mobile app is distributed through TestFlight, not through Self-update.
+
+### Rolling back
+
+Nothing in the vault schema changed, so 0.11.0 can be reinstalled. A mind map is a plain markdown note with bullets, readable in any version; older versions show it as a normal note.
+
+## Requirements
+
+Apple silicon Mac, macOS 14 or later (desktop app). The mobile app needs an iPhone or iPad and a vault server that the phone can reach, at home or over Tailscale. The vault server image needs a 64-bit x86 or ARM Linux host with Docker.
+]]></description>
+      <link>https://github.com/connordodge/open_memex/releases/tag/v0.12.0</link>
+      <enclosure url="https://github.com/connordodge/open_memex/releases/download/v0.12.0/Open-Memex-0.12.0-arm64.dmg" sparkle:edSignature="pCjIUoe8JzfPufnDG4e+wBZyqo0mtAZXM1UOw1AD2zlKq75Vqy4lPPTubgUS8ZyRKwVD9ll4HsId3Qqs4tcoBA==" length="40265877" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Open Memex 0.11.0</title>
       <sparkle:version>13</sparkle:version>
       <sparkle:shortVersionString>0.11.0</sparkle:shortVersionString>
