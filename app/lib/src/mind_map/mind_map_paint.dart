@@ -136,6 +136,7 @@ class MindMapPaintStyle {
 class MindMapDecorations {
   const MindMapDecorations({
     this.selected,
+    this.alsoSelected = const {},
     this.editing,
     this.findMatches = const {},
     this.currentMatch,
@@ -149,6 +150,12 @@ class MindMapDecorations {
 
   /// The selected node: 2 px accent ring with glow, card lifted 2 px (R25).
   final String? selected;
+
+  /// The other nodes of a multi-selection: drawn as [selected] is.
+  final Set<String> alsoSelected;
+
+  /// Whether the node [key] is drawn selected.
+  bool isSelected(String key) => key == selected || alsoSelected.contains(key);
 
   /// The node being edited: paper fill, 1 px border, no ring (R26).
   final String? editing;
@@ -254,7 +261,13 @@ void paintMindMap(
     if (card.connector.length == 4) painter.connector(card);
   }
   for (final card in layout.nodes.values) {
-    if (card.key != decorations.selected) painter.card(card);
+    if (!decorations.isSelected(card.key)) painter.card(card);
+  }
+  for (final card in layout.nodes.values) {
+    if (card.key != decorations.selected &&
+        decorations.alsoSelected.contains(card.key)) {
+      painter.card(card);
+    }
   }
   final selected = layout.nodes[decorations.selected];
   if (selected != null) painter.card(selected);
@@ -301,7 +314,7 @@ class _MapPainter {
     final opacity = _opacity(card);
     if (opacity <= 0) return;
     final layered = opacity < 1;
-    final selected = card.key == decorations.selected;
+    final selected = decorations.isSelected(card.key);
     final editing = card.key == decorations.editing;
     final ring = selected && !editing;
     final rect = ring

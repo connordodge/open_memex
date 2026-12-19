@@ -308,6 +308,7 @@ MindMapDecorations mindMapFindDecorations(
   final currentKey = current == null ? null : _keyOf(current);
   return MindMapDecorations(
     selected: base.selected,
+    alsoSelected: base.alsoSelected,
     editing: base.editing,
     dimmed: base.dimmed,
     glow: base.glow,
@@ -325,6 +326,7 @@ MindMapDecorations mindMapFindDecorations(
 MindMapDecorations mindMapWithoutGlow(MindMapDecorations d) =>
     MindMapDecorations(
       selected: d.selected,
+      alsoSelected: d.alsoSelected,
       editing: d.editing,
       findMatches: d.findMatches,
       currentMatch: d.currentMatch,

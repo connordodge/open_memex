@@ -18,6 +18,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueKey;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_memex_app/src/mind_map/mind_map_view_state.dart';
@@ -239,11 +240,27 @@ void main() {
     );
 
     testWidgets(
-      'desktop a press on empty space and a move pans and starts no drag',
+      'desktop a press on empty space and a move draws a selection box and starts no drag',
       (tester) async {
         final h = await pumpMindMap(tester);
         final before = h.viewport!.offset;
         final p = await h.pressAt(h.emptyPoint());
+        await p.moveTo(p.at + const Offset(60, 0), steps: 6);
+        expect(h.dragShown, isFalse);
+        expect(find.byKey(const ValueKey<String>('mind-map-selection-box')), findsOneWidget);
+        await p.up();
+        await h.settle();
+        expect(h.viewport!.offset, before, reason: 'empty space never pans');
+        expect(h.dragShown, isFalse);
+      },
+    );
+
+    testWidgets(
+      'desktop a press on the central node and a move pans and starts no drag',
+      (tester) async {
+        final h = await pumpMindMap(tester);
+        final before = h.viewport!.offset;
+        final p = await h.pressAt(h.rectOf('c').center);
         await p.moveTo(p.at + const Offset(60, 0), steps: 6);
         expect(h.dragShown, isFalse);
         await p.up();
