@@ -217,7 +217,7 @@ async fn get_tools_lists_edit_note_in_notes_as_a_write_tool_with_its_summary() {
             "writes": true,
         })
     );
-    assert_eq!(tools.len(), 40, "the catalog has 40 tools");
+    assert_eq!(tools.len(), 41, "the catalog has 41 tools");
 }
 
 // ---------- Spec #123 R18, R22: the attachment tools (WI #138) ----------

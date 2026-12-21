@@ -255,6 +255,9 @@ const FEEDBACK_SPEC_TOOLS: &[&str] = &[
     "remove_excerpt_block",
 ];
 
+/// The role tool a prompt may name.
+const ROLE_SPEC_TOOLS: &[&str] = &["set_note_role"];
+
 /// Snake_case parameter, field, prompt and error-code names the Spec and
 /// CONTRACTS C1/C2 define, which a prompt may also mention. One block per
 /// feature: a later WI appends to its own.
@@ -326,6 +329,7 @@ fn assert_only_spec_identifiers(prompt: &str, text: &str) {
         EXISTING_SPEC_TOOLS,
         TAG_SPEC_TOOLS,
         FEEDBACK_SPEC_TOOLS,
+        ROLE_SPEC_TOOLS,
         EXISTING_SPEC_FIELDS,
         TAG_SPEC_FIELDS,
         FEEDBACK_SPEC_FIELDS,

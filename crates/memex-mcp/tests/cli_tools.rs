@@ -171,8 +171,8 @@ fn memex_tools_writes_and_group_ids_are_the_meta_contract() {
     );
     assert_eq!(
         writes.len(),
-        26,
-        "#390 requirement 8's 24 write tools, Spec #7's edit_note and Spec #123's add_attachment"
+        27,
+        "#390 requirement 8's 24 write tools, Spec #7's edit_note, Spec #123's add_attachment and set_note_role"
     );
     assert_eq!(
         writes.len() + reads,
@@ -217,7 +217,7 @@ fn memex_tools_lists_edit_note_in_notes_as_a_write_tool_with_its_summary() {
             "writes": true,
         })
     );
-    assert_eq!(tools.len(), 40, "the catalog has 40 tools");
+    assert_eq!(tools.len(), 41, "the catalog has 41 tools");
 }
 
 // ---------- Spec #123 R18, R22: the attachment tools (WI #138) ----------

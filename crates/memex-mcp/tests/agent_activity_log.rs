@@ -1092,6 +1092,17 @@ async fn every_write_tool_in_meta_write_tools_logs_exactly_one_row_with_its_summ
         }),
         |_v| ("edited Plain Note", Some(plain.clone()))
     );
+    let loose = step!(
+        "create_note",
+        json!({ "content_md": "# Loose Note\n\nBody.\n" }),
+        |v| ("created Loose Note", Some(str_of(v, "note_id").to_string()))
+    );
+    let loose = str_of(&loose, "note_id").to_string();
+    step!(
+        "set_note_role",
+        json!({ "note_id": loose, "role": "topic" }),
+        |_v| ("made Loose Note a topic note", Some(loose.clone()))
+    );
 
     let excerpt = |ids: &[&str]| json!({ "topic_note_id": topic, "date": DAY, "block_ids": ids });
     step!("add_excerpt", excerpt(&[B7, C3, F6]), |_v| (

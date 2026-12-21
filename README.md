@@ -73,8 +73,8 @@ Open Memex is released under the [MIT license](LICENSE). To contribute, see [CON
 - Hybrid search: FTS5 (BM25) + optional vector (cosine) fused via Reciprocal Rank Fusion
 - Local embeddings via `fastembed-rs` (`BGE-small-en-v1.5`, 384-dim) — opt-in with `--with-embeddings`
 - **Wikilinks**: `[[Title]]`, `[[Title~kind]]`, `[[Title|alias]]`, `[[Title~kind|alias]]`. Two-tier kind vocabulary — four built-ins (`references`, `extends`, `contradicts`, `example-of`) get curated section headings + frontmatter shortcuts; user-defined kebab-case kinds are first-class for storage and `neighbors()` queries. See [`docs/wikilinks.md`](docs/wikilinks.md).
-- 40 MCP tools:
-  - search and links: `search`, `get_note` (with `include_backlinks`), `create_note` (with `role`), `edit_note`, `neighbors`, `add_link`, `update_link`
+- 41 MCP tools:
+  - search and links: `search`, `get_note` (with `include_backlinks`), `create_note` (with `role`), `edit_note`, `set_note_role` (makes a note without a role a topic note), `neighbors`, `add_link`, `update_link`
   - canvases (see [`docs/canvas.md`](docs/canvas.md)): `list_canvases`, `get_canvas`, `create_canvas`, `add_to_canvas`, `remove_from_canvas`, `move_node`, `delete_canvas`
   - review: `list_unreviewed_days`, `get_daily_note_changes`, `mark_day_reviewed`
   - Feedback and the Vault Guide: `get_vault_guide`, `update_vault_guide`, `list_open_feedback`, `resolve_feedback`, `record_feedback`, `get_day_filing`, `remove_excerpt_block`
@@ -82,7 +82,7 @@ Open Memex is released under the [MIT license](LICENSE). To contribute, see [CON
   - Smart Folders and settings: `list_smart_folders`, `create_smart_folder`, `update_smart_folder`, `delete_smart_folder`, `add_to_smart_folder`, `remove_from_smart_folder`, `get_vault_settings`
   - tags and footer topics: `list_tags`, `tag_note`, `untag_note`, `add_footer_topic`
   - attachments: `add_attachment` (stores a file and returns the markdown for the agent to place with `create_note`, `edit_note` or `append_to_daily_note`; it refuses hidden files and files in the vault folder outside `objects/`), `get_attachment` (reads an image, a text file's text, or a file's details)
-- `edit_note` is the only tool that edits the text you wrote in an existing note (see [Agent note edits](#agent-note-edits)); `update_vault_guide` rewrites the Vault Guide. `add_link`, `update_link`, `add_excerpt`, `remove_excerpt` and `remove_excerpt_block` write only link and transclusion text, and they also respect Agent read-only. No tool renames or deletes a note. The only write into a daily note body is `append_to_daily_note`; `tag_note`, `untag_note` and `add_footer_topic` write Note footer text only, never the person's own text.
+- `edit_note` is the only tool that edits the text you wrote in an existing note (see [Agent note edits](#agent-note-edits)); `update_vault_guide` rewrites the Vault Guide. `add_link`, `update_link`, `add_excerpt`, `remove_excerpt` and `remove_excerpt_block` write only link and transclusion text, and they also respect Agent read-only. `set_note_role` writes only the frontmatter `role`, and only on a note that has none. No tool renames or deletes a note. The only write into a daily note body is `append_to_daily_note`; `tag_note`, `untag_note` and `add_footer_topic` write Note footer text only, never the person's own text.
 - 2 MCP prompts: `review_daily_notes` and `capture` (the same texts print with `memex prompt review` and `memex prompt capture`)
 
 ## Agent note edits

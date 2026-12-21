@@ -221,6 +221,12 @@
       "writes": false
     },
     {
+      "group": "notes",
+      "name": "set_note_role",
+      "summary": "Makes a note without a role a topic note, so it can hold excerpts and go in Smart Folders.",
+      "writes": true
+    },
+    {
       "group": "tags",
       "name": "tag_note",
       "summary": "Applies one of your tags to a note and adds it to the Note footer.",

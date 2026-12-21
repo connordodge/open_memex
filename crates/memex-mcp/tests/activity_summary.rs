@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 /// The 24 write tools of Spec #390 req 8 and Spec #7's `edit_note` (req 29),
 /// written out here so the builder's own list is checked against the Specs
 /// and not against itself.
-const EXPECTED_WRITE_TOOLS: [&str; 25] = [
+const EXPECTED_WRITE_TOOLS: [&str; 26] = [
     "create_note",
     "add_excerpt",
     "remove_excerpt",
@@ -38,6 +38,7 @@ const EXPECTED_WRITE_TOOLS: [&str; 25] = [
     "record_feedback",
     "resolve_feedback",
     "edit_note",
+    "set_note_role",
 ];
 
 // ---------- fixtures ----------
@@ -318,6 +319,12 @@ fn base(tool: &str) -> Case {
             json!({"vault_id": "V1", "note_id": "NOTE1", "version": 4,
                    "content_md": "SENTINEL_BODY_TEXT", "changed": true}),
         ),
+        "set_note_role" => Case::new(
+            tool,
+            json!({"note_id": "NOTE1", "role": "topic"}),
+            json!({"vault_id": "V1", "note_id": "NOTE1", "role": "topic",
+                   "version": 4, "changed": true}),
+        ),
         other => panic!("no base case for {other}"),
     }
 }
@@ -415,9 +422,9 @@ fn ascii_title(n: usize) -> String {
 fn write_tools_list_is_the_24_tools_of_req_8_and_edit_note() {
     let got: BTreeSet<&str> = WRITE_TOOLS.iter().copied().collect();
     let want: BTreeSet<&str> = EXPECTED_WRITE_TOOLS.iter().copied().collect();
-    assert_eq!(want.len(), 25, "the expected list has no duplicate");
-    assert_eq!(got, want, "WRITE_TOOLS names exactly the 25 write tools");
-    assert_eq!(WRITE_TOOLS.len(), 25, "WRITE_TOOLS has no duplicate");
+    assert_eq!(want.len(), 26, "the expected list has no duplicate");
+    assert_eq!(got, want, "WRITE_TOOLS names exactly the 26 write tools");
+    assert_eq!(WRITE_TOOLS.len(), 26, "WRITE_TOOLS has no duplicate");
 }
 
 #[test]
@@ -775,8 +782,17 @@ fn edit_note_takes_the_title_from_the_lookup_of_its_note_id_param() {
 }
 
 #[test]
+fn set_note_role_reads_made_note_a_topic_note_with_the_note_id() {
+    assert_summary(
+        &base("set_note_role"),
+        "made Note Beta a topic note",
+        Some("NOTE1"),
+    );
+}
+
+#[test]
 fn note_id_follows_the_ruling_for_every_write_tool() {
-    let want: [(&str, Option<&str>); 25] = [
+    let want: [(&str, Option<&str>); 26] = [
         ("create_note", Some("N_NEW")),
         ("add_excerpt", Some("TOPIC1")),
         ("remove_excerpt", Some("TOPIC1")),
@@ -802,6 +818,7 @@ fn note_id_follows_the_ruling_for_every_write_tool() {
         ("record_feedback", None),
         ("resolve_feedback", None),
         ("edit_note", Some("NOTE1")),
+        ("set_note_role", Some("NOTE1")),
     ];
     for (tool, note_id) in want {
         let got = base(tool).summary();
@@ -1270,7 +1287,7 @@ fn feedback_summaries_are_fixed_text_whatever_the_feedback_says() {
 
 #[test]
 fn each_wrote_nothing_signal_gives_none() {
-    let signals: [(&str, &str, Value); 15] = [
+    let signals: [(&str, &str, Value); 16] = [
         ("add_excerpt", "filed_block_ids", json!([])),
         ("remove_excerpt", "removed_count", json!(0)),
         ("remove_excerpt_block", "removed", json!(false)),
@@ -1286,6 +1303,7 @@ fn each_wrote_nothing_signal_gives_none() {
         ("move_node", "changed", json!(false)),
         ("remove_from_canvas", "removed", json!(false)),
         ("edit_note", "changed", json!(false)),
+        ("set_note_role", "changed", json!(false)),
     ];
     for (tool, key, value) in signals {
         // The same call with the signal not set is logged.
@@ -1346,6 +1364,7 @@ fn a_missing_signal_field_means_the_call_wrote() {
         ("move_node", "changed"),
         ("remove_from_canvas", "removed"),
         ("edit_note", "changed"),
+        ("set_note_role", "changed"),
     ] {
         assert!(base(tool).run().is_some(), "{tool}: baseline logs");
         let case = base(tool).drop_result(key);

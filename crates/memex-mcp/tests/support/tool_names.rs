@@ -57,7 +57,7 @@ pub const FEEDBACK_TOOLS: &[&str] = &[
 ];
 
 /// The note edit tools (#11 fills this block; owner Spec #7).
-pub const EDIT_TOOLS: &[&str] = &["edit_note"];
+pub const EDIT_TOOLS: &[&str] = &["edit_note", "set_note_role"];
 
 /// The attachment tools (#138 fills this block; owner Spec #123, ticket #121).
 pub const ATTACHMENT_TOOLS: &[&str] = &["add_attachment", "get_attachment"];
