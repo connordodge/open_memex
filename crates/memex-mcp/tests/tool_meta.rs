@@ -30,6 +30,7 @@ const GROUPS: [(&str, &str, &[&str]); 6] = [
             "neighbors",
             "create_note",
             "edit_note",
+            "set_note_role",
             "add_link",
             "update_link",
             "add_attachment",
@@ -95,10 +96,11 @@ const GROUPS: [(&str, &str, &[&str]); 6] = [
 ];
 
 /// #390 requirement 8, Spec #7 requirement 38 and Spec #123 R18
-/// (`add_attachment`): exactly these 26 tools write.
-const WRITE_TOOLS: [&str; 26] = [
+/// (`add_attachment`) and `set_note_role`: exactly these 27 tools write.
+const WRITE_TOOLS: [&str; 27] = [
     "create_note",
     "edit_note",
+    "set_note_role",
     "add_excerpt",
     "remove_excerpt",
     "remove_excerpt_block",
@@ -354,9 +356,9 @@ fn tool_summaries_are_not_cut_from_the_mcp_description() {
 // ---------- AC 4: write_tools() and is_write ----------
 
 #[test]
-fn write_tools_equals_exactly_the_26_write_names() {
+fn write_tools_equals_exactly_the_27_write_names() {
     let writes = meta::write_tools();
-    assert_eq!(writes.len(), 26, "no duplicates, no extras: {writes:?}");
+    assert_eq!(writes.len(), 27, "no duplicates, no extras: {writes:?}");
     assert_eq!(set(writes.iter().copied()), set(WRITE_TOOLS));
 }
 
@@ -376,9 +378,9 @@ fn is_write_is_true_for_each_write_tool_and_false_for_every_other_registered_too
             true_count += 1;
         }
     }
-    assert_eq!(true_count, 26, "registered write tools");
+    assert_eq!(true_count, 27, "registered write tools");
     let write_rows = meta::tools().iter().filter(|r| r.writes).count();
-    assert_eq!(write_rows, 26, "rows with writes = true");
+    assert_eq!(write_rows, 27, "rows with writes = true");
 }
 
 #[test]
@@ -489,9 +491,10 @@ async fn memex_new_serves_exactly_the_tools_and_prompts_routers_registers() {
         "routers() prompts vs Memex::new"
     );
     // The registered set: the 37 tools before Spec #7, `edit_note`, Spec
-    // #123's `add_attachment` and `get_attachment` (R22), 2 prompts.
+    // #123's `add_attachment` and `get_attachment` (R22), `set_note_role`,
+    // 2 prompts.
     let spec_tools = set(GROUPS.iter().flat_map(|(_, _, m)| m.iter().copied()));
-    assert_eq!(spec_tools.len(), 40);
+    assert_eq!(spec_tools.len(), 41);
     assert_eq!(served_tools, spec_tools, "served tools");
     assert_eq!(served_prompts, set(PROMPTS), "served prompts");
 }
@@ -512,7 +515,7 @@ fn edit_note_row_is_a_notes_write_tool_with_the_spec_summary() {
         }
     );
     assert!(meta::is_write("edit_note"), "edit_note writes");
-    assert_eq!(meta::tools().len(), 40, "the catalog has 40 tools");
+    assert_eq!(meta::tools().len(), 41, "the catalog has 41 tools");
     assert!(
         registered_tools().iter().any(|name| name == "edit_note"),
         "Memex::routers() registers edit_note"

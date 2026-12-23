@@ -35,9 +35,10 @@ pub struct Summary {
 
 /// The write tools this builder summarizes (Spec #390 req 8, and Spec #7 req
 /// 29 for `edit_note`).
-pub const WRITE_TOOLS: [&str; 25] = [
+pub const WRITE_TOOLS: [&str; 26] = [
     "create_note",
     "edit_note",
+    "set_note_role",
     "add_excerpt",
     "remove_excerpt",
     "remove_excerpt_block",
@@ -127,6 +128,14 @@ impl Cx<'_> {
                 self.wrote("changed")?;
                 let note = self.note(p("note_id"));
                 (format!("edited {}", title_of(&note)), owned(p("note_id")))
+            }
+            "set_note_role" => {
+                self.wrote("changed")?;
+                let note = self.note(p("note_id"));
+                (
+                    format!("made {} a topic note", title_of(&note)),
+                    owned(p("note_id")),
+                )
             }
             "add_excerpt" => {
                 let n = len_of(self.result, "filed_block_ids");

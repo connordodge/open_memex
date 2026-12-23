@@ -110,7 +110,7 @@ The first time Claude calls `search` or `create_note` with this flag, the BGE-sm
 
 ## 5. Restart Claude Desktop
 
-Fully quit and re-open it. Claude Desktop keeps `memex serve` running from whichever binary it started, so do this after every app upgrade and every `cargo install` from source too (see "Upgrading to schema V5" in the [README](../README.md) before you point a new binary at an existing vault). After restart, you should see the memex tools in Claude's tools panel. The server exposes 40 tools; the README lists them all. The core ones:
+Fully quit and re-open it. Claude Desktop keeps `memex serve` running from whichever binary it started, so do this after every app upgrade and every `cargo install` from source too (see "Upgrading to schema V5" in the [README](../README.md) before you point a new binary at an existing vault). After restart, you should see the memex tools in Claude's tools panel. The server exposes 41 tools; the README lists them all. The core ones:
 
 - `search` — hybrid keyword + semantic search across your notes.
 - `get_note` — fetch the full content of a note. Pass `include_backlinks: true` to also receive `links` (outgoing) and `backlinks` (incoming) maps grouped by kind.
@@ -163,6 +163,6 @@ tail -f ~/Documents/MyMemex/.memex/mcp.log.*
 - Single-vault per Claude Desktop config entry. To switch vaults, edit the config and restart.
 - A live editing UI (Flutter macOS app) is shipped — see the main README. The Flutter app and Claude Desktop can be pointed at the same vault simultaneously; SQLite WAL handles concurrent access.
 - This guide uses a local vault: a folder on this Mac's own disk. To use one vault from several devices, run a vault server and connect to the hosted vault; see [Hosted vault](hosted-vault.md).
-- Claude can edit the text of an existing note with `edit_note`, except daily notes, the Vault Guide and notes you made Agent read-only; renaming and deleting a note are still yours, through the app or the CLI (`memex update`, `memex rm`). Claude can also create notes, link them, append to daily notes and file excerpts.
+- Claude can edit the text of an existing note with `edit_note`, except daily notes, the Vault Guide and notes you made Agent read-only; renaming and deleting a note are still yours, through the app or the CLI (`memex update`, `memex rm`). Claude can also create notes, link them, append to daily notes and file excerpts. When a note you wrote has no role, Claude can make it a topic note with `set_note_role` so it can file into it; it never changes a role a note already has.
 - `tag_note`, `untag_note` and `add_footer_topic` write footer text only, including on daily notes, and never your own text; `tag_note` accepts only tags you have already written in your notes (`list_tags`).
 - Schema is versioned (currently V5); upgrades run forward migrations when a newer `memex` opens a vault, and older binaries refuse a newer vault. Don't manually edit `memex.db`.

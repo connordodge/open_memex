@@ -1,10 +1,11 @@
 //! MCP tool for the agent's body edits of notes (Spec #7 Req 11, 18, 29, 30):
-//! `edit_note`, a thin wrapper over [`note_edits::edit_note`]. Every rule is
+//! `edit_note`, a thin wrapper over [`note_edits::edit_note`], and
+//! `set_note_role`, over [`roles::agent_set_role`]. Every rule is
 //! the engine's; this area maps the params, the errors and the result only.
 //! `Memex::new` composes `edits_router`.
 
 use memex_core::note_edits::{self, EditInput, EditPair};
-use memex_core::{daily, NoteId};
+use memex_core::{daily, roles, NoteId};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::service::RequestContext;
 use rmcp::{tool, tool_router, RoleServer};
@@ -39,6 +40,14 @@ pub struct EditNoteParams {
     /// The note's version from `get_note`; required with `content_md`.
     #[serde(default)]
     pub expected_version: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetNoteRoleParams {
+    /// The note id (ULID).
+    pub note_id: String,
+    /// The role to give the note. Only `topic` is accepted.
+    pub role: String,
 }
 
 // The tool acts as the agent. Every failure is the C1 object, never an
@@ -112,6 +121,38 @@ impl Memex {
                 "version": outcome.version,
                 "content_md": outcome.content_md,
                 "changed": outcome.changed,
+            })
+            .to_string(),
+            Err(e) => c1_error(&e),
+        }
+    }
+
+    #[tool(description = "Make a note without a role a topic note (role: \
+        topic), so add_excerpt, add_footer_topic, tag_note and \
+        add_to_smart_folder accept it. Use it on a note the person wrote that \
+        get_note shows with no `role` in its frontmatter; create a new topic \
+        note with create_note instead when none exists. `role` must be \
+        `topic` (else role_rule). A note that is already a topic note writes \
+        nothing. A role a note already has never changes: a daily note fails \
+        with marker_rule, the Vault Guide with guide_rule, a mind map or any \
+        other role with role_rule. A note the person made Agent read-only \
+        fails with read_only_rule. The title and body are never changed. \
+        Returns vault_id, note_id, role, version and changed (false when the \
+        note already had the role and nothing was written).")]
+    pub async fn set_note_role(&self, params: Parameters<SetNoteRoleParams>) -> String {
+        let SetNoteRoleParams { note_id, role } = params.0;
+        let note_id = match NoteId::parse(&note_id) {
+            Ok(id) => id,
+            Err(e) => return c1_error(&e),
+        };
+        let mut vault = self.state.vault.lock().await;
+        match roles::agent_set_role(&mut vault, &note_id, &role, self.state.embedder_ref()) {
+            Ok(write) => json!({
+                "vault_id": vault.vault_id(),
+                "note_id": write.note.id.as_str(),
+                "role": role,
+                "version": write.note.version,
+                "changed": write.changed,
             })
             .to_string(),
             Err(e) => c1_error(&e),

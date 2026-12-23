@@ -94,7 +94,7 @@ const fn write(name: &'static str, group: Group, summary: &'static str) -> ToolM
 }
 
 /// Every tool row, by group, in the Spec #394 requirement 34 order within each.
-static TOOLS: [ToolMeta; 40] = [
+static TOOLS: [ToolMeta; 41] = [
     // Notes and search
     read(
         "search",
@@ -120,6 +120,11 @@ static TOOLS: [ToolMeta; 40] = [
         "edit_note",
         Group::Notes,
         "Edits a note's text by exact find-and-replace or a full rewrite, unless it is read-only for agents.",
+    ),
+    write(
+        "set_note_role",
+        Group::Notes,
+        "Makes a note without a role a topic note, so it can hold excerpts and go in Smart Folders.",
     ),
     write(
         "add_link",

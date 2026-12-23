@@ -34,6 +34,7 @@ pub mod feedback;
 pub mod filing;
 pub mod footer;
 pub mod review;
+pub mod roles;
 pub mod smart_folders;
 pub mod transclusion;
 pub mod vault_settings;
