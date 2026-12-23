@@ -26,7 +26,7 @@ Future<ServerProbe> _wi365Probe(Map<String, Object?> info) async {
 }
 
 const _wi365Info = <String, Object?>{
-  'server_version': '0.12.0',
+  'server_version': '0.13.0',
   'api_version': 1,
 };
 
@@ -37,12 +37,12 @@ void main() {
       'features': ['mind_maps', 'canvas_edits'],
     });
     expect(full.kind, ServerProbeKind.connected);
-    expect(full.serverVersion, '0.12.0');
+    expect(full.serverVersion, '0.13.0');
     expect(full.features, ['mind_maps', 'canvas_edits']);
 
     final missing = await _wi365Probe(_wi365Info);
     expect(missing.kind, ServerProbeKind.connected);
-    expect(missing.serverVersion, '0.12.0');
+    expect(missing.serverVersion, '0.13.0');
     expect(missing.features, isEmpty);
 
     final string = await _wi365Probe({..._wi365Info, 'features': 'mind_maps'});
