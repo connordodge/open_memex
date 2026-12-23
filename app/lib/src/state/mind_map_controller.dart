@@ -52,6 +52,7 @@ class MindMapControllerState {
     required this.doc,
     this.viewState = const MindMapViewState(),
     this.selection,
+    this.multiSelection = const [],
     this.editing,
     this.canUndo = false,
     this.canRedo = false,
@@ -68,7 +69,14 @@ class MindMapControllerState {
   final MindMapViewState viewState;
 
   /// The selected node's index path (`[]` is the central node), or null.
+  /// With a [multiSelection] it is one of its nodes, the one the map's keys
+  /// act on.
   final List<int>? selection;
+
+  /// Every selected node's index path, in body order, while a box selection
+  /// or a ⇧-click selects more than one node; empty otherwise. Any change
+  /// to the document, a single selection or an edit clears it.
+  final List<List<int>> multiSelection;
 
   /// The edit session, or null when no node is being edited.
   final MindMapEditing? editing;
@@ -242,6 +250,10 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
   MindMapDocument _doc = MindMapDocument.parse('', '');
   MindMapViewState _view = const MindMapViewState();
   List<int>? _selection;
+
+  /// The multi-selection and the document it names nodes of.
+  List<List<int>> _multi = const [];
+  MindMapDocument? _multiDoc;
   String? _refusal;
   int _refusalSeq = 0;
   _Session? _session;
@@ -396,18 +408,113 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
   void select(List<int> path) {
     if (_nodeAt(_doc, path) == null) return;
     _selection = List.unmodifiable(path);
+    _multi = const [];
     _emit();
+  }
+
+  /// Selects every node at the index paths [paths] (a box selection or a
+  /// ⇧-click): paths with no node are skipped; one node left is a plain
+  /// [select], none clears the selection. The keys act on [primary] when it
+  /// is one of them, else on the first node in body order that is not the
+  /// central one.
+  void selectMany(Iterable<List<int>> paths, {List<int>? primary}) {
+    final valid = <List<int>>[];
+    for (final path in paths) {
+      if (_nodeAt(_doc, path) == null) continue;
+      if (valid.any((p) => _samePath(p, path))) continue;
+      valid.add(List.unmodifiable(path));
+    }
+    if (valid.isEmpty) {
+      clearSelection();
+      return;
+    }
+    if (valid.length == 1) {
+      select(valid.single);
+      return;
+    }
+    valid.sort(_compareBodyOrder);
+    final keyed = primary == null
+        ? null
+        : valid.where((p) => _samePath(p, primary)).firstOrNull;
+    _selection = keyed ?? valid.firstWhere((p) => p.isNotEmpty);
+    _multi = List.unmodifiable(valid);
+    _multiDoc = _doc;
+    _emit();
+  }
+
+  /// ⇧-click: adds the node at [path] to the selection, or takes it out
+  /// when it is already selected.
+  void toggleSelected(List<int> path) {
+    final current = _multi.isNotEmpty ? _multi : [?_selection];
+    final selected = current.any((p) => _samePath(p, path));
+    if (selected) {
+      selectMany([
+        for (final p in current)
+          if (!_samePath(p, path)) p,
+      ], primary: _selection);
+    } else {
+      selectMany([...current, path], primary: path);
+    }
   }
 
   /// Selects the node at node-text path [path] (R25); with no such node
   /// nothing is selected.
   void selectTextPath(List<String> path) {
     _selection = _indexPath(path);
+    _multi = const [];
     _emit();
   }
 
   void clearSelection() {
     _selection = null;
+    _multi = const [];
+    _emit();
+  }
+
+  /// Deletes the nodes at index paths [paths] with their descendants as one
+  /// write and one undo step (Delete on a multi-selection). The central
+  /// node and nodes inside another deleted branch are skipped; nothing to
+  /// delete writes nothing.
+  void deleteMany(List<List<int>> paths) {
+    if (_session != null) endEdit();
+    final roots = <List<int>>[
+      for (final path in paths)
+        if (path.isNotEmpty &&
+            _nodeAt(_doc, path) != null &&
+            !paths.any((other) => other.isNotEmpty && _isAncestor(other, path)))
+          path,
+    ];
+    if (roots.isEmpty) return;
+    if (roots.length == 1) {
+      run(Delete(roots.single));
+      return;
+    }
+    if (!_mayWrite(attempt: true)) return;
+    // Last in body order first: removing a later branch moves no earlier
+    // node, so every path stays valid.
+    roots.sort((a, b) => _compareBodyOrder(b, a));
+    var doc = _doc;
+    var view = _view;
+    MindMapEdit? last;
+    var count = 0;
+    for (final path in roots) {
+      final edit = applyMindMapCommand(doc, view, Delete(path));
+      if (edit.refusal != null || !edit.changed) continue;
+      doc = MindMapDocument.parse(doc.title, edit.body);
+      view = edit.viewState;
+      last = edit;
+      count++;
+    }
+    _refusal = null;
+    if (last == null) {
+      _emit();
+      return;
+    }
+    final before = _snapshot();
+    _writeThrough(last.body, last.viewState.toJson());
+    _selection = _validPath(last.selection);
+    _multi = const [];
+    _push(_Step(before, _snapshot(), 'Delete $count nodes'));
     _emit();
   }
 
@@ -419,6 +526,7 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
     if (_session != null || path == null || path.isEmpty) return;
     final node = _nodeAt(_doc, path);
     if (node == null || !_mayWrite()) return;
+    _multi = const [];
     _session = _Session(
       before: _snapshot(),
       path: path,
@@ -902,10 +1010,22 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
   void _emit() {
     if (!mounted) return;
     final session = _session;
+    final selection = _selection;
+    // A multi-selection names nodes of the document it was made on, and
+    // holds the node the keys act on; an edit shows one node.
+    if (_multi.isNotEmpty &&
+        (!identical(_multiDoc, _doc) ||
+            session != null ||
+            selection == null ||
+            !_multi.any((p) => _samePath(p, selection)))) {
+      _multi = const [];
+    }
+    if (_multi.isEmpty) _multiDoc = null;
     state = MindMapControllerState(
       doc: _doc,
       viewState: _view,
       selection: _selection,
+      multiSelection: _multi,
       editing: session == null
           ? null
           : MindMapEditing(
@@ -921,6 +1041,24 @@ class MindMapController extends StateNotifier<MindMapControllerState> {
       refusalSeq: _refusalSeq,
     );
   }
+}
+
+/// Index paths in body (pre-)order: an ancestor before its descendants,
+/// an earlier sibling's branch before a later one.
+int _compareBodyOrder(List<int> a, List<int> b) {
+  for (var i = 0; i < a.length && i < b.length; i++) {
+    if (a[i] != b[i]) return a[i].compareTo(b[i]);
+  }
+  return a.length.compareTo(b.length);
+}
+
+/// Whether [ancestor] is a strict ancestor of [path].
+bool _isAncestor(List<int> ancestor, List<int> path) {
+  if (ancestor.length >= path.length) return false;
+  for (var i = 0; i < ancestor.length; i++) {
+    if (ancestor[i] != path[i]) return false;
+  }
+  return true;
 }
 
 bool _isAdd(MindMapCommand command) => switch (command) {
