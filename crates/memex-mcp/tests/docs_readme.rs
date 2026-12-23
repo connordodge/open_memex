@@ -5236,7 +5236,7 @@ older versions can't open a migrated vault.";
 }
 
 #[test]
-fn check_version_script_accepts_the_v0_13_0_tag_on_this_branch() {
+fn check_version_script_accepts_this_release_tag_on_this_branch() {
     let (code, stdout, stderr) =
         wi377_run_script("scripts/release/check-version.sh", &["v0.13.0"], None);
     assert_eq!(
@@ -5256,7 +5256,7 @@ fn check_version_script_accepts_the_v0_13_0_tag_on_this_branch() {
 // ---------- version 0.13.0 ----------
 
 #[test]
-fn versions_are_0_13_0_in_the_app_the_workspace_and_the_lockfile() {
+fn versions_are_this_release_in_the_app_the_workspace_and_the_lockfile() {
     let pubspec = read_repo_file("app/pubspec.yaml");
     assert!(
         pubspec.lines().any(|l| l == "version: 0.13.0+15"),
